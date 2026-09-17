@@ -16,14 +16,7 @@ Cada v√©rtice aparece una vez. Un grafo con ciclo dirigido no tiene orden topol√
 
 ## Ejemplo
 
-```tyrus
-import { topologicalSortDfs } from "tyrus:algorithm";
-
-const order: usize[]? = topologicalSortDfs([[1], []]);
-if (order) {
-    console.log(order[1]);  // 1
-}
-```
+<!-- @include: ../../../.fragments/modules/algorithm/topological-sort-dfs/example.md -->
 
 ## Resultado de estudio
 

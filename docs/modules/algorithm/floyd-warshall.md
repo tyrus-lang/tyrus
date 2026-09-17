@@ -11,13 +11,7 @@ description: "Dense all-pairs shortest paths from tyrus:algorithm."
 |-----------|---------|------------|
 | `floydWarshall(matrix: (i32?)[][])` | `(i32?)[][]` | O(V³) time, O(V²) memory |
 
-```tyrus
-import { floydWarshall } from "tyrus:algorithm";
-
-const matrix: (i32?)[][] = [[0, 4, 2], [0, 0, 0], [0, 0, 0]];
-const distances = floydWarshall(matrix);
-console.log(distances[0][2] ?? -1); // 2
-```
+<!-- @include: ../../.fragments/modules/algorithm/floyd-warshall/floyd-warshall.md -->
 
 ## Study result
 

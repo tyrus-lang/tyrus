@@ -7,12 +7,7 @@ description: "Calculate the byte-based edit distance between two strings."
 
 Returns the minimum number of insertions, deletions, and substitutions needed to transform one string into another. Distance is measured over UTF-8 bytes.
 
-```tyrus
-import { levenshtein } from "tyrus:algorithm";
-
-const distance: usize = levenshtein("kitten", "sitting");
-console.log(distance); // 3
-```
+<!-- @include: ../../.fragments/modules/algorithm/levenshtein/levenshtein.md -->
 
 ## Study result
 

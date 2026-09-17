@@ -38,20 +38,4 @@ El invariante estricto de altura hace que el peor caso sea tan rápido como el c
 
 ### Ejemplo completo
 
-```tyrus
-import { AvlTree } from "tyrus:algorithm";
-
-const main = (): void => {
-    const t = AvlTree<i32>();
-    console.log(t.isEmpty());  // true
-
-    t.insert(5);
-    t.insert(3);
-    t.insert(8);
-    t.insert(3);  // duplicate, ignored
-
-    console.log(t.len());        // 3
-    console.log(t.contains(3));  // true
-    console.log(t.contains(4));  // false
-};
-```
+<!-- @include: ../../../.fragments/modules/algorithm/avl-tree/complete-example.md -->

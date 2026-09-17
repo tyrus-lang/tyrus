@@ -12,9 +12,4 @@ symbolic link or cannot be read, returns an empty string (no error thrown).
 
 ## Example
 
-```tyrus
-import { readlink } from "tyrus:fs";
-
-const target = readlink("./link");
-console.log(target); // "/path/to/original"
-```
+<!-- @include: ../../../.fragments/modules/fs/readlink/example.md -->

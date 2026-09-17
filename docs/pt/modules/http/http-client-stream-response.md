@@ -21,31 +21,6 @@ description: Resposta do cliente HTTP cujo corpo é lido progressivamente.
 
 ## Uso
 
-```tyrus
-import { fetch, HttpClientStreamResponse, HttpError } from "tyrus:http";
-import { ReadableStream, StreamError } from "tyrus:stream";
-
-async function openDownload(url: string): Promise<ReadableStream<u8[]>> {
-    try {
-        const response: HttpClientStreamResponse = await fetch.stream(url);
-        const body: ReadableStream<u8[]> = await response.stream();
-        response.close();
-        return body;
-    } catch (error: HttpError) {
-        console.error(error.code);
-        throw error;
-    }
-}
-
-async function download(url: string): Promise<void> {
-    const body: ReadableStream<u8[]> = await openDownload(url);
-
-    try {
-        const first: u8[]? = await body.read();
-    } catch (error: StreamError) {
-        console.error(error.code);
-    }
-}
-```
+<!-- @include: ../../../.fragments/modules/http/http-client-stream-response/usage.md -->
 
 Use `fetch(...)` comum quando o corpo inteiro for necessário como `text()`, `bytes()` ou `json<T>()`. `fetch.stream(...)` mantém no máximo um buffer limitado de transferência em memória e aplica backpressure enquanto `ReadableStream.read()` está esperando. Depois que `stream()` devolve seu leitor, `close()` libera o cabeçalho da resposta sem interromper esse leitor; feche o leitor para abandonar a transferência. Fechar uma resposta antes de obter um leitor cancela sua transferência. Uma falha de transporte antes de os headers chegarem rejeita `fetch.stream(...)` com `HttpError`; uma falha depois desse ponto faz o stream legível falhar com `StreamError`.

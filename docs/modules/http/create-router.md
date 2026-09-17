@@ -20,100 +20,12 @@ A route reads a `multipart/form-data` body by declaring `body: MultipartBody`, a
 
 `HttpRouter` is the native router value returned by `createRouter()`. It owns route registration and exposes the HTTP method functions (`get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query`, and `trace`), `fallback`, `cors`, and `listen`. A `HEAD` request preserves the response status and headers but never transfers a body.
 
-```tyrus
-import { CorsOptions, createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
-
-interface HealthResponse {
-    ok: boolean;
-}
-
-const app: HttpRouter = createRouter();
-const cors: CorsOptions = {
-    origin: ["https://example.com"],
-    methods: ["GET"],
-    allowedHeaders: [],
-    exposedHeaders: [],
-    credentials: false,
-    maxAge: 0,
-};
-
-app.cors(cors);
-
-app.get("/health", {
-    response: {
-        200: HealthResponse
-    },
-    handler: (request, reply) => {
-        reply.status(HttpStatus.Ok).send({ ok: true });
-    }
-});
-
-try {
-    app.listen(3333);
-} catch (error: HttpError) {
-    console.error(`${error.code}: ${error.message}`);
-}
-```
+<!-- @include: ../../.fragments/modules/http/create-router/httprouter.md -->
 ## Route Patterns
 
 The router supports standard HTTP methods and path parameters:
 
-```tyrus
-import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
-
-interface UserResponse {
-    id: i64;
-    name: string;
-}
-
-interface CreateUserInput {
-    @minLength(2)
-    name: string;
-
-    @email()
-    email: string;
-}
-
-interface ApiError {
-    message: string;
-}
-
-const app: HttpRouter = createRouter();
-
-// GET with path parameter
-app.get("/users/:id", {
-    response: { 200: UserResponse, 404: ApiError },
-    handler: (request, reply) => {
-        const userId: i64 = request.params.id;
-        const user: UserResponse = { id: userId, name: "Ada" };
-        reply.status(HttpStatus.Ok).send(user);
-    },
-});
-
-// POST with validated body
-app.post("/users", {
-    response: { 201: UserResponse, 422: ApiError },
-    handler: (request, reply) => {
-        const input: CreateUserInput = request.body;
-        const created: UserResponse = { id: 1, name: input.name };
-        reply.status(HttpStatus.Created).send(created);
-    },
-});
-
-// DELETE with no content
-app.delete("/users/:id", {
-    response: { 204: void },
-    handler: (request, reply) => {
-        reply.status(HttpStatus.NoContent).send();
-    },
-});
-
-try {
-    app.listen(3000);
-} catch (error: HttpError) {
-    console.error(`${error.code}: ${error.message}`);
-}
-```
+<!-- @include: ../../.fragments/modules/http/create-router/route-patterns.md -->
 
 ## Request channels
 
@@ -287,30 +199,4 @@ Declare the error body in the application, then map a domain error at the contro
 
 A handler cannot let an error escape: the server calls it with no `catch` around it, so a handler that throws, inline or referenced by name, is refused with `E3298`. Catch the error inside the handler and answer with the status it maps to.
 
-```tyrus
-import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
-
-interface ApiError {
-    message: string;
-}
-
-const app: HttpRouter = createRouter();
-
-app.get("/items/:id", {
-    response: { 404: ApiError },
-    handler: (request, reply) => {
-        const itemId: i64 = request.params.id;
-
-        if (itemId > 100) {
-            reply.status(HttpStatus.NotFound).send({ message: "Item not found" });
-            return;
-        }
-    },
-});
-
-try {
-    app.listen(3000);
-} catch (error: HttpError) {
-    console.error(`${error.code}: ${error.message}`);
-}
-```
+<!-- @include: ../../.fragments/modules/http/create-router/error-handling.md -->

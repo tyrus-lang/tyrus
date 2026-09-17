@@ -37,29 +37,12 @@ Os intervalos usam limite superior exclusivo: `query(from, to)` retorna o mínim
 
 ### Construção
 
-```tyrus
-import { SparseTable } from "tyrus:algorithm";
-
-const st = SparseTable([7, 2, 9, 1, 5, 8, 3]);
-```
+<!-- @include: ../../../.fragments/modules/algorithm/sparse-table/construction.md -->
 
 ### query
 
-```tyrus
-const st = SparseTable([7, 2, 9, 1, 5, 8, 3]);
-
-console.log(st.query(0, 7));  // minimum of all seven values
-console.log(st.query(0, 3));  // min(7, 2, 9)
-console.log(st.query(2, 5));  // min(9, 1, 5)
-console.log(st.query(1, 2));  // 2
-```
+<!-- @include: ../../../.fragments/modules/algorithm/sparse-table/query.md -->
 
 ### len e isEmpty
 
-```tyrus
-const empty: i32[] = [];
-const st = SparseTable(empty);
-
-console.log(st.isEmpty());  // true
-console.log(st.len());      // 0
-```
+<!-- @include: ../../../.fragments/modules/algorithm/sparse-table/len-and-isempty.md -->

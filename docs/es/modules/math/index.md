@@ -22,12 +22,7 @@ description: Constantes y funciones matemáticas de tyrus:math.
 
 Un ejemplo mínimo usando constantes matemáticas:
 
-```tyrus
-import { PI, TAU } from "tyrus:math";
-
-const circumference: f64 = TAU * 3.0;
-const area: f64 = PI * (2.0 * 2.0);
-```
+<!-- @include: ../../../.fragments/modules/math/index/quick-start.md -->
 
 ::: tip Constantes sin costo
 Estas constantes se emiten como globales inicializadas en el binario generado. Importarlas no añade overhead de runtime más allá de leer un valor global.

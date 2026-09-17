@@ -11,31 +11,12 @@ The result contains at most 30 hops. A hop that does not answer before the timeo
 
 <SignatureBlock>traceroute(address: string, timeoutMs?: u64): Promise&lt;string[]&gt; throws NetError</SignatureBlock>
 
-```tyrus
-import { NetError, supportsIcmp, traceroute } from "tyrus:net";
-
-async function trace(): Promise<void> throws NetError {
-    if (supportsIcmp()) {
-        const hops: string[] = await traceroute("127.0.0.1", 1000);
-        console.log(hops.length); // 1
-    }
-}
-```
+<!-- @include: ../../.fragments/modules/net/traceroute/traceroute.md -->
 
 ## Error Handling
 
 ::: danger error
-```tyrus
-import { NetError, traceroute } from "tyrus:net";
-
-async function trace(): Promise<void> throws NetError {
-    try {
-        await traceroute("not-an-address", 1000);
-    } catch (error: NetError) {
-        console.log(error.code); // "ERR_NET_INVALID_ADDRESS"
-    }
-}
-```
+<!-- @include: ../../.fragments/modules/net/traceroute/error-handling.md -->
 :::
 
 Failures use `ERR_NET_INVALID_ADDRESS`, `ERR_NET_PERMISSION`, `ERR_NET_TIMEOUT`, or `ERR_NET_UNSUPPORTED`.

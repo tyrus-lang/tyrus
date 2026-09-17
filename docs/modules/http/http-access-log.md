@@ -9,24 +9,8 @@ description: Immutable request and response metadata for tyrus:http response hoo
 
 ## Signature
 
-```tyrus
-interface HttpAccessLog {
-    readonly requestId: string;
-    readonly method: string;
-    readonly path: string;
-    readonly status: HttpStatus;
-    readonly duration: Duration;
-}
-```
+<!-- @include: ../../.fragments/modules/http/http-access-log/signature.md -->
 
 `requestId` is also sent to the client in the `x-request-id` response header. `duration` is the elapsed server time until the response body finishes or is discarded, represented as a `Duration` from `tyrus:temporal`.
 
-```tyrus
-import { HttpAccessLog, HttpStatus } from "tyrus:http";
-import { Duration } from "tyrus:temporal";
-
-function recordAccess(access: HttpAccessLog): void {
-    const duration: Duration = access.duration;
-    console.error(access.requestId, access.status);
-}
-```
+<!-- @include: ../../.fragments/modules/http/http-access-log/signature-2.md -->

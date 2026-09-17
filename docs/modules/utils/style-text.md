@@ -11,13 +11,7 @@ description: ANSI text styling through the native tyrus:utils module.
 
 
 
-```tyrus
-import { styleText } from "tyrus:utils";
-
-console.error(styleText("green", "created"));
-console.error(styleText(["bold", "cyan"], "tyrus"));
-console.error(styleText.bold.red("failed"));
-```
+<!-- @include: ../../.fragments/modules/utils/style-text/styletext.md -->
 The compiler recognizes multiple call shapes. Style names must be string literals or static style members so invalid styles are reported at compile time.
 
 ::: warning Use stderr for terminal chrome

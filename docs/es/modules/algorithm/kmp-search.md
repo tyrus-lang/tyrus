@@ -7,12 +7,7 @@ description: "Encuentra todas las coincidencias exactas con preprocesamiento de 
 
 Devuelve todos los offsets de byte zero-based donde `pattern` aparece en `text`. Un patrón vacío coincide en cada límite, por lo que el resultado contiene offsets de `0` a `text.length`.
 
-```tyrus
-import { kmpSearch } from "tyrus:algorithm";
-
-const matches: usize[] = kmpSearch("ababa", "aba");
-console.log(matches[0], matches[1]); // 0 2
-```
+<!-- @include: ../../../.fragments/modules/algorithm/kmp-search/kmpsearch.md -->
 
 ## Resultado para estudio
 

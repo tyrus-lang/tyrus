@@ -11,13 +11,7 @@ description: "Menores caminhos entre todos os pares de tyrus:algorithm."
 |------------|---------|--------------|
 | `floydWarshall(matrix: (i32?)[][])` | `(i32?)[][]` | tempo O(V³), memória O(V²) |
 
-```tyrus
-import { floydWarshall } from "tyrus:algorithm";
-
-const matrix: (i32?)[][] = [[0, 4, 2], [0, 0, 0], [0, 0, 0]];
-const distances = floydWarshall(matrix);
-console.log(distances[0][2] ?? -1); // 2
-```
+<!-- @include: ../../../.fragments/modules/algorithm/floyd-warshall/floyd-warshall.md -->
 
 ## Resultado de estudo
 

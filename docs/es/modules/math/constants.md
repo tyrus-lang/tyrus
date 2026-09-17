@@ -7,12 +7,7 @@ description: Constantes matemáticas exportadas por tyrus:math.
 
 Todas las constantes de `tyrus:math` son valores `f64` resueltos en tiempo de compilación.
 
-```tyrus
-import { PI, E, TAU } from "tyrus:math";
-
-const circumference: f64 = TAU * 3.0;
-const natural: f64 = E;
-```
+<!-- @include: ../../../.fragments/modules/math/constants/constants.md -->
 
 | Constante | Valor | Descripción |
 |-----------|-------|-------------|

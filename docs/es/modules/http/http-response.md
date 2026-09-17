@@ -11,13 +11,4 @@ Contiene `statusCode: HttpStatus`, `body: string | u8[]`, `contentType: string` 
 
 Importe `HttpResponse` explícitamente junto con `HttpRequest` al declarar un pre-handler.
 
-```tyrus
-import { HttpRequest, HttpResponse, HttpStatus } from "tyrus:http";
-
-export function requireAuthorization(request: HttpRequest): HttpResponse | true {
-    if (request.headers.includes("authorization")) {
-        return true;
-    }
-    return { statusCode: HttpStatus.Unauthorized, body: "Authorization required", contentType: "text/plain; charset=utf-8", cookies: "" };
-}
-```
+<!-- @include: ../../../.fragments/modules/http/http-response/httpresponse.md -->

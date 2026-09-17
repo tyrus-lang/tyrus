@@ -50,146 +50,36 @@ El parámetro de tipo `T` determina el tipo de elemento. `T` puede ser un tipo d
 
 ### Construcción
 
-```tyrus
-import { DoubleLinkedList } from "tyrus:algorithm";
-
-const dll = DoubleLinkedList<i32>();
-```
+<!-- @include: ../../../.fragments/modules/algorithm/double-linked-list/construction.md -->
 
 ### pushFront y pushBack
 
-```tyrus
-const dll = DoubleLinkedList<i32>();
-
-dll.pushFront(1);
-dll.pushBack(2);
-dll.pushBack(3);
-
-console.log(dll.len());  // 3
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/double-linked-list/pushfront-and-pushback.md -->
 
 ### front y back
 
-```tyrus
-const dll = DoubleLinkedList<i32>();
-
-dll.pushBack(10);
-dll.pushBack(20);
-
-const f: i32? = dll.front();
-if (f) {
-    console.log(f);  // 10
-}
-
-const b: i32? = dll.back();
-if (b) {
-    console.log(b);  // 20
-}
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/double-linked-list/front-and-back.md -->
 
 ### popFront
 
-```tyrus
-const dll = DoubleLinkedList<i32>();
-
-dll.pushBack(1);
-dll.pushBack(2);
-dll.pushBack(3);
-
-const p1: i32? = dll.popFront();
-if (p1) {
-    console.log(p1);  // 1
-}
-
-const p2: i32? = dll.popFront();
-if (p2) {
-    console.log(p2);  // 2
-}
-
-console.log(dll.len());  // 1
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/double-linked-list/popfront.md -->
 
 ### popBack
 
-```tyrus
-const dll = DoubleLinkedList<i32>();
-
-dll.pushBack(1);
-dll.pushBack(2);
-dll.pushBack(3);
-
-const p: i32? = dll.popBack();
-if (p) {
-    console.log(p);  // 3
-}
-
-console.log(dll.len());  // 2
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/double-linked-list/popback.md -->
 
 ### len
 
-```tyrus
-const dll = DoubleLinkedList<i32>();
-
-console.log(dll.len());  // 0
-
-dll.pushBack(1);
-dll.pushFront(2);
-
-console.log(dll.len());  // 2
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/double-linked-list/len.md -->
 
 ### isEmpty
 
-```tyrus
-const dll = DoubleLinkedList<i32>();
-
-console.log(dll.isEmpty());  // true
-
-dll.pushBack(1);
-
-console.log(dll.isEmpty());  // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/double-linked-list/isempty.md -->
 
 ### clear
 
-```tyrus
-const dll = DoubleLinkedList<i32>();
-
-dll.pushBack(1);
-dll.pushBack(2);
-dll.pushBack(3);
-
-console.log(dll.len());  // 3
-
-dll.clear();
-
-console.log(dll.isEmpty());  // true
-console.log(dll.len());      // 0
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/double-linked-list/clear.md -->
 
 ### fromArray
 
-```tyrus
-const vals: i32[] = [7, 8, 9];
-const dll = DoubleLinkedList.fromArray(vals);
-
-console.log(dll.len());  // 3
-
-const f: i32? = dll.front();
-if (f) {
-    console.log(f);  // 7
-}
-
-const b: i32? = dll.back();
-if (b) {
-    console.log(b);  // 9
-}
-```
+<!-- @include: ../../../.fragments/modules/algorithm/double-linked-list/fromarray.md -->

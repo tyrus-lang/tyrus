@@ -39,68 +39,20 @@ description: "Estructura de datos de árbol de prefijo para palabras de string d
 
 ### insert
 
-```tyrus
-import { Trie } from "tyrus:algorithm";
-
-const t = Trie();
-t.insert("apple");
-t.insert("app");
-t.insert("banana");
-
-console.log(t.len());  // 3
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/trie/insert.md -->
 
 ### search
 
-```tyrus
-const t = Trie();
-t.insert("apple");
-t.insert("app");
-
-console.log(t.search("apple"));    // true
-console.log(t.search("app"));      // true
-console.log(t.search("apricot"));  // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/trie/search.md -->
 
 ### startsWith
 
-```tyrus
-const t = Trie();
-t.insert("apple");
-
-console.log(t.startsWith("app"));  // true
-console.log(t.startsWith("ban"));  // false
-console.log(t.startsWith("apple"));  // true
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/trie/startswith.md -->
 
 ### len e isEmpty
 
-```tyrus
-const t = Trie();
-
-console.log(t.isEmpty());  // true
-
-t.insert("apple");
-
-console.log(t.len());      // 1
-console.log(t.isEmpty());  // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/trie/len-and-isempty.md -->
 
 ### clear
 
-```tyrus
-const t = Trie();
-t.insert("apple");
-
-console.log(t.len());  // 1
-
-t.clear();
-
-console.log(t.len());      // 0
-console.log(t.isEmpty());  // true
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/trie/clear.md -->

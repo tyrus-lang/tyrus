@@ -16,14 +16,7 @@ The result contains each vertex once. An empty optional result means that the in
 
 ## Example
 
-```tyrus
-import { topologicalSortKahn } from "tyrus:algorithm";
-
-const order: usize[]? = topologicalSortKahn([[1], []]);
-if (order) {
-    console.log(order[0]);  // 0
-}
-```
+<!-- @include: ../../.fragments/modules/algorithm/topological-sort-kahn/example.md -->
 
 ## Study result
 

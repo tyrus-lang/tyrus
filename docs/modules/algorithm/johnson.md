@@ -11,12 +11,7 @@ description: "Sparse all-pairs shortest paths from tyrus:algorithm."
 |-----------|---------|------------|
 | `johnson(adj: [usize, i32][][])` | `(i32?)[][]` | O(VE + V(V + E) log V) |
 
-```tyrus
-import { johnson } from "tyrus:algorithm";
-
-const distances = johnson([[[1, 4], [2, 2]], [[3, 5]], [[3, 1]], []]);
-console.log(distances[0][3] ?? -1); // 3
-```
+<!-- @include: ../../.fragments/modules/algorithm/johnson/johnson.md -->
 
 ## Study result
 

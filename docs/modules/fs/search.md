@@ -20,8 +20,4 @@ Searches for files matching a glob pattern, optionally recursively.
 
 ## Example
 
-```tyrus
-import { search } from "tyrus:fs";
-
-const matches = search("*.txt", { recursive: true, maxResults: 100 });
-```
+<!-- @include: ../../.fragments/modules/fs/search/example.md -->

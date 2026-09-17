@@ -39,59 +39,20 @@ As posições são indexadas a partir de zero, de `0` a `n - 1`. O comprimento `
 
 ### Construção
 
-```tyrus
-import { FenwickTree } from "tyrus:algorithm";
-
-const bit = FenwickTree(6);
-```
+<!-- @include: ../../../.fragments/modules/algorithm/fenwick-tree/construction.md -->
 
 ### add
 
-```tyrus
-const bit = FenwickTree(4);
-
-bit.add(0, 1);
-bit.add(1, 2);
-bit.add(2, 3);
-bit.add(3, 4);
-```
+<!-- @include: ../../../.fragments/modules/algorithm/fenwick-tree/add.md -->
 
 ### sum
 
-```tyrus
-const bit = FenwickTree(4);
-
-bit.add(0, 1);
-bit.add(1, 2);
-bit.add(2, 3);
-bit.add(3, 4);
-
-console.log(bit.sum(0));  // 0
-console.log(bit.sum(1));  // 1
-console.log(bit.sum(3));  // 1 + 2 + 3
-console.log(bit.sum(4));  // 1 + 2 + 3 + 4
-```
+<!-- @include: ../../../.fragments/modules/algorithm/fenwick-tree/sum.md -->
 
 ### Deltas negativos
 
-```tyrus
-const bit = FenwickTree(3);
-
-bit.add(0, 10);
-bit.add(1, 20);
-bit.add(2, 30);
-
-bit.add(1, -5);
-
-console.log(bit.sum(2));  // 10 + 15
-console.log(bit.sum(3));  // 10 + 15 + 30
-```
+<!-- @include: ../../../.fragments/modules/algorithm/fenwick-tree/negative-deltas.md -->
 
 ### len e isEmpty
 
-```tyrus
-const bit = FenwickTree(0);
-
-console.log(bit.isEmpty());  // true
-console.log(bit.len());      // 0
-```
+<!-- @include: ../../../.fragments/modules/algorithm/fenwick-tree/len-and-isempty.md -->

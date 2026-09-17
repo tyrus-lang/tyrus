@@ -12,9 +12,4 @@ Throws `FsError` if the path does not exist.
 
 ## Example
 
-```tyrus
-import { canonicalize } from "tyrus:fs";
-
-const abs = canonicalize("./file.txt");
-console.log(abs); // "/home/user/project/file.txt"
-```
+<!-- @include: ../../.fragments/modules/fs/canonicalize/example.md -->

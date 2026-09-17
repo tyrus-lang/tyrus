@@ -10,11 +10,4 @@ description: Leia entrada numérica de ponto flutuante por tyrus:cli.
 <SignatureBlock>number(options: NumberOptions): f64</SignatureBlock>
 
 
-```tyrus
-import { number } from "tyrus:cli";
-
-const ratio: f64 = number({
-    message: "Ratio?",
-    default: 1.5,
-});
-```
+<!-- @include: ../../../.fragments/modules/cli/number/number.md -->

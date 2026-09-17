@@ -36,9 +36,4 @@ Changes the permissions of a file or directory. The `mode` parameter is a
 
 ## Example
 
-```tyrus
-import { chmod, FileMode } from "tyrus:fs";
-
-chmod("./file.txt", FileMode.AllRead);
-chmod("./file.txt", FileMode.FullOwner);
-```
+<!-- @include: ../../../.fragments/modules/fs/chmod/example.md -->

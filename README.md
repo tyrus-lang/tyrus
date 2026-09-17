@@ -780,9 +780,9 @@ const positive: f64 = Infinity;
 const negative: f32 = -Infinity;
 const invalid: f128 = NaN;
 
-console.log(isNaN(invalid)); // true
-console.log(NaN === NaN);    // false
-console.log(NaN !== NaN);    // true
+print(isNaN(invalid)); // true
+print(NaN === NaN); // false
+print(NaN !== NaN); // true
 ```
 
 `isNaN(value)` accepts one floating-point value and returns `boolean`. Direct equality cannot identify `NaN`: every equality comparison with it is false, while every inequality comparison with it is true.

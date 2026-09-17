@@ -8,8 +8,7 @@ VitePress proporciona Syntax Highlighting con [Shiki](https://github.com/shikijs
 
 **Entrada**
 
-````md
-```js{4}
+<!-- @include: ../.fragments/markdown-examples/syntax-highlighting.md -->
 export default {
   data () {
     return {
@@ -17,46 +16,17 @@ export default {
     }
   }
 }
-```
-````
+<!-- @include: ../.fragments/markdown-examples/syntax-highlighting-2.md -->
 
 **Salida**
 
-```js{4}
-export default {
-  data () {
-    return {
-      msg: 'Highlighted!'
-    }
-  }
-}
-```
+<!-- @include: ../.fragments/markdown-examples/syntax-highlighting-3.md -->
 
 ## Containers Personalizados
 
 **Entrada**
 
-```md
-::: info
-This is an info box.
-:::
-
-::: tip
-This is a tip.
-:::
-
-::: warning
-This is a warning.
-:::
-
-::: danger
-This is a dangerous warning.
-:::
-
-::: details
-This is a details block.
-:::
-```
+<!-- @include: ../.fragments/markdown-examples/custom-containers.md -->
 
 **Salida**
 
@@ -106,12 +76,7 @@ Consulta la documentación de la [lista completa de extensiones de markdown](htt
 
 # Git Diff Simulator
 
-```tyrus
-function v1() {
-  console.log("old version") // [!code --]
-  console.log("new version") // [!code ++]
-}
-```
+<!-- @include: ../.fragments/markdown-examples/git-diff-simulator.md -->
 
 <br>
 
@@ -133,29 +98,11 @@ function v1() {
 
 # Focus, Error, and Warning
 
-```text
-[!code focus]
-[!code error]
-[!code warning]
+<!-- @include: ../.fragments/markdown-examples/focus-error-and-warning.md -->
 
-const token = "12345"; // [!code error]
-const url = "http://localhost:3000"; // [!code warning]
+<!-- @include: ../.fragments/markdown-examples/focus-error-and-warning-2.md -->
 
-const token = "12345"; // [!code error]
-const focus = true; // [!code focus]
-const url = "http://localhost:3000"; // [!code warning]
-```
-
-```tyrus
-const token = "12345"; // [!code error]
-const url = "http://localhost:3000"; // [!code warning]
-```
-
-```tyrus
-const token = "12345"; // [!code error]
-const focus = true; // [!code focus]
-const url = "http://localhost:3000"; // [!code warning]
-```
+<!-- @include: ../.fragments/markdown-examples/focus-error-and-warning-3.md -->
 
 <br>
 

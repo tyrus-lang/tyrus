@@ -41,9 +41,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 
 Pass a source path to `tyrus run` to execute a separate file without changing `src/main.tyr`. This is useful for quick experiments and examples that contain top-level statements:
 
-```bash
-tyrus run example.tyr
-```
+<!-- @include: ../.fragments/tooling/cli/project-commands.md -->
 
 Without a path, `tyrus run` continues to compile and execute `src/main.tyr`.
 

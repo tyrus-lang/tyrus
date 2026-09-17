@@ -13,11 +13,7 @@ The module offers two imported functions. `bubbleSort(values)` returns an ascend
 |-----------|---------|------------|
 | `bubbleSort(values: i32[])` | `i32[]` | O(n²) worst and average case, O(n) best case |
 
-```tyrus
-import { bubbleSort } from "tyrus:algorithm";
-const sorted: i32[] = bubbleSort([2, 4, 1, 3]);
-print(sorted); // [1, 2, 3, 4]
-```
+<!-- @include: ../../.fragments/modules/algorithm/bubble-sort/direct-execution.md -->
 
 ## Study result
 

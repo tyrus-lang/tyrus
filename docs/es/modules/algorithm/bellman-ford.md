@@ -11,17 +11,7 @@ description: "Rutas más cortas de Bellman-Ford de tyrus:algorithm."
 |-------|----------|-------------|
 | `bellmanFord(adj: [usize, i32][][], start: usize)` | `[i32[], usize?[]]` | tiempo O(VE), memoria O(V) |
 
-```tyrus
-import { AlgorithmError, bellmanFord } from "tyrus:algorithm";
-
-try {
-    const graph: [usize, i32][][] = [[[1, 2]], [[2, -1]], []];
-    const result = bellmanFord(graph, 0);
-    console.log(result[0]); // [0, 2, 1]
-} catch (error: AlgorithmError) {
-    console.log(error.code);
-}
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bellman-ford/bellman-ford.md -->
 
 ## Resultado de estudio
 

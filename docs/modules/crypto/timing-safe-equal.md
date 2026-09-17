@@ -11,12 +11,5 @@ description: Constant-time comparison for equal-length data through tyrus:crypto
 
 
 
-```tyrus
-import { timingSafeEqual } from "tyrus:crypto";
-import { utf8 } from "tyrus:encoding";
-
-const a: u8[] = utf8.encode("secret");
-const b: u8[] = utf8.encode("secret");
-const equal: boolean = timingSafeEqual(a, b);
-```
+<!-- @include: ../../.fragments/modules/crypto/timing-safe-equal/timingsafeequal.md -->
 Different lengths return `false` immediately; the function does not conceal data length.

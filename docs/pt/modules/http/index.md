@@ -9,9 +9,7 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 
 ## Imports
 
-```tyrus
-import { connectWebSocket, CookieOptions, CorsOptions, CsrfOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpAccessLog, HttpCacheOptions, HttpClientResponse, HttpClientStreamResponse, HttpCookie, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions, StreamBody, WebSocket, WebSocketMessage } from "tyrus:http";
-```
+<!-- @include: ../../../.fragments/modules/http/index/imports.md -->
 
 ## Itens exportados
 
@@ -51,23 +49,7 @@ Use `fetch.stream(url, options?)` quando o corpo precisar ser lido progressivame
 
 Use `bodyStream` para enviar um corpo de requisição progressivo. Ele é separado do `body` textual, então a transferência fica visível no local da chamada; o transporte busca cada chunk apenas quando pode aceitá-lo, levando o backpressure até a origem. `fetch(...)` e todo verbo continuam resolvendo para o `HttpClientResponse` comum em buffer.
 
-```tyrus
-import { fetch, HttpClientResponse, HttpError } from "tyrus:http";
-import { FsError, readFileStream } from "tyrus:fs";
-import { ReadableStream } from "tyrus:stream";
-
-async function upload(url: string): Promise<void> {
-    try {
-        const source: ReadableStream<u8[]> = readFileStream("media/recording-source.bin");
-        const response: HttpClientResponse = await fetch.post(url, { bodyStream: source });
-        response.close();
-    } catch (error: FsError) {
-        console.error(error.code);
-    } catch (error: HttpError) {
-        console.error(error.code);
-    }
-}
-```
+<!-- @include: ../../../.fragments/modules/http/index/exported-items.md -->
 
 Os verbos penduram no próprio `fetch`: `fetch.get(url)`, `fetch.post(url, options)`, e o mesmo para `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` e `trace`. Eles não são exportados sozinhos, porque `import { get, post }` traria esses nomes para o escopo de todo arquivo que quisesse um, e `get` é um nome que um programa tem usos próprios para. O verbo é a única forma de nomear um método: `FetchOptions` não tem campo `method`, então um `fetch(url, options)` simples envia `GET` e todo o resto é verbo. Escrever `method` mesmo assim é recusado com uma mensagem que nomeia o verbo a usar. Um programa é livre para nomear um valor seu de `fetch`, e aí os métodos são dele.
 
@@ -77,56 +59,7 @@ Toda resposta do servidor recebe um cabeçalho `x-request-id` com um ID de requi
 
 Uma REST API mínima com respostas tipadas e validação:
 
-```tyrus
-import { createRouter, HttpError, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
-
-interface TodoItem {
-    id: i64;
-    title: string;
-    done: boolean;
-}
-
-interface TodoListResponse {
-    items: TodoItem[];
-    total: i32;
-}
-
-interface CreateTodoInput {
-    @minLength(1)
-    title: string;
-}
-
-const app: HttpRouter = createRouter();
-let nextId: i64 = 1;
-const todos: TodoItem[] = [];
-
-app.get("/todos", {
-    response: { 200: TodoListResponse },
-    handler: (request, reply) => {
-        reply.status(HttpStatus.Ok).send({
-            items: todos,
-            total: todos.length as i32,
-        });
-    },
-});
-
-app.post("/todos", {
-    response: { 201: TodoItem },
-    handler: (request, reply) => {
-        const input: CreateTodoInput = request.body;
-        const todo: TodoItem = { id: nextId, title: input.title, done: false };
-        nextId += 1;
-        todos.push(todo);
-        reply.status(HttpStatus.Created).send(todo);
-    },
-});
-
-try {
-    app.listen(3000);
-} catch (error: HttpError) {
-    console.error(`${error.code}: ${error.message}`);
-}
-```
+<!-- @include: ../../../.fragments/modules/http/index/quick-start.md -->
 
 ::: warning Mantenha camadas separadas
 Regras de lint de API esperam que routes declarem roteamento, controllers traduzam fronteiras HTTP, services contenham comportamento de negócio e repositories concentrem acesso direto ao banco.

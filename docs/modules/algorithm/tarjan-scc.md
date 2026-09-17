@@ -16,12 +16,7 @@ Each returned inner array contains vertex indices that can reach one another. Co
 
 ## Example
 
-```tyrus
-import { tarjanScc } from "tyrus:algorithm";
-
-const components: usize[][] = tarjanScc([[1], [0]]);
-console.log(components.length);  // 1
-```
+<!-- @include: ../../.fragments/modules/algorithm/tarjan-scc/example.md -->
 
 ## Study result
 

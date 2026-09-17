@@ -16,12 +16,7 @@ The result contains disjoint matched vertex pairs. The order of pairs and the ch
 
 ## Example
 
-```tyrus
-import { edmondsBlossom } from "tyrus:algorithm";
-
-const matching: [usize, usize][] = edmondsBlossom([[1], [0], [3], [2]]);
-print(matching.length); // 2
-```
+<!-- @include: ../../.fragments/modules/algorithm/edmonds-blossom/example.md -->
 
 ## Study result
 

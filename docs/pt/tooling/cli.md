@@ -41,9 +41,7 @@ Execute `tyrus new` sem informação suficiente para usar o fluxo interativo. A 
 
 Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem alterar `src/main.tyr`. Isso é útil para experimentos rápidos e exemplos que contêm statements de topo:
 
-```bash
-tyrus run example.tyr
-```
+<!-- @include: ../../.fragments/tooling/cli/project-commands.md -->
 
 Sem um caminho, `tyrus run` continua compilando e executando `src/main.tyr`.
 

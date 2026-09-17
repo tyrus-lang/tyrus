@@ -7,13 +7,7 @@ description: Funções de hash criptográfico através de tyrus:crypto.
 
 O namespace `digest` fornece hashing de uso único e incremental.
 
-```tyrus
-import { digest } from "tyrus:crypto";
-import { utf8 } from "tyrus:encoding";
-
-const data: u8[] = utf8.encode("hello world");
-const hash: u8[] = digest.sha256(data);
-```
+<!-- @include: ../../../.fragments/modules/crypto/digest/digest.md -->
 
 ## Funções
 
@@ -42,12 +36,4 @@ const hash: u8[] = digest.sha256(data);
 
 O handle nativo é liberado automaticamente ao final do escopo léxico; `dispose()` permite liberação antecipada determinística e deve ser chamado no máximo uma vez. Algoritmos desconhecidos são rejeitados com `ERR_CRYPTO_DIGEST_ALGORITHM`.
 
-```tyrus
-import { digest } from "tyrus:crypto";
-import { utf8 } from "tyrus:encoding";
-
-const stream: DigestStream = digest.create("sha256");
-stream.update(utf8.encode("hello "));
-stream.update(utf8.encode("world"));
-const hash: u8[] = stream.digest();
-```
+<!-- @include: ../../../.fragments/modules/crypto/digest/digeststream.md -->

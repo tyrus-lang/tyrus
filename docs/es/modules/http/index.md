@@ -9,9 +9,7 @@ description: APIs HTTP nativas para services tyrus y proyectos API generados.
 
 ## Imports
 
-```tyrus
-import { connectWebSocket, CookieOptions, CorsOptions, CsrfOptions, createRouter, fetch, FetchOptions, FetchPolicyOptions, HttpAccessLog, HttpCacheOptions, HttpClientResponse, HttpClientStreamResponse, HttpCookie, HttpError, HttpHeader, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpServer, HttpStatus, ServerOptions, StreamBody, WebSocket, WebSocketMessage } from "tyrus:http";
-```
+<!-- @include: ../../../.fragments/modules/http/index/imports.md -->
 
 ## Ítems exportados
 
@@ -51,23 +49,7 @@ Usa `fetch.stream(url, options?)` cuando el cuerpo deba leerse progresivamente. 
 
 Usa `bodyStream` para enviar un cuerpo de petición progresivo. Está separado del `body` textual, así que la transferencia es visible en el lugar de la llamada; el transporte toma cada chunk solo cuando puede aceptarlo, llevando el backpressure hasta la fuente. `fetch(...)` y cada verbo siguen resolviéndose en el `HttpClientResponse` normal en búfer.
 
-```tyrus
-import { fetch, HttpClientResponse, HttpError } from "tyrus:http";
-import { FsError, readFileStream } from "tyrus:fs";
-import { ReadableStream } from "tyrus:stream";
-
-async function upload(url: string): Promise<void> {
-    try {
-        const source: ReadableStream<u8[]> = readFileStream("media/recording-source.bin");
-        const response: HttpClientResponse = await fetch.post(url, { bodyStream: source });
-        response.close();
-    } catch (error: FsError) {
-        console.error(error.code);
-    } catch (error: HttpError) {
-        console.error(error.code);
-    }
-}
-```
+<!-- @include: ../../../.fragments/modules/http/index/exported-items.md -->
 
 Los verbos cuelgan del propio `fetch`: `fetch.get(url)`, `fetch.post(url, options)`, y lo mismo para `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` y `trace`. No se exportan por su cuenta, porque `import { get, post }` pondría esos nombres en el ámbito de todo archivo que quisiera uno, y `get` es un nombre que un programa tiene sus propios usos para. El verbo es la única forma de nombrar un método: `FetchOptions` no tiene campo `method`, así que un `fetch(url, options)` simple envía `GET` y todo lo demás es verbo. Escribir `method` de todos modos se rechaza con un mensaje que nombra el verbo a usar. Un programa es libre de nombrar un valor suyo `fetch`, y entonces los métodos son suyos.
 
@@ -77,56 +59,7 @@ Cada respuesta del servidor recibe una cabecera `x-request-id` con un ID de soli
 
 Una API REST mínima con respuestas tipadas y validación:
 
-```tyrus
-import { createRouter, HttpError, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
-
-interface TodoItem {
-    id: i64;
-    title: string;
-    done: boolean;
-}
-
-interface TodoListResponse {
-    items: TodoItem[];
-    total: i32;
-}
-
-interface CreateTodoInput {
-    @minLength(1)
-    title: string;
-}
-
-const app: HttpRouter = createRouter();
-let nextId: i64 = 1;
-const todos: TodoItem[] = [];
-
-app.get("/todos", {
-    response: { 200: TodoListResponse },
-    handler: (request, reply) => {
-        reply.status(HttpStatus.Ok).send({
-            items: todos,
-            total: todos.length as i32,
-        });
-    },
-});
-
-app.post("/todos", {
-    response: { 201: TodoItem },
-    handler: (request, reply) => {
-        const input: CreateTodoInput = request.body;
-        const todo: TodoItem = { id: nextId, title: input.title, done: false };
-        nextId += 1;
-        todos.push(todo);
-        reply.status(HttpStatus.Created).send(todo);
-    },
-});
-
-try {
-    app.listen(3000);
-} catch (error: HttpError) {
-    console.error(`${error.code}: ${error.message}`);
-}
-```
+<!-- @include: ../../../.fragments/modules/http/index/quick-start.md -->
 
 ::: warning Mantén capas separadas
 Las reglas de lint de API esperan que routes declaren ruteo, controllers traduzcan fronteras HTTP, services contengan comportamiento de negocio y repositories concentren acceso directo a la base de datos.

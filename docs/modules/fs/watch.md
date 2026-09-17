@@ -17,10 +17,4 @@ The `FSWatcher` type has a single method:
 
 ## Example
 
-```tyrus
-import { watch } from "tyrus:fs";
-
-const watcher = watch("./logs");
-// ... file changes happen here ...
-watcher.close();
-```
+<!-- @include: ../../.fragments/modules/fs/watch/example.md -->

@@ -7,12 +7,7 @@ description: "Calcula la distancia de edición entre dos cadenas."
 
 Devuelve el número mínimo de inserciones, eliminaciones y sustituciones para transformar una cadena en otra. La distancia se mide sobre bytes UTF-8.
 
-```tyrus
-import { levenshtein } from "tyrus:algorithm";
-
-const distance: usize = levenshtein("kitten", "sitting");
-console.log(distance); // 3
-```
+<!-- @include: ../../../.fragments/modules/algorithm/levenshtein/levenshtein.md -->
 
 ## Resultado de estudio
 

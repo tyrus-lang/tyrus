@@ -7,12 +7,7 @@ description: "Search uniformly distributed integer arrays by interpolation."
 
 Searches an ascending `i32[]` by estimating the target position from the values at the current bounds. It returns a zero-based `usize?`, or absence when the target is missing. The array must be sorted in ascending order.
 
-```tyrus
-import { interpolationSearch } from "tyrus:algorithm";
-
-const index: usize? = interpolationSearch([1, 2, 4, 7, 9], 4);
-console.log(index ?? 99); // 2
-```
+<!-- @include: ../../.fragments/modules/algorithm/interpolation-search/interpolation-search.md -->
 
 ## Study result
 

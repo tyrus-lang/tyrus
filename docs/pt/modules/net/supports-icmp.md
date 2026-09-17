@@ -11,28 +11,12 @@ No Linux, o resultado verifica as duas capacidades de sondagem. Em plataformas n
 
 <SignatureBlock>supportsIcmp(): boolean</SignatureBlock>
 
-```tyrus
-import { supportsIcmp } from "tyrus:net";
-
-if (supportsIcmp()) {
-    console.log("network probes available"); // "network probes available"
-}
-```
+<!-- @include: ../../../.fragments/modules/net/supports-icmp/supportsicmp.md -->
 
 ## Tratamento de erro
 
 ::: danger error
-```tyrus
-import { ping, supportsIcmp } from "tyrus:net";
-
-async function probe(): Promise<void> {
-    if (!supportsIcmp()) {
-        console.log("ERR_NET_UNSUPPORTED"); // "ERR_NET_UNSUPPORTED"
-        return;
-    }
-    await ping("127.0.0.1");
-}
-```
+<!-- @include: ../../../.fragments/modules/net/supports-icmp/error-handling.md -->
 :::
 
 A verificação de capacidade não lança erros. As sondagens rejeitam com `ERR_NET_UNSUPPORTED` quando ela retorna `false`.

@@ -16,12 +16,7 @@ La lista debe contener entradas simétricas. Cada vértice aparece una sola vez.
 
 ## Ejemplo
 
-```tyrus
-import { findCutVertices } from "tyrus:algorithm";
-
-const cuts: usize[] = findCutVertices([[1, 2], [0, 2, 3], [0, 1], [1]]);
-print(cuts.length); // 1
-```
+<!-- @include: ../../../.fragments/modules/algorithm/find-cut-vertices/example.md -->
 
 ## Resultado para estudio
 

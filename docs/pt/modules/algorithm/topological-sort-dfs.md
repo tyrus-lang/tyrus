@@ -16,14 +16,7 @@ Cada vértice aparece uma vez. Um grafo com ciclo direcionado não possui ordena
 
 ## Exemplo
 
-```tyrus
-import { topologicalSortDfs } from "tyrus:algorithm";
-
-const order: usize[]? = topologicalSortDfs([[1], []]);
-if (order) {
-    console.log(order[1]);  // 1
-}
-```
+<!-- @include: ../../../.fragments/modules/algorithm/topological-sort-dfs/example.md -->
 
 ## Resultado de estudo
 

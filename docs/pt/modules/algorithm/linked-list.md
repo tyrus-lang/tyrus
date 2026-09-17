@@ -50,146 +50,36 @@ O parâmetro de tipo `T` determina o tipo do elemento. `T` pode ser um tipo de v
 
 ### Construção
 
-```tyrus
-import { LinkedList } from "tyrus:algorithm";
-
-const ll = LinkedList<i32>();
-```
+<!-- @include: ../../../.fragments/modules/algorithm/linked-list/construction.md -->
 
 ### pushFront e pushBack
 
-```tyrus
-const ll = LinkedList<i32>();
-
-ll.pushFront(1);
-ll.pushBack(2);
-ll.pushBack(3);
-
-console.log(ll.len());  // 3
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/linked-list/pushfront-and-pushback.md -->
 
 ### front e back
 
-```tyrus
-const ll = LinkedList<i32>();
-
-ll.pushBack(10);
-ll.pushBack(20);
-
-const f: i32? = ll.front();
-if (f) {
-    console.log(f);  // 10
-}
-
-const b: i32? = ll.back();
-if (b) {
-    console.log(b);  // 20
-}
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/linked-list/front-and-back.md -->
 
 ### popFront
 
-```tyrus
-const ll = LinkedList<i32>();
-
-ll.pushBack(1);
-ll.pushBack(2);
-ll.pushBack(3);
-
-const p1: i32? = ll.popFront();
-if (p1) {
-    console.log(p1);  // 1
-}
-
-const p2: i32? = ll.popFront();
-if (p2) {
-    console.log(p2);  // 2
-}
-
-console.log(ll.len());  // 1
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/linked-list/popfront.md -->
 
 ### popBack
 
-```tyrus
-const ll = LinkedList<i32>();
-
-ll.pushBack(1);
-ll.pushBack(2);
-ll.pushBack(3);
-
-const p: i32? = ll.popBack();
-if (p) {
-    console.log(p);  // 3
-}
-
-console.log(ll.len());  // 2
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/linked-list/popback.md -->
 
 ### len
 
-```tyrus
-const ll = LinkedList<i32>();
-
-console.log(ll.len());  // 0
-
-ll.pushBack(1);
-ll.pushFront(2);
-
-console.log(ll.len());  // 2
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/linked-list/len.md -->
 
 ### isEmpty
 
-```tyrus
-const ll = LinkedList<i32>();
-
-console.log(ll.isEmpty());  // true
-
-ll.pushBack(1);
-
-console.log(ll.isEmpty());  // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/linked-list/isempty.md -->
 
 ### clear
 
-```tyrus
-const ll = LinkedList<i32>();
-
-ll.pushBack(1);
-ll.pushBack(2);
-ll.pushBack(3);
-
-console.log(ll.len());  // 3
-
-ll.clear();
-
-console.log(ll.isEmpty());  // true
-console.log(ll.len());      // 0
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/linked-list/clear.md -->
 
 ### fromArray
 
-```tyrus
-const vals: i32[] = [7, 8, 9];
-const ll = LinkedList.fromArray(vals);
-
-console.log(ll.len());  // 3
-
-const f: i32? = ll.front();
-if (f) {
-    console.log(f);  // 7
-}
-
-const b: i32? = ll.back();
-if (b) {
-    console.log(b);  // 9
-}
-```
+<!-- @include: ../../../.fragments/modules/algorithm/linked-list/fromarray.md -->

@@ -11,12 +11,5 @@ description: Comparação em tempo constante para dados de mesmo tamanho atravé
 
 
 
-```tyrus
-import { timingSafeEqual } from "tyrus:crypto";
-import { utf8 } from "tyrus:encoding";
-
-const a: u8[] = utf8.encode("secret");
-const b: u8[] = utf8.encode("secret");
-const equal: boolean = timingSafeEqual(a, b);
-```
+<!-- @include: ../../../.fragments/modules/crypto/timing-safe-equal/timingsafeequal.md -->
 Tamanhos diferentes retornam `false` imediatamente; a função não oculta o tamanho dos dados.

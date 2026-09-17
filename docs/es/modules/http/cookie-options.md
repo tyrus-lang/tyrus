@@ -11,25 +11,4 @@ description: Atributos opcionales de seguridad y duración para cookies de reply
 
 Los nombres, valores y atributos de cookies se validan antes de que el runtime escriba el header `Set-Cookie`. Use `clearCookie(name)` para expirar una cookie. Las mismas opciones van en el campo `options` de cada `HttpCookie` pasado a `reply.setCookies([...])`, y `reply.clearCookies()` expira todas las cookies que envió el request.
 
-```tyrus
-import { CookieOptions, HttpReply, HttpStatus } from "tyrus:http";
-
-interface SessionResponse {
-    token: string;
-}
-
-const options: CookieOptions = {
-    path: "/",
-    maxAge: 3600,
-    secure: true,
-    httpOnly: true,
-    sameSite: "lax",
-};
-
-export function createSession(reply: HttpReply<SessionResponse>): void {
-    reply
-        .setCookie("session", "token", options)
-        .status(HttpStatus.Created)
-        .send({ token: "token" });
-}
-```
+<!-- @include: ../../../.fragments/modules/http/cookie-options/cookieoptions.md -->

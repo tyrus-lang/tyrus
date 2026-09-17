@@ -11,50 +11,14 @@ Controllers may return `void` or `Promise<void>`. Async inline controllers infer
 
 ## Usage
 
-```tyrus
-import { HttpReply, HttpStatus } from "tyrus:http";
-
-interface UserResponse {
-    id: i64;
-    email: string;
-}
-
-export function showUser(reply: HttpReply<UserResponse>): void {
-    reply.status(HttpStatus.Ok).send({
-        id: 1,
-        email: "ada@example.com",
-    });
-}
-```
+<!-- @include: ../../.fragments/modules/http/http-reply/usage.md -->
 Error response schemas belong to the application. A service should return domain data or throw a domain error; a controller or future error boundary maps it to an HTTP status and this declared response body.
 
 ## Headers and cookies
 
 Prepare response metadata before `status(...).send(...)`. `header(name, value)` replaces a header, `appendHeader(name, value)` adds another value, `removeHeader(name)` removes values set earlier in the reply, and `type(value)` sets `Content-Type`.
 
-```tyrus
-import { CookieOptions, HttpReply, HttpStatus } from "tyrus:http";
-
-interface UserResponse {
-    id: i64;
-}
-
-export function listUsers(reply: HttpReply<UserResponse>): void {
-    const cookie: CookieOptions = {
-        path: "/",
-        secure: true,
-        httpOnly: true,
-        sameSite: "lax",
-    };
-    reply
-        .header("x-request-id", "request-42")
-        .appendHeader("link", "</users?page=2>; rel=next")
-        .setCookie("session", "token", cookie)
-        .type("application/json; charset=utf-8")
-        .status(HttpStatus.Ok)
-        .send({ id: 1 });
-}
-```
+<!-- @include: ../../.fragments/modules/http/http-reply/headers-and-cookies.md -->
 
 Header names and values are validated at the native boundary. Headers that control message framing (`connection`, `content-length`, and `transfer-encoding`) and `set-cookie` cannot be changed through the generic header API. Use `setCookie(name, value, options?)` and `clearCookie` for cookies. `setCookies(cookies)` sets a list of `HttpCookie` values (`name`, `value`, `options?`) at once, and it sets all of them or none: when any entry is rejected, no cookie from the list is written. `clearCookies()` expires every cookie the request sent; a server only knows those, so a request without cookies leaves the reply unchanged. Cookie options can set `domain`, `path`, `maxAge`, `secure`, `httpOnly`, and `sameSite`; `sameSite: "none"` requires `secure: true`. JSON is the default content type when `type(...)` is not called.
 
@@ -72,33 +36,8 @@ Use a valid HTTP date in `last-modified` when the representation has a meaningfu
 
 Tyrus negotiates `br` or `gzip` automatically for buffered, compressible responses of at least 1024 bytes when the request accepts them. Brotli wins when both have the same quality. A compressed response includes its `Content-Encoding` and `Vary: Accept-Encoding`. It never recompresses an explicit `Content-Encoding`, formats that are already compressed, or a response with a strong ETag, because a strong validator identifies one exact representation. Streaming compression is planned separately.
 
-```tyrus
-import { HttpCacheOptions, HttpReply, HttpReplyOptions, HttpStatus } from "tyrus:http";
-import { Instant, instantFrom } from "tyrus:temporal";
+<!-- @include: ../../.fragments/modules/http/http-reply/response-compression.md -->
 
-interface UserResponse {
-    id: i64;
-}
-
-const modified: Instant = instantFrom("2026-09-03T12:00:00Z");
-const cache: HttpCacheOptions = { etag: "users-v1", lastModified: modified, control: "private, max-age=60" };
-const options: HttpReplyOptions = { cache };
-
-reply.status(HttpStatus.Ok).send({ id: 1 }, options);
-```
-
-```tyrus
-import { HttpReply, HttpStatus } from "tyrus:http";
-
-interface ApiError {
-    message: string;
-}
-
-export function userNotFound(reply: HttpReply<ApiError>): void {
-    reply.status(HttpStatus.NotFound).send({
-        message: "User not found",
-    });
-}
-```
+<!-- @include: ../../.fragments/modules/http/http-reply/response-compression-2.md -->
 
 `controller-must-send-response` validates that controller success paths send a response.

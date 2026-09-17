@@ -12,9 +12,4 @@ return and is not automatically cleaned up.
 
 ## Example
 
-```tyrus
-import { tempFile } from "tyrus:fs";
-
-const path = tempFile();
-console.log(path); // "/tmp/tyrus_abc123.tmp"
-```
+<!-- @include: ../../.fragments/modules/fs/temp-file/example.md -->

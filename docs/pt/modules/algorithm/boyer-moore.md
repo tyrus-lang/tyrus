@@ -7,12 +7,7 @@ description: "Encontra ocorrências de substring com a regra do mau caractere."
 
 Retorna todos os offsets byte zero-based onde `pattern` ocorre em `text`, pulando comparações por meio de um deslocamento baseado no mau caractere.
 
-```tyrus
-import { boyerMoore } from "tyrus:algorithm";
-
-const matches: usize[] = boyerMoore("ababa", "aba");
-console.log(matches[0], matches[1]); // 0 2
-```
+<!-- @include: ../../../.fragments/modules/algorithm/boyer-moore/boyermoore.md -->
 
 ## Resultado de estudo
 

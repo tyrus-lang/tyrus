@@ -12,8 +12,4 @@ inode as the original file.
 
 ## Example
 
-```tyrus
-import { hardLink } from "tyrus:fs";
-
-hardLink("./original.txt", "./hardlink.txt");
-```
+<!-- @include: ../../../.fragments/modules/fs/hard-link/example.md -->

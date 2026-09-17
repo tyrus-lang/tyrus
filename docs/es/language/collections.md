@@ -87,13 +87,7 @@ Separa los elementos en dos arrays estables según un predicado. El primer array
 
 <SignatureBlock>partition(field: string, ...values: string[]): [T[], T[]]</SignatureBlock>
 
-```tyrus
-const values: i32[] = [1, 2, 3, 4];
-const [evenValues, oddValues] = values.partition(value % 2 === 0);
-console.log(evenValues); // [2, 4]
-console.log(oddValues); // [1, 3]
-console.log(values); // [1, 2, 3, 4]
-```
+<!-- @include: ../../.fragments/language/collections/partition.md -->
 
 Los arrays de objetos pueden usar directamente el nombre de un campo booleano, o un campo string seguido de uno o más valores coincidentes. Los nombres de los campos se verifican contra el tipo del elemento en tiempo de compilación.
 
@@ -107,15 +101,7 @@ Un campo desconocido se rechaza en tiempo de compilación.
 
 Para predicados más complejos, usa una arrow function explícita. Puede recibir el elemento, su índice y el array original:
 
-```tyrus
-const readings: i32[] = [1, 2, 3, 4, 5, 6, 7, 8];
-const [selected, remaining] = readings.partition((reading, index) => {
-    return reading > 1 && index < 3;
-});
-console.log(selected); // [2, 3]
-console.log(remaining); // [1, 4, 5, 6, 7, 8]
-console.log(readings); // [1, 2, 3, 4, 5, 6, 7, 8]
-```
+<!-- @include: ../../.fragments/language/collections/partition-2.md -->
 
 `partition()` evalúa el predicado una vez por elemento y conserva el orden original dentro de los dos arrays de salida. Al igual que `count()`, una expresión común con exactamente un identificador libre se trata como predicado implícito por elemento; una arrow function explícita sigue disponible para casos más complejos. Por seguridad de memoria, `T` debe ser `Copy`, `string` o un objeto cuyos campos son `Copy` o `string`.
 
@@ -223,74 +209,43 @@ Devuelve el último índice de un valor, o `-1` si no se encuentra.
 
 `windows(size)` devuelve copias superpuestas de `size` elementos consecutivos. El receiver no cambia; `windows(0)` se rechaza y un tamaño mayor que el array devuelve un array vacío.
 
-```tyrus
-const readings: i32[] = [2, 4, 6, 8];
-const windows: i32[][] = readings.windows(3); // [[2, 4, 6], [4, 6, 8]]
-console.log(windows);
-```
+<!-- @include: ../../.fragments/language/collections/windows.md -->
 
 #### `scan()`
 
 `scan(initial, callback)` devuelve el acumulador inicial seguido por cada valor acumulado. La callback recibe el acumulador y el elemento actual, y el receiver no cambia.
 
-```tyrus
-const values: i32[] = [2, 3, 4];
-const totals: i32[] = values.scan(0, (total, value) => total + value); // [0, 2, 5, 9]
-console.log(totals);
-```
+<!-- @include: ../../.fragments/language/collections/scan.md -->
 
 #### `cartesianProduct()`
 
 `cartesianProduct(other)` devuelve pares en orden lexicográfico del receiver y del argumento. Cualquier entrada vacía produce un resultado vacío, y el receiver no cambia.
 
-```tyrus
-const left: i32[] = [1, 2];
-const right: i32[] = [10, 20];
-const pairs: [i32, i32][] = left.cartesianProduct(right); // [[1, 10], [1, 20], [2, 10], [2, 20]]
-console.log(pairs);
-```
+<!-- @include: ../../.fragments/language/collections/cartesianproduct.md -->
 
 #### `transpose()`
 
 `transpose()` convierte una matriz rectangular en columnas. Las matrices vacías y las matrices con filas de ancho cero devuelven arrays vacíos; las filas irregulares fallan antes de producir un resultado parcial.
 
-```tyrus
-const matrix: i32[][] = [[1, 2], [3, 4], [5, 6]];
-const columns: i32[][] = matrix.transpose(); // [[1, 3, 5], [2, 4, 6]]
-console.log(columns);
-```
+<!-- @include: ../../.fragments/language/collections/transpose.md -->
 
 #### `unique()`
 
 `unique()` devuelve la primera aparición de cada valor distinto en el orden de entrada. No muta el receiver y usa la política nativa de igualdad para strings y números.
 
-```tyrus
-const values: i32[] = [3, 1, 3, 2, 1];
-const distinct: i32[] = values.unique(); // [3, 1, 2]
-console.log(distinct);
-```
+<!-- @include: ../../.fragments/language/collections/unique.md -->
 
 #### `uniqueBy()`
 
 `uniqueBy(selector)` conserva el primer elemento para cada clave hashable distinta. El selector puede ser el nombre de un campo para elementos objeto, una callback explícita o una expresión implícita, cuyo tipo de elemento se infiere automáticamente.
 
-```tyrus
-const values: i32[] = [1, 2, 3, 4, 5];
-const oddAndEven: i32[] = values.uniqueBy(value => value % 2); // [1, 2]
-const oddAndEvenImplicit: i32[] = values.uniqueBy(value % 2); // [1, 2]
-console.log(oddAndEven);
-```
+<!-- @include: ../../.fragments/language/collections/uniqueby.md -->
 
 #### `groupBy()`
 
 `groupBy(selector)` crea un mapa desde cada clave hashable hacia un array de elementos en su orden original. El selector puede ser el nombre de un campo para elementos objeto, una callback explícita o una expresión implícita, cuyo tipo de elemento se infiere automáticamente. La primera implementación exige elementos Copy para que cada grupo sea propietario de sus valores de forma segura.
 
-```tyrus
-const values: i32[] = [1, 2, 3, 4];
-const groups: Map<i32, i32[]> = values.groupBy(value => value % 2); // { 1: [1, 3], 0: [2, 4] }
-const groupsImplicit: Map<i32, i32[]> = values.groupBy(value % 2); // { 1: [1, 3], 0: [2, 4] }
-console.log(groups.keys());
-```
+<!-- @include: ../../.fragments/language/collections/groupby.md -->
 
 ### Flatten & Reordenación
 
@@ -332,20 +287,7 @@ Ordena un array in place por un campo resuelto estáticamente. La clave debe ser
 
 <SignatureBlock>sortBy(key: keyof T, order?: "asc" | "desc"): this</SignatureBlock>
 
-```tyrus
-interface Score {
-    name: string;
-    points: i32;
-}
-
-let scores: Score[] = [
-    { name: "Ada", points: 30 },
-    { name: "Grace", points: 10 },
-    { name: "Linus", points: 20 },
-];
-scores.sortBy("points"); // [{ name: "Grace", points: 10 }, { name: "Linus", points: 20 }, { name: "Ada", points: 30 }]
-scores.sortBy("points", "desc"); // [{ name: "Ada", points: 30 }, { name: "Linus", points: 20 }, { name: "Grace", points: 10 }]
-```
+<!-- @include: ../../.fragments/language/collections/sortby.md -->
 
 El campo se resuelve en compile-time, por lo que el bucle de merge sort estable generado lo lee directamente sin reflexión en runtime. `sortBy()` requiere un receiver mutable en `let` y funciona en `O(n log n)` con `O(n)` de espacio auxiliar.
 
@@ -355,20 +297,7 @@ Devuelve una copia ordenada por un campo resuelto estáticamente y deja el recei
 
 <SignatureBlock>sortedBy(key: keyof T, order?: "asc" | "desc"): T[]</SignatureBlock>
 
-```tyrus
-interface Coordinate {
-    x: i32;
-    y: i32;
-}
-
-const points: Coordinate[] = [
-    { x: 3, y: 9 },
-    { x: 1, y: 4 },
-    { x: 2, y: 7 },
-];
-const byX: Coordinate[] = points.sortedBy("x"); // [{ x: 1, y: 4 }, { x: 2, y: 7 }, { x: 3, y: 9 }]
-const byYDesc: Coordinate[] = points.sortedBy("y", "desc"); // [{ x: 3, y: 9 }, { x: 2, y: 7 }, { x: 1, y: 4 }]
-```
+<!-- @include: ../../.fragments/language/collections/sortedby.md -->
 
 #### `reverse()`
 
@@ -384,11 +313,7 @@ Rota el array in place. Los valores positivos rotan hacia la izquierda; los nega
 
 <SignatureBlock>rotate(amount: i64): this</SignatureBlock>
 
-```tyrus
-let values: i32[] = [1, 2, 3, 4, 5];
-values.rotate(2); // [3, 4, 5, 1, 2]
-values.rotate(-1); // [2, 3, 4, 5, 1]
-```
+<!-- @include: ../../.fragments/language/collections/rotate.md -->
 
 `rotate()` requiere un receiver mutable en `let` y se ejecuta en `O(n)` con espacio auxiliar `O(1)`, sin asignar un segundo array.
 
@@ -406,25 +331,12 @@ Devuelve un `T` seleccionado uniformemente. Un array vacío aborta en runtime.
 
 <SignatureBlock>random(): T</SignatureBlock>
 
-```tyrus
-const fruits = ["grape", "banana", "orange", "strawberry"];
-const chosen = fruits.random();
-print(chosen); // "orange"
-```
+<!-- @include: ../../.fragments/language/collections/random.md -->
 
 ::: danger error
-```tyrus
-const fruits: string[] = [];
-const chosen = fruits.random(); // [!code error]
-```
+<!-- @include: ../../.fragments/language/collections/random-2.md -->
 
-```text
-error[E0606]: array.random requires at least 1 element(s), found 0
- --> src/main.tyr:2:16
-  |
-2 | const chosen = fruits.random();
-  |                ^^^^^^ array.random requires a non-empty array
-```
+<!-- @include: ../../.fragments/language/collections/random-3.md -->
 :::
 
 #### `shuffle()`
@@ -433,25 +345,12 @@ Devuelve un nuevo array mezclado uniformemente sin mutar el receptor. Los arrays
 
 <SignatureBlock>shuffle(): T[]</SignatureBlock>
 
-```tyrus
-const fruits = ["grape", "banana", "orange", "strawberry"];
-const shuffled = fruits.shuffle();
-print(shuffled); // ["banana", "strawberry", "grape", "orange"]
-```
+<!-- @include: ../../.fragments/language/collections/shuffle.md -->
 
 ::: danger error
-```tyrus
-const value = [1];
-const shuffled = value.shuffle(); // [!code error]
-```
+<!-- @include: ../../.fragments/language/collections/shuffle-2.md -->
 
-```text
-error[E0606]: array.shuffle requires at least 2 element(s), found 1
- --> src/main.tyr:2:18
-  |
-2 | const shuffled = value.shuffle();
-  |                  ^^^^^ array.shuffle requires at least two elements
-```
+<!-- @include: ../../.fragments/language/collections/shuffle-3.md -->
 :::
 
 #### `sample()`
@@ -460,42 +359,18 @@ Devuelve un nuevo array con `count` elementos seleccionados uniformemente. `coun
 
 <SignatureBlock>sample(count: usize, options?: { repeat?: boolean }): T[]</SignatureBlock>
 
-```tyrus
-const teams = ["Arsenal", "Barcelona", "Bayern Munich", "Inter Milan"];
-const distinct = teams.sample(2);
-const independent = teams.sample(2, { repeat: true });
-print(distinct); // ["Bayern Munich", "Barcelona"]
-print(independent); // ["Inter Milan", "Inter Milan"]
-```
+<!-- @include: ../../.fragments/language/collections/sample.md -->
 
 ::: danger error
-```tyrus
-const teams = ["Arsenal", "Barcelona", "Bayern Munich"];
-const none = teams.sample(0); // [!code error]
-```
+<!-- @include: ../../.fragments/language/collections/sample-2.md -->
 
-```text
-error[E0606]: sample count 0 is out of bounds: valid counts are 1 to 3 (length 3)
- --> src/main.tyr:2:27
-  |
-2 | const none = teams.sample(0);
-  |                           ^ sample count must be at least 1
-```
+<!-- @include: ../../.fragments/language/collections/sample-3.md -->
 :::
 
 ::: danger error
-```tyrus
-const teams = ["Arsenal", "Barcelona", "Bayern Munich"];
-const tooMany = teams.sample(4); // [!code error]
-```
+<!-- @include: ../../.fragments/language/collections/sample-4.md -->
 
-```text
-error[E0606]: sample count 4 is out of bounds: valid counts are 1 to 3 (length 3)
- --> src/main.tyr:2:30
-  |
-2 | const tooMany = teams.sample(4);
-  |                              ^ sample count exceeds the array length
-```
+<!-- @include: ../../.fragments/language/collections/sample-5.md -->
 :::
 
 ### Corte
@@ -540,14 +415,7 @@ Devuelve la suma de todos los elementos numéricos usando el tipo de los element
 
 <SignatureBlock>sum(): T</SignatureBlock>
 
-```tyrus
-const values: i32[] = [2, 3, 4];
-const total = values.sum(); // inferred as i32
-console.log(total); // 9
-
-const empty: i32[] = [];
-console.log(empty.sum()); // 0
-```
+<!-- @include: ../../.fragments/language/collections/sum.md -->
 
 `sum()` se rechaza para tipos de elemento no numéricos y se compila como un bucle nativo directo, sin callback ni despacho al runtime por elemento.
 
@@ -557,14 +425,7 @@ Devuelve el producto de todos los elementos numéricos usando el tipo de los ele
 
 <SignatureBlock>product(): T</SignatureBlock>
 
-```tyrus
-const values: i32[] = [2, 3, 4];
-const product = values.product(); // inferred as i32
-console.log(product); // 24
-
-const empty: i32[] = [];
-console.log(empty.product()); // 1
-```
+<!-- @include: ../../.fragments/language/collections/product.md -->
 
 `product()` sigue las mismas reglas de tipo numérico y bucle nativo que `sum()`.
 
@@ -574,14 +435,7 @@ Devuelve el promedio aritmético de los elementos numéricos. Los arrays de ente
 
 <SignatureBlock>avg(): f64? | f128?</SignatureBlock>
 
-```tyrus
-const values: i32[] = [2, 3, 4];
-const average = values.avg(); // inferred as f64?
-console.log(average ?? 0.0); // 3.0
-
-const empty: i32[] = [];
-console.log(empty.avg() ?? 0.0); // 0.0
-```
+<!-- @include: ../../.fragments/language/collections/avg.md -->
 
 El resultado opcional debe tratarse con `??`, narrowing u otra operación válida de opcionales antes del uso numérico directo.
 
@@ -591,21 +445,7 @@ Retorna la suma de un campo numérico en todos los elementos. La clave debe ser 
 
 <SignatureBlock>sumBy(key: string): T[K]</SignatureBlock>
 
-```tyrus
-interface Item {
-    name: string;
-    quantity: i32;
-    price: f64;
-}
-
-const items: Item[] = [
-    { name: "Widget", quantity: 3, price: 25.0 },
-    { name: "Gadget", quantity: 1, price: 99.99 }
-];
-
-const totalQuantity = items.sumBy("quantity"); // 4 (i32)
-const totalPrice = items.sumBy("price");       // 124.99 (f64)
-```
+<!-- @include: ../../.fragments/language/collections/sumby.md -->
 
 #### `avgBy()`
 
@@ -613,14 +453,7 @@ Retorna el promedio aritmético de un campo numérico en todos los elementos. La
 
 <SignatureBlock>avgBy(key: string): f64? | f128?</SignatureBlock>
 
-```tyrus
-const items: Item[] = [
-    { name: "Widget", quantity: 3, price: 25.0 },
-    { name: "Gadget", quantity: 1, price: 99.99 }
-];
-
-const avgPrice = items.avgBy("price"); // 62.495 (f64?)
-```
+<!-- @include: ../../.fragments/language/collections/avgby.md -->
 
 #### `concat()`
 
@@ -674,21 +507,7 @@ Devuelve el primer elemento como `T?`. Un array vacío produce ausencia. La anot
 
 <SignatureBlock>first(): T?</SignatureBlock>
 
-```tyrus
-const values: i32[] = [10, 20, 30];
-const firstValue = values.first(); // inferred as i32?
-const explicitFirst: Optional<i32> = values.first();
-
-if (firstValue) {
-    console.log(firstValue + 1); // 11
-}
-
-const firstOrDefault: i32 = firstValue ?? 0;
-console.log(firstOrDefault);
-
-const empty: i32[] = [];
-console.log(empty.first() ?? -1); // -1
-```
+<!-- @include: ../../.fragments/language/collections/first.md -->
 
 `T?` es intencional: `first()` devuelve un valor, no una colección, y sigue siendo `O(1)` sin asignar un array vacío como resultado. El uso directo como `i32` se rechaza hasta que un `if`, `??`, ternario, optional chaining u otra operación válida de narrowing trate la ausencia.
 
@@ -698,17 +517,7 @@ Devuelve el último elemento como `T?`. Un array vacío produce ausencia, y tyru
 
 <SignatureBlock>last(): T?</SignatureBlock>
 
-```tyrus
-const values: i32[] = [10, 20, 30];
-const lastValue = values.last(); // inferred as i32?
-const explicitLast: Optional<i32> = values.last();
-
-const lastOrDefault: i32 = lastValue ? lastValue : 0;
-console.log(lastOrDefault);
-
-const empty: i32[] = [];
-console.log(empty.last() ?? -1); // -1
-```
+<!-- @include: ../../.fragments/language/collections/last.md -->
 
 `last()` sigue las mismas reglas de ausencia y narrowing que `first()`, leyendo el elemento final en `O(1)` sin asignar un array de resultado.
 

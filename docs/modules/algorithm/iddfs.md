@@ -11,12 +11,7 @@ description: "Iterative-deepening depth-first graph search from tyrus:algorithm.
 |-----------|---------|------------|
 | `iddfs(adj: usize[][], start: usize, maxDepth: usize)` | `usize[]` | O(V + E) per depth pass; O(V) memory |
 
-```tyrus
-import { iddfs } from "tyrus:algorithm";
-
-const order: usize[] = iddfs([[1], [2], [3], []], 0, 2);
-console.log(order);  // [0, 1, 2]
-```
+<!-- @include: ../../.fragments/modules/algorithm/iddfs/iddfs.md -->
 
 ## Study result
 

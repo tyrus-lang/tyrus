@@ -7,12 +7,7 @@ description: Named HTTP status codes from tyrus:http.
 
 `HttpStatus` provides named stable HTTP response status codes. Deprecated and experimental codes are excluded.
 
-```tyrus
-import { HttpStatus } from "tyrus:http";
-
-const status: HttpStatus = HttpStatus.Ok;
-const code: i32 = HttpStatus.Created as i32;
-```
+<!-- @include: ../../.fragments/modules/http/http-status/httpstatus.md -->
 
 ## Members
 

@@ -46,45 +46,8 @@ A árvore permanece balanceada, então toda busca, inserção e remoção é log
 
 ### Exemplo completo
 
-```tyrus
-import { SortedMap } from "tyrus:algorithm";
-
-const main = (): void => {
-    const m = SortedMap<i32, string>();
-    m.set(3, "c");
-    m.set(1, "a");
-    m.set(2, "b");
-    m.set(2, "B");
-
-    console.log(m.len());            // 3 (the entry for key 2 was replaced)
-    console.log(m.has(2));           // true
-    console.log(m.get(2) ?? "none"); // "B"
-    console.log(m.min() ?? 0);       // 1
-    console.log(m.max() ?? 0);       // 3
-
-    m.delete(2);
-    console.log(m.has(2));           // false
-    console.log(m.isEmpty());        // false
-
-    m.clear();
-    console.log(m.isEmpty());        // true
-    console.log(m.len());            // 0
-};
-```
+<!-- @include: ../../../.fragments/modules/algorithm/sorted-map/complete-example.md -->
 
 ### Chaves de string
 
-```tyrus
-import { SortedMap } from "tyrus:algorithm";
-
-const main = (): void => {
-    const m = SortedMap<string, i32>();
-    m.set("banana", 2);
-    m.set("apple", 1);
-    m.set("cherry", 3);
-
-    console.log(m.min() ?? "none");      // "apple"
-    console.log(m.max() ?? "none");      // "cherry"
-    console.log(m.get("apple") ?? 0);    // 1
-};
-```
+<!-- @include: ../../../.fragments/modules/algorithm/sorted-map/string-keys.md -->

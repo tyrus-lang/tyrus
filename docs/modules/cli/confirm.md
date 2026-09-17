@@ -10,13 +10,4 @@ description: Read yes/no input through tyrus:cli.
 <SignatureBlock>confirm(options: ConfirmOptions): boolean</SignatureBlock>
 
 
-```tyrus
-import { confirm } from "tyrus:cli";
-
-const ok: boolean = confirm({
-    message: "Continue?",
-    default: true,
-    yes: "Yes",
-    no: "No",
-});
-```
+<!-- @include: ../../.fragments/modules/cli/confirm/confirm.md -->

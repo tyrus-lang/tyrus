@@ -11,16 +11,6 @@ description: Errors from strict text decoders.
 
 Strict decoders in `tyrus:encoding` throw `EncodingError` when their input is not well-formed. Its `code` is stable for programmatic handling and its `message` describes the failure.
 
-```tyrus
-import { EncodingError, utf8 } from "tyrus:encoding";
-
-const invalid: u8[] = [255];
-
-try {
-    print(utf8.decode(invalid));
-} catch (error: EncodingError) {
-    print(error.code); // ERR_ENCODING_INVALID_UTF8
-}
-```
+<!-- @include: ../../.fragments/modules/encoding/errors/encodingerror.md -->
 
 Use a lossy decoder when replacement with U+FFFD is the desired result, rather than catching an error.

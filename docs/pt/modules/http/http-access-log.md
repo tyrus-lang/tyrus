@@ -9,24 +9,8 @@ description: Metadados imutáveis de requisição e resposta para hooks de respo
 
 ## Assinatura
 
-```tyrus
-interface HttpAccessLog {
-    readonly requestId: string;
-    readonly method: string;
-    readonly path: string;
-    readonly status: HttpStatus;
-    readonly duration: Duration;
-}
-```
+<!-- @include: ../../../.fragments/modules/http/http-access-log/signature.md -->
 
 `requestId` também é enviado ao cliente no cabeçalho de resposta `x-request-id`. `duration` é o tempo decorrido no servidor até o corpo da resposta terminar ou ser descartado, representado como um `Duration` de `tyrus:temporal`.
 
-```tyrus
-import { HttpAccessLog, HttpStatus } from "tyrus:http";
-import { Duration } from "tyrus:temporal";
-
-function recordAccess(access: HttpAccessLog): void {
-    const duration: Duration = access.duration;
-    console.error(access.requestId, access.status);
-}
-```
+<!-- @include: ../../../.fragments/modules/http/http-access-log/signature-2.md -->

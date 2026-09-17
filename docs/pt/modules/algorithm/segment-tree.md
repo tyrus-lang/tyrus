@@ -39,50 +39,20 @@ Os intervalos usam limite superior exclusivo: `query(from, to)` soma os elemento
 
 ### Construção
 
-```tyrus
-import { SegmentTree } from "tyrus:algorithm";
-
-const st = SegmentTree([1, 3, 5, 7, 9, 11]);
-```
+<!-- @include: ../../../.fragments/modules/algorithm/segment-tree/construction.md -->
 
 ### query
 
-```tyrus
-const st = SegmentTree([1, 3, 5, 7, 9, 11]);
-
-console.log(st.query(0, 6));  // 1 + 3 + 5 + 7 + 9 + 11
-console.log(st.query(0, 3));  // 1 + 3 + 5
-console.log(st.query(2, 5));  // 5 + 7 + 9
-console.log(st.query(1, 2));  // 3
-```
+<!-- @include: ../../../.fragments/modules/algorithm/segment-tree/query.md -->
 
 ### update
 
-```tyrus
-const st = SegmentTree([1, 3, 5, 7, 9, 11]);
-
-st.update(0, 2);
-st.update(5, 4);
-
-console.log(st.query(0, 6));  // 2 + 3 + 5 + 7 + 9 + 4
-```
+<!-- @include: ../../../.fragments/modules/algorithm/segment-tree/update.md -->
 
 ### Valores negativos
 
-```tyrus
-const st = SegmentTree([10, 20, 30]);
-
-st.update(1, -5);
-
-console.log(st.query(0, 2));  // 10 + (-5)
-console.log(st.query(0, 3));  // 10 + (-5) + 30
-```
+<!-- @include: ../../../.fragments/modules/algorithm/segment-tree/negative-values.md -->
 
 ### len e isEmpty
 
-```tyrus
-const st = SegmentTree([]);
-
-console.log(st.isEmpty());  // true
-console.log(st.len());      // 0
-```
+<!-- @include: ../../../.fragments/modules/algorithm/segment-tree/len-and-isempty.md -->

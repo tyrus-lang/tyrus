@@ -11,16 +11,6 @@ description: Errores de los decodificadores estrictos de texto.
 
 Los decodificadores estrictos de `tyrus:encoding` lanzan `EncodingError` cuando la entrada no está bien formada. Su `code` es estable para el manejo programático y su `message` describe el fallo.
 
-```tyrus
-import { EncodingError, utf8 } from "tyrus:encoding";
-
-const invalid: u8[] = [255];
-
-try {
-    print(utf8.decode(invalid));
-} catch (error: EncodingError) {
-    print(error.code); // ERR_ENCODING_INVALID_UTF8
-}
-```
+<!-- @include: ../../../.fragments/modules/encoding/errors/encodingerror.md -->
 
 Use un decodificador lossy cuando sustituir por U+FFFD sea el resultado deseado, en vez de capturar un error.

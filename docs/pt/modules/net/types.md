@@ -20,14 +20,7 @@ description: Tipos de handle, pacote, endereço e erro exportados por tyrus:net.
 | `address` | `string` | Endereço textual canônico, como `"192.0.2.10"` ou `"2001:db8::10"`. |
 | `family` | `string` | Família do endereço: `"IPv4"` ou `"IPv6"`. |
 
-```tyrus
-import { IpAddress, parseIpAddress } from "tyrus:net";
-
-const address: IpAddress? = parseIpAddress("192.0.2.10");
-if (address) {
-    console.log(address.address, address.family); // "192.0.2.10", "IPv4"
-}
-```
+<!-- @include: ../../../.fragments/modules/net/types/ipaddress.md -->
 
 ## SocketAddress
 
@@ -38,14 +31,7 @@ if (address) {
 | `ip` | `IpAddress` | O endereço IPv4 ou IPv6 analisado. |
 | `port` | `u16` | Número da porta de `0` até `65535`. |
 
-```tyrus
-import { SocketAddress, parseSocketAddress } from "tyrus:net";
-
-const endpoint: SocketAddress? = parseSocketAddress("[2001:db8::10]:443");
-if (endpoint) {
-    console.log(endpoint.ip.address, endpoint.ip.family, endpoint.port); // "2001:db8::10", "IPv6", 443
-}
-```
+<!-- @include: ../../../.fragments/modules/net/types/socketaddress.md -->
 
 ## UdpPacket
 
@@ -56,16 +42,7 @@ if (endpoint) {
 | `data` | `u8[]` | Payload do datagrama, truncado para o `maxBytes` solicitado por `receiveFrom`. |
 | `address` | `string` | Endereço de socket do remetente, como `"127.0.0.1:50000"`. |
 
-```tyrus
-import { NetError, UdpPacket, UdpSocket, udpBind } from "tyrus:net";
-
-async function receive(): Promise<void> throws NetError {
-    const socket: UdpSocket = await udpBind("127.0.0.1:0");
-    const packet: UdpPacket = await socket.receiveFrom(1024, 1000);
-    console.log(packet.data.length, packet.address); // 5, "127.0.0.1:50000"
-    socket.close();
-}
-```
+<!-- @include: ../../../.fragments/modules/net/types/udppacket.md -->
 
 ## NetError
 
@@ -78,17 +55,7 @@ async function receive(): Promise<void> throws NetError {
 | `code` | `string` | Código estável legível por máquina, como `"ERR_NET_TIMEOUT"`. |
 | `message` | `string` | Explicação legível da falha. |
 
-```tyrus
-import { NetError, tcpConnect } from "tyrus:net";
-
-async function connect(): Promise<void> throws NetError {
-    try {
-        await tcpConnect("127.0.0.1:1", 100);
-    } catch (error: NetError) {
-        console.log(error.code, error.message); // "ERR_NET_CONNECTION_REFUSED", "the TCP connection was refused"
-    }
-}
-```
+<!-- @include: ../../../.fragments/modules/net/types/neterror.md -->
 
 ## Métodos de UdpSocket
 
@@ -103,18 +70,7 @@ async function connect(): Promise<void> throws NetError {
 | `localAddress` | `() => string` | Retorna o endereço local associado. |
 | `close` | `() => void` | Fecha o socket e interrompe recebimentos pendentes. |
 
-```tyrus
-import { NetError, UdpSocket, udpBind } from "tyrus:net";
-
-async function useUdp(): Promise<void> throws NetError {
-    const socket: UdpSocket = await udpBind("127.0.0.1:0");
-    await socket.setBroadcast(false);
-    await socket.setTtl(64);
-    const sent: u64 = await socket.sendTo([104, 101, 108, 108, 111], "127.0.0.1:9000", 1000);
-    console.log(socket.localAddress(), sent); // "127.0.0.1:random-port", 5
-    socket.close();
-}
-```
+<!-- @include: ../../../.fragments/modules/net/types/udpsocket-methods.md -->
 
 ## Métodos de TcpStream
 
@@ -130,18 +86,7 @@ async function useUdp(): Promise<void> throws NetError {
 | `stream` | `() => Promise<DuplexStream<u8[], u8[]>>` | Entrega a conexão a um duplex de bytes limitado; fechar o lado de escrita encerra só a direção de escrita. Depois disso, `read`, `write` e `shutdown` rejeitam com `ERR_NET_STREAMED`. |
 | `close` | `() => void` | Fecha o stream e interrompe I/O pendente. |
 
-```tyrus
-import { NetError, TcpStream, tcpConnect } from "tyrus:net";
-
-async function useTcp(): Promise<void> throws NetError {
-    const stream: TcpStream = await tcpConnect("127.0.0.1:8080", 1000);
-    const written: u64 = await stream.write([104, 105], 1000);
-    const data: u8[] = await stream.read(1024, 1000);
-    await stream.shutdown();
-    console.log(stream.localAddress(), stream.peerAddress(), written, data.length); // "127.0.0.1:random-port", "127.0.0.1:8080", 2, 2
-    stream.close();
-}
-```
+<!-- @include: ../../../.fragments/modules/net/types/tcpstream-methods.md -->
 
 ## Métodos de TcpListener
 
@@ -153,33 +98,10 @@ async function useTcp(): Promise<void> throws NetError {
 | `localAddress` | `() => string` | Retorna o endereço local em escuta. |
 | `close` | `() => void` | Fecha o listener e interrompe accepts pendentes. |
 
-```tyrus
-import { NetError, TcpListener, TcpStream, tcpListen } from "tyrus:net";
-
-async function acceptOne(): Promise<void> throws NetError {
-    const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000);
-    console.log(listener.localAddress()); // "127.0.0.1:random-port"
-    const stream: TcpStream = await listener.accept(1000);
-    console.log(stream.peerAddress()); // "127.0.0.1:random-port"
-    stream.close();
-    listener.close();
-}
-```
+<!-- @include: ../../../.fragments/modules/net/types/tcplistener-methods.md -->
 
 ## Tratamento de erro
 
 ::: danger error
-```tyrus
-import { NetError, UdpSocket, udpBind } from "tyrus:net";
-
-async function useClosedSocket(): Promise<void> throws NetError {
-    const socket: UdpSocket = await udpBind("127.0.0.1:0");
-    socket.close();
-    try {
-        await socket.receiveFrom(32, 1000);
-    } catch (error: NetError) {
-        console.log(error.code); // "ERR_NET_CLOSED"
-    }
-}
-```
+<!-- @include: ../../../.fragments/modules/net/types/error-handling.md -->
 :::

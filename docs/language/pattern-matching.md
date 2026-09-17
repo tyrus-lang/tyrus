@@ -9,14 +9,7 @@ description: match expressions, guarded arms, wildcard arms, union narrowing, an
 
 Arms use `pattern => body` directly. For a single returned expression, use the compact form `pattern => expression;`; its semicolon is required. Block arms remain supported, and their trailing semicolon is optional. Parentheses around a pattern are optional for every supported pattern, so both `"ready" =>` and `("ready") =>` are equivalent.
 
-```tyrus
-function label(score: i32): string {
-    match (score) {
-        90..=100 => "A";
-        _ => { return "F" }
-    }
-}
-```
+<!-- @include: ../.fragments/language/pattern-matching/pattern-matching.md -->
 
 ## Match over Unions
 

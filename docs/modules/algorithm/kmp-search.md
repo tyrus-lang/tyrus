@@ -7,12 +7,7 @@ description: "Find all exact substring matches with prefix preprocessing."
 
 Returns every zero-based byte offset where `pattern` occurs in `text`. An empty pattern matches at every boundary, so the result contains offsets from `0` through `text.length`.
 
-```tyrus
-import { kmpSearch } from "tyrus:algorithm";
-
-const matches: usize[] = kmpSearch("ababa", "aba");
-console.log(matches[0], matches[1]); // 0 2
-```
+<!-- @include: ../../.fragments/modules/algorithm/kmp-search/kmpsearch.md -->
 
 ## Study result
 

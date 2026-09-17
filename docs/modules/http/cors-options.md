@@ -13,18 +13,4 @@ When `credentials` is `true`, `origin` must list explicit origins. `"*"` is reje
 
 Call `app.cors(options)` before `listen(...)`. CORS is browser policy, not authentication or authorization.
 
-```tyrus
-import { CorsOptions, createRouter, HttpRouter } from "tyrus:http";
-
-const options: CorsOptions = {
-    origin: ["https://app.example.com"],
-    methods: ["GET", "POST", "OPTIONS", "QUERY"],
-    allowedHeaders: ["Content-Type", "Authorization"],
-    exposedHeaders: ["x-request-id"],
-    credentials: true,
-    maxAge: 3600,
-};
-
-const app: HttpRouter = createRouter();
-app.cors(options);
-```
+<!-- @include: ../../.fragments/modules/http/cors-options/corsoptions.md -->

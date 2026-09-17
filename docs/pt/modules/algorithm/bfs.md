@@ -27,14 +27,7 @@ O vértice inicial deve estar dentro do grafo de entrada. A travessia ignora vé
 
 ### lista de adjacência
 
-```tyrus
-import { bfs } from "tyrus:algorithm";
-
-const graph: usize[][] = [[1, 2], [3], [3], []];
-const order: usize[] = bfs(graph, 0);
-
-console.log(order);  // [0, 1, 2, 3]
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bfs/adjacency-list.md -->
 
 ## Resultado de estudo
 
@@ -44,14 +37,4 @@ console.log(order);  // [0, 1, 2, 3]
 
 ### entrada Graph
 
-```tyrus
-import { Graph, bfs } from "tyrus:algorithm";
-
-const graph = Graph<i32, i32>();
-graph.addEdge(0, 1, 1);
-graph.addEdge(0, 2, 1);
-graph.addEdge(1, 3, 1);
-
-const order: usize[] = bfs(graph, 0);
-console.log(order);  // [0, 1, 2, 3]
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bfs/graph-input.md -->

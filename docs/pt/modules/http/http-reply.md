@@ -11,50 +11,14 @@ Controllers podem retornar `void` ou `Promise<void>`. Controllers assíncronos i
 
 ## Uso
 
-```tyrus
-import { HttpReply, HttpStatus } from "tyrus:http";
-
-interface UserResponse {
-    id: i64;
-    email: string;
-}
-
-export function showUser(reply: HttpReply<UserResponse>): void {
-    reply.status(HttpStatus.Ok).send({
-        id: 1,
-        email: "ada@example.com",
-    });
-}
-```
+<!-- @include: ../../../.fragments/modules/http/http-reply/usage.md -->
 Os schemas de resposta de erro pertencem à aplicação. Um service deve retornar dados de domínio ou lançar um erro de domínio; um controller ou futura fronteira de erros o mapeia para um status HTTP e este corpo de resposta declarado.
 
 ## Headers e cookies
 
 Prepare os metadados da resposta antes de `status(...).send(...)`. `header(name, value)` substitui um header, `appendHeader(name, value)` adiciona outro valor, `removeHeader(name)` remove valores definidos antes no reply e `type(value)` define `Content-Type`.
 
-```tyrus
-import { CookieOptions, HttpReply, HttpStatus } from "tyrus:http";
-
-interface UserResponse {
-    id: i64;
-}
-
-export function listUsers(reply: HttpReply<UserResponse>): void {
-    const cookie: CookieOptions = {
-        path: "/",
-        secure: true,
-        httpOnly: true,
-        sameSite: "lax",
-    };
-    reply
-        .header("x-request-id", "request-42")
-        .appendHeader("link", "</users?page=2>; rel=next")
-        .setCookie("session", "token", cookie)
-        .type("application/json; charset=utf-8")
-        .status(HttpStatus.Ok)
-        .send({ id: 1 });
-}
-```
+<!-- @include: ../../../.fragments/modules/http/http-reply/headers-and-cookies.md -->
 
 Nomes e valores de headers são validados na fronteira nativa. Headers que controlam o framing da mensagem (`connection`, `content-length` e `transfer-encoding`) e `set-cookie` não podem ser alterados pela API genérica de headers. Use `setCookie(name, value, options?)` e `clearCookie` para cookies. `setCookies(cookies)` define de uma vez uma lista de valores `HttpCookie` (`name`, `value`, `options?`) e define todos ou nenhum: quando qualquer entrada é rejeitada, nenhum cookie da lista é escrito. `clearCookies()` expira todos os cookies que o request enviou; o servidor só conhece esses, então um request sem cookies deixa a resposta inalterada. As opções de cookie podem definir `domain`, `path`, `maxAge`, `secure`, `httpOnly` e `sameSite`; `sameSite: "none"` exige `secure: true`. JSON é o tipo de conteúdo padrão quando `type(...)` não é chamado.
 
@@ -72,33 +36,8 @@ Use uma data HTTP válida em `last-modified` quando a representação tiver um i
 
 O Tyrus negocia `br` ou `gzip` automaticamente para respostas bufferizadas, compressíveis e com pelo menos 1024 bytes quando a requisição os aceita. Brotli vence quando ambos têm a mesma qualidade. Uma resposta comprimida inclui seu `Content-Encoding` e `Vary: Accept-Encoding`. Ele nunca recomprime um `Content-Encoding` explícito, formatos já compactados ou uma resposta com ETag forte, pois um validador forte identifica uma representação exata. Compressão por streaming é planejada separadamente.
 
-```tyrus
-import { HttpCacheOptions, HttpReply, HttpReplyOptions, HttpStatus } from "tyrus:http";
-import { Instant, instantFrom } from "tyrus:temporal";
+<!-- @include: ../../../.fragments/modules/http/http-reply/response-compression.md -->
 
-interface UserResponse {
-    id: i64;
-}
-
-const modified: Instant = instantFrom("2026-09-03T12:00:00Z");
-const cache: HttpCacheOptions = { etag: "users-v1", lastModified: modified, control: "private, max-age=60" };
-const options: HttpReplyOptions = { cache };
-
-reply.status(HttpStatus.Ok).send({ id: 1 }, options);
-```
-
-```tyrus
-import { HttpReply, HttpStatus } from "tyrus:http";
-
-interface ApiError {
-    message: string;
-}
-
-export function userNotFound(reply: HttpReply<ApiError>): void {
-    reply.status(HttpStatus.NotFound).send({
-        message: "User not found",
-    });
-}
-```
+<!-- @include: ../../../.fragments/modules/http/http-reply/response-compression-2.md -->
 
 `controller-must-send-response` valida que caminhos de sucesso do controller enviem uma resposta.

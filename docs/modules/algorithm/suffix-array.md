@@ -24,33 +24,15 @@ description: "Suffix array construction for strings from tyrus:algorithm."
 
 ### banana
 
-```tyrus
-import { suffixArray } from "tyrus:algorithm";
-
-const indices = suffixArray("banana");
-
-console.log(indices);  // [5, 3, 1, 0, 4, 2]
-```
+<!-- @include: ../../.fragments/modules/algorithm/suffix-array/banana.md -->
 
 ### empty and single character
 
-```tyrus
-const empty = suffixArray("");
-console.log(empty.length);  // 0
-
-const single = suffixArray("a");
-console.log(single);  // [0]
-```
+<!-- @include: ../../.fragments/modules/algorithm/suffix-array/empty-and-single-character.md -->
 
 ### namespace import
 
-```tyrus
-import * as alg from "tyrus:algorithm";
-
-const indices = alg.suffixArray("mississippi");
-console.log(indices[0]);   // 10
-console.log(indices[10]);  // 2
-```
+<!-- @include: ../../.fragments/modules/algorithm/suffix-array/namespace-import.md -->
 
 ## Study result
 

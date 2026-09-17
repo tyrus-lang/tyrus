@@ -11,8 +11,4 @@ description: "Bidirectional bubble sort from tyrus:algorithm."
 |-----------|---------|------------|
 | `shakerSort(values: i32[])` | `i32[]` | O(n²) worst case, O(n) best case |
 
-```tyrus
-import { shakerSort } from "tyrus:algorithm";
-const sorted: i32[] = shakerSort([4, 1, 3, 2]);
-console.log(sorted[0], sorted[3]);  // 1 4
-```
+<!-- @include: ../../.fragments/modules/algorithm/shaker-sort/shakersort.md -->

@@ -11,24 +11,12 @@ The function validates the complete input without opening a socket. Invalid text
 
 <SignatureBlock>parseSocketAddress(value: string): SocketAddress?</SignatureBlock>
 
-```tyrus
-import { SocketAddress, parseSocketAddress } from "tyrus:net";
-
-const address: SocketAddress? = parseSocketAddress("[2001:db8::10]:443");
-if (address) {
-    console.log(address.port); // 443
-}
-```
+<!-- @include: ../../.fragments/modules/net/parse-socket-address/parsesocketaddress.md -->
 
 ## Error Handling
 
 ::: danger error
-```tyrus
-import { parseSocketAddress } from "tyrus:net";
-
-const address = parseSocketAddress("127.0.0.1:99999");
-console.log(address ?? "missing"); // "missing"
-```
+<!-- @include: ../../.fragments/modules/net/parse-socket-address/error-handling.md -->
 :::
 
 Invalid ports and malformed addresses produce the absent optional result; this function does not throw `NetError`.

@@ -38,20 +38,4 @@ A single operation can touch every node, but a sequence of m operations on a tre
 
 ### Complete example
 
-```tyrus
-import { SplayTree } from "tyrus:algorithm";
-
-const main = (): void => {
-    const t = SplayTree<i32>();
-    console.log(t.isEmpty());  // true
-
-    t.insert(5);
-    t.insert(3);
-    t.insert(8);
-    t.insert(3);  // duplicate, ignored
-
-    console.log(t.len());        // 3
-    console.log(t.contains(3));  // true
-    console.log(t.contains(4));  // false
-};
-```
+<!-- @include: ../../.fragments/modules/algorithm/splay-tree/complete-example.md -->
