@@ -16021,9 +16021,7 @@ impl TypeChecker {
                     seen_max = true;
                     let actual = self.check_expr(value);
                     self.require_http_config_integer("max", &actual);
-                    if matches!(value.kind(), ExprKind::IntLit(number) if *number <= 0)
-                        || matches!(value.kind(), ExprKind::UIntLit(number) if *number == 0)
-                    {
+                    if const_int_value(value).is_some_and(|number| number <= 0) {
                         self.error_at_with_help(
                             "E0707",
                             format!("{subject} `rateLimit.max` must be greater than zero"),
@@ -16035,9 +16033,7 @@ impl TypeChecker {
                 "globalMax" => {
                     let actual = self.check_expr(value);
                     self.require_http_config_integer("globalMax", &actual);
-                    if matches!(value.kind(), ExprKind::IntLit(number) if *number <= 0)
-                        || matches!(value.kind(), ExprKind::UIntLit(number) if *number == 0)
-                    {
+                    if const_int_value(value).is_some_and(|number| number <= 0) {
                         self.error_at_with_help(
                             "E0707",
                             format!("{subject} `rateLimit.globalMax` must be greater than zero"),
@@ -16054,7 +16050,7 @@ impl TypeChecker {
                     seen_ban = true;
                     let actual = self.check_expr(value);
                     self.require_http_config_integer("ban", &actual);
-                    if matches!(value.kind(), ExprKind::IntLit(number) if *number < 0) {
+                    if const_int_value(value).is_some_and(|number| number < 0) {
                         self.error_at_with_help(
                             "E0707",
                             format!("{subject} `rateLimit.ban` cannot be negative"),

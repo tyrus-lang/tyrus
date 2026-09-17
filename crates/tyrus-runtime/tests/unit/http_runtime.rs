@@ -1,8 +1,8 @@
 use super::*;
 use crate::temporal::Instant;
 use axum::body::to_bytes;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt;
 use tyrus_string::TyrusString;
 
@@ -1258,10 +1258,12 @@ async fn no_content_response_discards_a_native_callback_body() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert!(response.headers().get("content-type").is_none());
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     unsafe { tyrus_http_router_free(router) };
 }
 
@@ -1362,10 +1364,12 @@ async fn head_response_preserves_headers_without_a_body() {
         response.headers().get("content-length").unwrap(),
         HEALTH_BODY_TEXT.len().to_string().as_str()
     );
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1415,10 +1419,12 @@ async fn if_none_match_returns_304_without_a_body_and_preserves_the_etag() {
         response.headers().get("cache-control").unwrap(),
         "private, max-age=60"
     );
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1460,10 +1466,12 @@ async fn if_modified_since_returns_304_and_if_none_match_has_precedence() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     let response = app
         .oneshot(
@@ -1520,14 +1528,16 @@ async fn gzip_is_negotiated_only_when_accepted_and_beneficial() {
         .await
         .unwrap();
     assert_eq!(response.headers().get("content-encoding").unwrap(), "gzip");
-    assert!(response
-        .headers()
-        .get("vary")
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .split(',')
-        .any(|value| value.trim().eq_ignore_ascii_case("accept-encoding")));
+    assert!(
+        response
+            .headers()
+            .get("vary")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .split(',')
+            .any(|value| value.trim().eq_ignore_ascii_case("accept-encoding"))
+    );
     let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
     let mut text = String::new();
     flate2::read::GzDecoder::new(bytes.as_ref())
@@ -1655,10 +1665,12 @@ async fn head_rate_limit_error_preserves_headers_without_a_body() {
     // An early error answers HEAD the same way a route does: the length of the
     // body it would have sent, and no body.
     assert_ne!(response.headers().get("content-length").unwrap(), "0");
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1705,9 +1717,11 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
         .map(|value| value.to_str().unwrap().to_string())
         .collect::<Vec<_>>();
     assert!(cookies.iter().any(|cookie| cookie == "session=abc"));
-    assert!(cookies
-        .iter()
-        .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
+    assert!(
+        cookies
+            .iter()
+            .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1887,10 +1901,12 @@ async fn sends_validated_reply_headers_without_exposing_response_abi_metadata() 
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers().get("x-request-id").unwrap(), "second");
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -2428,6 +2444,59 @@ async fn a_forged_forwarding_header_does_not_escape_the_rate_limit() {
         ],
         "a forged header created a bucket per request"
     );
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
+#[tokio::test]
+async fn repeated_identity_limit_exceedances_become_a_temporary_forbidden_response() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/limited");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(health_handler),
+                -1,
+                1,
+                60_000,
+                -1,
+                2,
+                5_000,
+                0,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    let mut responses = Vec::new();
+    for _ in 0..4 {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/limited")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(body.as_ref()).unwrap();
+        responses.push((status, body));
+    }
+    assert_eq!(responses[0].0, StatusCode::OK);
+    assert_eq!(responses[1].0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(responses[1].1["code"], "rate_limit_exceeded");
+    assert_eq!(responses[2].0, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(responses[2].1["code"], "rate_limit_exceeded");
+    assert_eq!(responses[3].0, StatusCode::FORBIDDEN);
+    assert_eq!(responses[3].1["code"], "rate_limit_banned");
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -3005,10 +3074,12 @@ async fn serves_a_binary_body_unchanged() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert!(to_bytes(response.into_body(), 1024)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     unsafe { tyrus_http_router_free(router) };
 }

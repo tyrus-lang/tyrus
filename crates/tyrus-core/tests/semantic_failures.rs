@@ -182,27 +182,12 @@ fn rejects_semantically_invalid_programs() {
     let cases = [
         ("const value: i32 = \"text\";", "E0308"),
         ("const value: i32 = 1 + false;", "E0369"),
-        (
-            "const f = (x: i32): i32 => x; f();",
-            "E0061",
-        ),
-        (
-            "const f = (x: i32): i32 => x; f(\"x\");",
-            "E0308",
-        ),
-        (
-            "const f = (): i32 => { return \"x\"; };",
-            "E0308",
-        ),
-        (
-            "const f = (): i32 => { const x: i32 = 1; };",
-            "E0310",
-        ),
+        ("const f = (x: i32): i32 => x; f();", "E0061"),
+        ("const f = (x: i32): i32 => x; f(\"x\");", "E0308"),
+        ("const f = (): i32 => { return \"x\"; };", "E0308"),
+        ("const f = (): i32 => { const x: i32 = 1; };", "E0310"),
         ("missing();", "E0425"),
-        (
-            "const id: i32 = 42; const m = `Valor: ${id:.2f}`;",
-            "E0717",
-        ),
+        ("const id: i32 = 42; const m = `Valor: ${id:.2f}`;", "E0717"),
         (
             "const pi: f64 = 3.14; const m = `Valor: ${pi:04d}`;",
             "E0717",
@@ -461,6 +446,10 @@ fn rejects_semantically_invalid_programs() {
             "E0707",
         ),
         (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, ban: -1, timeWindow: '1 minute' });",
+            "E0707",
+        ),
+        (
             "interface RateLimit { max: i32; timeWindow: string; ban?: i32; banWindow?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, banWindow: '1 minute', timeWindow: '1 minute' });",
             "E2741",
         ),
@@ -670,13 +659,22 @@ fn rejects_semantically_invalid_programs() {
         ("const values: i32[] = [1, 'two'];", "E0308"),
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),
         ("const values: i32[] = [1]; values.push(2);", "E0384"),
-        ("let values: i32[] = [1]; const found: boolean = values.includes('1');", "E0308"),
+        (
+            "let values: i32[] = [1]; const found: boolean = values.includes('1');",
+            "E0308",
+        ),
         ("const value: boolean = Array.isArray();", "E0061"),
         ("const value: boolean = Array.notArray(\"text\");", "E0599"),
-        ("const values: string[] = ['one']; const value: string = values[1.5];", "E0277"),
+        (
+            "const values: string[] = ['one']; const value: string = values[1.5];",
+            "E0277",
+        ),
         ("const value: i32 = 1; const item: i32 = value[0];", "E0608"),
         // Constant index proven out of bounds on a known-length array.
-        ("const xs: i32[] = [1, 2, 3]; const x: i32 = xs[3];", "E0606"),
+        (
+            "const xs: i32[] = [1, 2, 3]; const x: i32 = xs[3];",
+            "E0606",
+        ),
         ("const x: i32 = [1, 2, 3][7];", "E0606"),
         (
             r#"const matchResult: string[]? = "hello@example.com".match(/^([a-z]+)@([a-z]+)\.([a-z]{2,})$/); if (matchResult) { console.log(matchResult[4]); }"#,
@@ -686,12 +684,21 @@ fn rejects_semantically_invalid_programs() {
             r#"const matchResult: string[]? = "hello@example.com".match(/^([a-z]+)@([a-z]+)\.([a-z]{2,})$/); const matchArr: string[] = matchResult!; console.log(matchArr[4]);"#,
             "E0606",
         ),
-        ("const xs: i32[] = [1, 2, 3]; const x: i32 = xs[-1];", "E0606"),
+        (
+            "const xs: i32[] = [1, 2, 3]; const x: i32 = xs[-1];",
+            "E0606",
+        ),
         ("const xs: i32[] = []; const x: i32 = xs[0];", "E0606"),
         // Length is tracked through straight-line mutations and length-preserving
         // results, so a later constant index can still be proven out of bounds.
-        ("let xs: i32[] = [1, 2, 3]; xs.push(4); const x: i32 = xs[4];", "E0606"),
-        ("let xs: i32[] = [1, 2, 3]; xs.push(4, 5); const x: i32 = xs[5];", "E0606"),
+        (
+            "let xs: i32[] = [1, 2, 3]; xs.push(4); const x: i32 = xs[4];",
+            "E0606",
+        ),
+        (
+            "let xs: i32[] = [1, 2, 3]; xs.push(4, 5); const x: i32 = xs[5];",
+            "E0606",
+        ),
         (
             "const run = (): void => { let xs: i32[] = [1, 2, 3]; const ys: i32[] = xs.toReversed(); console.log(ys[5]); };",
             "E0606",
@@ -708,26 +715,56 @@ fn rejects_semantically_invalid_programs() {
             "const values: i32[] = [1]; const result: i32[] = values.filter(value => value);",
             "E0308",
         ),
-        (
-            "const values: i32[] = [1]; values.sort();",
-            "E0384",
-        ),
+        ("const values: i32[] = [1]; values.sort();", "E0384"),
         (
             "const values: i32[][] = [[1]]; const depth: i64 = 1; const result: i32[] = values.flat(depth);",
             "E0747",
         ),
-        ("const name: string = \"tyrus\"; name.unknownMethod();", "E0599"),
-        ("const name: string = \"tyrus\"; const len: string = name.length;", "E0308"),
-        ("const name: string = \"tyrus\"; name.charAt(0, 1);", "E0061"),
+        (
+            "const name: string = \"tyrus\"; name.unknownMethod();",
+            "E0599",
+        ),
+        (
+            "const name: string = \"tyrus\"; const len: string = name.length;",
+            "E0308",
+        ),
+        (
+            "const name: string = \"tyrus\"; name.charAt(0, 1);",
+            "E0061",
+        ),
         ("const name: string = \"tyrus\"; name.indexOf();", "E0061"),
-        ("const name: string = \"tyrus\"; const neg: string = -name;", "E0308"),
-        ("const value: boolean = true; const r: i32 = value & 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = value | 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = value ^ 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = value << 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = value >> 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = value >>> 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = ~value;", "E0308"),
+        (
+            "const name: string = \"tyrus\"; const neg: string = -name;",
+            "E0308",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value & 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value | 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value ^ 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value << 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value >> 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value >>> 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = ~value;",
+            "E0308",
+        ),
         ("let x: string = \"a\"; x &= 1;", "E0368"),
         ("let x: i32 = 5; x &= true;", "E0308"),
         ("const x: never = 42;", "E0308"),
@@ -739,10 +776,7 @@ fn rejects_semantically_invalid_programs() {
             "E0609",
         ),
         ("const f = ([a, b]: i32): void => {};", "E0308"),
-        (
-            "const f = ({x, y}: i32): void => {};",
-            "E0308",
-        ),
+        ("const f = ({x, y}: i32): void => {};", "E0308"),
         // Enums: heterogeneous members are rejected.
         ("enum Mix { A = 1, B = \"two\" }", "E0702"),
         // Enums: mixing automatic and valued members is rejected.
@@ -758,9 +792,15 @@ fn rejects_semantically_invalid_programs() {
         // would mean different things on two machines.
         ("enum Pointer: usize { A = 1 }", "E0701"),
         // Enums: accessing a non-existent member is an error.
-        ("enum Status { Success } const x: i32 = Status.Nope as i32;", "E0609"),
+        (
+            "enum Status { Success } const x: i32 = Status.Nope as i32;",
+            "E0609",
+        ),
         // Enums: no implicit conversion to the underlying primitive.
-        ("enum Role { Admin = \"admin\" } const s: string = Role.Admin;", "E0308"),
+        (
+            "enum Role { Admin = \"admin\" } const s: string = Role.Admin;",
+            "E0308",
+        ),
         // Enums: float representation is not allowed.
         ("enum Bad: f64 { A = 1 }", "E0701"),
         // Tuples: assigning a wrong type to a position.
@@ -770,9 +810,15 @@ fn rejects_semantically_invalid_programs() {
         // Tuples: out-of-bounds index.
         ("let t: [i32, i32] = [1, 2]; t[5] = 9;", "E2493"),
         // Tuples: a non-literal index is rejected (positions are fixed-typed).
-        ("let t: [i32, i32] = [1, 2]; let i: i32 = 0; t[i] = 9;", "E2493"),
+        (
+            "let t: [i32, i32] = [1, 2]; let i: i32 = 0; t[i] = 9;",
+            "E2493",
+        ),
         // `in`/`not in`: left side must match the collection's element type.
-        ("const xs: i32[] = [1, 2, 3]; console.log(\"x\" in xs);", "E0308"),
+        (
+            "const xs: i32[] = [1, 2, 3]; console.log(\"x\" in xs);",
+            "E0308",
+        ),
         ("const r = 0..10; console.log(\"x\" in r);", "E0308"),
         (
             "const s = Set<string>([\"a\"]); console.log(1 in s);",
@@ -1710,8 +1756,7 @@ fn a_module_that_is_not_the_entry_needs_no_main() {
 
 #[test]
 fn rejects_a_chained_comparison_mixing_incompatible_types() {
-    let source =
-        "const main = (): void => { const n: i32 = 1; const s: string = \"x\"; const r = 0 < n < s; };";
+    let source = "const main = (): void => { const n: i32 = 1; const s: string = \"x\"; const r = 0 < n < s; };";
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let diagnostics = TypeChecker::new()
