@@ -12,11 +12,8 @@ const invalid: Example = { pageSize: 0 }; // [!code error]
 ```
 
 ```text
-error: value must be greater than or equal to 1
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { pageSize: 0 }; // [!code error]
-   |                            ^^^^^^^^ @min(1)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@min(1)` failed for `pageSize`: value must be greater than or equal to 1
+at /src/main.tyr:6:38
+const invalid: Example = { pageSize: 0 };
+                                     ^
 ```

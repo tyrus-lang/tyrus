@@ -12,11 +12,8 @@ const invalid: Example = { fileName: "readme.txt" }; // [!code error]
 ```
 
 ```text
-error: value must end with ".md"
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { fileName: "readme.txt" }; // [!code error]
-   |                            ^^^^^^^^ @endsWith(".md")
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@endsWith(".md")` failed for `fileName`: value must end with ".md"
+at /src/main.tyr:6:38
+const invalid: Example = { fileName: "readme.txt" };
+                                     ^^^^^^^^^^^^
 ```

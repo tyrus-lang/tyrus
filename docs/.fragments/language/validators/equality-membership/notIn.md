@@ -12,11 +12,8 @@ const invalid: Example = { role: "admin" }; // [!code error]
 ```
 
 ```text
-error: value must not be one of ["admin", "superadmin"]
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { role: "admin" }; // [!code error]
-   |                            ^^^^ @notIn(["admin", "superadmin"])
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@notIn(["admin", "superadmin"])` failed for `role`: value must not be one of ["admin", "superadmin"]
+at /src/main.tyr:6:34
+const invalid: Example = { role: "admin" };
+                                 ^^^^^^^
 ```

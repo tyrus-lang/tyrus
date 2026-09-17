@@ -12,11 +12,8 @@ const invalid: Example = { members: [] }; // [!code error]
 ```
 
 ```text
-error: array must not be empty
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { members: [] }; // [!code error]
-   |                            ^^^^^^^ @notEmptyItems()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@notEmptyItems()` failed for `members`: array must not be empty
+at /src/main.tyr:6:37
+const invalid: Example = { members: [] };
+                                    ^^
 ```

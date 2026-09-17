@@ -12,11 +12,8 @@ const invalid: Example = { displayName: "A".repeat(51) }; // [!code error]
 ```
 
 ```text
-error: value must contain at most 50 characters
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { displayName: "A".repeat(51) }; // [!code error]
-   |                            ^^^^^^^^^^^ @maxLength(50)
-   |
-   = note: validator-decorations-violation
+error[unhandled-throw]: validation of field `displayName` may throw `ValidationError`; catch it or add `throws ValidationError` to the enclosing function
+at /src/main.tyr:6:41
+const invalid: Example = { displayName: "A".repeat(51) };
+                                        ^^^^^^^^^^^^^^
 ```

@@ -12,11 +12,8 @@ const invalid: Example = { username: "ab" }; // [!code error]
 ```
 
 ```text
-error: value must contain at least 3 characters
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { username: "ab" }; // [!code error]
-   |                            ^^^^^^^^ @minLength(3)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@minLength(3)` failed for `username`: value must contain at least 3 characters
+at /src/main.tyr:6:38
+const invalid: Example = { username: "ab" };
+                                     ^^^^
 ```

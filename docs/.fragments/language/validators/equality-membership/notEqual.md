@@ -13,7 +13,7 @@ const invalid: Example = { accountType: "deleted" }; // [!code error]
 
 ```text
 error[validator-decorations-failed]: `@notEqual("deleted")` failed for `accountType`: value must be different from "deleted"
-at src/main.tyr:11:28
+at /src/main.tyr:6:41
 const invalid: Example = { accountType: "deleted" };
                                         ^^^^^^^^^
 ```

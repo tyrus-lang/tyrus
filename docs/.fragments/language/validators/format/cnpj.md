@@ -12,11 +12,8 @@ const invalid: Example = { companyTaxId: "12345678901234" }; // [!code error]
 ```
 
 ```text
-error: value must be a valid Brazilian CNPJ
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { companyTaxId: "12345678901234" }; // [!code error]
-   |                            ^^^^^^^^^^^^ @cnpj()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@cnpj()` failed for `companyTaxId`: value must be a valid Brazilian CNPJ
+at /src/main.tyr:6:42
+const invalid: Example = { companyTaxId: "12345678901234" };
+                                         ^^^^^^^^^^^^^^^^
 ```

@@ -12,11 +12,8 @@ const invalid: Example = { title: " spaces " }; // [!code error]
 ```
 
 ```text
-error: value must already be trimmed
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { title: " spaces " }; // [!code error]
-   |                            ^^^^^ @isTrimmed()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@isTrimmed()` failed for `title`: value must already be trimmed
+at /src/main.tyr:6:35
+const invalid: Example = { title: " spaces " };
+                                  ^^^^^^^^^^
 ```

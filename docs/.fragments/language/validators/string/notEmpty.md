@@ -12,11 +12,8 @@ const invalid: Example = { firstName: "" }; // [!code error]
 ```
 
 ```text
-error: value must not be empty
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { firstName: "" }; // [!code error]
-   |                            ^^^^^^^^^ @notEmpty()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@notEmpty()` failed for `firstName`: value must not be empty
+at /src/main.tyr:6:39
+const invalid: Example = { firstName: "" };
+                                      ^^
 ```

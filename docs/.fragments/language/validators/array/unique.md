@@ -12,11 +12,8 @@ const invalid: Example = { permissions: ["read", "write", "read"] }; // [!code e
 ```
 
 ```text
-error: array items must be unique
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { permissions: ["read", "write", "read"] }; // [!code error]
-   |                            ^^^^^^^^^^^ @unique()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@unique()` failed for `permissions`: array items must be unique
+at /src/main.tyr:6:41
+const invalid: Example = { permissions: ["read", "write", "read"] };
+                                        ^^^^^^^^^^^^^^^^^^^^^^^^^
 ```

@@ -12,11 +12,8 @@ const invalid: Example = { /* missing mandatoryParam */ }; // [!code error]
 ```
 
 ```text
-error: value is required
-  --> src/main.tyr:11:12
-   |
-11 | const invalid: Example = { /* missing mandatoryParam */ }; // [!code error]
-   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ @required()
-   |
-   = note: validator-decorations-violation
+error[E2741]: property `mandatoryParam` is missing in object literal for type `Example`
+at /src/main.tyr:6:7
+const invalid: Example = { /* missing mandatoryParam */ };
+      ^^^^^^^
 ```

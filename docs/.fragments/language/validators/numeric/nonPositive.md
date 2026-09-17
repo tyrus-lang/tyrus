@@ -12,11 +12,8 @@ const invalid: Example = { withdrawal: 5.0 }; // [!code error]
 ```
 
 ```text
-error: value must be non-positive
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { withdrawal: 5.0 }; // [!code error]
-   |                            ^^^^^^^^^^ @nonPositive()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@nonPositive()` failed for `withdrawal`: value must be non-positive
+at /src/main.tyr:6:40
+const invalid: Example = { withdrawal: 5.0 };
+                                       ^^^
 ```

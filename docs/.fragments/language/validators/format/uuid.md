@@ -12,11 +12,8 @@ const invalid: Example = { sessionId: "not-a-uuid" }; // [!code error]
 ```
 
 ```text
-error: value must be a valid UUID
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { sessionId: "not-a-uuid" }; // [!code error]
-   |                            ^^^^^^^^^ @uuid()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@uuid()` failed for `sessionId`: value must be a valid UUID
+at /src/main.tyr:6:39
+const invalid: Example = { sessionId: "not-a-uuid" };
+                                      ^^^^^^^^^^^^
 ```

@@ -12,11 +12,8 @@ const invalid: Example = { amount: -5.0 }; // [!code error]
 ```
 
 ```text
-error: value must be positive
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { amount: -5.0 }; // [!code error]
-   |                            ^^^^^^ @positive()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@positive()` failed for `amount`: value must be positive
+at /src/main.tyr:6:36
+const invalid: Example = { amount: -5.0 };
+                                   ^^^^
 ```

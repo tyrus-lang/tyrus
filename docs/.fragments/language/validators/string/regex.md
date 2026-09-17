@@ -12,11 +12,8 @@ const invalid: Example = { alphaName: "user123" }; // [!code error]
 ```
 
 ```text
-error: value must match /^[a-z]+$/
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { alphaName: "user123" }; // [!code error]
-   |                            ^^^^^^^^^ @regex(/^[a-z]+$/)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@regex(/^[a-z]+$/)` failed for `alphaName`: value must match /^[a-z]+$/
+at /src/main.tyr:6:39
+const invalid: Example = { alphaName: "user123" };
+                                      ^^^^^^^^^
 ```

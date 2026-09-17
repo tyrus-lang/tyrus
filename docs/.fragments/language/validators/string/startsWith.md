@@ -12,11 +12,8 @@ const invalid: Example = { userId: "abc_123" }; // [!code error]
 ```
 
 ```text
-error: value must start with "user_"
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { userId: "abc_123" }; // [!code error]
-   |                            ^^^^^^ @startsWith("user_")
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@startsWith("user_")` failed for `userId`: value must start with "user_"
+at /src/main.tyr:6:36
+const invalid: Example = { userId: "abc_123" };
+                                   ^^^^^^^^^
 ```

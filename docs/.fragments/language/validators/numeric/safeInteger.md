@@ -12,11 +12,9 @@ const invalid: Example = { largeId: 9007199254740993 }; // [!code error]
 ```
 
 ```text
-error: value must be a safe integer
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { largeId: 9007199254740993 }; // [!code error]
-   |                            ^^^^^^^ @safeInteger()
-   |
-   = note: validator-decorations-violation
+error[E0308]: type mismatch for `largeId`: expected `f64`, found `9007199254740993`
+at /src/main.tyr:6:28
+const invalid: Example = { largeId: 9007199254740993 };
+                           ^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```

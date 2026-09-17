@@ -12,11 +12,8 @@ const invalid: Example = { serverPort: 80 }; // [!code error]
 ```
 
 ```text
-error: value must be a registered port between 1024 and 49151
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { serverPort: 80 }; // [!code error]
-   |                            ^^^^^^^^^^ @port()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@port()` failed for `serverPort`: value must be a registered port between 1024 and 49151
+at /src/main.tyr:6:40
+const invalid: Example = { serverPort: 80 };
+                                       ^^
 ```

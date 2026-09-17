@@ -12,11 +12,8 @@ const invalid: Example = { status: "inactive" }; // [!code error]
 ```
 
 ```text
-error: value must be equal to "active"
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { status: "inactive" }; // [!code error]
-   |                            ^^^^^^ @equal("active")
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@equal("active")` failed for `status`: value must be equal to "active"
+at /src/main.tyr:6:36
+const invalid: Example = { status: "inactive" };
+                                   ^^^^^^^^^^
 ```

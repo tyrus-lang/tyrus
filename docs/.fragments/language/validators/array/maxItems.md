@@ -12,11 +12,8 @@ const invalid: Example = { selectedIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }; /
 ```
 
 ```text
-error: array must contain at most 10 items
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { selectedIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }; // [!code error]
-   |                            ^^^^^^^^^^^ @maxItems(10)
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@maxItems(10)` failed for `selectedIds`: array must contain at most 10 items
+at /src/main.tyr:6:41
+const invalid: Example = { selectedIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] };
+                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```

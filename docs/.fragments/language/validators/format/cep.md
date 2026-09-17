@@ -12,11 +12,8 @@ const invalid: Example = { postalCode: "12345" }; // [!code error]
 ```
 
 ```text
-error: value must be a valid Brazilian postal code
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { postalCode: "12345" }; // [!code error]
-   |                            ^^^^^^^^^^^ @cep()
-   |
-   = note: validator-decorations-violation
+error[validator-decorations-failed]: `@cep()` failed for `postalCode`: value must be a valid Brazilian postal code
+at /src/main.tyr:6:40
+const invalid: Example = { postalCode: "12345" };
+                                       ^^^^^^^
 ```
