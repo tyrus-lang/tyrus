@@ -1201,12 +1201,16 @@ fn skips_static_validator_diagnostics_for_dynamic_values() {
             };
             "#,
     );
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| diagnostic.code != "E3165"));
-    assert!(diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == "E3011"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E3165")
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E3011")
+    );
 }
 
 #[test]
@@ -1899,9 +1903,11 @@ fn accepts_recursive_owned_async_parameter_frames() {
             .any(|diagnostic| diagnostic.code == "E3086"),
         "{diagnostics:#?}"
     );
-    assert!(!diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == "E3087"));
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E3087")
+    );
 }
 
 #[test]
@@ -4312,7 +4318,9 @@ fn docs_auth_is_a_literal_naming_its_schemes() {
         "E0609",
     );
     assert_error(
-        &format!("{router}app.docs({{ auth: {{ bearerFormat: \"JWT\", apiKey: {{ name: \"k\", in: \"header\" }} }} }});"),
+        &format!(
+            "{router}app.docs({{ auth: {{ bearerFormat: \"JWT\", apiKey: {{ name: \"k\", in: \"header\" }} }} }});"
+        ),
         "E0308",
     );
     assert_error(

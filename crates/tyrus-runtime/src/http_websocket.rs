@@ -23,9 +23,9 @@
 use crate::abi::{TyrusArray, TyrusStringArray};
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
-use crate::types::{text, HttpRouter};
+use crate::types::{HttpRouter, text};
 use axum::extract::ws::{self as axum_ws, WebSocketUpgrade};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use std::ffi::c_void;
@@ -33,7 +33,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Weak};
-use tokio::sync::{mpsc, watch, Mutex};
+use tokio::sync::{Mutex, mpsc, watch};
 use tokio_tungstenite::tungstenite;
 use tyrus_string::TyrusString;
 
@@ -382,7 +382,7 @@ impl WebSocketHandle {
                             self.closed_receive()
                         } else {
                             Ok(None)
-                        }
+                        };
                     }
                     Some(Err(Failure::Closed)) => return Ok(None),
                     Some(Ok(message)) => return Ok(Some(message)),
@@ -1022,8 +1022,8 @@ fn accept(
             .map(|peer| peer.ip())
             .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
         let client = crate::http::client_address(peer, headers, &route.config);
-        if let Err(retry_after) = limiter.allow(client) {
-            return crate::http::rate_limited_response(retry_after);
+        if let Err(rejection) = limiter.allow(client) {
+            return crate::http::rate_limit_response(rejection);
         }
     }
     if let Some(refusal) = refused_by_pre_handlers(&route, &request) {
@@ -1122,6 +1122,8 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
     rate_limit_max: i64,
     rate_limit_window_millis: i64,
     rate_limit_global_max: i64,
+    rate_limit_ban: i64,
+    rate_limit_ban_window_millis: i64,
 ) -> i32 {
     let (Some(router), Some(handler), Ok(path)) =
         (unsafe { router.as_mut() }, handler, text(&path))
@@ -1153,10 +1155,12 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
         },
         route_params: crate::http::RouteParams::parse(&path),
         rate_limiter: (rate_limit_max >= 0 && rate_limit_window_millis >= 0).then(|| {
-            crate::http::RateLimiter::new_with_global(
+            crate::http::RateLimiter::new_with_ban(
                 rate_limit_max,
                 rate_limit_window_millis,
                 rate_limit_global_max,
+                rate_limit_ban,
+                rate_limit_ban_window_millis,
             )
         }),
     });

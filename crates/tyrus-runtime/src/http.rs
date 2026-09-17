@@ -421,6 +421,11 @@ struct RateLimitBucket {
     /// Token credit in nanosecond-token units. One request costs one full
     /// window, while credit refills continuously at `max / window` tokens.
     credit: u128,
+    /// Consecutive requests that exceeded this identity's own bucket.
+    /// Aggregate exhaustion is deliberately not counted here: a busy server
+    /// must not ban an otherwise well-behaved client.
+    exceedances: u64,
+    banned_until: Option<StdInstant>,
 }
 
 struct RateLimiterState {
@@ -442,11 +447,24 @@ pub(crate) struct RateLimiter {
     capacity: u128,
     global_capacity: Option<u128>,
     window_nanos: u128,
+    ban: Option<u64>,
+    ban_window: Duration,
     state: Mutex<RateLimiterState>,
 }
 
 impl RateLimiter {
+    #[cfg(test)]
     pub(crate) fn new_with_global(max: i64, window_millis: i64, global_max: i64) -> Arc<Self> {
+        Self::new_with_ban(max, window_millis, global_max, -1, -1)
+    }
+
+    pub(crate) fn new_with_ban(
+        max: i64,
+        window_millis: i64,
+        global_max: i64,
+        ban: i64,
+        ban_window_millis: i64,
+    ) -> Arc<Self> {
         // Invalid dynamic values fail closed. Literal values are rejected by the
         // type checker, but a runtime value must never silently disable a
         // declared rate limiter.
@@ -457,6 +475,13 @@ impl RateLimiter {
         let capacity = u128::from(max).saturating_mul(window_nanos);
         let global_max = (global_max >= 0).then(|| u64::try_from(global_max).unwrap_or(0));
         let global_capacity = global_max.map(|max| u128::from(max).saturating_mul(window_nanos));
+        let ban = (ban >= 0).then(|| u64::try_from(ban).unwrap_or(0));
+        let ban_window = Duration::from_millis(
+            u64::try_from(ban_window_millis)
+                .ok()
+                .filter(|_| ban.is_some())
+                .unwrap_or(window_millis),
+        );
         Arc::new(Self {
             max,
             global_max,
@@ -464,6 +489,8 @@ impl RateLimiter {
             capacity,
             global_capacity,
             window_nanos,
+            ban,
+            ban_window,
             state: Mutex::new(RateLimiterState {
                 buckets: HashMap::new(),
                 global: None,
@@ -471,11 +498,11 @@ impl RateLimiter {
         })
     }
 
-    pub(crate) fn allow(&self, peer: IpAddr) -> Result<(), Duration> {
+    pub(crate) fn allow(&self, peer: IpAddr) -> Result<(), RateLimitRejection> {
         self.allow_at(peer, StdInstant::now())
     }
 
-    fn allow_at(&self, peer: IpAddr, now: StdInstant) -> Result<(), Duration> {
+    fn allow_at(&self, peer: IpAddr, now: StdInstant) -> Result<(), RateLimitRejection> {
         let mut state = match self.state.lock() {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
@@ -503,32 +530,65 @@ impl RateLimiter {
         let bucket = buckets.entry(peer).or_insert(RateLimitBucket {
             updated_at: now,
             credit: self.capacity,
+            exceedances: 0,
+            banned_until: None,
         });
+        if let Some(until) = bucket.banned_until {
+            if now < until {
+                return Err(RateLimitRejection::Banned(until.duration_since(now)));
+            }
+            bucket.banned_until = None;
+            bucket.exceedances = 0;
+        }
         Self::refill(bucket, now, self.max, self.capacity);
         if let (Some(global_max), Some(global_capacity)) = (self.global_max, self.global_capacity) {
             let global = global.get_or_insert(RateLimitBucket {
                 updated_at: now,
                 credit: global_capacity,
+                exceedances: 0,
+                banned_until: None,
             });
             Self::refill(global, now, global_max, global_capacity);
             let identity_retry = Self::retry_after(bucket, self.window_nanos, self.max);
             let global_retry = Self::retry_after(global, self.window_nanos, global_max);
             if identity_retry.is_some() || global_retry.is_some() {
-                return Err(identity_retry
-                    .into_iter()
-                    .chain(global_retry)
-                    .max()
-                    .expect("a rejected rate limit has a retry duration"));
+                if let Some(retry) = global_retry {
+                    return Err(RateLimitRejection::Limited(retry));
+                }
+                return Err(self.reject_identity(
+                    bucket,
+                    identity_retry.expect("identity limit is rejected"),
+                    now,
+                ));
             }
             bucket.credit -= self.window_nanos;
             global.credit -= self.window_nanos;
+            bucket.exceedances = 0;
             return Ok(());
         }
         if let Some(retry) = Self::retry_after(bucket, self.window_nanos, self.max) {
-            return Err(retry);
+            return Err(self.reject_identity(bucket, retry, now));
         }
         bucket.credit -= self.window_nanos;
+        bucket.exceedances = 0;
         Ok(())
+    }
+
+    fn reject_identity(
+        &self,
+        bucket: &mut RateLimitBucket,
+        retry_after: Duration,
+        now: StdInstant,
+    ) -> RateLimitRejection {
+        let Some(ban) = self.ban else {
+            return RateLimitRejection::Limited(retry_after);
+        };
+        bucket.exceedances = bucket.exceedances.saturating_add(1);
+        if bucket.exceedances > ban {
+            bucket.banned_until = Some(now + self.ban_window);
+            return RateLimitRejection::Banned(self.ban_window);
+        }
+        RateLimitRejection::Limited(retry_after)
     }
 
     fn refill(bucket: &mut RateLimitBucket, now: StdInstant, max: u64, capacity: u128) {
@@ -548,6 +608,12 @@ impl RateLimiter {
             Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RateLimitRejection {
+    Limited(Duration),
+    Banned(Duration),
 }
 
 fn empty_json_object() -> String {
@@ -769,6 +835,32 @@ pub(crate) fn rate_limited_response(retry_after: Duration) -> Response<Body> {
         .header("content-length", body.len())
         .body(Body::from(body))
         .unwrap()
+}
+
+pub(crate) fn rate_limit_banned_response(retry_after: Duration) -> Response<Body> {
+    let retry_after_seconds = retry_after
+        .as_secs()
+        .saturating_add(u64::from(retry_after.subsec_nanos() != 0))
+        .max(1);
+    let body = http_error_json(
+        403,
+        "rate_limit_banned",
+        "Client identity is temporarily banned",
+    );
+    Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("retry-after", retry_after_seconds.to_string())
+        .header("content-length", body.len())
+        .body(Body::from(body))
+        .unwrap()
+}
+
+pub(crate) fn rate_limit_response(rejection: RateLimitRejection) -> Response<Body> {
+    match rejection {
+        RateLimitRejection::Limited(retry_after) => rate_limited_response(retry_after),
+        RateLimitRejection::Banned(retry_after) => rate_limit_banned_response(retry_after),
+    }
 }
 
 fn csrf_forbidden_response() -> Response<Body> {
@@ -1426,8 +1518,8 @@ async fn invoke(
     // it: a route that declares a limit has said what its limit is, and making
     // it pass both would mean a route could never be looser than the default.
     if let Some(rate_limiter) = rate_limiter.or(server_rate_limit) {
-        if let Err(retry_after) = rate_limiter.allow(client) {
-            return omit_body_for_head(rate_limited_response(retry_after), is_head);
+        if let Err(rejection) = rate_limiter.allow(client) {
+            return omit_body_for_head(rate_limit_response(rejection), is_head);
         }
     }
     let method = request.method().to_string();
@@ -2362,8 +2454,8 @@ fn reply_header_key(response: *const HttpResponse) -> usize {
     response as usize
 }
 
-fn reply_headers_lock(
-) -> std::sync::MutexGuard<'static, HashMap<usize, Vec<(HeaderName, HeaderValue)>>> {
+fn reply_headers_lock()
+-> std::sync::MutexGuard<'static, HashMap<usize, Vec<(HeaderName, HeaderValue)>>> {
     match REPLY_HEADERS.lock() {
         Ok(headers) => headers,
         Err(poisoned) => poisoned.into_inner(),
@@ -2483,6 +2575,8 @@ unsafe fn add_route(
     rate_limit_max: i64,
     rate_limit_window_millis: i64,
     rate_limit_global_max: i64,
+    rate_limit_ban: i64,
+    rate_limit_ban_window_millis: i64,
     route_flags: i64,
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
@@ -2511,10 +2605,12 @@ unsafe fn add_route(
     }
     let route_params = std::sync::Arc::new(RouteParams::parse(&path));
     let rate_limiter = (rate_limit_max >= 0 && rate_limit_window_millis >= 0).then(|| {
-        RateLimiter::new_with_global(
+        RateLimiter::new_with_ban(
             rate_limit_max,
             rate_limit_window_millis,
             rate_limit_global_max,
+            rate_limit_ban,
+            rate_limit_ban_window_millis,
         )
     });
     let pre_handlers = collect_pre_handlers(pre_handlers, pre_handlers_len);
@@ -2596,6 +2692,8 @@ macro_rules! route_function {
             rate_limit_max: i64,
             rate_limit_window_millis: i64,
             rate_limit_global_max: i64,
+            rate_limit_ban: i64,
+            rate_limit_ban_window_millis: i64,
             route_flags: i64,
             pre_handlers: *const HttpPreHandler,
             pre_handlers_len: usize,
@@ -2608,6 +2706,8 @@ macro_rules! route_function {
                 rate_limit_max,
                 rate_limit_window_millis,
                 rate_limit_global_max,
+                rate_limit_ban,
+                rate_limit_ban_window_millis,
                 route_flags,
                 pre_handlers,
                 pre_handlers_len,
@@ -2649,18 +2749,32 @@ pub unsafe extern "C" fn tyrus_http_router_rate_limit(
     max: i64,
     window_millis: i64,
     global_max: i64,
+    ban: i64,
+    ban_window_millis: i64,
 ) -> i32 {
     let Some(router) = router.as_mut() else {
         return -1;
     };
-    if max <= 0 || window_millis <= 0 || global_max == 0 || global_max < -1 {
+    if max <= 0
+        || window_millis <= 0
+        || global_max == 0
+        || global_max < -1
+        || ban < -1
+        || (ban >= 0 && ban_window_millis != -1 && ban_window_millis <= 0)
+    {
         return -1;
     }
     let mut config = match router.config.write() {
         Ok(config) => config,
         Err(poisoned) => poisoned.into_inner(),
     };
-    config.rate_limit = Some(RateLimiter::new_with_global(max, window_millis, global_max));
+    config.rate_limit = Some(RateLimiter::new_with_ban(
+        max,
+        window_millis,
+        global_max,
+        ban,
+        ban_window_millis,
+    ));
     0
 }
 
@@ -3444,7 +3558,7 @@ where
 
 #[cfg(unix)]
 async fn watch_shutdown_signals() {
-    use tokio::signal::unix::{signal, SignalKind};
+    use tokio::signal::unix::{SignalKind, signal};
     let (Ok(mut interrupt), Ok(mut terminate)) = (
         signal(SignalKind::interrupt()),
         signal(SignalKind::terminate()),
@@ -3569,11 +3683,7 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
         slot.set(pending);
         failed
     });
-    if failed {
-        -1
-    } else {
-        0
-    }
+    if failed { -1 } else { 0 }
 }
 
 /// Allocates the optional `content_type` box the response ABI expects.
@@ -4580,12 +4690,16 @@ mod route_params_tests {
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let start = StdInstant::now();
         assert!(limiter.allow_at(peer.clone(), start).is_ok());
-        assert!(limiter
-            .allow_at(peer.clone(), start + Duration::from_millis(999))
-            .is_err());
-        assert!(limiter
-            .allow_at(peer, start + Duration::from_millis(1_000))
-            .is_ok());
+        assert!(
+            limiter
+                .allow_at(peer.clone(), start + Duration::from_millis(999))
+                .is_err()
+        );
+        assert!(
+            limiter
+                .allow_at(peer, start + Duration::from_millis(1_000))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -4597,15 +4711,21 @@ mod route_params_tests {
         assert!(limiter.allow_at(peer, start).is_ok());
         // Half a window creates exactly one token, not a new two-request
         // window as the old fixed-window implementation did.
-        assert!(limiter
-            .allow_at(peer, start + Duration::from_millis(500))
-            .is_ok());
-        assert!(limiter
-            .allow_at(peer, start + Duration::from_millis(999))
-            .is_err());
-        assert!(limiter
-            .allow_at(peer, start + Duration::from_millis(1_000))
-            .is_ok());
+        assert!(
+            limiter
+                .allow_at(peer, start + Duration::from_millis(500))
+                .is_ok()
+        );
+        assert!(
+            limiter
+                .allow_at(peer, start + Duration::from_millis(999))
+                .is_err()
+        );
+        assert!(
+            limiter
+                .allow_at(peer, start + Duration::from_millis(1_000))
+                .is_ok()
+        );
     }
 
     #[test]
@@ -4621,6 +4741,51 @@ mod route_params_tests {
     }
 
     #[test]
+    fn rate_limiter_bans_after_configured_identity_exceedances() {
+        let limiter = RateLimiter::new_with_ban(1, 1_000, -1, 2, 5_000);
+        let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let start = StdInstant::now();
+        assert!(limiter.allow_at(peer, start).is_ok());
+        assert_eq!(
+            limiter.allow_at(peer, start),
+            Err(RateLimitRejection::Limited(Duration::from_secs(1)))
+        );
+        assert!(matches!(
+            limiter.allow_at(peer, start),
+            Err(RateLimitRejection::Limited(_))
+        ));
+        assert_eq!(
+            limiter.allow_at(peer, start),
+            Err(RateLimitRejection::Banned(Duration::from_secs(5)))
+        );
+        assert!(matches!(
+            limiter.allow_at(peer, start + Duration::from_secs(1)),
+            Err(RateLimitRejection::Banned(_))
+        ));
+    }
+
+    #[test]
+    fn global_limit_does_not_accumulate_identity_ban_strikes() {
+        let limiter = RateLimiter::new_with_ban(2, 1_000, 1, 0, 5_000);
+        let first = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let second = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+        let start = StdInstant::now();
+        assert!(limiter.allow_at(first, start).is_ok());
+        assert!(matches!(
+            limiter.allow_at(second, start),
+            Err(RateLimitRejection::Limited(_))
+        ));
+        assert!(matches!(
+            limiter.allow_at(second, start),
+            Err(RateLimitRejection::Limited(_))
+        ));
+        assert_eq!(
+            limiter.state.lock().unwrap().buckets[&second].exceedances,
+            0
+        );
+    }
+
+    #[test]
     fn rejected_global_limit_does_not_spend_the_identity_token() {
         let limiter = RateLimiter::new_with_global(2, 1_000, 1);
         let first = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
@@ -4633,9 +4798,11 @@ mod route_params_tests {
         drop(state);
         // At one second both buckets have refilled, and the second identity can
         // use its original credit because the rejected request did not spend it.
-        assert!(limiter
-            .allow_at(second, start + Duration::from_millis(1_000))
-            .is_ok());
+        assert!(
+            limiter
+                .allow_at(second, start + Duration::from_millis(1_000))
+                .is_ok()
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use crate::ast::ExprKind;
 use crate::ast::{
-    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
-    EnumPayload, Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, OnFail, OnFailHandler,
-    Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
+    AssignOp, BehaviorInterfaceInfo, BinOp, EnumPayload, Expr, Field, FloatLiteral, FormatSpec,
+    Item, MatchPattern, OnFail, OnFailHandler, Param, ParamPattern, Program, ResolvedEnum, Stmt,
+    TemplatePart, Type, ValidatorDecorator, contains_outer_topic, desugar_pipeline, resolve_enum,
 };
 use crate::ast::{DeferKind, StmtKind};
 use crate::async_types::{
@@ -11,10 +11,10 @@ use crate::async_types::{
 };
 use crate::borrow_checker::closure_capture_names;
 use crate::span::Span;
-use crate::type_resolve::{project_object_fields, ObjectProjectionMode};
+use crate::type_resolve::{ObjectProjectionMode, project_object_fields};
 use crate::validators::{
-    regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
-    validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
+    ValidatorDiagnosticSeverity, regex_runtime_pattern_with_context, validate_decorator,
+    validate_decorator_set, validate_literal_value, validator_display,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -4258,7 +4258,7 @@ impl TypeChecker {
                         ),
                         statement.span,
                         vec![
-                            "handle the cleanup failure before the finalizer completes".to_string()
+                            "handle the cleanup failure before the finalizer completes".to_string(),
                         ],
                     );
                 }
@@ -7157,7 +7157,7 @@ impl TypeChecker {
                             "the task passed to `spawn` must be an `async` function".to_string(),
                             task.span,
                             vec![
-                                "mark the function `async`, e.g. `async () => { ... }`".to_string()
+                                "mark the function `async`, e.g. `async () => { ... }`".to_string(),
                             ],
                         );
                         return ValueType::Error;
@@ -16013,6 +16013,8 @@ impl TypeChecker {
         };
         let mut seen_max = false;
         let mut seen_time_window = false;
+        let mut seen_ban = false;
+        let mut ban_window: Option<&Expr> = None;
         for (field, value) in fields {
             match field.as_str() {
                 "max" => {
@@ -16048,6 +16050,23 @@ impl TypeChecker {
                     seen_time_window = true;
                     self.check_http_config_time_window_in(value, subject);
                 }
+                "ban" => {
+                    seen_ban = true;
+                    let actual = self.check_expr(value);
+                    self.require_http_config_integer("ban", &actual);
+                    if matches!(value.kind(), ExprKind::IntLit(number) if *number < 0) {
+                        self.error_at_with_help(
+                            "E0707",
+                            format!("{subject} `rateLimit.ban` cannot be negative"),
+                            value.span,
+                            vec!["use `0` to ban an identity on its first exceeded request, or leave `ban` out".to_string()],
+                        );
+                    }
+                }
+                "banWindow" => {
+                    ban_window = Some(value);
+                    self.check_http_config_time_window_in(value, subject);
+                }
                 _ => {
                     self.check_expr(value);
                     self.error(
@@ -16070,6 +16089,14 @@ impl TypeChecker {
                 "E2741",
                 format!("{subject} `rateLimit` is missing required field `timeWindow`"),
                 Some("rateLimit"),
+            );
+        }
+        if ban_window.is_some() && !seen_ban {
+            self.error_at_with_help(
+                "E2741",
+                format!("{subject} `rateLimit.banWindow` requires `ban`"),
+                ban_window.expect("checked above").span,
+                vec!["add `ban` or remove `banWindow`".to_string()],
             );
         }
     }
@@ -20963,16 +20990,20 @@ fn is_rwlock_guard_typed(ty: &Type) -> bool {
 /// "this call is spawning a task" for the `E3030` and
 /// `E3031` diagnostics below.
 fn is_spawn_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
-    let [Type::Function {
-        params: task_params,
-        ret: task_ret,
-    }] = params
+    let [
+        Type::Function {
+            params: task_params,
+            ret: task_ret,
+        },
+    ] = params
     else {
         return false;
     };
@@ -21002,9 +21033,11 @@ fn is_spawn_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: 
 /// specific native export it came from, so recognizing `channel` for the
 /// unsupported-payload check below is a structural match.
 fn is_channel_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -21039,9 +21072,11 @@ fn is_channel_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret
 /// it came from, so recognizing `Mutex<T>(...)` for the unsupported-payload
 /// check below is a structural match.
 fn is_mutex_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -21070,9 +21105,11 @@ fn is_supported_mutex_payload(ty: &Type) -> bool {
 /// Whether `(type_params, params, ret)` has exactly `RwLock`'s constructor
 /// shape: `<T>(value: T): RwLock<T>`. Same rationale as `is_mutex_shaped`.
 fn is_rwlock_shaped(type_params: &[crate::ast::TypeParam], params: &[Type], ret: &Type) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -21106,9 +21143,11 @@ fn is_join_handle_array_consuming_shaped(
     type_params: &[crate::ast::TypeParam],
     params: &[Type],
 ) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };

@@ -152,7 +152,9 @@ struct HttpRouteOptions<'a> {
 struct HttpRouteRateLimit<'a> {
     max: &'a Expr,
     global_max: Option<&'a Expr>,
+    ban: Option<&'a Expr>,
     window_millis: i64,
+    ban_window_millis: i64,
 }
 
 /// Lowers `config.bodyLimit` (already validated by the type checker) to the i64
@@ -232,10 +234,28 @@ fn http_route_rate_limit<'a>(fields: &'a [(String, Expr)]) -> Option<HttpRouteRa
         .iter()
         .find(|(field, _)| field == "globalMax")
         .map(|(_, value)| value);
+    let ban = rate_limit
+        .iter()
+        .find(|(field, _)| field == "ban")
+        .map(|(_, value)| value);
+    let ban_window_millis = rate_limit
+        .iter()
+        .find(|(field, _)| field == "banWindow")
+        .and_then(|(_, value)| match value.kind() {
+            ExprKind::StrLit(window) => tyrus_core::http_config::parse_time_window(window)
+                .ok()?
+                .as_millis()
+                .try_into()
+                .ok(),
+            _ => None,
+        })
+        .unwrap_or(window_millis);
     Some(HttpRouteRateLimit {
         max,
         global_max,
+        ban,
         window_millis,
+        ban_window_millis,
     })
 }
 
@@ -1631,18 +1651,46 @@ impl<'ctx> Codegen<'ctx> {
                 Some(_) => {
                     return Err(
                         "error: `rateLimit.globalMax` must be an integer literal".to_string()
-                    )
+                    );
                 }
                 None => -1,
             };
             let window_millis = tyrus_core::http_config::parse_time_window(window)
                 .map_err(|reason| format!("error: {reason}"))?
                 .as_millis();
+            let ban = match fields
+                .iter()
+                .find(|(name, _)| name == "ban")
+                .map(|(_, value)| value.kind())
+            {
+                Some(ExprKind::IntLit(ban)) => *ban,
+                Some(_) => {
+                    return Err("error: `rateLimit.ban` must be an integer literal".to_string());
+                }
+                None => -1,
+            };
+            let ban_window_millis = match fields
+                .iter()
+                .find(|(name, _)| name == "banWindow")
+                .map(|(_, value)| value.kind())
+            {
+                Some(ExprKind::StrLit(window)) => {
+                    tyrus_core::http_config::parse_time_window(window)
+                        .map_err(|reason| format!("error: {reason}"))?
+                        .as_millis()
+                }
+                Some(_) => {
+                    return Err("error: `rateLimit.banWindow` must be a string literal".to_string());
+                }
+                None => window_millis,
+            };
             let i64_type = self.context.i64_type();
             let function = self.declare_libc_fn(
                 "tyrus_http_router_rate_limit",
                 &[
                     pointer.into(),
+                    i64_type.into(),
+                    i64_type.into(),
                     i64_type.into(),
                     i64_type.into(),
                     i64_type.into(),
@@ -1666,6 +1714,15 @@ impl<'ctx> Codegen<'ctx> {
                             .into(),
                         i64_type
                             .const_int(i64::try_from(global_max).unwrap_or(i64::MAX) as u64, true)
+                            .into(),
+                        i64_type
+                            .const_int(i64::try_from(ban).unwrap_or(i64::MAX) as u64, true)
+                            .into(),
+                        i64_type
+                            .const_int(
+                                i64::try_from(ban_window_millis).unwrap_or(i64::MAX) as u64,
+                                true,
+                            )
                             .into(),
                     ],
                     "http_rate_limit",
@@ -1824,9 +1881,13 @@ impl<'ctx> Codegen<'ctx> {
         };
         let i64_type = self.context.i64_type();
         let usize_type = self.usize_type();
-        let (rate_limit_max, rate_limit_window_millis, rate_limit_global_max) = match &route
-            .rate_limit
-        {
+        let (
+            rate_limit_max,
+            rate_limit_window_millis,
+            rate_limit_global_max,
+            rate_limit_ban,
+            rate_limit_ban_window_millis,
+        ) = match &route.rate_limit {
             Some(rate_limit) => (
                 self.emit_expr_as(rate_limit.max, &Type::I64)?
                     .into_int_value(),
@@ -1835,8 +1896,19 @@ impl<'ctx> Codegen<'ctx> {
                     Some(global_max) => self.emit_expr_as(global_max, &Type::I64)?.into_int_value(),
                     None => i64_type.const_int((-1_i64) as u64, true),
                 },
+                match rate_limit.ban {
+                    Some(ban) => self.emit_expr_as(ban, &Type::I64)?.into_int_value(),
+                    None => i64_type.const_int((-1_i64) as u64, true),
+                },
+                if rate_limit.ban.is_some() {
+                    i64_type.const_int(rate_limit.ban_window_millis as u64, false)
+                } else {
+                    i64_type.const_int((-1_i64) as u64, true)
+                },
             ),
             None => (
+                i64_type.const_int((-1_i64) as u64, true),
+                i64_type.const_int((-1_i64) as u64, true),
                 i64_type.const_int((-1_i64) as u64, true),
                 i64_type.const_int((-1_i64) as u64, true),
                 i64_type.const_int((-1_i64) as u64, true),
@@ -1845,12 +1917,15 @@ impl<'ctx> Codegen<'ctx> {
         let (pre_handlers_ptr, pre_handlers_len) = self.emit_http_pre_handlers(&route)?;
         let params = if path.is_some() {
             // (router, path, callback, body_limit, rate_limit_max,
-            //  rate_limit_window_millis, rate_limit_global_max, route_flags,
+            //  rate_limit_window_millis, rate_limit_global_max, rate_limit_ban,
+            //  rate_limit_ban_window_millis, route_flags,
             //  pre_handlers, pre_handlers_len)
             vec![
                 pointer.into(),
                 self.string_abi_type(),
                 pointer.into(),
+                i64_type.into(),
+                i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
@@ -1879,6 +1954,8 @@ impl<'ctx> Codegen<'ctx> {
             values.push(rate_limit_max.into());
             values.push(rate_limit_window_millis.into());
             values.push(rate_limit_global_max.into());
+            values.push(rate_limit_ban.into());
+            values.push(rate_limit_ban_window_millis.into());
             let body_schema = route
                 .contract
                 .request_schemas
@@ -2373,25 +2450,39 @@ impl<'ctx> Codegen<'ctx> {
         let usize_type = self.usize_type();
         // A route's own limit replaces the server-wide one, as it does for an
         // HTTP route; `-1` is an omitted limit.
-        let (rate_limit_max, rate_limit_window_millis, rate_limit_global_max) =
-            match http_route_rate_limit(fields) {
-                Some(rate_limit) => (
-                    self.emit_expr_as(rate_limit.max, &Type::I64)?
-                        .into_int_value(),
-                    i64_type.const_int(rate_limit.window_millis as u64, false),
-                    match rate_limit.global_max {
-                        Some(global_max) => {
-                            self.emit_expr_as(global_max, &Type::I64)?.into_int_value()
-                        }
-                        None => i64_type.const_int((-1_i64) as u64, true),
-                    },
-                ),
-                None => (
-                    i64_type.const_int((-1_i64) as u64, true),
-                    i64_type.const_int((-1_i64) as u64, true),
-                    i64_type.const_int((-1_i64) as u64, true),
-                ),
-            };
+        let (
+            rate_limit_max,
+            rate_limit_window_millis,
+            rate_limit_global_max,
+            rate_limit_ban,
+            rate_limit_ban_window_millis,
+        ) = match http_route_rate_limit(fields) {
+            Some(rate_limit) => (
+                self.emit_expr_as(rate_limit.max, &Type::I64)?
+                    .into_int_value(),
+                i64_type.const_int(rate_limit.window_millis as u64, false),
+                match rate_limit.global_max {
+                    Some(global_max) => self.emit_expr_as(global_max, &Type::I64)?.into_int_value(),
+                    None => i64_type.const_int((-1_i64) as u64, true),
+                },
+                match rate_limit.ban {
+                    Some(ban) => self.emit_expr_as(ban, &Type::I64)?.into_int_value(),
+                    None => i64_type.const_int((-1_i64) as u64, true),
+                },
+                if rate_limit.ban.is_some() {
+                    i64_type.const_int(rate_limit.ban_window_millis as u64, false)
+                } else {
+                    i64_type.const_int((-1_i64) as u64, true)
+                },
+            ),
+            None => (
+                i64_type.const_int((-1_i64) as u64, true),
+                i64_type.const_int((-1_i64) as u64, true),
+                i64_type.const_int((-1_i64) as u64, true),
+                i64_type.const_int((-1_i64) as u64, true),
+                i64_type.const_int((-1_i64) as u64, true),
+            ),
+        };
         let max_message_bytes = match field("maxMessageBytes") {
             Some(value) => self.emit_expr_as(value, &Type::I64)?.into_int_value(),
             None => i64_type.const_int((-1_i64) as u64, true),
@@ -2407,6 +2498,8 @@ impl<'ctx> Codegen<'ctx> {
                 i64_type.into(),
                 pointer.into(),
                 usize_type.into(),
+                i64_type.into(),
+                i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
                 i64_type.into(),
@@ -2429,6 +2522,8 @@ impl<'ctx> Codegen<'ctx> {
                     rate_limit_max.into(),
                     rate_limit_window_millis.into(),
                     rate_limit_global_max.into(),
+                    rate_limit_ban.into(),
+                    rate_limit_ban_window_millis.into(),
                 ],
                 "http_ws",
             )
@@ -4211,68 +4306,69 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_string_release(text)?;
             return Ok(());
         }
-        let (runtime, value): (&str, BasicMetadataValueEnum<'ctx>) =
-            match transparent_codegen_type(ty) {
-                Type::Str => (
-                    "tyrus_json_builder_add_string",
-                    value.into_struct_value().into(),
-                ),
-                Type::Bool => ("tyrus_json_builder_add_bool", value.into_int_value().into()),
-                Type::F32 => {
-                    let widened = self
-                        .builder
-                        .build_float_ext(
-                            value.into_float_value(),
-                            self.context.f64_type(),
-                            "http.json.f64",
-                        )
-                        .map_err(|error| error.to_string())?;
-                    ("tyrus_json_builder_add_f64", widened.into())
-                }
-                Type::F64 => (
-                    "tyrus_json_builder_add_f64",
-                    value.into_float_value().into(),
-                ),
-                Type::Decimal => {
-                    let decimal = self
-                        .builder
-                        .build_alloca(self.llvm_type(&Type::Decimal), "http.json.decimal")
-                        .map_err(|error| error.to_string())?;
-                    self.builder
-                        .build_store(decimal, value)
-                        .map_err(|error| error.to_string())?;
-                    ("tyrus_json_builder_add_decimal", decimal.into())
-                }
-                Type::I32 | Type::Isize => {
-                    let widened = self
-                        .builder
-                        .build_int_s_extend(
-                            value.into_int_value(),
-                            self.context.i64_type(),
-                            "http.json.i64",
-                        )
-                        .map_err(|error| error.to_string())?;
-                    ("tyrus_json_builder_add_i64", widened.into())
-                }
-                Type::I64 => ("tyrus_json_builder_add_i64", value.into_int_value().into()),
-                Type::U32 | Type::Usize => {
-                    let widened = self
-                        .builder
-                        .build_int_z_extend(
-                            value.into_int_value(),
-                            self.context.i64_type(),
-                            "http.json.u64",
-                        )
-                        .map_err(|error| error.to_string())?;
-                    ("tyrus_json_builder_add_u64", widened.into())
-                }
-                Type::U64 => ("tyrus_json_builder_add_u64", value.into_int_value().into()),
-                other => {
-                    return Err(format!(
+        let (runtime, value): (&str, BasicMetadataValueEnum<'ctx>) = match transparent_codegen_type(
+            ty,
+        ) {
+            Type::Str => (
+                "tyrus_json_builder_add_string",
+                value.into_struct_value().into(),
+            ),
+            Type::Bool => ("tyrus_json_builder_add_bool", value.into_int_value().into()),
+            Type::F32 => {
+                let widened = self
+                    .builder
+                    .build_float_ext(
+                        value.into_float_value(),
+                        self.context.f64_type(),
+                        "http.json.f64",
+                    )
+                    .map_err(|error| error.to_string())?;
+                ("tyrus_json_builder_add_f64", widened.into())
+            }
+            Type::F64 => (
+                "tyrus_json_builder_add_f64",
+                value.into_float_value().into(),
+            ),
+            Type::Decimal => {
+                let decimal = self
+                    .builder
+                    .build_alloca(self.llvm_type(&Type::Decimal), "http.json.decimal")
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_store(decimal, value)
+                    .map_err(|error| error.to_string())?;
+                ("tyrus_json_builder_add_decimal", decimal.into())
+            }
+            Type::I32 | Type::Isize => {
+                let widened = self
+                    .builder
+                    .build_int_s_extend(
+                        value.into_int_value(),
+                        self.context.i64_type(),
+                        "http.json.i64",
+                    )
+                    .map_err(|error| error.to_string())?;
+                ("tyrus_json_builder_add_i64", widened.into())
+            }
+            Type::I64 => ("tyrus_json_builder_add_i64", value.into_int_value().into()),
+            Type::U32 | Type::Usize => {
+                let widened = self
+                    .builder
+                    .build_int_z_extend(
+                        value.into_int_value(),
+                        self.context.i64_type(),
+                        "http.json.u64",
+                    )
+                    .map_err(|error| error.to_string())?;
+                ("tyrus_json_builder_add_u64", widened.into())
+            }
+            Type::U64 => ("tyrus_json_builder_add_u64", value.into_int_value().into()),
+            other => {
+                return Err(format!(
                     "error: HTTP response schema field `{field}` uses unsupported type `{other}`"
                 ));
-                }
-            };
+            }
+        };
         let i32_type = self.context.i32_type();
         let value_type = match transparent_codegen_type(ty) {
             Type::Str => self.string_abi_type(),

@@ -2276,7 +2276,9 @@ impl<'ctx> Codegen<'ctx> {
                             })?;
                         let Type::Array(element_type) = transparent_codegen_type(&array_type)
                         else {
-                            return Err(format!("error: array match pattern requires an array subject, found `{array_type}`"));
+                            return Err(format!(
+                                "error: array match pattern requires an array subject, found `{array_type}`"
+                            ));
                         };
                         let element_type = element_type.as_ref().clone();
                         let has_rest = elements.last().is_some_and(MatchArrayElement::is_rest);

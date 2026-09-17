@@ -18,7 +18,7 @@ use tyrus_string::TyrusString;
 
 use crate::handles::*;
 use crate::panic::tyrus_panic;
-use crate::sandbox::{unavailable, FS_ERROR, OS_ERROR};
+use crate::sandbox::{FS_ERROR, OS_ERROR, unavailable};
 use crate::stubs::BoxedPayload;
 use std::ffi::{c_char, c_void};
 
@@ -1910,6 +1910,8 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
     rate_limit_max: i64,
     rate_limit_window_millis: i64,
     rate_limit_global_max: i64,
+    rate_limit_ban: i64,
+    rate_limit_ban_window_millis: i64,
 ) -> i32 {
     unsafe { websocket_unavailable() }
 }

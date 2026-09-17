@@ -1349,7 +1349,8 @@ pub fn tls_options_fields() -> Vec<Field> {
 ///
 /// `max` and `timeWindow` are required: a `max` with no window has no window to
 /// count in, and a window with no `max` has nothing to count to. `globalMax`
-/// optionally adds one shared cap across client identities. The window is a
+/// optionally adds one shared cap across client identities. `ban` optionally
+/// turns repeated identity-limit exceedances into a temporary 403. The window is a
 /// string rather than a number of milliseconds because it is read during
 /// compilation, which is what makes a malformed one a compiler error instead
 /// of a server that starts without the limit the program asked for.
@@ -1358,6 +1359,8 @@ pub fn rate_limit_fields() -> Vec<Field> {
         field("max", Type::I32),
         field("timeWindow", Type::Str),
         optional_field("globalMax", Type::I32),
+        optional_field("ban", Type::I32),
+        optional_field("banWindow", Type::Str),
     ]
 }
 

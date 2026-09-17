@@ -2808,7 +2808,7 @@ impl<'ctx> Codegen<'ctx> {
             other => {
                 return Err(format!(
                     "internal: unsupported automatic JSON array element `{other}`"
-                ))
+                ));
             }
         };
         let add = self.declare_libc_fn(
@@ -3343,10 +3343,10 @@ impl<'ctx> Codegen<'ctx> {
             Type::F64 => "tyrus_json_document_get_f64",
             Type::Decimal => "tyrus_json_document_get_decimal",
             Type::Array(element) => {
-                return self.emit_automatic_json_array_field(document, field, element)
+                return self.emit_automatic_json_array_field(document, field, element);
             }
             Type::Named(name) => {
-                return self.emit_automatic_json_nested_field(document, field, name)
+                return self.emit_automatic_json_nested_field(document, field, name);
             }
             Type::Union(variants) => {
                 let variants = variants.clone();
@@ -3362,7 +3362,7 @@ impl<'ctx> Codegen<'ctx> {
             other => {
                 return Err(format!(
                     "internal: unsupported automatic JSON field type `{other}`"
-                ))
+                ));
             }
         };
         let get = self.declare_libc_fn(
@@ -4048,7 +4048,7 @@ impl<'ctx> Codegen<'ctx> {
                 other => {
                     return Err(format!(
                         "internal: unsupported automatic JSON array element `{other}`"
-                    ))
+                    ));
                 }
             };
             let get_element = self.declare_libc_fn(

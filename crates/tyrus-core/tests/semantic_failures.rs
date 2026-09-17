@@ -461,6 +461,10 @@ fn rejects_semantically_invalid_programs() {
             "E0707",
         ),
         (
+            "interface RateLimit { max: i32; timeWindow: string; ban?: i32; banWindow?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, banWindow: '1 minute', timeWindow: '1 minute' });",
+            "E2741",
+        ),
+        (
             "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, timeWindow: '2 fortnights' });",
             "E3115",
         ),

@@ -2986,7 +2986,7 @@ impl<'ctx> Codegen<'ctx> {
                             }),
                         ),
                         _ => {
-                            return Err(format!("error: unsupported ChildProcess field `{field}`"))
+                            return Err(format!("error: unsupported ChildProcess field `{field}`"));
                         }
                     };
                     let accessor =
@@ -14141,11 +14141,13 @@ impl<'ctx> Codegen<'ctx> {
                     "race" | "any" => {
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![type_args
-                                .first()
-                                .cloned()
-                                .or_else(|| self.promise_combinator_payload(args))
-                                .unwrap_or(Type::Unknown)],
+                            args: vec![
+                                type_args
+                                    .first()
+                                    .cloned()
+                                    .or_else(|| self.promise_combinator_payload(args))
+                                    .unwrap_or(Type::Unknown),
+                            ],
                         });
                     }
                     "withResolvers" => {
@@ -16238,11 +16240,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         };
         self.builder.build_store(ptr, result).unwrap();
-        if is_post {
-            Ok(val)
-        } else {
-            Ok(result)
-        }
+        if is_post { Ok(val) } else { Ok(result) }
     }
 
     /// Whether a ternary arm can be evaluated unconditionally, which is what

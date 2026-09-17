@@ -46,8 +46,8 @@ use llvm_sys::target::{
 };
 use tyrus_core::ast::{Item, Program, Stmt, StmtKind};
 
-use crate::core::capture_stdout;
 use crate::Codegen;
+use crate::core::capture_stdout;
 
 /// A persistent in-process JIT engine for a REPL session.
 ///

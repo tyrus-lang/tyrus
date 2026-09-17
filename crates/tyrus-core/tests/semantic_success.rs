@@ -533,7 +533,7 @@ fn accepts_http_router_configuration() {
                 response: { 200: HealthResponse },
                 config: {
                     bodyLimit: "5mb",
-                    rateLimit: { max: 20, globalMax: 100, timeWindow: "1 minute" }
+                    rateLimit: { max: 20, globalMax: 100, ban: 3, banWindow: "15 minutes", timeWindow: "1 minute" }
                 },
                 handler: health
             });
@@ -543,7 +543,7 @@ fn accepts_http_router_configuration() {
                 handler: health
             });
             try {
-                app.rateLimit({ max: 100, globalMax: 500, timeWindow: "1 minute" });
+                app.rateLimit({ max: 100, globalMax: 500, ban: 3, banWindow: "15 minutes", timeWindow: "1 minute" });
                 app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024, headerTimeout: "10s", maxHeaderSize: "32kib", maxConnections: 512, keepAlive: true, tls: { cert: "certs/server.crt", key: "certs/server.key" } });
             } catch (error: HttpError) {
                 console.log(error.code);
