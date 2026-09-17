@@ -168,6 +168,7 @@ impl<'ctx> Codegen<'ctx> {
             env_startup: None,
             worker_threads: None,
             development_https: false,
+            http_rate_limit: None,
             env_var_types: HashMap::new(),
             env_validation_mode: false,
             validation_target_path: Vec::new(),
@@ -196,6 +197,10 @@ impl<'ctx> Codegen<'ctx> {
 
     pub fn set_development_https(&mut self) {
         self.development_https = true;
+    }
+
+    pub fn set_http_rate_limit(&mut self, limit: (u64, u64, Option<u64>)) {
+        self.http_rate_limit = Some(limit);
     }
 
     pub fn set_sealed_env_schema(

@@ -31,6 +31,14 @@ unsafe fn stream_unavailable() -> ! {
     }
 }
 
+#[no_mangle]
+pub extern "C" fn tyrus_runtime_configure_http_rate_limit(
+    max: i64,
+    window_millis: i64,
+    global_max: i64,
+) {
+}
+
 unsafe fn process_unavailable() -> ! {
     unsafe {
         tyrus_panic(

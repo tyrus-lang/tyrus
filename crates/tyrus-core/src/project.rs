@@ -269,6 +269,8 @@ pub struct ProjectConfig {
     #[serde(default)]
     pub runtime: RuntimeConfig,
     #[serde(default)]
+    pub http: HttpConfig,
+    #[serde(default)]
     pub development: DevelopmentConfig,
 }
 
@@ -312,6 +314,24 @@ pub struct SecurityConfig {
 pub struct RuntimeConfig {
     #[serde(rename = "workerThreads", default)]
     pub worker_threads: Option<u32>,
+}
+
+/// Project-wide HTTP defaults baked into the compiled program.
+#[derive(Deserialize, Serialize, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct HttpConfig {
+    #[serde(rename = "rateLimit", default)]
+    pub rate_limit: Option<HttpRateLimitConfig>,
+}
+
+#[derive(Deserialize, Serialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct HttpRateLimitConfig {
+    pub max: u64,
+    #[serde(rename = "timeWindow")]
+    pub time_window: String,
+    #[serde(rename = "globalMax", default)]
+    pub global_max: Option<u64>,
 }
 
 /// Settings that apply only while `TYRUS_ENV=development`.

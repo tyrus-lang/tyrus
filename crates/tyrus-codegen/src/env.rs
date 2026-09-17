@@ -72,6 +72,28 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         }
 
+        if let Some((max, window_millis, global_max)) = self.http_rate_limit.take() {
+            let i64_type = self.context.i64_type();
+            let configure = self.declare_libc_fn(
+                "tyrus_runtime_configure_http_rate_limit",
+                &[i64_type.into(), i64_type.into(), i64_type.into()],
+                None,
+            );
+            self.builder
+                .build_call(
+                    configure,
+                    &[
+                        i64_type.const_int(max, false).into(),
+                        i64_type.const_int(window_millis, false).into(),
+                        i64_type
+                            .const_int(global_max.unwrap_or(u64::MAX), true)
+                            .into(),
+                    ],
+                    "",
+                )
+                .unwrap();
+        }
+
         let Some(startup) = self.env_startup.take() else {
             return Ok(());
         };

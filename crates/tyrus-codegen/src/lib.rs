@@ -442,6 +442,8 @@ pub struct Codegen<'ctx> {
     /// startup, so it is emitted exactly once.
     worker_threads: Option<u32>,
     development_https: bool,
+    /// Project-level HTTP rate limit installed before user code creates routers.
+    http_rate_limit: Option<(u64, u64, Option<u64>)>,
     /// Declared type of each env variable, for `process.env.<NAME>` lowering.
     env_var_types: HashMap<String, Type>,
     env_validation_mode: bool,
@@ -643,6 +645,7 @@ pub fn compile_with_env_options_and_target(
         target,
         None,
         false,
+        None,
     )
 }
 
@@ -661,6 +664,7 @@ pub fn compile_with_runtime_options(
     target: CompileTarget,
     worker_threads: Option<u32>,
     development_https: bool,
+    http_rate_limit: Option<(u64, u64, Option<u64>)>,
 ) -> Result<(), String> {
     let context = Context::create();
     let mut codegen = Codegen::new(&context, project_name, optimize, target);
@@ -669,6 +673,9 @@ pub fn compile_with_runtime_options(
     }
     if development_https {
         codegen.set_development_https();
+    }
+    if let Some(limit) = http_rate_limit {
+        codegen.set_http_rate_limit(limit);
     }
     if let Some(schema) = env_schema {
         if let Some(sealed) = sealed_env {

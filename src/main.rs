@@ -1208,6 +1208,25 @@ fn cmd_build(
         eprintln!("error: `runtime.workerThreads` must be at least 1");
         process::exit(1);
     }
+    let http_rate_limit = config.http.rate_limit.as_ref().map(|limit| {
+        let window = tyrus_core::http_config::parse_time_window(&limit.time_window).unwrap_or_else(
+            |error| {
+                eprintln!("error: invalid `http.rateLimit.timeWindow`: {error}");
+                process::exit(1);
+            },
+        );
+        if limit.max == 0 || limit.global_max == Some(0) {
+            eprintln!(
+                "error: `http.rateLimit.max` and `http.rateLimit.globalMax` must be at least 1"
+            );
+            process::exit(1);
+        }
+        (
+            limit.max,
+            u64::try_from(window.as_millis()).unwrap_or(u64::MAX),
+            limit.global_max,
+        )
+    });
 
     if rotate_seal_key && !env_sealed {
         eprintln!("error: `--rotate-seal-key` requires `security.envSealed` to be true");
@@ -1275,6 +1294,7 @@ fn cmd_build(
         compile_target,
         worker_threads,
         config.development.https,
+        http_rate_limit,
     )
     .unwrap_or_else(|e| {
         eprintln!("error[codegen]: {e}");
