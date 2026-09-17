@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { clientIp: "192.168.1.1" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { clientIp: "999.999.999.999" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:38
 const invalid: Example = { clientIp: "999.999.999.999" };
                                      ^^^^^^^^^^^^^^^^^
 ```
+:::

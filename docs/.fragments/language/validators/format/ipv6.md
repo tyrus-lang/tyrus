@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { ipv6Host: "::1" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { ipv6Host: "not-ipv6" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:38
 const invalid: Example = { ipv6Host: "not-ipv6" };
                                      ^^^^^^^^^^
 ```
+:::

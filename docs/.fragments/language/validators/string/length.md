@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { code: "12345678" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { code: "1234567" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:34
 const invalid: Example = { code: "1234567" };
                                  ^^^^^^^^^
 ```
+:::

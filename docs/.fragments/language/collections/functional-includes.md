@@ -11,12 +11,10 @@ const hasBanana: boolean = fruits.includes(42); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:42
-   |
- 2 | const hasBanana: boolean = fruits.includes(42);
-   |                                            ^^ expected `string`, found `i32`
-   |
-help: pass a `string` value to includes
+error[E0308]: type mismatch for `includes`: expected `string`, found `integer literal`
+at /src/main.tyr:2:28
+const hasBanana: boolean = fruits.includes(42);
+                           ^^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

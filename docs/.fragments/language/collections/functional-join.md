@@ -11,12 +11,9 @@ const text: string = numbers.join(", "); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:18
-   |
- 2 | const text: string = numbers.join(", ");
-   |                      ^^^^^^^^^^^^^^^^^^ `join` is not available on `i32[]`
-   |
-help: use `.map(n => n.toString()).join(...)` to convert each element to string first
+error[E0277]: `join` currently requires a `string[]` receiver
+at /src/main.tyr:2:22
+const text: string = numbers.join(", ");
+                     ^^^^^^^^^^^^^^^^^^
 ```
 :::

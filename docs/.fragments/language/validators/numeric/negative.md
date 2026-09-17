@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { debt: -10.0 };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { debt: 10.0 }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:34
 const invalid: Example = { debt: 10.0 };
                                  ^^^^
 ```
+:::

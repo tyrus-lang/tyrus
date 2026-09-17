@@ -13,12 +13,10 @@ const camel: string = flag.toCamelCase(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:28
-   |
- 2 | const camel: string = flag.toCamelCase();
-   |                        ^^^^ expected `string`, found `boolean`
-   |
-help: call `.toString()` first to convert `boolean` to `string`
+error[E0599]: no method named `toCamelCase` for type `boolean`
+at /src/main.tyr:2:23
+const camel: string = flag.toCamelCase();
+                      ^^^^^^^^^^^^^^^^^^
+help: check the member name and the receiver type; hover the value to see its type
 ```
 :::

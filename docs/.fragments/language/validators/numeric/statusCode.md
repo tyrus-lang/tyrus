@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { responseCode: 200 };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { responseCode: 99 }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:42
 const invalid: Example = { responseCode: 99 };
                                          ^^
 ```
+:::

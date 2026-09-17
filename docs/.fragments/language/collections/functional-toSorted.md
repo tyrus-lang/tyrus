@@ -12,12 +12,10 @@ const sorted: i32[] = original.toSorted((left, right) => left > right); // [!cod
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:55
-   |
- 2 | const sorted: i32[] = original.toSorted((left, right) => left > right);
-   |                                                            ^^^^^^^^^^^^ expected `i32`, found `boolean`
-   |
-help: the comparison function must return an `i32` (negative, zero, or positive)
+error[E0308]: type mismatch for `return`: expected `i32`, found `boolean`
+at /src/main.tyr:2:58
+const sorted: i32[] = original.toSorted((left, right) => left > right);
+                                                         ^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

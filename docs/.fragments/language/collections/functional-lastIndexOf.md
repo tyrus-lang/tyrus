@@ -11,12 +11,10 @@ const last: i64 = digits.lastIndexOf("2"); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:38
-   |
- 2 | const last: i64 = digits.lastIndexOf("2");
-   |                                     ^^ expected `i32`, found `string`
-   |
-help: pass an `i32` value to lastIndexOf
+error[E0308]: type mismatch for `lastIndexOf`: expected `i32`, found `string`
+at /src/main.tyr:2:19
+const last: i64 = digits.lastIndexOf("2");
+                  ^^^^^^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

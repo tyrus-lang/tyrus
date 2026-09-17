@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { bio: "Hello" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { bio: "   " }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:33
 const invalid: Example = { bio: "   " };
                                 ^^^^^
 ```
+:::

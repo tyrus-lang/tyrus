@@ -11,12 +11,10 @@ const total: i64 = values.reduce((sum, value) => sum + value, 0); // [!code erro
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:14
-   |
- 2 | const total: i64 = values.reduce((sum, value) => sum + value, 0);
-   |              ^^^ expected `i32`, found `i64`
-   |
-help: the accumulator type matches the initial value type; change the annotation to `i32`
+error[E0308]: type mismatch for `total`: expected `i64`, found `i32`
+at /src/main.tyr:2:7
+const total: i64 = values.reduce((sum, value) => sum + value, 0);
+      ^^^^^
+help: `i32` does not convert to `i64` on its own; write the conversion explicitly with `as i64`
 ```
 :::

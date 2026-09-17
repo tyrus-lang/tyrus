@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { largeId: 9007199254740992 };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { largeId: 9007199254740993 }; // [!code error]
 ```
@@ -18,3 +19,4 @@ const invalid: Example = { largeId: 9007199254740993 };
                            ^^^^^^^
 help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
+:::

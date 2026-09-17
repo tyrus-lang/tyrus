@@ -12,12 +12,10 @@ buffer.fill("x"); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:3:13
-   |
- 3 | buffer.fill("x");
-   |             ^^^ expected `i32`, found `string`
-   |
-help: pass an `i32` value to fill
+error[E0308]: type mismatch for `fill`: expected `i32`, found `string`
+at /src/main.tyr:2:1
+buffer.fill("x");
+^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

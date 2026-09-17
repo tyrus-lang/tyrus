@@ -11,12 +11,10 @@ const withTax: string[] = prices.map(price => price * 1.08); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:8
-   |
- 2 | const withTax: string[] = prices.map(price => price * 1.08);
-   |        ^^^^^^ expected `string`, found `f64`
-   |
-help: change the return annotation to `f64[]`
+error[E0308]: type mismatch for `withTax`: expected `string[]`, found `f64[]`
+at /src/main.tyr:2:7
+const withTax: string[] = prices.map(price => price * 1.08);
+      ^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

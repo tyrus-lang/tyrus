@@ -13,12 +13,10 @@ const encoded: string = flag.urlEncode(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:28
-   |
- 2 | const encoded: string = flag.urlEncode();
-   |                        ^^^^ expected `string`, found `boolean`
-   |
-help: call `.toString()` first to convert `boolean` to `string`
+error[E0599]: no method named `urlEncode` for type `boolean`
+at /src/main.tyr:2:25
+const encoded: string = flag.urlEncode();
+                        ^^^^^^^^^^^^^^^^
+help: check the member name and the receiver type; hover the value to see its type
 ```
 :::

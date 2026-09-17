@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { pageSize: 5 };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { pageSize: 0 }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:38
 const invalid: Example = { pageSize: 0 };
                                      ^
 ```
+:::

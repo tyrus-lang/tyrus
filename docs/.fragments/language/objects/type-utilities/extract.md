@@ -3,17 +3,17 @@ type T = Extract<"a" | "b" | "c", "a" | "b">;
 const v: T = "a";
 ```
 
+::: danger error
 ```tyrus
 type T = Extract<"a" | "b" | "c", "a" | "b">;
 const v: T = "c"; // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:16
-   |
- 2 | const v: T = "c";
-   |              ^^^ expected `"a" | "b"`, found `"c"`
-   |
-help: `"c"` was not extracted from the union
+error[E0308]: type mismatch for `v`: expected `"a" | "b"`, found `string`
+at /src/main.tyr:2:7
+const v: T = "c";
+      ^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
+:::

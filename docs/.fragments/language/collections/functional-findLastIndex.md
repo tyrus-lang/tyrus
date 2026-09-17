@@ -11,12 +11,10 @@ const lastIdx: i64 = duplicates.findLastIndex(n => n); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:53
-   |
- 2 | const lastIdx: i64 = duplicates.findLastIndex(n => n);
-   |                                                     ^ expected `boolean`, found `i32`
-   |
-help: the findLastIndex predicate must return a `boolean`
+error[E0308]: type mismatch for `return`: expected `boolean`, found `i32`
+at /src/main.tyr:2:52
+const lastIdx: i64 = duplicates.findLastIndex(n => n);
+                                                   ^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

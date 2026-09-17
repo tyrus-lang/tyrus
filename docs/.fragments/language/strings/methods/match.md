@@ -14,12 +14,10 @@ const result: string[]? = text.match("order"); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:42
-   |
- 2 | const result: string[]? = text.match("order");
-   |                                      ^^^^^^^ expected `RegExp`, found `string`
-   |
-help: use a `RegExp` literal (`/pattern/`) instead of a string
+error[E0308]: type mismatch for `match`: expected `Regex`, found `string`
+at /src/main.tyr:2:27
+const result: string[]? = text.match("order");
+                          ^^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

@@ -12,12 +12,10 @@ const keys: i64[] = items.keys(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:15
-   |
- 2 | const keys: i64[] = items.keys();
-   |                      ^^^^^^^^^^^ expected `i64[]`, found iterable of `i64`
-   |
-help: use `for...of` to iterate over keys
+error[E0308]: type mismatch for `keys`: expected `i64[]`, found `usize[]`
+at /src/main.tyr:2:7
+const keys: i64[] = items.keys();
+      ^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { role: "user" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { role: "admin" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:34
 const invalid: Example = { role: "admin" };
                                  ^^^^^^^
 ```
+:::

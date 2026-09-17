@@ -11,12 +11,10 @@ stack.reverse(); // [!code error]
 ```
 
 ```text
-error[E0502]: cannot mutate const array
-  --> src/main.tyr:2:8
-   |
- 2 | stack.reverse();
-   |        ^^^^^^^ `stack` is const and deeply immutable
-   |
-help: declare with `let` to allow in-place mutation
+error[E0384]: cannot call mutating method `reverse` on immutable array `stack`
+at /src/main.tyr:2:1
+stack.reverse();
+^^^^^
+help: declare the binding with `let` to allow assignment
 ```
 :::

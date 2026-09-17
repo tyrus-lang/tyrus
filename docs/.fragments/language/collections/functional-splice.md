@@ -12,12 +12,10 @@ const removed: i32[] = values.splice(1, 2, 7, 8); // [!code error]
 ```
 
 ```text
-error[E0502]: cannot mutate const array
-  --> src/main.tyr:2:28
-   |
- 2 | const removed: i32[] = values.splice(1, 2, 7, 8);
-   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^ `values` is const and deeply immutable
-   |
-help: declare with `let` to allow in-place mutation
+error[E0384]: cannot call mutating method `splice` on immutable array `values`
+at /src/main.tyr:2:24
+const removed: i32[] = values.splice(1, 2, 7, 8);
+                       ^^^^^^
+help: declare the binding with `let` to allow assignment
 ```
 :::

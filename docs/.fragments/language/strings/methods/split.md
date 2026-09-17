@@ -15,12 +15,10 @@ const languages: string[] = csv.split(42); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:44
-   |
- 2 | const languages: string[] = csv.split(42);
-   |                                       ^^ expected `string`, found `i32`
-   |
-help: pass a string or `RegExp` separator
+error[E0308]: type mismatch for `split`: expected `string`, found `integer literal`
+at /src/main.tyr:2:29
+const languages: string[] = csv.split(42);
+                            ^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

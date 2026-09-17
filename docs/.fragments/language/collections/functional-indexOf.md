@@ -11,12 +11,10 @@ const first: i64 = digits.indexOf("2"); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:38
-   |
- 2 | const first: i64 = digits.indexOf("2");
-   |                                    ^^ expected `i32`, found `string`
-   |
-help: pass an `i32` value to indexOf
+error[E0308]: type mismatch for `indexOf`: expected `i32`, found `string`
+at /src/main.tyr:2:20
+const first: i64 = digits.indexOf("2");
+                   ^^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

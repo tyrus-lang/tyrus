@@ -13,12 +13,10 @@ const text: string = flag.stripHtml(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:27
-   |
- 2 | const text: string = flag.stripHtml();
-   |                       ^^^^ expected `string`, found `boolean`
-   |
-help: call `.toString()` first to convert `boolean` to `string`
+error[E0599]: no method named `stripHtml` for type `boolean`
+at /src/main.tyr:2:22
+const text: string = flag.stripHtml();
+                     ^^^^^^^^^^^^^^^^
+help: check the member name and the receiver type; hover the value to see its type
 ```
 :::

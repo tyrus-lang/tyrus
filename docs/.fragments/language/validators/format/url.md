@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { website: "https://example.com" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { website: "not-a-url" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:37
 const invalid: Example = { website: "not-a-url" };
                                     ^^^^^^^^^^^
 ```
+:::

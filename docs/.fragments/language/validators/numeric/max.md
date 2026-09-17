@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { limit: 50 };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { limit: 200 }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:35
 const invalid: Example = { limit: 200 };
                                   ^^^
 ```
+:::

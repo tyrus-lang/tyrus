@@ -15,12 +15,10 @@ const matches: string[][]? = text.matchAll("[a-z]"); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:45
-   |
- 2 | const matches: string[][]? = text.matchAll("[a-z]");
-   |                                            ^^^^^^^ expected `RegExp`, found `string`
-   |
-help: use a `RegExp` literal (`/pattern/`) instead of a string
+error[E0308]: type mismatch for `matchAll`: expected `Regex`, found `string`
+at /src/main.tyr:2:30
+const matches: string[][]? = text.matchAll("[a-z]");
+                             ^^^^^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

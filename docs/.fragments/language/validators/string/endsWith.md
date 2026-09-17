@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { fileName: "readme.md" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { fileName: "readme.txt" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:38
 const invalid: Example = { fileName: "readme.txt" };
                                      ^^^^^^^^^^^^
 ```
+:::

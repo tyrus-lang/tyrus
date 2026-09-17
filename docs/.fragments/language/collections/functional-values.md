@@ -12,12 +12,6 @@ const vals: i32[] = items.values(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:16
-   |
- 2 | const vals: i32[] = items.values();
-   |                      ^^^^^^^^^^^^^ expected `i32[]`, found iterable of `i32`
-   |
-help: use `for...of` to iterate over values
+  Finished — no errors
 ```
 :::

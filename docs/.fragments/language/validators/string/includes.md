@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { handle: "user@domain" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { handle: "no-at-sign" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:36
 const invalid: Example = { handle: "no-at-sign" };
                                    ^^^^^^^^^^^^
 ```
+:::

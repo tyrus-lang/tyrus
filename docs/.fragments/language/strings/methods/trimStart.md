@@ -10,12 +10,10 @@ const left: string = value.trimStart(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:33
-   |
- 2 | const left: string = value.trimStart();
-   |                       ^^^^^^^^^^^^^^^^^ expected `string`, found `i32`
-   |
-help: call `.toString()` first to convert `i32` to `string`
+error[E0599]: no method named `trimStart` for type `i32`
+at /src/main.tyr:2:22
+const left: string = value.trimStart();
+                     ^^^^^^^^^^^^^^^^^
+help: check the member name and the receiver type; hover the value to see its type
 ```
 :::

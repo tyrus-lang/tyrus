@@ -10,11 +10,8 @@ const bad: UserId = { name: "Ada" }; // [!code error]
 ```
 
 ```text
-error[E0401]: missing required field `id`
-  --> src/main.tyr:7:22
-   |
- 7 | const bad: UserId = { name: "Ada" };
-   |                      ^^^^^^^^^^^^^^ field `id` is required
-   |
-help: `UserId` only contains `id` (the sole `i32` field)
+error[E2353]: object literal specifies unknown property `name`
+at /src/main.tyr:8:23
+const bad: UserId = { name: "Ada" };
+                      ^^^^
 ```

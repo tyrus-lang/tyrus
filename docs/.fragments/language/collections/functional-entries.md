@@ -16,12 +16,10 @@ const entries: [i64, string][] = fruits.entries(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:20
-   |
- 2 | const entries: [i64, string][] = fruits.entries();
-   |                    ^^^^^^^^^^^^ expected `[i64, string][]`, found iterable of `[i64, string]`
-   |
-help: use `for...of` to destructure entries
+error[E0308]: type mismatch for `entries`: expected `[i64, string][]`, found `[usize, string][]`
+at /src/main.tyr:2:7
+const entries: [i64, string][] = fruits.entries();
+      ^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

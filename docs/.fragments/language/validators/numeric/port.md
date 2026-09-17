@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { serverPort: 8080 };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { serverPort: 80 }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:40
 const invalid: Example = { serverPort: 80 };
                                        ^^
 ```
+:::

@@ -13,14 +13,10 @@ colors.forEach((color: i32) => console.log(color)); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:21
-   |
- 2 | colors.forEach((color: i32) => console.log(color));
-   |                 ^^^^^ expected `string`, found `i32`
-   |                      |
-   |                      parameter of forEach callback
-   |
-help: match the callback parameter type to the array element type
+error[E0308]: type mismatch for callback parameter `color` of `forEach`: expected `string`, found `i32`
+at /src/main.tyr:2:24
+colors.forEach((color: i32) => console.log(color));
+                       ^^^
+help: change the callback parameter type to `string`
 ```
 :::

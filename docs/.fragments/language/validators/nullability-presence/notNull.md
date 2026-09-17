@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { requiredField: "hello" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { requiredField: null }; // [!code error]
 ```
@@ -26,3 +27,4 @@ const invalid: Example = { requiredField: null };
                            ^^^^^^^^^^^^^
 help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
+:::

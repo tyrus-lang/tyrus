@@ -10,12 +10,10 @@ const lastSlash: i64 = path.lastIndexOf(42); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:45
-   |
- 2 | const lastSlash: i64 = path.lastIndexOf(42);
-   |                                         ^^ expected `string`, found `i32`
-   |
-help: pass a string value
+error[E0308]: type mismatch for `lastIndexOf`: expected `string`, found `integer literal`
+at /src/main.tyr:2:24
+const lastSlash: i64 = path.lastIndexOf(42);
+                       ^^^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

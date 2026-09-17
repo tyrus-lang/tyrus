@@ -13,12 +13,10 @@ const dashed: string = flag.toDashCase(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:28
-   |
- 2 | const dashed: string = flag.toDashCase();
-   |                        ^^^^ expected `string`, found `boolean`
-   |
-help: call `.toString()` first to convert `boolean` to `string`
+error[E0599]: no method named `toDashCase` for type `boolean`
+at /src/main.tyr:2:24
+const dashed: string = flag.toDashCase();
+                       ^^^^^^^^^^^^^^^^^
+help: check the member name and the receiver type; hover the value to see its type
 ```
 :::

@@ -10,12 +10,10 @@ const isTyrus: boolean = filename.endsWith(42); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:47
-   |
- 2 | const isTyrus: boolean = filename.endsWith(42);
-   |                                            ^^ expected `string`, found `i32`
-   |
-help: pass a string literal or variable
+error[E0308]: type mismatch for `endsWith`: expected `string`, found `integer literal`
+at /src/main.tyr:2:26
+const isTyrus: boolean = filename.endsWith(42);
+                         ^^^^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

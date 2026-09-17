@@ -13,12 +13,10 @@ const reversed: i64 = letters.reduceRight((acc, letter) => acc + letter, ""); //
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:20
-   |
- 2 | const reversed: i64 = letters.reduceRight((acc, letter) => acc + letter, "");
-   |                    ^^^ expected `string`, found `i64`
-   |
-help: the accumulator type matches the initial value type; change the annotation to `string`
+error[E0308]: type mismatch for `reversed`: expected `i64`, found `string`
+at /src/main.tyr:2:7
+const reversed: i64 = letters.reduceRight((acc, letter) => acc + letter, "");
+      ^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

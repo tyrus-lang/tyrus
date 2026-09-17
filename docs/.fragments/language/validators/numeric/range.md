@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { offset: 25 };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { offset: 60 }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:36
 const invalid: Example = { offset: 60 };
                                    ^^
 ```
+:::

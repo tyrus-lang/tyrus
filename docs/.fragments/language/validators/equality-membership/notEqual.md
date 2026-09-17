@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { accountType: "active" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { accountType: "deleted" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:41
 const invalid: Example = { accountType: "deleted" };
                                         ^^^^^^^^^
 ```
+:::

@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { displayName: "A".repeat(10) };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { displayName: "A".repeat(51) }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:41
 const invalid: Example = { displayName: "A".repeat(51) };
                                         ^^^^^^^^^^^^^^
 ```
+:::

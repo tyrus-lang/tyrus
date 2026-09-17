@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { tags: ["hello"] };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { tags: [] }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:34
 const invalid: Example = { tags: [] };
                                  ^^
 ```
+:::

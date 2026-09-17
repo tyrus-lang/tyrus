@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { postalCode: "01310-100" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { postalCode: "12345" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:40
 const invalid: Example = { postalCode: "12345" };
                                        ^^^^^^^
 ```
+:::

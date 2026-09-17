@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { mandatoryParam: "present" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { /* missing mandatoryParam */ }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:7
 const invalid: Example = { /* missing mandatoryParam */ };
       ^^^^^^^
 ```
+:::

@@ -16,9 +16,8 @@ const same: boolean = grid.equals([[1], [2]]); // [!code error]
 
 ```text
 error[E0277]: array method `equals` compares arrays of numbers, `boolean`, `char` or `string`, but the elements are `i32[]`
-  --> src/main.tyr:2:23
-   |
- 2 | const same: boolean = grid.equals([[1], [2]]);
-   |                       ^^^^^^^^^^^^^^^^^^^^^^
+at /src/main.tyr:2:23
+const same: boolean = grid.equals([[1], [2]]);
+                      ^^^^^^^^^^^^^^^^^^^^^^^
 ```
 :::

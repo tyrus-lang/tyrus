@@ -10,6 +10,7 @@ type UserSummary = Pick<User, "id" | "name">;
 const summary: UserSummary = { id: 1, name: "Ada" };
 ```
 
+::: danger error
 ```tyrus
 interface User {
     id: i32;
@@ -21,11 +22,9 @@ type Bad = Pick<User, "id" | "missing">; // [!code error]
 ```
 
 ```text
-error[E0410]: `missing` is not a key of `User`
-  --> src/main.tyr:5:32
-   |
- 5 | type Bad = Pick<User, "id" | "missing">;
-   |                               ^^^^^^^^ `missing` is not a key of `User`
-   |
-help: available keys are `id`, `name`, `email`
+error[utility-unknown-key]: `missing` is not a property of the type given to `Pick`
+at /src/main.tyr:1:1
+interface User {
+^
 ```
+:::

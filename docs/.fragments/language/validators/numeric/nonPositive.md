@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { withdrawal: 0.0 };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { withdrawal: 5.0 }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:40
 const invalid: Example = { withdrawal: 5.0 };
                                        ^^^
 ```
+:::

@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { permissions: ["read", "write"] };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { permissions: ["read", "write", "read"] }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:41
 const invalid: Example = { permissions: ["read", "write", "read"] };
                                         ^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
+:::

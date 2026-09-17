@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { userId: "user_abc" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { userId: "abc_123" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:36
 const invalid: Example = { userId: "abc_123" };
                                    ^^^^^^^^^
 ```
+:::

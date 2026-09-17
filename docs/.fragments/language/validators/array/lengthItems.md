@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { coordinates: [1.0, 2.0, 3.0] };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { coordinates: [1.0, 2.0] }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:41
 const invalid: Example = { coordinates: [1.0, 2.0] };
                                         ^^^^^^^^^^
 ```
+:::

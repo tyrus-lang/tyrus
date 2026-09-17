@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { color: "blue" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { color: "yellow" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:35
 const invalid: Example = { color: "yellow" };
                                   ^^^^^^^^
 ```
+:::

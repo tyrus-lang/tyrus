@@ -10,11 +10,8 @@ const bad: Data = { id: 1, name: "Ada", validate: () => true }; // [!code error]
 ```
 
 ```text
-error[E0401]: object literal contains unknown field `validate`
-  --> src/main.tyr:7:35
-   |
- 7 | const bad: Data = { id: 1, name: "Ada", validate: () => true };
-   |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^ field `validate` is a function and was excluded by `DataOnly`
-   |
-help: remove `validate` from the object literal
+error[E2353]: object literal specifies unknown property `validate`
+at /src/main.tyr:8:41
+const bad: Data = { id: 1, name: "Ada", validate: () => true };
+                                        ^^^^^^^^
 ```

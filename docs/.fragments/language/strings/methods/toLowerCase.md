@@ -10,12 +10,10 @@ const lower: string = flag.toLowerCase(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:34
-   |
- 2 | const lower: string = flag.toLowerCase();
-   |                        ^^^^ expected `string`, found `boolean`
-   |
-help: call `.toString()` first to convert `boolean` to `string`
+error[E0599]: no method named `toLowerCase` for type `boolean`
+at /src/main.tyr:2:23
+const lower: string = flag.toLowerCase();
+                      ^^^^^^^^^^^^^^^^^^
+help: check the member name and the receiver type; hover the value to see its type
 ```
 :::

@@ -11,12 +11,10 @@ const hasMinor: boolean = ages.some(age => age * 2); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:45
-   |
- 2 | const hasMinor: boolean = ages.some(age => age * 2);
-   |                                             ^^^^^^^^ expected `boolean`, found `i32`
-   |
-help: the some predicate must return a `boolean`
+error[E0308]: type mismatch for `return`: expected `boolean`, found `i32`
+at /src/main.tyr:2:44
+const hasMinor: boolean = ages.some(age => age * 2);
+                                           ^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

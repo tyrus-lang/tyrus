@@ -467,10 +467,9 @@ const chosen = fruits.random(); // [!code error]
 
 ```text
 error[E0606]: array.random requires at least 1 element(s), found 0
- --> src/main.tyr:2:16
-  |
-2 | const chosen = fruits.random();
-  |                ^^^^^^ array.random requires a non-empty array
+at /src/main.tyr:2:16
+const chosen = fruits.random();
+               ^^^^^^
 ```
 :::
 
@@ -494,10 +493,9 @@ const shuffled = value.shuffle(); // [!code error]
 
 ```text
 error[E0606]: array.shuffle requires at least 2 element(s), found 1
- --> src/main.tyr:2:18
-  |
-2 | const shuffled = value.shuffle();
-  |                  ^^^^^ array.shuffle requires at least two elements
+at /src/main.tyr:2:18
+const shuffled = value.shuffle();
+                 ^^^^^
 ```
 :::
 
@@ -523,10 +521,9 @@ const none = teams.sample(0); // [!code error]
 
 ```text
 error[E0606]: sample count 0 is out of bounds: valid counts are 1 to 3 (length 3)
- --> src/main.tyr:2:27
-  |
-2 | const none = teams.sample(0);
-  |                           ^ sample count must be at least 1
+at /src/main.tyr:2:27
+const none = teams.sample(0);
+                          ^
 ```
 :::
 
@@ -538,10 +535,9 @@ const tooMany = teams.sample(4); // [!code error]
 
 ```text
 error[E0606]: sample count 4 is out of bounds: valid counts are 1 to 3 (length 3)
- --> src/main.tyr:2:30
-  |
-2 | const tooMany = teams.sample(4);
-  |                              ^ sample count exceeds the array length
+at /src/main.tyr:2:30
+const tooMany = teams.sample(4);
+                             ^
 ```
 :::
 

@@ -8,6 +8,7 @@ type StrictConfig = Required<Config>;
 const cfg: StrictConfig = { host: "localhost", port: 8080 };
 ```
 
+::: danger error
 ```tyrus
 interface Config {
     host?: string;
@@ -19,11 +20,9 @@ const cfg: StrictConfig = { host: "localhost" }; // [!code error]
 ```
 
 ```text
-error[E0401]: missing required field `port`
-  --> src/main.tyr:5:27
-   |
- 5 | const cfg: StrictConfig = { host: "localhost" };
-   |                           ^^^^^^^^^^^^^^^^^^^^^^ field `port` is required
-   |
-help: add `port` to the object literal
+error[E2741]: property `port` is missing in object literal for type `object`
+at /src/main.tyr:7:7
+const cfg: StrictConfig = { host: "localhost" };
+      ^^^
 ```
+:::

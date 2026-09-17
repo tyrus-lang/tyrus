@@ -5,13 +5,9 @@ fixed.push(4); // [!code error]
 ```
 
 ```text
-error[E0596]: cannot borrow `fixed` as mutable, as it is not declared as mutable
-  --> src/main.tyr:2:1
-   |
- 1 | const fixed: i32[] = [1, 2, 3];
-   | ----- help: change this to `let`
- 2 | fixed.push(4);
-   | ^^^^^ cannot borrow as mutable
-   |
-help: calling a mutating method on a `const` value is not allowed
+error[E0384]: cannot call mutating method `push` on immutable array `fixed`
+at /src/main.tyr:3:1
+fixed.push(4);
+^^^^^
+help: declare the binding with `let` to allow assignment
 ```

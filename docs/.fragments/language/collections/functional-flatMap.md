@@ -11,12 +11,10 @@ const words: string[] = sentences.flatMap(sentence => sentence); // [!code error
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:54
-   |
- 2 | const words: string[] = sentences.flatMap(sentence => sentence);
-   |                                                       ^^^^^^^^ expected `string[]`, found `string`
-   |
-help: the flatMap callback must return an array
+error[E0308]: `flatMap` callback must return an array, found `string`
+at /src/main.tyr:2:25
+const words: string[] = sentences.flatMap(sentence => sentence);
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

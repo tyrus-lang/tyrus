@@ -13,12 +13,10 @@ for (const letter of value.chars()) { // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:26
-   |
- 2 | for (const letter of value.chars()) {
-   |                      ^^^^^^^^^^^^^ expected `string`, found `i32`
-   |
-help: call `.toString()` first to convert `i32` to `string`
+error[E0599]: no method named `chars` for type `i32`
+at /src/main.tyr:2:22
+for (const letter of value.chars()) {
+                     ^^^^^^^^^^^^^
+help: check the member name and the receiver type; hover the value to see its type
 ```
 :::

@@ -10,12 +10,10 @@ const safe: string = flag.escapeHtml(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:27
-   |
- 2 | const safe: string = flag.escapeHtml();
-   |                       ^^^^ expected `string`, found `boolean`
-   |
-help: call `.toString()` first to convert `boolean` to `string`
+error[E0599]: no method named `escapeHtml` for type `boolean`
+at /src/main.tyr:2:22
+const safe: string = flag.escapeHtml();
+                     ^^^^^^^^^^^^^^^^^
+help: check the member name and the receiver type; hover the value to see its type
 ```
 :::

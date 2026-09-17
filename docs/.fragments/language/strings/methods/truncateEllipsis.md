@@ -11,12 +11,10 @@ const bad: string = text.truncateEllipsis("ten"); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:42
-   |
- 2 | const bad: string = text.truncateEllipsis("ten");
-   |                                            ^^^^ expected `i64` or `usize`, found `string`
-   |
-help: pass a numeric length
+error[E0308]: type mismatch for `truncateEllipsis`: expected `usize`, found `string`
+at /src/main.tyr:2:21
+const bad: string = text.truncateEllipsis("ten");
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

@@ -12,12 +12,10 @@ const reversed: i32[] = days.toReversed(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:20
-   |
- 2 | const reversed: i32[] = days.toReversed();
-   |                 ^^^ expected `string`, found `i32`
-   |
-help: change the annotation to `string[]`
+error[E0308]: type mismatch for `reversed`: expected `i32[]`, found `string[]`
+at /src/main.tyr:2:7
+const reversed: i32[] = days.toReversed();
+      ^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

@@ -13,12 +13,10 @@ const snake: string = flag.toSnakeCase(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:28
-   |
- 2 | const snake: string = flag.toSnakeCase();
-   |                        ^^^^ expected `string`, found `boolean`
-   |
-help: call `.toString()` first to convert `boolean` to `string`
+error[E0599]: no method named `toSnakeCase` for type `boolean`
+at /src/main.tyr:2:23
+const snake: string = flag.toSnakeCase();
+                      ^^^^^^^^^^^^^^^^^^
+help: check the member name and the receiver type; hover the value to see its type
 ```
 :::

@@ -29,12 +29,12 @@ function main(): void {
 
 ```text
 error[E0382]: use of dropped value: `bytes`
-at src/main.tyr:7:11
+at /src/main.tyr:6:11
     print(bytes);
-          ^^^^^ value dropped here
-at src/main.tyr:6:10
+          ^^^^^
+at /src/main.tyr:5:10
     drop(bytes);
-         ^^^^^ `bytes` is dropped here
-help: remove `print(bytes)` or move it before `drop(bytes)`
+         ^^^^^ value dropped here; `bytes` cannot be used afterward
+help: remove the later use of `bytes`, or move it before `drop(bytes)`
 ```
 :::

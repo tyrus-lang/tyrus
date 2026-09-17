@@ -1,13 +1,7 @@
 ```text
-error[E0001]: validation failed for `age`
-  --> src/main.tyr:10:32
-   |
- 6 |     @min(18)
-   |           - minimum value is 18
- 7 |     age: i32;
-   |           --- field declared here
-10 | const user: User = loose as User;
-   |                                ^^^^ cannot assert `Loose` as `User`: field `age` value `1` fails `@min(18)`
-   |
-help: build the `User` through a validated constructor
+error[E0605]: cannot convert `Loose` to `User` with `as`: `as` converts, it does not reinterpret: a `Loose` value is not a `User`
+at /src/main.tyr:11:20
+const user: User = loose as User;
+                   ^^^^^
+help: build the target value from the source instead of asserting it, or annotate the value with the target type where it is created
 ```

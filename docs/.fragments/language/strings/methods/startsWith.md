@@ -10,12 +10,10 @@ const isSource: boolean = filename.startsWith(true); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:50
-   |
- 2 | const isSource: boolean = filename.startsWith(true);
-   |                           ^^^^^^^^^^^^^^^^^^^^^^^^^ expected `string`, found `boolean`
-   |
-help: pass a string literal or variable
+error[E0308]: type mismatch for `startsWith`: expected `string`, found `boolean`
+at /src/main.tyr:2:27
+const isSource: boolean = filename.startsWith(true);
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

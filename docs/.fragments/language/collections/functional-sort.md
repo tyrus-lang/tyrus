@@ -11,12 +11,10 @@ numbers.sort((left, right) => left < right); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:3:36
-   |
- 3 | numbers.sort((left, right) => left < right);
-   |                                    ^^^^^^^^ expected `i32`, found `boolean`
-   |
-help: the comparison function must return an `i32` (negative, zero, or positive)
+error[E0308]: type mismatch for `return`: expected `i32`, found `boolean`
+at /src/main.tyr:2:31
+numbers.sort((left, right) => left < right);
+                              ^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

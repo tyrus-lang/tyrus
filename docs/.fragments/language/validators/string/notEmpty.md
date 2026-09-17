@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { firstName: "John" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { firstName: "" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:39
 const invalid: Example = { firstName: "" };
                                       ^^
 ```
+:::

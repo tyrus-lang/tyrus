@@ -11,12 +11,10 @@ const flat: string[] = matrix.flat(); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:14
-   |
- 2 | const flat: string[] = matrix.flat();
-   |              ^^^^^^ expected `i32`, found `string`
-   |
-help: change the annotation to `i32[]`
+error[E0308]: type mismatch for `flat`: expected `string[]`, found `i32[]`
+at /src/main.tyr:2:7
+const flat: string[] = matrix.flat();
+      ^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

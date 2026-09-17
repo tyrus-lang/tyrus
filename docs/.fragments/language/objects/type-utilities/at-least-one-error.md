@@ -10,11 +10,9 @@ const bad: Lookup = { id: 1 }; // [!code error]
 ```
 
 ```text
-error[E0401]: missing at least one of `name`, `email`
-  --> src/main.tyr:7:24
-   |
- 7 | const bad: Lookup = { id: 1 };
-   |                        ^^^^^^ at least one of `name` or `email` is required
-   |
-help: add `name` or `email` to the object literal
+error[E0308]: type mismatch for `bad`: expected `{ id: i32; name: string; email?: string } | { id: i32; name?: string; email: string }`, found `object`
+at /src/main.tyr:8:7
+const bad: Lookup = { id: 1 };
+      ^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```

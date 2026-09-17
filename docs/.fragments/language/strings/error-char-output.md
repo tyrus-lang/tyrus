@@ -1,9 +1,7 @@
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:1:23
-   |
- 1 | const letter: char = "ab";
-   |                      ^^^^ expected `char`, found `string`
-   |
-help: use a single character: 'a'
+error[E0708]: a `char` holds exactly one character, but `ab` has 2
+at /src/main.tyr:1:22
+const letter: char = "ab";
+                     ^^^^
+help: annotate the value with `string` to hold text of any length, or keep a single character
 ```

@@ -11,12 +11,10 @@ const combined: string = first.concat(42); // [!code error]
 ```
 
 ```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:38
-   |
- 2 | const combined: string = first.concat(42);
-   |                                       ^^ expected `string`, found `i32`
-   |
-help: call `.toString()` first or pass a string
+error[E0308]: type mismatch for `concat`: expected `string`, found `integer literal`
+at /src/main.tyr:2:26
+const combined: string = first.concat(42);
+                         ^^^^^^^^^^^^^^^^
+help: change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`
 ```
 :::

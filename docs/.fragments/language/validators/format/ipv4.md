@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { localhost: "127.0.0.1" };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { localhost: "999.999.999.999" }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:39
 const invalid: Example = { localhost: "999.999.999.999" };
                                       ^^^^^^^^^^^^^^^^^
 ```
+:::

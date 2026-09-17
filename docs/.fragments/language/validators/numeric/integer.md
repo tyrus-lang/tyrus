@@ -7,6 +7,7 @@ interface Example {
 const valid: Example = { count: 42.0 };
 ```
 
+::: danger error
 ```tyrus
 const invalid: Example = { count: 3.14 }; // [!code error]
 ```
@@ -17,3 +18,4 @@ at /src/main.tyr:6:35
 const invalid: Example = { count: 3.14 };
                                   ^^^^
 ```
+:::
