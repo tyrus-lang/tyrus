@@ -20,21 +20,6 @@ const MIN_COMPRESSIBLE_RESPONSE_BYTES: usize = 1024;
 const HTTP_STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
-static PROJECT_HTTP_RATE_LIMIT: LazyLock<Mutex<Option<(i64, i64, i64)>>> =
-    LazyLock::new(|| Mutex::new(None));
-
-#[no_mangle]
-pub extern "C" fn tyrus_runtime_configure_http_rate_limit(
-    max: i64,
-    window_millis: i64,
-    global_max: i64,
-) {
-    let mut configured = PROJECT_HTTP_RATE_LIMIT
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *configured = Some((max, window_millis, global_max));
-}
-
 #[derive(Clone)]
 pub(crate) struct RequestId(pub(crate) String);
 
@@ -2431,18 +2416,11 @@ fn http_status_forbids_body(status: StatusCode) -> bool {
 
 #[no_mangle]
 pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
-    let mut config = HttpServerConfig::default();
-    if let Some((max, window_millis, global_max)) = *PROJECT_HTTP_RATE_LIMIT
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-    {
-        config.rate_limit = Some(RateLimiter::new_with_global(max, window_millis, global_max));
-    }
     Box::into_raw(Box::new(HttpRouter {
         router: Router::new(),
         cors: None,
         response_hooks: Arc::new(Mutex::new(Vec::new())),
-        config: Arc::new(std::sync::RwLock::new(config)),
+        config: Arc::new(std::sync::RwLock::new(HttpServerConfig::default())),
         openapi_fragments: Arc::new(Mutex::new(Vec::new())),
     }))
 }
