@@ -860,7 +860,7 @@ html[lang="es"] .VPNavBarTranslations .title::before {
 .tyrus-footer-inner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   max-width: var(--vp-layout-max-width);
   margin: 0 auto;
 }
