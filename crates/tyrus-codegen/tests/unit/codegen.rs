@@ -7988,10 +7988,10 @@ fn emits_native_http_router_calls() {
             maxAge: 3600
         });
         app.trustedProxies(["10.0.0.0/8"], "x-client-ip");
-        app.rateLimit({ max: 100, globalMax: 250, timeWindow: "1 minute" });
+        app.rateLimit({ max: 100, globalMax: 250, ban: 3, banWindow: "15 minutes", timeWindow: "1 minute" });
         app.get("/health", {
             response: { 200: HealthResponse },
-            config: { rateLimit: { max: 20, globalMax: 50, timeWindow: "1 minute" } },
+            config: { rateLimit: { max: 20, globalMax: 50, ban: 2, banWindow: "10 minutes", timeWindow: "1 minute" } },
             handler: handler
         });
         app.options("/health", { response: { 200: HealthResponse }, handler: handler });
@@ -8019,6 +8019,10 @@ fn emits_native_http_router_calls() {
     assert!(ir.contains("i64 20"));
     assert!(ir.contains("i64 50"));
     assert!(ir.contains("i64 250"));
+    assert!(ir.contains("i64 3"));
+    assert!(ir.contains("i64 2"));
+    assert!(ir.contains("i64 900000"));
+    assert!(ir.contains("i64 600000"));
     assert!(ir.contains("i64 60000"));
     std::fs::remove_file(ir_path).unwrap();
 }

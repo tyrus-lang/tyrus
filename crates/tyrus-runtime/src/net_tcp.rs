@@ -6,12 +6,12 @@ use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
 use std::ffi::c_void;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{Mutex, watch};
 use tyrus_string::TyrusString;
 
 pub struct TcpStreamHandle {
@@ -764,6 +764,60 @@ mod tests {
         unsafe { crate::tyrus_promise_free(eof) };
         unsafe { tyrus_net_tcp_stream_close(handle.cast()) };
         unsafe { crate::tyrus_promise_free(connect) };
+    }
+
+    #[tokio::test]
+    async fn duplex_stream_half_close_keeps_the_read_side_alive() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut input = [0_u8; 4];
+            stream.read_exact(&mut input).unwrap();
+            assert_eq!(&input, b"ping");
+            stream.write_all(b"pong").unwrap();
+            let mut eof_probe = [0_u8; 1];
+            assert_eq!(stream.read(&mut eof_probe).unwrap(), 0);
+        });
+
+        let address = crate::strings::alloc_string(&address.to_string());
+        let connect = unsafe { tyrus_net_tcp_connect(address.borrow(), std::ptr::null()) };
+        unsafe { address.release() };
+        unsafe { crate::wait_until_settled(connect) };
+        let payload = unsafe { crate::tyrus_promise_await(connect) };
+        assert!(!payload.is_null());
+        let handle = unsafe { *(payload.cast::<*mut TcpStreamHandle>()) };
+        let duplex_promise = unsafe { tyrus_net_tcp_stream_duplex(handle.cast()) };
+        unsafe { crate::wait_until_settled(duplex_promise) };
+        let duplex_payload = unsafe { crate::tyrus_promise_await(duplex_promise) };
+        assert!(!duplex_payload.is_null());
+        let duplex = unsafe { *(duplex_payload.cast::<*const crate::stream::TyrusDuplexStream>()) };
+
+        let readable = unsafe { crate::stream::tyrus_duplex_stream_readable(duplex) };
+        let writable = unsafe { crate::stream::tyrus_duplex_stream_writable(duplex) };
+        unsafe {
+            crate::stream::write_byte_stream(writable, b"ping".to_vec())
+                .await
+                .unwrap();
+            crate::stream::close_byte_writable_stream(writable)
+                .await
+                .unwrap();
+        }
+        let response = unsafe { crate::stream::read_byte_stream(readable).await.unwrap() };
+        assert_eq!(response, Some(b"pong".to_vec()));
+        let eof = unsafe { crate::stream::read_byte_stream(readable).await.unwrap() };
+        assert_eq!(eof, None);
+
+        unsafe {
+            crate::stream::tyrus_readable_stream_free(readable);
+            crate::stream::tyrus_writable_stream_free(writable);
+            crate::stream::tyrus_duplex_stream_free(duplex);
+            crate::tyrus_promise_free(duplex_promise);
+            tyrus_net_tcp_stream_close(handle.cast());
+            tyrus_net_tcp_stream_free(handle.cast());
+            crate::tyrus_promise_free(connect);
+        }
+        server.join().unwrap();
     }
 
     #[test]
