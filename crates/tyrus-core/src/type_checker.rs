@@ -12153,12 +12153,18 @@ impl TypeChecker {
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),
                 "csrf" => Some(vec![Type::Named("CsrfOptions".to_string())]),
                 "fetchPolicy" => Some(vec![Type::Named("FetchPolicyOptions".to_string())]),
-                "trustedProxies" => Some(vec![Type::Array(Box::new(Type::Str))]),
+                "trustedProxies" => Some(vec![
+                    Type::Array(Box::new(Type::Str)),
+                    Type::Optional(Box::new(Type::Str)),
+                ]),
                 _ => None,
             };
             if method == "trustedProxies" {
                 if let Some(arg) = args.first() {
                     self.check_http_trusted_proxy_literals(arg);
+                }
+                if let Some(arg) = args.get(1) {
+                    self.check_http_trusted_proxy_identity_header_literal(arg);
                 }
             }
             let Some(expected) = expected else {
@@ -17121,6 +17127,20 @@ impl TypeChecker {
                     value.span,
                 );
             }
+        }
+    }
+
+    /// Reports an invalid custom identity header before it reaches startup.
+    fn check_http_trusted_proxy_identity_header_literal(&mut self, arg: &Expr) {
+        let ExprKind::StrLit(header) = arg.kind() else {
+            return;
+        };
+        if !is_http_header_name(header) {
+            self.error_at(
+                "E3117",
+                format!("`{header}` is not a valid HTTP header name"),
+                arg.span,
+            );
         }
     }
 

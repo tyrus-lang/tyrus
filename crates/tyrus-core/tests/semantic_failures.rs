@@ -478,6 +478,10 @@ fn rejects_semantically_invalid_programs() {
             "E3116",
         ),
         (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.trustedProxies(['10.0.0.0/8'], 'x client ip');",
+            "E3117",
+        ),
+        (
             "interface HttpReply<T> {} interface Response { ok: boolean; } enum HttpStatus { Ok = 200 } const handler = (request: MissingRequest, reply: HttpReply<Response>): void => { reply.status(HttpStatus.Ok).send({ ok: true }); }; const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
             "E3110",
         ),

@@ -2632,8 +2632,8 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
         ),
         (
             "trustedProxies",
-            "(proxies: string[]) => void",
-            &["proxies"][..],
+            "(proxies: string[], identityHeader?: string) => void",
+            &["proxies", "identityHeader"][..],
         ),
         (
             "ws",

@@ -520,7 +520,7 @@ fn accepts_http_router_configuration() {
                 reply.status(HttpStatus.Ok).send({ status: "ok", role: Role.Admin, level: Level.High });
             };
             const app: HttpRouter = __tyrus_http_createRouter();
-            app.trustedProxies(["10.0.0.0/8", "127.0.0.1", "::1/128"]);
+            app.trustedProxies(["10.0.0.0/8", "127.0.0.1", "::1/128"], "x-client-ip");
             app.cors({
                 origin: ["http://localhost:5173"],
                 methods: ["GET", "POST", "OPTIONS", "QUERY"],

@@ -2380,7 +2380,10 @@ async fn a_trusted_proxy_gives_each_forwarded_client_its_own_budget() {
     let proxies = [TyrusString::literal("0.0.0.0/32")];
     let array = native_array(&proxies);
     unsafe {
-        assert_eq!(tyrus_http_router_trusted_proxies(router, &array), 0);
+        assert_eq!(
+            tyrus_http_router_trusted_proxies(router, &array, ptr::null()),
+            0
+        );
         assert_eq!(
             tyrus_http_router_get(
                 router,
@@ -2430,6 +2433,56 @@ async fn a_trusted_proxy_gives_each_forwarded_client_its_own_budget() {
     unsafe { tyrus_http_router_free(router) };
 }
 
+/// An operator may use the header its trusted proxy actually sends without
+/// allowing an untrusted client to choose a rate-limit identity.
+#[tokio::test]
+async fn a_trusted_proxy_can_use_a_custom_identity_header() {
+    let router = tyrus_http_router_new();
+    let route = TyrusString::literal("/who");
+    let proxies = [TyrusString::literal("0.0.0.0/32")];
+    let array = native_array(&proxies);
+    let identity_header = TyrusString::literal("x-client-ip");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_trusted_proxies(router, &array, &identity_header),
+            0
+        );
+        assert_eq!(
+            tyrus_http_router_get(
+                router,
+                route.borrow(),
+                Some(health_handler),
+                -1,
+                1,
+                30_000,
+                -1,
+                0,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+
+    for client in ["203.0.113.1", "203.0.113.2"] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/who")
+                    .header("x-client-ip", client)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "client {client}");
+    }
+
+    unsafe { tyrus_http_router_free(router) };
+}
+
 /// One malformed entry rejects the whole list: a silently dropped network would
 /// leave those clients sharing the proxy's bucket, which is what the setting
 /// exists to prevent.
@@ -2442,7 +2495,10 @@ fn a_malformed_trusted_proxy_rejects_the_whole_list() {
     ];
     let array = native_array(&proxies);
     unsafe {
-        assert_eq!(tyrus_http_router_trusted_proxies(router, &array), -1);
+        assert_eq!(
+            tyrus_http_router_trusted_proxies(router, &array, ptr::null()),
+            -1
+        );
         assert!(
             (*router).config.read().unwrap().trusted_proxies.is_empty(),
             "a rejected list must not be partially applied"

@@ -7987,6 +7987,7 @@ fn emits_native_http_router_calls() {
             credentials: false,
             maxAge: 3600
         });
+        app.trustedProxies(["10.0.0.0/8"], "x-client-ip");
         app.rateLimit({ max: 100, globalMax: 250, timeWindow: "1 minute" });
         app.get("/health", {
             response: { 200: HealthResponse },
@@ -8008,6 +8009,7 @@ fn emits_native_http_router_calls() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@tyrus_http_router_new"));
     assert!(ir.contains("@tyrus_http_router_cors"));
+    assert!(ir.contains("@tyrus_http_router_trusted_proxies"));
     assert!(ir.contains("@tyrus_http_router_rate_limit"));
     assert!(ir.contains("@tyrus_http_router_get"));
     assert!(ir.contains("@tyrus_http_router_options"));

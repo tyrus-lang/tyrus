@@ -364,6 +364,12 @@ pub struct HttpServerConfig {
     /// behind a proxy into a single bucket. So it is believed exactly when the
     /// machine that opened the connection is one the operator listed here.
     pub(super) trusted_proxies: Vec<TrustedProxy>,
+    /// Optional forwarding header selected by the operator.
+    ///
+    /// This is only read after [`Self::trusted_proxies`] establishes that the
+    /// connection came from a trusted peer. It remains an address header, not
+    /// an arbitrary client-controlled rate-limit key.
+    pub(super) trusted_proxy_identity_header: Option<String>,
     /// Optional double-submit CSRF policy. The router checks unsafe requests
     /// before reading their body or dispatching any application callback.
     pub(super) csrf: Option<CsrfConfig>,
@@ -447,6 +453,7 @@ impl Default for HttpServerConfig {
     fn default() -> Self {
         Self {
             trusted_proxies: Vec::new(),
+            trusted_proxy_identity_header: None,
             csrf: None,
             request_timeout: None,
             concurrency: None,

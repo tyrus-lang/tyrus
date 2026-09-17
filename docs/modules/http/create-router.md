@@ -149,11 +149,11 @@ A handler declared elsewhere is referenced by name. The module that registers th
 
 ## Client address and trusted proxies
 
-A route's rate limit is keyed by the client's address, and that address is the connection's peer. `app.trustedProxies([...])` lists the peers whose forwarding headers the server believes, as addresses (`10.0.0.1`) or networks in CIDR form (`10.0.0.0/8`).
+A route's rate limit is keyed by the client's address, and that address is the connection's peer. `app.trustedProxies([...], identityHeader?)` lists the peers whose forwarding headers the server believes, as addresses (`10.0.0.1`) or networks in CIDR form (`10.0.0.0/8`).
 
 <!-- @include: ../../.fragments/modules/http/trusted-proxies.md -->
 
-Behind a listed proxy the server reads `Forwarded`, or `X-Forwarded-For`, instead: it walks the chain from the right and skips hops that are themselves trusted, so the first address that is not is the closest one the trusted chain vouched for. From any other peer those headers are ignored, because a client can write them, and believing them would let one caller present a new address per request and never reach a limit. One malformed entry rejects the whole list rather than silently dropping a network, and the server stops instead of starting with the wrong policy.
+Behind a listed proxy the server reads `Forwarded`, or `X-Forwarded-For`, instead: it walks the chain from the right and skips hops that are themselves trusted, so the first address that is not is the closest one the trusted chain vouched for. Pass `identityHeader` when that proxy uses another address header, such as `"x-client-ip"`; it replaces the standard headers and accepts the same comma-separated address chain. It is still read only after the peer matches the trusted list, and a malformed address falls back to the peer instead of becoming a new identity. From any other peer those headers are ignored, because a client can write them, and believing them would let one caller present a new address per request and never reach a limit. One malformed entry rejects the whole list rather than silently dropping a network, and the server stops instead of starting with the wrong policy.
 
 ## Lifecycle
 

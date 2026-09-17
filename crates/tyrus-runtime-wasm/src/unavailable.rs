@@ -590,6 +590,7 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
 pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
     router: *mut HttpRouter,
     proxies: *const TyrusStringArray,
+    identity_header: *const TyrusString,
 ) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {

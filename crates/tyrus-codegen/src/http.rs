@@ -1688,16 +1688,42 @@ impl<'ctx> Codegen<'ctx> {
                 .build_alloca(self.llvm_type(&proxies_type), "http.trusted_proxies")
                 .map_err(|error| error.to_string())?;
             self.builder.build_store(proxies_slot, proxies).unwrap();
+            let identity_header = args
+                .get(1)
+                .map(|header| {
+                    self.emit_expr_as(header, &Type::Str)
+                        .map(|value| value.into_struct_value())
+                })
+                .transpose()?;
+            let identity_header_slot = identity_header
+                .map(|header| {
+                    let slot = self
+                        .builder
+                        .build_alloca(
+                            self.llvm_type(&Type::Str),
+                            "http.trusted_proxy_identity_header",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    self.builder.build_store(slot, header).unwrap();
+                    Ok::<_, String>(slot)
+                })
+                .transpose()?;
             let function = self.declare_libc_fn(
                 "tyrus_http_router_trusted_proxies",
-                &[pointer.into(), pointer.into()],
+                &[pointer.into(), pointer.into(), pointer.into()],
                 Some(i32_type.into()),
             );
             let status = self
                 .builder
                 .build_call(
                     function,
-                    &[router.into(), proxies_slot.into()],
+                    &[
+                        router.into(),
+                        proxies_slot.into(),
+                        identity_header_slot
+                            .map(|slot| slot.into())
+                            .unwrap_or_else(|| pointer.const_null().into()),
+                    ],
                     "http_trusted_proxies",
                 )
                 .map_err(|error| error.to_string())?

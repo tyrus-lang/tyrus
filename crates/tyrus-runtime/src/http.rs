@@ -1175,14 +1175,26 @@ pub(crate) fn client_address(
     headers: &axum::http::HeaderMap,
     config: &std::sync::RwLock<HttpServerConfig>,
 ) -> IpAddr {
-    let trusted = match config.read() {
-        Ok(config) => config.trusted_proxies.clone(),
-        Err(poisoned) => poisoned.into_inner().trusted_proxies.clone(),
+    let (trusted, identity_header) = match config.read() {
+        Ok(config) => (
+            config.trusted_proxies.clone(),
+            config.trusted_proxy_identity_header.clone(),
+        ),
+        Err(poisoned) => {
+            let config = poisoned.into_inner();
+            (
+                config.trusted_proxies.clone(),
+                config.trusted_proxy_identity_header.clone(),
+            )
+        }
     };
     if trusted.is_empty() || !trusted.iter().any(|proxy| proxy.contains(peer)) {
         return peer;
     }
-    let forwarded = forwarded_addresses(headers);
+    let forwarded = identity_header
+        .as_deref()
+        .map(|header| forwarded_addresses_from_header(headers, header))
+        .unwrap_or_else(|| forwarded_addresses(headers));
     forwarded
         .iter()
         .rev()
@@ -1208,6 +1220,22 @@ fn forwarded_addresses(headers: &axum::http::HeaderMap) -> Vec<IpAddr> {
     }
     headers
         .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .filter_map(|value| parse_forwarded_address(value.trim()))
+        .collect()
+}
+
+/// Reads an operator-selected identity header from a trusted proxy.
+///
+/// The format intentionally matches `X-Forwarded-For`: a proxy may append a
+/// comma-separated chain, and invalid entries are ignored rather than made
+/// into identities. This function is called only after `client_address` has
+/// verified the connection peer.
+fn forwarded_addresses_from_header(headers: &axum::http::HeaderMap, header: &str) -> Vec<IpAddr> {
+    headers
+        .get_all(header)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
@@ -2641,6 +2669,7 @@ pub unsafe extern "C" fn tyrus_http_router_rate_limit(
 pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
     router: *mut HttpRouter,
     proxies: *const TyrusStringArray,
+    identity_header: *const TyrusString,
 ) -> i32 {
     let (Some(router), Some(proxies)) = (router.as_mut(), proxies.as_ref()) else {
         return -1;
@@ -2669,9 +2698,31 @@ pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
         };
         parsed.push(proxy);
     }
+    let identity_header = match identity_header.as_ref() {
+        None => None,
+        Some(value) if value.is_null() => None,
+        Some(value) => {
+            let Ok(value) = text(value) else {
+                eprintln!("error: trustedProxies identity header contains invalid UTF-8");
+                return -1;
+            };
+            if axum::http::header::HeaderName::from_bytes(value.as_bytes()).is_err() {
+                eprintln!("error: `{value}` is not a valid HTTP header name");
+                return -1;
+            }
+            Some(value.to_ascii_lowercase())
+        }
+    };
     match router.config.write() {
-        Ok(mut config) => config.trusted_proxies = parsed,
-        Err(poisoned) => poisoned.into_inner().trusted_proxies = parsed,
+        Ok(mut config) => {
+            config.trusted_proxies = parsed;
+            config.trusted_proxy_identity_header = identity_header;
+        }
+        Err(poisoned) => {
+            let mut config = poisoned.into_inner();
+            config.trusted_proxies = parsed;
+            config.trusted_proxy_identity_header = identity_header;
+        }
     }
     0
 }
@@ -4445,6 +4496,32 @@ mod route_params_tests {
 
         let trusted = std::sync::RwLock::new(HttpServerConfig {
             trusted_proxies: vec![TrustedProxy::parse("127.0.0.0/8").unwrap()],
+            ..HttpServerConfig::default()
+        });
+        assert_eq!(
+            client_address(peer, &headers, &trusted),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
+        );
+    }
+
+    /// A selected header replaces the conventional forwarding headers, but
+    /// only after the peer itself has passed the trusted-proxy check.
+    #[test]
+    fn a_custom_identity_header_is_trusted_only_from_a_trusted_peer() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert("x-client-ip", "203.0.113.9".parse().unwrap());
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        let peer: IpAddr = "127.0.0.1".parse().unwrap();
+
+        let untrusted = std::sync::RwLock::new(HttpServerConfig {
+            trusted_proxy_identity_header: Some("x-client-ip".to_string()),
+            ..HttpServerConfig::default()
+        });
+        assert_eq!(client_address(peer, &headers, &untrusted), peer);
+
+        let trusted = std::sync::RwLock::new(HttpServerConfig {
+            trusted_proxies: vec![TrustedProxy::parse("127.0.0.0/8").unwrap()],
+            trusted_proxy_identity_header: Some("x-client-ip".to_string()),
             ..HttpServerConfig::default()
         });
         assert_eq!(

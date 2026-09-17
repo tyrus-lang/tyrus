@@ -148,11 +148,11 @@ Un handler declarado en otro lugar se referencia por nombre. El módulo que regi
 
 ## Dirección del cliente y proxies de confianza
 
-El rate limit de una ruta se indexa por la dirección del cliente, y esa dirección es el peer de la conexión. `app.trustedProxies([...])` lista los peers cuyas cabeceras de reenvío el servidor cree, como direcciones (`10.0.0.1`) o redes en formato CIDR (`10.0.0.0/8`).
+El rate limit de una ruta se indexa por la dirección del cliente, y esa dirección es el peer de la conexión. `app.trustedProxies([...], identityHeader?)` lista los peers cuyas cabeceras de reenvío el servidor cree, como direcciones (`10.0.0.1`) o redes en formato CIDR (`10.0.0.0/8`).
 
 <!-- @include: ../../../.fragments/modules/http/trusted-proxies.md -->
 
-Detrás de un proxy listado el servidor lee `Forwarded`, o `X-Forwarded-For`, en su lugar: recorre la cadena desde la derecha y salta los saltos que también son de confianza, así que la primera dirección que no lo es será la más cercana por la que respondió la cadena de confianza. Desde cualquier otro peer esas cabeceras se ignoran, porque un cliente puede escribirlas, y creerlas dejaría a un llamante presentar una dirección nueva por petición y nunca alcanzar un límite. Una entrada malformada rechaza la lista entera en vez de descartar una red en silencio, y el servidor se detiene en vez de arrancar con la política equivocada.
+Detrás de un proxy listado el servidor lee `Forwarded`, o `X-Forwarded-For`, en su lugar: recorre la cadena desde la derecha y salta los saltos que también son de confianza, así que la primera dirección que no lo es será la más cercana por la que respondió la cadena de confianza. Pase `identityHeader` cuando el proxy use otra cabecera de dirección, como `"x-client-ip"`; reemplaza las cabeceras estándar y acepta la misma cadena de direcciones separada por comas. Solo se lee después de que el peer coincide con la lista de confianza, y una dirección malformada vuelve al peer en lugar de convertirse en una identidad nueva. Desde cualquier otro peer esas cabeceras se ignoran, porque un cliente puede escribirlas, y creerlas dejaría a un llamante presentar una dirección nueva por petición y nunca alcanzar un límite. Una entrada malformada rechaza la lista entera en vez de descartar una red en silencio, y el servidor se detiene en vez de arrancar con la política equivocada.
 
 ## Ciclo de vida
 
