@@ -11,6 +11,6 @@ const on = (event: string, handler: Handler): void => {
     handlers[event].push(handler);
 };
 
-on("error", (msg) => console.error(msg));
+on("error", (msg) => printError(msg));
 on("error", (msg) => logToFile(msg));
 ```

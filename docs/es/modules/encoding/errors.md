@@ -9,17 +9,7 @@ description: Errores de los decodificadores estrictos de texto.
 
 Los decodificadores estrictos de `tyrus:encoding` lanzan `EncodingError` cuando la entrada no está bien formada. Su `code` es estable para el manejo programático y su `message` describe el fallo. Los codecs estrictos y el análisis radix comparten los códigos estables `ERR_ENCODING_INVALID_UTF8`, `ERR_ENCODING_INVALID_UTF16`, `ERR_ENCODING_INVALID_HEX`, `ERR_ENCODING_INVALID_BASE64`, `ERR_ENCODING_INVALID_BASE32`, `ERR_ENCODING_INVALID_RADIX` y `ERR_ENCODING_INPUT_TOO_LARGE` (para desbordamiento de radix).
 
-```tyrus
-import { EncodingError, utf8 } from "tyrus:encoding";
-
-const invalid: u8[] = [255];
-
-try {
-    print(utf8.decode(invalid));
-} catch (error: EncodingError) {
-    print(error.code); // ERR_ENCODING_INVALID_UTF8
-}
-```
+<!-- @include: ../../../.fragments/modules/encoding/errors/encodingerror.md -->
 
 Use un decodificador lossy cuando sustituir por U+FFFD sea el resultado deseado, en vez de capturar un error.
 

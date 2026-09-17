@@ -12,8 +12,4 @@ can be a file or directory. On Windows, directories require `symlink_dir`.
 
 ## Example
 
-```tyrus
-import { symlink } from "tyrus:fs";
-
-symlink("./original.txt", "./shortcut.txt");
-```
+<!-- @include: ../../.fragments/modules/fs/symlink/example.md -->

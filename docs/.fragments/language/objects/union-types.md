@@ -6,12 +6,12 @@ type Shape =
 
 const printShape = (shape: Shape): void => {
     if (shape.kind === "circle") {
-        console.log(shape.radius); // radius value
+        print(shape.radius); // radius value
     } else if (shape.kind === "square") {
-        console.log(shape.size); // size value
+        print(shape.size); // size value
     } else {
-        console.log(shape.width); // width value
-        console.log(shape.height); // height value
+        print(shape.width); // width value
+        print(shape.height); // height value
     }
 };
 ```

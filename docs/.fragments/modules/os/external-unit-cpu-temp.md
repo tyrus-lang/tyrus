@@ -20,7 +20,7 @@ const main = (): void => {
     temp = cpuTemp("celsius");
   }
   if (temp) {
-    console.log(temp);
+    print(temp);
   }
 };
 ```

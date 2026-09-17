@@ -55,7 +55,7 @@ When the fix is deterministic, the Language Server exposes the same edit as a Qu
 
 ## Runtime Failures
 
-Generated programs write runtime failures to stderr and exit with a non-zero status. Normal `console.log` output stays on stdout.
+Generated programs write runtime failures to stderr and exit with a non-zero status. Normal `print` output stays on stdout.
 
 ::: danger error
 <!-- @include: ../.fragments/language/errors/runtime-failure-code.md -->

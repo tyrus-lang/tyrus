@@ -11,8 +11,4 @@ description: "Quick sort en tyrus:algorithm."
 |-----------|---------|------------|
 | `quickSort(values: i32[])` | `i32[]` | O(n log n) medio, O(n²) en el peor caso |
 
-```tyrus
-import { quickSort } from "tyrus:algorithm";
-const sorted: i32[] = quickSort([4, 1, 3, 2]);
-console.log(sorted[1], sorted[2]);  // 2 3
-```
+<!-- @include: ../../../.fragments/modules/algorithm/quick-sort/quicksort.md -->

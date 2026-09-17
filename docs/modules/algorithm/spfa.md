@@ -11,12 +11,7 @@ description: "Queue-based shortest paths from tyrus:algorithm."
 |-----------|---------|------------|
 | `spfa(adj: [usize, i32][][], start: usize)` | `[i32[], usize?[]]` | O(VE) worst case, O(V) memory |
 
-```tyrus
-import { spfa } from "tyrus:algorithm";
-
-const result = spfa([[[1, 2]], [[2, -1]], []], 0);
-console.log(result[0][2]); // 1
-```
+<!-- @include: ../../.fragments/modules/algorithm/spfa/spfa.md -->
 
 ## Study result
 

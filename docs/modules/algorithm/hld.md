@@ -34,46 +34,16 @@ description: "Heavy-light decomposition of trees from tyrus:algorithm."
 
 ### balanced tree
 
-```tyrus
-import { heavyLightDecomposition } from "tyrus:algorithm";
-
-const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
-const hld = heavyLightDecomposition(adj, 0);
-
-console.log(hld.queryPath(3, 4));  // [[3, 3], [1, 2]]
-console.log(hld.queryPath(5, 4));  // [[4, 5], [3, 3], [0, 1]]
-console.log(hld.position(3));  // 2
-console.log(hld.head(3));  // 0
-```
+<!-- @include: ../../.fragments/modules/algorithm/hld/balanced-tree.md -->
 
 ### deep path
 
-```tyrus
-import { heavyLightDecomposition } from "tyrus:algorithm";
-
-const path: usize[][] = [[1], [0, 2], [1, 3], [2, 4], [3, 5], [4, 6], [5, 7], [6, 8], [7, 9], [8]];
-const hld = heavyLightDecomposition(path, 0);
-
-console.log(hld.queryPath(9, 1));  // [[1, 9]]
-console.log(hld.queryPath(0, 9));  // [[0, 9]]
-```
+<!-- @include: ../../.fragments/modules/algorithm/hld/deep-path.md -->
 
 ### single vertex
 
-```tyrus
-import { heavyLightDecomposition } from "tyrus:algorithm";
-
-const single: usize[][] = [[]];
-const hld = heavyLightDecomposition(single, 0);
-
-console.log(hld.queryPath(0, 0));  // [[0, 0]]
-```
+<!-- @include: ../../.fragments/modules/algorithm/hld/single-vertex.md -->
 
 ### namespace import
 
-```tyrus
-import * as alg from "tyrus:algorithm";
-
-const hld = alg.heavyLightDecomposition([[1], [0, 2], [1]], 0);
-console.log(hld.queryPath(1, 2));  // [[1, 2]]
-```
+<!-- @include: ../../.fragments/modules/algorithm/hld/namespace-import.md -->

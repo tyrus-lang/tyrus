@@ -7,9 +7,9 @@ async function main(): Promise<void> {
 
     for (const result of results) {
         if (result.status === "fulfilled") {
-            console.log(`resolved: ${result.value}`); // "resolved: 42"
+            print(`resolved: ${result.value}`); // "resolved: 42"
         } else {
-            console.log(`rejected: ${result.reason.message}`); // "rejected: expected failure"
+            print(`rejected: ${result.reason.message}`); // "rejected: expected failure"
         }
     }
 }

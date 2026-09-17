@@ -512,7 +512,7 @@ const text: string = "a1 b2 c3";
 const matches: string[][]? = text.matchAll(/[a-z]\d/);
 if (matches) {
     for (const found of matches) {
-        console.log(found[0]); // "a1", "b2", "c3"
+        print(found[0]); // "a1", "b2", "c3"
     }
 }
 ```
@@ -539,7 +539,7 @@ help: use a `RegExp` literal (`/pattern/`) instead of a string
 ```tyrus
 const emoji: string = "hello";
 for (const letter of emoji.chars()) {
-    console.log(letter); // "h", "e", "l", "l", "o"
+    print(letter); // "h", "e", "l", "l", "o"
 }
 ```
 

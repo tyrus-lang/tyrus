@@ -44,63 +44,21 @@ Onde α é a função inversa de Ackermann, que é efetivamente constante para t
 
 ### Construção
 
-```tyrus
-import { UnionFind } from "tyrus:algorithm";
-
-const uf = UnionFind<u32>(10);
-```
+<!-- @include: ../../../.fragments/modules/algorithm/union-find/construction.md -->
 
 ### find
 
-```tyrus
-const uf = UnionFind<u32>(5);
-
-console.log(uf.find(0));  // 0
-console.log(uf.find(3));  // 3
-
-uf.union(0, 1);
-uf.union(1, 2);
-
-console.log(uf.find(2));  // 0
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/union-find/find.md -->
 
 ### union
 
-```tyrus
-const uf = UnionFind<u32>(5);
-
-console.log(uf.union(0, 1));  // true
-console.log(uf.union(2, 3));  // true
-console.log(uf.union(0, 1));  // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/union-find/union.md -->
 
 ### connected
 
-```tyrus
-const uf = UnionFind<u32>(5);
-
-uf.union(0, 1);
-uf.union(2, 3);
-
-console.log(uf.connected(0, 1));  // true
-console.log(uf.connected(0, 3));  // false
-console.log(uf.connected(2, 3));  // true
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/union-find/connected.md -->
 
 ### setCount
 
-```tyrus
-const uf = UnionFind<u32>(5);
-
-console.log(uf.setCount());  // 5
-
-uf.union(0, 1);
-uf.union(2, 3);
-
-console.log(uf.setCount());  // 3
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/union-find/setcount.md -->
 

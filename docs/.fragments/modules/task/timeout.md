@@ -16,14 +16,14 @@ async function main(): Promise<void> {
     // cooperatively cancels it once the deadline elapses first.
     try {
         const value: i32 = await timeout(50, slowTask());
-        console.log("unexpected", value);
+        print("unexpected", value);
     } catch (error: Error) {
-        console.log(error.message);
+        print(error.message);
     }
 
     // The fast task settles well within the deadline, so `timeout` simply
     // adopts its outcome.
     const value: i32 = await timeout(500, fastTask());
-    console.log(value);
+    print(value);
 }
 ```

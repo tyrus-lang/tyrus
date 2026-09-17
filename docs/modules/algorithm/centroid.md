@@ -32,52 +32,16 @@ description: "Centroid decomposition of trees from tyrus:algorithm."
 
 ### balanced tree
 
-```tyrus
-import { centroidDecomposition } from "tyrus:algorithm";
-
-const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
-const ct = centroidDecomposition(adj);
-
-console.log(ct.parentOf(0) ?? 0);  // 0 (no parent, global centroid)
-console.log(ct.depth(0));  // 0
-console.log(ct.parentOf(3) ?? 0);  // 1
-console.log(ct.depth(3));  // 2
-console.log(ct.parentOf(5) ?? 0);  // 2
-console.log(ct.depth(5));  // 2
-```
+<!-- @include: ../../.fragments/modules/algorithm/centroid/balanced-tree.md -->
 
 ### deep path
 
-```tyrus
-import { centroidDecomposition } from "tyrus:algorithm";
-
-const path: usize[][] = [[1], [0, 2], [1, 3], [2, 4], [3, 5], [4]];
-const ct = centroidDecomposition(path);
-
-console.log(ct.parentOf(2) ?? 0);  // 0 (no parent, global centroid)
-console.log(ct.depth(2));  // 0
-console.log(ct.parentOf(0) ?? 0);  // 1
-console.log(ct.depth(0));  // 2
-```
+<!-- @include: ../../.fragments/modules/algorithm/centroid/deep-path.md -->
 
 ### single vertex
 
-```tyrus
-import { centroidDecomposition } from "tyrus:algorithm";
-
-const single: usize[][] = [[]];
-const ct = centroidDecomposition(single);
-
-console.log(ct.parentOf(0) ?? 0);  // 0 (no parent)
-console.log(ct.depth(0));  // 0
-```
+<!-- @include: ../../.fragments/modules/algorithm/centroid/single-vertex.md -->
 
 ### namespace import
 
-```tyrus
-import * as alg from "tyrus:algorithm";
-
-const ct = alg.centroidDecomposition([[1], [0, 2], [1]]);
-console.log(ct.parentOf(1) ?? 0);  // 0 (no parent)
-console.log(ct.depth(0));  // 1
-```
+<!-- @include: ../../.fragments/modules/algorithm/centroid/namespace-import.md -->

@@ -11,8 +11,4 @@ description: "Merge sort estable en tyrus:algorithm."
 |-----------|---------|------------|
 | `mergeSort(values: i32[])` | `i32[]` | O(n log n) de tiempo, O(n) de memoria |
 
-```tyrus
-import { mergeSort } from "tyrus:algorithm";
-const sorted: i32[] = mergeSort([4, 1, 3, 2]);
-console.log(sorted[0], sorted[3]);  // 1 4
-```
+<!-- @include: ../../../.fragments/modules/algorithm/merge-sort/mergesort.md -->

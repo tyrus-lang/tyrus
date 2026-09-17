@@ -55,7 +55,7 @@ Cuando la corrección es determinística, el Language Server expone la misma edi
 
 ## Fallas de runtime
 
-Los programas generados escriben fallas de runtime en stderr y terminan con status distinto de cero. La salida normal de `console.log` permanece en stdout.
+Los programas generados escriben fallas de runtime en stderr y terminan con status distinto de cero. La salida normal de `print` permanece en stdout.
 
 ::: danger error
 <!-- @include: ../../.fragments/language/errors/runtime-failure-code.md -->

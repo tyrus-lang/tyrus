@@ -6,6 +6,6 @@ uniqueTags.delete("fast");                   // Set { "rust", "native" }
 const count: usize = uniqueTags.size;        // 2
 
 for (const tag of uniqueTags) {
-    console.log(tag); // "rust", "native"
+    print(tag); // "rust", "native"
 }
 ```

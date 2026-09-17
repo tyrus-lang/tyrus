@@ -59,91 +59,28 @@ Supported node and weight types are `string`, `bool`, and the numeric types `i8`
 
 ### Building a graph
 
-```tyrus
-import { Graph } from "tyrus:algorithm";
-
-const g = Graph<string, i32>();
-g.addEdge("a", "b", 1);
-g.addEdge("b", "c", 2);
-g.addEdge("a", "c", 3);
-g.addNode("isolated");
-
-console.log(g.nodeCount());  // 4
-console.log(g.edgeCount());  // 3
-console.log(g.isEmpty());    // false
-```
+<!-- @include: ../../.fragments/modules/algorithm/graph/building-a-graph.md -->
 
 ### Queries
 
-```tyrus
-console.log(g.hasNode("a"));     // true
-console.log(g.hasEdge("a", "b"));  // true
-console.log(g.edge("a", "b") ?? 0);  // 1
-console.log(g.edge("b", "a") ?? 0);  // 0
-
-console.log(g.degree("a"));  // 2
-console.log(g.neighbors("a"));  // ["b", "c"]
-```
+<!-- @include: ../../.fragments/modules/algorithm/graph/queries.md -->
 
 ### Iteration
 
-```tyrus
-for (const node of g.nodes()) {
-    console.log(node);
-}
-
-for (const [source, target, weight] of g.edges()) {
-    console.log(source, "->", target, "(", weight, ")");
-}
-```
+<!-- @include: ../../.fragments/modules/algorithm/graph/iteration.md -->
 
 ### Mutation
 
-```tyrus
-console.log(g.removeEdge("a", "b"));  // true
-console.log(g.hasEdge("a", "b"));     // false
-
-console.log(g.removeNode("isolated"));  // true
-console.log(g.hasNode("isolated"));     // false
-```
+<!-- @include: ../../.fragments/modules/algorithm/graph/mutation.md -->
 
 ### Transformations
 
-```tyrus
-const doubled = g.mapEdges((w: i32): i32 => w * 2);
-console.log(doubled.edge("b", "c") ?? 0);  // 4
-
-const upper = g.mapNodes((n: string): string => n.toUpperCase());
-console.log(upper.hasNode("A"));  // true
-console.log(upper.edge("A", "C") ?? 0);  // 6
-
-const reversed = g.reverse();
-console.log(reversed.hasEdge("c", "b"));  // true
-console.log(reversed.hasEdge("b", "c"));  // false
-```
+<!-- @include: ../../.fragments/modules/algorithm/graph/transformations.md -->
 
 ### Rendering
 
-```tyrus
-console.log(g.toString());
-// Graph { "a" -> "b" [label="1"], "a" -> "c" [label="3"], "b" -> "c" [label="2"] }
-
-console.log(g.toDot());
-// digraph {
-//     "a" -> "b" [label="1"];
-//     "a" -> "c" [label="3"];
-//     "b" -> "c" [label="2"];
-// }
-```
+<!-- @include: ../../.fragments/modules/algorithm/graph/rendering.md -->
 
 ### Numeric nodes and float weights
 
-```tyrus
-const net = Graph<i32, f64>();
-net.addEdge(1, 2, 1.5);
-net.addEdge(2, 3, 2.5);
-
-console.log(net.edge(1, 2) ?? 0.0);  // 1.5
-console.log(net.degree(2));          // 1
-console.log(net.nodes());            // [1, 2, 3]
-```
+<!-- @include: ../../.fragments/modules/algorithm/graph/numeric-nodes-and-float-weights.md -->

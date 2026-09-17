@@ -7,9 +7,9 @@ const findAccount = (id: i32): Account? => {
 };
 
 const account: Account? = findAccount(1);
-console.log(account?.nickname ?? "anon");
+print(account?.nickname ?? "anon");
 
 // Uninitialized optional starts empty
 let pending: i32?;
-console.log(pending ?? 0);  // 0
+print(pending ?? 0);  // 0
 ```

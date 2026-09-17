@@ -13,6 +13,6 @@ async function main(): Promise<void> {
     const replicaA = spawn(async (): Promise<i32> => await fetchReplica(1, 50));
     const replicaB = spawn(async (): Promise<i32> => await fetchReplica(2, 5));
     const winner: i32 = await race([replicaA, replicaB]);
-    console.log(winner);
+    print(winner);
 }
 ```

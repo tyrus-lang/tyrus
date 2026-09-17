@@ -29,7 +29,7 @@ Usa template literals para interpolación y texto multilínea.
 
 Una interpolación puede llevar un especificador de formato después de `:`, `.Nf` fija un float en exactamente `N` decimales, y `0Nd` rellena un entero con ceros a la izquierda hasta un ancho total de `N` caracteres. `.Nf` exige un valor float y `0Nd` exige un valor entero; un desajuste es un error de compilación (`E0717`) que nombra el tipo requerido.
 
-Un valor de tipo unión también puede interpolarse. Qué variante contiene es un hecho de tiempo de ejecución, así que la renderización se elige en tiempo de ejecución y coincide con lo que `console.log` imprimiría para esa variante.
+Un valor de tipo unión también puede interpolarse. Qué variante contiene es un hecho de tiempo de ejecución, así que la renderización se elige en tiempo de ejecución y coincide con lo que `print` imprimiría para esa variante.
 
 ## Tipos de cadena literales
 

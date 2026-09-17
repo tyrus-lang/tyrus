@@ -24,11 +24,4 @@ cannot be accessed, a zeroed `FileStats` struct is returned (no error thrown).
 
 ## Example
 
-```tyrus
-import { stat } from "tyrus:fs";
-
-const info = stat("./message.txt");
-console.log(info.size); // 18
-console.log(info.isFile); // true
-console.log(info.isDirectory); // false
-```
+<!-- @include: ../../../.fragments/modules/fs/stat/example.md -->

@@ -7,12 +7,7 @@ description: "Busca un array ascendente de enteros con búsqueda binaria."
 
 Busca un `i32[]` ascendente y devuelve el índice zero-based como `usize?`. El resultado está ausente cuando el valor no aparece. El array debe estar ordenado de forma ascendente.
 
-```tyrus
-import { binarySearch } from "tyrus:algorithm";
-
-const index: usize? = binarySearch([1, 2, 4, 7, 9], 7);
-console.log(index ?? 99); // 3
-```
+<!-- @include: ../../../.fragments/modules/algorithm/binary-search/binary-search.md -->
 
 ## Resultado de estudio
 

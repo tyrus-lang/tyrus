@@ -13,19 +13,4 @@ description: Apaga e libera strings e bytes sensíveis.
 
 Strings dinâmicas devem ter exatamente uma referência viva. Literais de string, empréstimos e strings compartilhadas são rejeitados com `MemoryError`, pois apagá-los escreveria armazenamento somente leitura ou alteraria dados ainda visíveis por outro valor.
 
-```tyrus
-import { MemoryError, zeroize } from "tyrus:memory";
-
-function eraseToken(): void throws MemoryError {
-    let token: string = readToken();
-    zeroize(token);
-}
-
-function main(): void {
-    try {
-        eraseToken();
-    } catch (error: MemoryError) {
-        print(error.code); // ERR_MEMORY_NOT_OWNED or ERR_MEMORY_SHARED_VALUE
-    }
-}
-```
+<!-- @include: ../../../.fragments/modules/memory/zeroize/zeroize.md -->

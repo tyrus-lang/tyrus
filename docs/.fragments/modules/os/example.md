@@ -5,11 +5,11 @@ import { OsArch, OsPlatform } from "tyrus:os";
 const currentPlatform: OsPlatform = platform();
 const currentArch: OsArch = arch();
 
-console.log(`${systemName()} ${release()} (${hostname()})${EOL}locale ${locale()} (${language()})`);
+print(`${systemName()} ${release()} (${hostname()})${EOL}locale ${locale()} (${language()})`);
 // "Linux 6.8.0-generic (my-machine)"
 // "locale en-US (en)"
 
 if (currentPlatform === OsPlatform.Windows) {
-    console.log("running on Windows");
+    print("running on Windows");
 }
 ```

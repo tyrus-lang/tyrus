@@ -5,6 +5,6 @@ const fetchData = async (): Promise<i32> => {
 
 async function main(): Promise<void> {
     const value: i32 = await fetchData();
-    console.log(value); // 42
+    print(value); // 42
 }
 ```

@@ -7,12 +7,7 @@ description: "Find substring matches with the bad-character rule."
 
 Returns every zero-based byte offset where `pattern` occurs in `text`, skipping comparisons with a bad-character shift.
 
-```tyrus
-import { boyerMoore } from "tyrus:algorithm";
-
-const matches: usize[] = boyerMoore("ababa", "aba");
-console.log(matches[0], matches[1]); // 0 2
-```
+<!-- @include: ../../.fragments/modules/algorithm/boyer-moore/boyermoore.md -->
 
 ## Study result
 

@@ -7,12 +7,7 @@ description: "Encuentra coincidencias de subcadenas con la regla del mal caráct
 
 Devuelve todos los offsets de byte zero-based donde `pattern` aparece en `text`, omitiendo comparaciones mediante un desplazamiento basado en el mal carácter.
 
-```tyrus
-import { boyerMoore } from "tyrus:algorithm";
-
-const matches: usize[] = boyerMoore("ababa", "aba");
-console.log(matches[0], matches[1]); // 0 2
-```
+<!-- @include: ../../../.fragments/modules/algorithm/boyer-moore/boyermoore.md -->
 
 ## Resultado de estudio
 

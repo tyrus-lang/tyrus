@@ -7,6 +7,6 @@ enum Role: string {
 const allowedRoles: Role[] = [Role.Admin, Role.User];
 
 const authorize = (@in(allowedRoles) role: Role): void => {
-    console.log(role); // Role.Admin or Role.User
+    print(role); // Role.Admin or Role.User
 };
 ```

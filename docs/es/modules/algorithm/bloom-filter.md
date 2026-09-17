@@ -32,33 +32,10 @@ description: "Estructura probabilística de pertenencia a conjuntos con tasa de 
 
 ### insert
 
-```tyrus
-import { BloomFilter } from "tyrus:algorithm";
-
-const bf = BloomFilter(3, 256);
-bf.insert("apple");
-bf.insert("banana");
-bf.insert("cherry");
-bf.insert("date");
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bloom-filter/insert.md -->
 
 ### contains
 
-```tyrus
-const bf = BloomFilter(3, 256);
-bf.insert("apple");
-bf.insert("banana");
-bf.insert("cherry");
-bf.insert("date");
-
-console.log(bf.contains("apple"));   // true
-console.log(bf.contains("banana"));  // true
-console.log(bf.contains("egg"));     // false
-console.log(bf.contains("fig"));     // false
-console.log(bf.contains("grape"));   // false
-console.log(bf.contains("honey"));   // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bloom-filter/contains.md -->
 
 El hashing es determinista, así que las ausencias anteriores están garantizadas, no son probabilísticas. `contains` sigue permitiendo falsos positivos en general: cuando el filtro está denso, una clave ausente puede compartir todas las `k` posiciones de bits con claves insertadas.

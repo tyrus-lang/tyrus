@@ -3,9 +3,9 @@ import { readFile, type FsError } from "tyrus:fs";
 
 try {
     const readme: string = await readFile("README.md");
-    console.log(readme);
+    print(readme);
 } catch (e: FsError) {
-    console.error(e.code);     // "ERR_FS_READ_FAILED"
-    console.error(e.message);  // "failed to read file"
+    printError(e.code);     // "ERR_FS_READ_FAILED"
+    printError(e.message);  // "failed to read file"
 }
 ```

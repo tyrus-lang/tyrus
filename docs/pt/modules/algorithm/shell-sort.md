@@ -11,8 +11,4 @@ description: "Shell sort em tyrus:algorithm."
 |-----------|---------|------------|
 | `shellSort(values: i32[])` | `i32[]` | O(n²) no pior caso, O(n log n) típico |
 
-```tyrus
-import { shellSort } from "tyrus:algorithm";
-const sorted: i32[] = shellSort([9, 2, 6, 1]);
-console.log(sorted[0], sorted[3]);  // 1 9
-```
+<!-- @include: ../../../.fragments/modules/algorithm/shell-sort/shellsort.md -->

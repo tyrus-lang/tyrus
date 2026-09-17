@@ -3,19 +3,19 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from
 
 describe("hooks", () => {
     beforeAll(() => {
-        console.log("once, before the first test");
+        print("once, before the first test");
     });
 
     beforeEach(() => {
-        console.log("before every test");
+        print("before every test");
     });
 
     afterEach(() => {
-        console.log("after every test");
+        print("after every test");
     });
 
     afterAll(() => {
-        console.log("once, after the last test");
+        print("once, after the last test");
     });
 
     it("runs between the hooks", () => {

@@ -10,11 +10,4 @@ description: Leia múltiplas escolhas por tyrus:cli.
 <SignatureBlock>multiselect(options: MultiSelectOptions): string[]</SignatureBlock>
 
 
-```tyrus
-import { multiselect } from "tyrus:cli";
-
-const features: string[] = multiselect({
-    message: "Features?",
-    choices: ["http", "fmt", "lint"],
-});
-```
+<!-- @include: ../../../.fragments/modules/cli/multiselect/multiselect.md -->

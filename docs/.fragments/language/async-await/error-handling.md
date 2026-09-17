@@ -11,19 +11,19 @@ async function completeAfterCleanup(): Promise<i32> {
         return 0;
     } finally {
         await Promise.resolve();
-        console.log("cleanup before return");
+        print("cleanup before return");
     }
 }
 
 async function main(): Promise<void> {
     try {
         const result: string = await riskyOperation();
-        console.log(result); // "result value"
+        print(result); // "result value"
     } catch (error: Error) {
-        console.error(error.message); // "network timeout"
+        printError(error.message); // "network timeout"
     } finally {
-        console.log("cleanup complete");
+        print("cleanup complete");
     }
-    console.log(await completeAfterCleanup()); // 42
+    print(await completeAfterCleanup()); // 42
 }
 ```

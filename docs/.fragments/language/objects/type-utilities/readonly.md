@@ -12,7 +12,7 @@ type Frozen = Readonly<Config>;
 
 export function main(): void {
     let config: Frozen = { endpoint: { port: 8080 }, name: "api" };
-    console.log(config.endpoint.port);
+    print(config.endpoint.port);
 }
 ```
 

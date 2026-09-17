@@ -11,24 +11,12 @@ The function validates the complete input without contacting the network. Invali
 
 <SignatureBlock>parseIpAddress(value: string): IpAddress?</SignatureBlock>
 
-```tyrus
-import { IpAddress, parseIpAddress } from "tyrus:net";
-
-const address: IpAddress? = parseIpAddress("192.0.2.10");
-if (address) {
-    console.log(address.family); // "IPv4"
-}
-```
+<!-- @include: ../../.fragments/modules/net/parse-ip-address/parseipaddress.md -->
 
 ## Error Handling
 
 ::: danger error
-```tyrus
-import { parseIpAddress } from "tyrus:net";
-
-const address = parseIpAddress("not-an-ip");
-console.log(address ?? "missing"); // "missing"
-```
+<!-- @include: ../../.fragments/modules/net/parse-ip-address/error-handling.md -->
 :::
 
 Invalid input is represented by the absent optional result; this function does not throw `NetError`.

@@ -70,30 +70,13 @@ Sessions are `.tyr` files stored in `~/.tyrus/repl/`, one per saved session, so 
 
 The `:type` command shows the inferred type of any expression without evaluating it:
 
-```
-tyrus> :type 42
-i32
-tyrus> :type "hello"
-string
-tyrus> :type [1, 2, 3]
-Array<i32>
-```
+<!-- @include: ../.fragments/tooling/repl/type-inspection.md -->
 
 ## Documentation Lookup
 
 The `:doc` command displays documentation for symbols defined in the session, including parameter names, return types, `@param`, `@returns`, and `@deprecated` annotations, and usage examples:
 
-```
-tyrus> :doc myFunction
-symbol: myFunction
-type:   (x: i32, y: i32) -> i32
-params: x: i32, y: i32
-
-  Sums two numbers.
-  @param x, the first number
-  @param y, the second number
-  @returns the sum of x and y
-```
+<!-- @include: ../.fragments/tooling/repl/documentation-lookup.md -->
 
 ## External Editor
 

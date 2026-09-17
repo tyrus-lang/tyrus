@@ -13,8 +13,4 @@ failure.
 
 ## Example
 
-```tyrus
-import { atomicWrite } from "tyrus:fs";
-
-atomicWrite("./config.json", '{"version": 2}');
-```
+<!-- @include: ../../../.fragments/modules/fs/atomic-write/example.md -->

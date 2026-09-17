@@ -84,12 +84,12 @@ Whether to colorize is decided once per process from `stderr`'s own terminal det
 <!-- @include: ../.fragments/language/console-print/print-cr.md -->
 
 ::: tip Stateless, and safe outside a terminal
-Erasing works by writing `\r` (return to column 0) followed by the ANSI "clear to end of line" escape (`\x1B[K`), then the new text,  no runtime bookkeeping of how long the previous line was. That escape sequence is skipped entirely when stdout is not a real terminal (a pipe, a CI log): it would not clear anything there, only corrupt the log with raw escape bytes, so `printCR` degrades to writing its text plainly, like `printRaw`, in that case.
+Erasing works by writing `\r` (return to column 0) followed by the ANSI "clear to end of line" escape (`\x1B[K`), then the new text, no runtime bookkeeping of how long the previous line was. That escape sequence is skipped entirely when stdout is not a real terminal (a pipe, a CI log): it would not clear anything there, only corrupt the log with raw escape bytes, so `printCR` degrades to writing its text plainly, like `printRaw`, in that case.
 :::
 
 ## Reserved names
 
-`console`, `print`, `printError`, `printWarn`, `printRaw`, `printCR`, `assert`, `assertEqual`, and `assertThrows` are reserved. They lex as ordinary identifiers, not language keywords, but a declaration reusing one of these names, a function, variable, type, parameter, catch binding, import alias, or destructured name,  is rejected (`E0003`), exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file:
+`console`, `print`, `printError`, `printWarn`, `printRaw`, `printCR`, `assert`, `assertEqual`, and `assertThrows` are reserved. They lex as ordinary identifiers, not language keywords, but a declaration reusing one of these names, a function, variable, type, parameter, catch binding, import alias, or destructured name, is rejected (`E0003`), exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file:
 
 ::: danger error
 <!-- @include: ../.fragments/language/console-print/reserved-names.md -->

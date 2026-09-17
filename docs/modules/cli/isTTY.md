@@ -9,14 +9,7 @@ description: Report whether stdout is an interactive terminal through tyrus:cli.
 
 <SignatureBlock>isTTY(): boolean</SignatureBlock>
 
-```tyrus
-import { isTTY } from "tyrus:cli";
-
-const interactive: boolean = isTTY();
-if (interactive) {
-    console.log("stdout is a terminal");
-}
-```
+<!-- @include: ../../.fragments/modules/cli/isTTY/istty.md -->
 
 ::: tip Guard your prompts
 A prompt aborts when stdin is not a TTY. Check `isTTY()` first and offer a non-interactive fallback when it returns `false`.

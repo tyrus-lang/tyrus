@@ -10,7 +10,7 @@ const sum = (...values: i32[]): i32 => {
 };
 
 const numbers: i32[] = [1, 2, 3];
-console.log(sum(1, 2, 3));   // individual arguments
-console.log(sum(...numbers)); // spread of an array
-console.log(sum());          // no arguments
+print(sum(1, 2, 3));   // individual arguments
+print(sum(...numbers)); // spread of an array
+print(sum());          // no arguments
 ```

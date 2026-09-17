@@ -16,14 +16,7 @@ O resultado contém cada vértice uma vez. Um resultado opcional vazio indica um
 
 ## Exemplo
 
-```tyrus
-import { topologicalSortKahn } from "tyrus:algorithm";
-
-const order: usize[]? = topologicalSortKahn([[1], []]);
-if (order) {
-    console.log(order[0]);  // 0
-}
-```
+<!-- @include: ../../../.fragments/modules/algorithm/topological-sort-kahn/example.md -->
 
 ## Resultado de estudo
 

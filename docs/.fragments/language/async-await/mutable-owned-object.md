@@ -22,6 +22,6 @@ async function refresh(): Promise<void> {
         note: "present".toUpperCase(),
     };
     await Promise.resolve();
-    console.log(snapshot.label);
+    print(snapshot.label);
 }
 ```

@@ -5,7 +5,7 @@ async function main(): Promise<void> {
             message: "multi failure",
         });
     } catch (error: Error) {
-        console.error(error.message); // "multi failure"
+        printError(error.message); // "multi failure"
     }
 }
 ```

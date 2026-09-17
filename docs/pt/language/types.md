@@ -38,7 +38,7 @@ Interfaces são nominais, então um literal declara a interface que constrói em
 | `decimal` | Aritmética exata de base dez com 34 algarismos significativos. | `const total: decimal = 0.1d + 0.2d;` |
 | `char` | Um único caractere Unicode, para percorrer texto caractere a caractere. | `const letter: char = 'A';` |
 | `string` | Texto UTF-8 com ownership. | `const label: string = "tyrus";` |
-| `void` | Funções que não retornam valor. | `function log(): void { console.log("ok"); }` |
+| `void` | Funções que não retornam valor. | `function log(): void { print("ok"); }` |
 | `unknown` | Valores que precisam de narrowing antes do uso. | `const payload: unknown = readInput();` |
 | `never` | Caminhos de código que não retornam normalmente. | `function fail(message: string): never { throw message; }` |
 
@@ -58,15 +58,7 @@ Use inteiros assinados (`i*`) quando valores podem ser negativos. Use inteiros u
 
 `Infinity` e `NaN` são literais reservados de ponto flutuante disponíveis sem importação. `-Infinity` é o `-` unário aplicado a `Infinity`. Eles inferem `f64` e podem receber contexto como `f32`, `f64` ou `f128`. A aritmética de ponto flutuante segue IEEE 754, inclusive para resultados não finitos; divisão inteira por zero continua sendo erro de runtime.
 
-```tyrus
-const positive: f64 = Infinity;
-const negative: f32 = -Infinity;
-const invalid: f128 = NaN;
-
-console.log(isNaN(invalid)); // true
-console.log(NaN === NaN);    // false
-console.log(NaN !== NaN);    // true
-```
+<!-- @include: ../../.fragments/language/types/special-floating-point-values.md -->
 
 `isNaN(value)` aceita um valor de ponto flutuante e retorna `boolean`. Igualdade não identifica `NaN`: toda comparação de igualdade com ele é falsa, enquanto toda comparação de desigualdade é verdadeira.
 
@@ -173,16 +165,7 @@ Os tipos dos payloads devem ser exatos, e payloads opcionais como `Result<User?,
 
 `onfail` é uma guarda terminal anexada ao inicializador de um `const` ou `let` simples. Ela trata `Result<T, E>`, uma chamada direta com um único efeito `throws E` declarado ou uma rejeição aguardada. O nome declarado é o erro dentro do handler e o valor de sucesso depois dele. Um handler retorna `Err(name)`, retorna de uma função `void` ou propaga automaticamente a exceção permitida; ele nunca continua com um valor substituto.
 
-```tyrus
-function render(): Result<void, string> {
-    const result = loadUser() onfail {
-        console.error(result);
-    };
-
-    console.log(result.name);
-    return Ok();
-}
-```
+<!-- @include: ../../.fragments/language/types/inline-failure-handling.md -->
 
 Use `try`/`catch` para várias operações protegidas, recuperação com valor substituto ou um bloco `finally`. Um `finally` externo ainda executa exatamente uma vez quando um handler de `onfail` termina.
 

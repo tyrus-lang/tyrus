@@ -13,12 +13,7 @@ Tanto `adjacency` como `primInfo` también aceptan `Graph<N, i32>`; agregue amba
 |-------|---------|-------------|
 | `prim(adjacency: [usize, i32][][], origin: usize)` | `[usize, usize, i32][]` | O((V + E) log V) |
 
-```tyrus
-import { prim } from "tyrus:algorithm";
-
-const tree: [usize, usize, i32][] = prim([[[1, 2]], [[0, 2], [2, 1]], [[0, 2], [1, 1]]], 0);
-print(tree.length); // 2
-```
+<!-- @include: ../../../.fragments/modules/algorithm/prim/prim.md -->
 
 ## Resultado de estudio
 

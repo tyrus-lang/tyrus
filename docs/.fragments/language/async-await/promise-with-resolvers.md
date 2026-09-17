@@ -7,6 +7,6 @@ function createDeferred(): Promise<string> {
 
 async function main(): Promise<void> {
     const result: string = await createDeferred();
-    console.log(result); // "done"
+    print(result); // "done"
 }
 ```

@@ -16,14 +16,7 @@ The adjacency list represents an undirected graph with symmetric entries. A succ
 
 ## Example
 
-```tyrus
-import { hierholzerEulerian } from "tyrus:algorithm";
-
-const path: usize[]? = hierholzerEulerian([[1, 2], [0, 2], [0, 1]]);
-if (path) {
-    print(path.length); // 4
-}
-```
+<!-- @include: ../../.fragments/modules/algorithm/hierholzer-eulerian/example.md -->
 
 ## Study result
 

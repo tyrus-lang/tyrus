@@ -8,7 +8,7 @@ async function main(): Promise<void> {
         // once. `read.value` is read-only, assigning through it is a
         // compile error.
         const read = await config.read();
-        console.log(read.value);
+        print(read.value);
     });
     await handle.join();
 }

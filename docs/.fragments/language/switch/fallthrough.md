@@ -1,14 +1,14 @@
 ```tyrus
 switch (role) {
     case "admin": {
-        console.log("privileged");
+        print("privileged");
     }
     case "operator": {
-        console.log("authenticated");
+        print("authenticated");
         break;
     }
     default: {
-        console.log("anonymous");
+        print("anonymous");
     }
 }
 ```

@@ -41,15 +41,9 @@ Every one of these needs real operating-system access the browser sandbox does n
 
 Reaching an ambient API that the sandbox cannot provide does not crash the program silently. Depending on the API, it either raises a catchable error whose `code` follows the `ERR_<MODULE>_UNAVAILABLE` form, or stops the program with a message naming what it reached for. Either way the reason appears in the output panel.
 
-```tyrus
-const main = (): void => {
-    console.log(process.pid); // [!code warning]
-};
-```
+<!-- @include: ../.fragments/tooling/playground/what-runs-in-the-sandbox.md -->
 
-```
-tyrus runtime error: `pid` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access
-```
+<!-- @include: ../.fragments/tooling/playground/what-runs-in-the-sandbox-2.md -->
 
 ::: warning `async`/`await` does not run in the playground
 Asynchronous code compiles, but there is nothing to drive it: the sandbox has no task executor, and `main()` runs to completion synchronously. A program that awaits will not produce the result you expect. Run it locally with `tyrus run` instead.

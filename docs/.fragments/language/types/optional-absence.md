@@ -10,5 +10,5 @@ const findAccount = (found: boolean): Account? => {
 let pending: i32?; // starts empty
 const size: usize? = pending?.length;
 
-console.log(size ?? 0); // 0
+print(size ?? 0); // 0
 ```

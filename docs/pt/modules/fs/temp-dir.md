@@ -18,9 +18,4 @@ temporary directory path.
 
 ## Example
 
-```tyrus
-import { tempDir } from "tyrus:fs";
-
-const dir = tempDir();
-console.log(dir.path); // "/tmp"
-```
+<!-- @include: ../../../.fragments/modules/fs/temp-dir/example.md -->

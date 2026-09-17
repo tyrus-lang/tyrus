@@ -12,6 +12,6 @@ async function main(): Promise<void> {
         fastService(),
         slowService(),
     ]);
-    console.log(winner); // "fast-result"
+    print(winner); // "fast-result"
 }
 ```

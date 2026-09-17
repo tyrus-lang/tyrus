@@ -70,30 +70,13 @@ Sessões são arquivos `.tyr` armazenados em `~/.tyrus/repl/`, um por sessão sa
 
 O comando `:type` mostra o tipo inferido de qualquer expressão sem executá-la:
 
-```
-tyrus> :type 42
-i32
-tyrus> :type "hello"
-string
-tyrus> :type [1, 2, 3]
-Array<i32>
-```
+<!-- @include: ../../.fragments/tooling/repl/type-inspection.md -->
 
 ## Consulta de documentação
 
 O comando `:doc` exibe documentação de símbolos definidos na sessão, incluindo nomes de parâmetros, tipos de retorno, anotações `@param`, `@returns` e `@deprecated`, e exemplos de uso:
 
-```
-tyrus> :doc myFunction
-symbol: myFunction
-type:   (x: i32, y: i32) -> i32
-params: x: i32, y: i32
-
-  Sums two numbers.
-  @param x, the first number
-  @param y, the second number
-  @returns the sum of x and y
-```
+<!-- @include: ../../.fragments/tooling/repl/documentation-lookup.md -->
 
 ## Editor externo
 

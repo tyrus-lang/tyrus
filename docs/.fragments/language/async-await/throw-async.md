@@ -10,7 +10,7 @@ async function main(): Promise<void> {
     try {
         const result: i32 = await validate(-1);
     } catch (error: Error) {
-        console.error(error.message); // "value must be non-negative"
+        printError(error.message); // "value must be non-negative"
     }
 }
 ```

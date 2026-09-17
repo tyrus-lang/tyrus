@@ -3,13 +3,13 @@ const day: string = "Monday";
 
 match (day) {
     ("Saturday" | "Sunday") => {
-        console.log("Weekend");
+        print("Weekend");
     }
     ("Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday") => {
-        console.log("Weekday");
+        print("Weekday");
     }
     _ => {
-        console.log("Invalid day");
+        print("Invalid day");
     }
 }
 // "Weekday"

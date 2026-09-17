@@ -6,8 +6,8 @@ interface Person {
 
 let person: Person = { name: "Ada", age: 36 };
 
-console.log(person.name);
-console.log(person["name"]);
+print(person.name);
+print(person["name"]);
 
 person["age"] = 42;
 ```

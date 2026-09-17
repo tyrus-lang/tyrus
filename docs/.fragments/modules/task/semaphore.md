@@ -8,7 +8,7 @@ async function runLimited(): Promise<void> {
         // semaphore limits how many tasks enter a region, it does not
         // protect a value the way `Mutex<T>`/`RwLock<T>` do.
         const permit = await limit.acquire();
-        console.log("running");
+        print("running");
     });
     await handle.join();
 }

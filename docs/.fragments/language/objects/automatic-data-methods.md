@@ -5,7 +5,7 @@ interface User { name: string; }
 
 const user: User = { name: "Ada" };
 const copied: User = user.copy();
-console.log(copied); // { name: "Ada" }
+print(copied); // { name: "Ada" }
 ```
 
 ### `equals()`
@@ -45,6 +45,6 @@ interface User { name: string; }
 const result: Result<User, JsonError> = User.fromJson("{\"name\":\"Ada\"}");
 if (result) {
     const user: User = result;
-    console.log(user.name); // Ada
+    print(user.name); // Ada
 }
 ```

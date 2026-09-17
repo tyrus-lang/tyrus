@@ -7,14 +7,7 @@ description: Autenticação por hash com chave através de tyrus:crypto.
 
 O namespace `hmac` fornece funções HMAC para mensagens autenticadas.
 
-```tyrus
-import { hmac } from "tyrus:crypto";
-import { utf8 } from "tyrus:encoding";
-
-const data: u8[] = utf8.encode("message");
-const key: u8[] = utf8.encode("secret-key");
-const mac: u8[] = hmac.sha256(data, key);
-```
+<!-- @include: ../../../.fragments/modules/crypto/hmac/hmac.md -->
 
 ## Funções
 

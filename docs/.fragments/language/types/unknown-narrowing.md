@@ -10,8 +10,8 @@ const describe = (value: unknown): string => {
 };
 
 const main = (): void => {
-    console.log(describe("Tyrus")); // text with 5 characters
-    console.log(describe(41)); // the integer after 42
-    console.log(describe(true)); // boolean
+    print(describe("Tyrus")); // text with 5 characters
+    print(describe(41)); // the integer after 42
+    print(describe(true)); // boolean
 };
 ```

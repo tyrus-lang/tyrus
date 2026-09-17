@@ -7,6 +7,6 @@ interface Config {
 const config: Config = { host: "localhost", port: 8080 };
 
 for (const key in config) {
-    console.log(key); // "host", "port"
+    print(key); // "host", "port"
 }
 ```

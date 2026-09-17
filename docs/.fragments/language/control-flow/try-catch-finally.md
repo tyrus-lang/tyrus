@@ -2,7 +2,7 @@
 try {
     run();
 } catch (error: string) {
-    console.error(error);
+    printError(error);
 } finally {
     cleanup();
 }

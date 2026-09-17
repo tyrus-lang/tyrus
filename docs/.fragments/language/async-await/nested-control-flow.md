@@ -23,7 +23,7 @@ async function process(enabled: boolean): Promise<i32> {
             const label: string = await Promise.resolve<string>("selected");
             await Promise.resolve<void>();
             total += await Promise.resolve<i32>(7);
-            console.log(label);
+            print(label);
             break;
         } else {
             const value: i32 = await Promise.resolve<i32>(9);

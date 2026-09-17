@@ -16,14 +16,7 @@ Every vertex appears once in the ordering. A graph with a directed cycle has no 
 
 ## Example
 
-```tyrus
-import { topologicalSortDfs } from "tyrus:algorithm";
-
-const order: usize[]? = topologicalSortDfs([[1], []]);
-if (order) {
-    console.log(order[1]);  // 1
-}
-```
+<!-- @include: ../../.fragments/modules/algorithm/topological-sort-dfs/example.md -->
 
 ## Study result
 

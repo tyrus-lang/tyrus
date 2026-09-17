@@ -1,6 +1,6 @@
 ```tyrus
 function takesI32(value: i32): void {
-    console.log(value);
+    print(value);
 }
 
 const large: i64 = 9000;

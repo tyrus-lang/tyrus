@@ -7,11 +7,11 @@ function main(): void {
     const x = 1;
 
     if (x > 0) {
-        console.log("positive");
+        print("positive");
     }
 
     for (let i = 0; i < x; i++) {
-        console.log(i);
+        print(i);
     }
 }
 ```
@@ -26,10 +26,10 @@ With `true`, blank lines surround block statements and function declarations.
 function main(): void {
     const x = 1;
     if (x > 0) {
-        console.log("positive");
+        print("positive");
     }
     for (let i = 0; i < x; i++) {
-        console.log(i);
+        print(i);
     }
 }
 ```

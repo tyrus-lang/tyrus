@@ -8,6 +8,6 @@ for (let index: u32 = 0; index < 10; index += 1) {
         break;
     }
 
-    console.log(index); // 0, 1, 3, 4
+    print(index); // 0, 1, 3, 4
 }
 ```

@@ -1,0 +1,11 @@
+```tyrus
+import { NetError, tcpConnect } from "tyrus:net";
+
+async function connect(): Promise<void> throws NetError {
+    try {
+        await tcpConnect("127.0.0.1:1", 100);
+    } catch (error: NetError) {
+        print(error.code, error.message); // "ERR_NET_CONNECT", "the TCP connection failed"
+    }
+}
+```

@@ -1,9 +1,9 @@
 ```tyrus
 if (enabled) {
-    console.log("enabled");
+    print("enabled");
 } else if (fallback) {
-    console.log("fallback");
+    print("fallback");
 } else {
-    console.log("disabled");
+    print("disabled");
 }
 ```

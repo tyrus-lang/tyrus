@@ -5,6 +5,6 @@ import { OsArch, OsPlatform } from "tyrus:os";
 const currentPlatform: OsPlatform = platform();
 const currentArch: OsArch = arch();
 
-console.log(currentPlatform === OsPlatform.Linux);
-console.log(currentArch === OsArch.X86_64);
+print(currentPlatform === OsPlatform.Linux);
+print(currentArch === OsArch.X86_64);
 ```

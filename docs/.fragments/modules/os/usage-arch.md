@@ -5,6 +5,6 @@ import { OsArch } from "tyrus:os";
 const currentArch: OsArch = arch();
 
 if (currentArch === OsArch.Aarch64) {
-    console.log("running on an ARM64 target");
+    print("running on an ARM64 target");
 }
 ```

@@ -5,7 +5,7 @@ function loadUser(): Result<User, string> {
 
 function render(): Result<void, string> {
     const user = loadUser()?;
-    console.log(user.name);
+    print(user.name);
     
     return Ok();
 }
@@ -19,8 +19,8 @@ function validate(active: boolean): Result<string, boolean> {
 
 function printValidation(result: Result<string, boolean>): void {
     match (result) {
-        Ok(value) => console.log(value);
-        Err(error) => console.log(error);
+        Ok(value) => print(value);
+        Err(error) => print(error);
     }
 }
 ```

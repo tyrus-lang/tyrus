@@ -6,13 +6,13 @@ type Result =
 const handle = (res: Result): void => {
     match (res) {
         ({ tag: "success", data }) => {
-            console.log(`Data: ${data}`);
+            print(`Data: ${data}`);
         }
         ({ tag: "error", code, message }) if (code === 404) => {
-            console.log(`Not found: ${message}`);
+            print(`Not found: ${message}`);
         }
         ({ tag: "error", message }) => {
-            console.log(`Error: ${message}`);
+            print(`Error: ${message}`);
         }
     }
 };

@@ -1,9 +1,9 @@
 ```tyrus
 function inspect(values: i32[]): void {
     match (values) {
-        [] => { console.log("empty"); }
-        [value] => { console.log(value); }
-        [head, ...tail] => { console.log(head, tail.length); }
+        [] => { print("empty"); }
+        [value] => { print(value); }
+        [head, ...tail] => { print(head, tail.length); }
     }
 }
 ```

@@ -14,6 +14,6 @@ async function main(): Promise<void> {
     // `joinAll` waits for every shard and keeps the results in the same
     // order the handles were given, regardless of which finishes first.
     const shards: i32[] = await joinAll([shardA, shardB]);
-    console.log(shards[0] + shards[1]);
+    print(shards[0] + shards[1]);
 }
 ```

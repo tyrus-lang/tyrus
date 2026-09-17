@@ -11,29 +11,12 @@ La resolución es asíncrona y acepta un timeout opcional en milisegundos. Los f
 
 <SignatureBlock>resolve(host: string, timeoutMs?: u64): Promise&lt;string[]&gt; throws NetError</SignatureBlock>
 
-```tyrus
-import { NetError, resolve } from "tyrus:net";
-
-async function lookup(): Promise<void> throws NetError {
-    const addresses: string[] = await resolve("localhost", 1000);
-    console.log(addresses.length); // 1
-}
-```
+<!-- @include: ../../../.fragments/modules/net/resolve/resolve.md -->
 
 ## Manejo de errores
 
 ::: danger error
-```tyrus
-import { NetError, resolve } from "tyrus:net";
-
-async function lookup(): Promise<void> throws NetError {
-    try {
-        await resolve("invalid.invalid", 1000);
-    } catch (error: NetError) {
-        console.log(error.code); // "ERR_NET_RESOLVE"
-    }
-}
-```
+<!-- @include: ../../../.fragments/modules/net/resolve/error-handling.md -->
 :::
 
 Los fallos habituales incluyen `ERR_NET_RESOLVE` y `ERR_NET_TIMEOUT`.

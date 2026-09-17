@@ -8,7 +8,7 @@ function main(): void {
 }
 
 const hello = (): void => {
-    console.log("hello");
+    print("hello");
 };
 ```
 
@@ -24,7 +24,7 @@ const main = (): void => {
 };
 
 const hello = (): void => {
-    console.log("hello");
+    print("hello");
 };
 ```
 

@@ -1,6 +1,6 @@
 ```tyrus
 async function logMessage(message: string): Promise<void> {
-    console.log(message); // "hello from tyrus"
+    print(message); // "hello from tyrus"
 }
 
 async function main(): Promise<void> {

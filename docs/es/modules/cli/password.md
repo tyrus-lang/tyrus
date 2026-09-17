@@ -10,12 +10,4 @@ description: Lee entrada secreta oculta mediante tyrus:cli.
 <SignatureBlock>password(options: PasswordOptions): string</SignatureBlock>
 
 
-```tyrus
-import { password } from "tyrus:cli";
-
-const secret: string = password({
-    message: "Type a password",
-    confirm: true,
-    confirmMessage: "Confirm password",
-});
-```
+<!-- @include: ../../../.fragments/modules/cli/password/password.md -->

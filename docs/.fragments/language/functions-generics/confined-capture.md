@@ -6,8 +6,8 @@ function main(): void {
         return counter;
     };
 
-    console.log(bump()); // 1
-    console.log(bump()); // 2
-    console.log(counter); // 2
+    print(bump()); // 1
+    print(bump()); // 2
+    print(counter); // 2
 }
 ```

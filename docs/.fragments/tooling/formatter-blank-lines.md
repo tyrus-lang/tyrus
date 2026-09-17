@@ -11,7 +11,7 @@ function main(): void {
     const x = 1;
 
     if (x > 0) {
-        console.log("positive");
+        print("positive");
     }
 
     const y = 2;
@@ -30,7 +30,7 @@ import { add } from "./math";
 function main(): void {
     const x = 1;
     if (x > 0) {
-        console.log("positive");
+        print("positive");
     }
     const y = 2;
 }

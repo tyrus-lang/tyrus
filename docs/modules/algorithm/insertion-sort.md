@@ -11,8 +11,4 @@ description: "Insertion sort from tyrus:algorithm."
 |-----------|---------|------------|
 | `insertionSort(values: i32[])` | `i32[]` | O(n²) worst case, O(n) best case |
 
-```tyrus
-import { insertionSort } from "tyrus:algorithm";
-const sorted: i32[] = insertionSort([3, 1, 2]);
-console.log(sorted[0], sorted[2]);  // 1 3
-```
+<!-- @include: ../../.fragments/modules/algorithm/insertion-sort/insertionsort.md -->

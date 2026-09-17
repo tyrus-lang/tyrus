@@ -4,5 +4,5 @@ const makeAdder = (base: i32): (value: i32) => i32 => {
 };
 
 const add5 = makeAdder(5); // inferred as `(i32) => i32`
-console.log(add5(3)); // 8
+print(add5(3)); // 8
 ```

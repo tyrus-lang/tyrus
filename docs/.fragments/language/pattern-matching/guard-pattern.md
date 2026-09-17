@@ -3,16 +3,16 @@ const value: i32 = 15;
 
 match (value) {
     (v) if (v < 0) => {
-        console.log("Negative");
+        print("Negative");
     }
     0 => {
-        console.log("Zero");
+        print("Zero");
     }
     (v) if (v % 2 === 0) => {
-        console.log("Positive even");
+        print("Positive even");
     }
     _ => {
-        console.log("Positive odd");
+        print("Positive odd");
     }
 }
 // "Positive odd"

@@ -24,52 +24,7 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 
 Uma REST API mínima com respostas tipadas e validação:
 
-```tyrus
-import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
-
-interface TodoItem {
-    id: i64;
-    title: string;
-    done: boolean;
-}
-
-interface TodoListResponse {
-    items: TodoItem[];
-    total: i32;
-}
-
-interface CreateTodoInput {
-    @minLength(1)
-    title: string;
-}
-
-const app: HttpRouter = createRouter();
-let nextId: i64 = 1;
-const todos: TodoItem[] = [];
-
-app.get("/todos", {
-    response: { 200: TodoListResponse },
-    handler: (request, reply) => {
-        reply.status(HttpStatus.Ok).send({
-            items: todos,
-            total: todos.length as i32,
-        });
-    },
-});
-
-app.post("/todos", {
-    response: { 201: TodoItem },
-    handler: (request, reply) => {
-        const input: CreateTodoInput = request.body;
-        const todo: TodoItem = { id: nextId, title: input.title, done: false };
-        nextId += 1;
-        todos.push(todo);
-        reply.status(HttpStatus.Created).send(todo);
-    },
-});
-
-app.listen(3000);
-```
+<!-- @include: ../../../.fragments/modules/http/index/quick-start.md -->
 
 ::: warning Mantenha camadas separadas
 Regras de lint de API esperam que routes declarem roteamento, controllers traduzam fronteiras HTTP, services contenham comportamento de negócio e repositories concentrem acesso direto ao banco.

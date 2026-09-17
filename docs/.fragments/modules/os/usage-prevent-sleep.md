@@ -6,6 +6,6 @@ try {
     // ... long-running work ...
     allowSleep();
 } catch (error: OsError) {
-    console.log(`${error.code}: ${error.message}`);
+    print(`${error.code}: ${error.message}`);
 }
 ```

@@ -9,15 +9,15 @@ const status: PaymentStatus = PaymentStatus.Paid;
 
 switch (status) {
     case PaymentStatus.Pending: {
-        console.log("pending");
+        print("pending");
         break;
     }
     case PaymentStatus.Paid: {
-        console.log("paid");
+        print("paid");
         break;
     }
     case PaymentStatus.Refused: {
-        console.log("refused");
+        print("refused");
         break;
     }
 }

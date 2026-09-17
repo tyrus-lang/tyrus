@@ -12,7 +12,7 @@ async function main(): Promise<void> {
         loadUsers(),
         loadScores(),
     ]);
-    console.log(users);  // ["Ada", "Grace"]
-    console.log(scores); // [95, 87]
+    print(users);  // ["Ada", "Grace"]
+    print(scores); // [95, 87]
 }
 ```

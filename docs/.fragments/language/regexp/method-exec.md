@@ -2,7 +2,7 @@
 const match: string[]? = /(c)(at)/.exec("a cat");
 
 if (match) {
-    console.log(match[0]); // cat
-    console.log(match[1]); // c
+    print(match[0]); // cat
+    print(match[1]); // c
 }
 ```

@@ -7,16 +7,16 @@ const res: Result = { tag: "error", code: 404, message: "Not Found" };
 
 match (res) {
     { tag: "success", data } => {
-        console.log(`Data: ${data}`); // "Data: ..."
+        print(`Data: ${data}`); // "Data: ..."
     }
     ({ tag: "error", code, message }) if (code === 404) => {
-        console.log(`Error specific 404: ${message}`); // "Error specific 404: Not Found"
+        print(`Error specific 404: ${message}`); // "Error specific 404: Not Found"
     }
     { tag: "error", message } => {
-        console.log(`Other error: ${message}`); // "Other error: ..."
+        print(`Other error: ${message}`); // "Other error: ..."
     }
     _ => {
-        console.log("Unknown result");
+        print("Unknown result");
     }
 }
 ```

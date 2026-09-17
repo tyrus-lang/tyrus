@@ -29,7 +29,7 @@ Use template literals for interpolation and multiline text.
 
 An interpolation may carry a format specifier after `:`, `.Nf` fixes a float to exactly `N` decimal places, and `0Nd` zero-pads an integer to a total width of `N` characters. `.Nf` requires a float value and `0Nd` requires an integer value; a mismatch is a compile error (`E0717`) naming the required kind.
 
-A union-typed value may be interpolated too. Which variant it holds is a run-time fact, so the rendering is chosen at run time and matches what `console.log` would print for that variant.
+A union-typed value may be interpolated too. Which variant it holds is a run-time fact, so the rendering is chosen at run time and matches what `print` would print for that variant.
 
 ## Literal String Types
 

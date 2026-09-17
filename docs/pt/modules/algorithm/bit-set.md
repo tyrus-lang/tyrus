@@ -56,130 +56,36 @@ description: "Estrutura de dados de conjunto de bits compacto com operações de
 
 ### Construção
 
-```tyrus
-import { BitSet } from "tyrus:algorithm";
-
-const bs = BitSet(100);
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bit-set/construction.md -->
 
 ### set e get
 
-```tyrus
-const bs = BitSet(100);
-
-bs.set(5);
-bs.set(10, true);
-bs.set(3, false);
-
-console.log(bs.get(5));   // true
-console.log(bs.get(3));   // false
-console.log(bs.get(10));  // true
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bit-set/set-and-get.md -->
 
 ### flip
 
-```tyrus
-const bs = BitSet(100);
-
-bs.set(3);
-
-console.log(bs.get(3));  // true
-
-bs.flip(3);
-
-console.log(bs.get(3));  // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bit-set/flip.md -->
 
 ### count e isEmpty
 
-```tyrus
-const bs = BitSet(100);
-
-console.log(bs.count());     // 0
-console.log(bs.isEmpty());   // true
-
-bs.set(1);
-bs.set(2);
-
-console.log(bs.count());    // 2
-console.log(bs.isEmpty());  // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bit-set/count-and-isempty.md -->
 
 ### isSubset e isSuperset
 
-```tyrus
-const a = BitSet(100);
-a.set(1);
-a.set(3);
-
-const b = BitSet(100);
-b.set(1);
-b.set(3);
-b.set(5);
-
-console.log(a.isSubset(b));    // true
-console.log(b.isSuperset(a));  // true
-console.log(b.isSubset(a));    // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bit-set/issubset-and-issuperset.md -->
 
 ### union, intersection e difference
 
-```tyrus
-const a = BitSet(100);
-a.set(1);
-a.set(3);
-a.set(5);
-
-const b = BitSet(100);
-b.set(3);
-b.set(5);
-b.set(7);
-
-console.log(a.union(b).count());        // 4
-console.log(a.intersection(b).count()); // 2
-console.log(a.difference(b).count());   // 1
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bit-set/union-intersection-and-difference.md -->
 
 ### complement
 
-```tyrus
-const bs = BitSet(100);
-bs.set(3);
-bs.set(5);
-bs.set(7);
-
-console.log(bs.complement().count());  // 97
-console.log(bs.complement().get(1));   // true
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bit-set/complement.md -->
 
 ### fromArray
 
-```tyrus
-const indexes: usize[] = [3, 5, 10];
-const bs = BitSet.fromArray(indexes);
-
-console.log(bs.count());  // 3
-console.log(bs.get(10));  // true
-console.log(bs.get(4));   // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bit-set/fromarray.md -->
 
 ### clear
 
-```tyrus
-const bs = BitSet(100);
-bs.set(1);
-bs.set(2);
-
-console.log(bs.isEmpty());  // false
-
-bs.clear();
-
-console.log(bs.isEmpty());  // true
-```
+<!-- @include: ../../../.fragments/modules/algorithm/bit-set/clear.md -->

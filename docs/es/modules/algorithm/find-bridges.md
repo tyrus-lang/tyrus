@@ -16,12 +16,7 @@ La lista debe contener entradas simétricas. Cada resultado es un par de índice
 
 ## Ejemplo
 
-```tyrus
-import { findBridges } from "tyrus:algorithm";
-
-const bridges: [usize, usize][] = findBridges([[1, 2], [0, 2, 3], [0, 1], [1]]);
-print(bridges.length); // 1
-```
+<!-- @include: ../../../.fragments/modules/algorithm/find-bridges/example.md -->
 
 ## Resultado para estudio
 

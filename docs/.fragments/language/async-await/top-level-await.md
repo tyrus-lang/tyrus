@@ -4,12 +4,12 @@ async function fetchConfig(): Promise<string> {
 }
 
 async function main(): Promise<void> {
-    console.log("loading config...");
+    print("loading config...");
     const config: string = await fetchConfig();
-    console.log(config); // "config-data"
+    print(config); // "config-data"
 
-    console.log("loading user...");
+    print("loading user...");
     const user: string = await fetchUser();
-    console.log(user); // "Ada"
+    print(user); // "Ada"
 }
 ```

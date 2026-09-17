@@ -1,7 +1,7 @@
 ```tyrus
 const maxUsers: u32 = "100"; // [!code error]
 let retries: u32 = 3;
-console.log(retries);
+print(retries);
 ```
 
 ```text

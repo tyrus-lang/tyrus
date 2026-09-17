@@ -15,6 +15,6 @@ comptime function fibonacci(index: i32): i64 {
 const fibonacci50: i64 = comptime(fibonacci(50));
 
 const main = (): void => {
-    console.log(fibonacci50); // 12586269025
+    print(fibonacci50); // 12586269025
 };
 ```

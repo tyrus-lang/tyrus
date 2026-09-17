@@ -4,7 +4,7 @@ let total: i32 = 0;
 for (const value of items.values()) {
     total += value;
 }
-console.log(total); // 60
+print(total); // 60
 ```
 
 ::: danger error

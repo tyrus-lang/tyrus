@@ -13,6 +13,6 @@ async function main(): Promise<void> {
         primarySource(),
         fallbackSource(),
     ]);
-    console.log(result); // "fallback-result"
+    print(result); // "fallback-result"
 }
 ```

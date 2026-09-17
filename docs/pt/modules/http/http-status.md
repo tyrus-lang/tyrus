@@ -7,12 +7,7 @@ description: Códigos HTTP nomeados de tyrus:http.
 
 `HttpStatus` é um enum nativo de códigos comuns de resposta HTTP.
 
-```tyrus
-import { HttpStatus } from "tyrus:http";
-
-const status: HttpStatus = HttpStatus.Ok;
-const code: i32 = HttpStatus.Created as i32;
-```
+<!-- @include: ../../../.fragments/modules/http/http-status/httpstatus.md -->
 
 ## Membros
 

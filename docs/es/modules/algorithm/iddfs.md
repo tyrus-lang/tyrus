@@ -11,12 +11,7 @@ description: "Búsqueda de grafos en profundidad con profundización iterativa d
 |-------|----------|-------------|
 | `iddfs(adj: usize[][], start: usize, maxDepth: usize)` | `usize[]` | O(V + E) por pasada; memoria O(V) |
 
-```tyrus
-import { iddfs } from "tyrus:algorithm";
-
-const order: usize[] = iddfs([[1], [2], [3], []], 0, 2);
-console.log(order);  // [0, 1, 2]
-```
+<!-- @include: ../../../.fragments/modules/algorithm/iddfs/iddfs.md -->
 
 ## Resultado de estudio
 

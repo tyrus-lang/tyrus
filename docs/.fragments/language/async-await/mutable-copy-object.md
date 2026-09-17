@@ -11,6 +11,6 @@ async function move(): Promise<void> {
     cursor.row = 3;
     cursor = { row: 4, column: 5, visible: false };
     await Promise.resolve();
-    console.log(cursor.column);
+    print(cursor.column);
 }
 ```

@@ -39,37 +39,12 @@ Ranges use an exclusive upper bound: `query(from, to)` sums the elements at posi
 
 ### Construction and query
 
-```tyrus
-import { SegmentTreeLazy } from "tyrus:algorithm";
-
-const st = SegmentTreeLazy([1, 3, 5, 7, 9, 11]);
-
-console.log(st.query(0, 6));  // 36
-console.log(st.query(2, 5));  // 21
-```
+<!-- @include: ../../.fragments/modules/algorithm/segment-tree-lazy/construction-and-query.md -->
 
 ### updateRange
 
-```tyrus
-const st = SegmentTreeLazy([1, 3, 5, 7, 9, 11]);
-
-st.updateRange(1, 4, 10);
-
-console.log(st.query(0, 6));  // 66
-console.log(st.query(1, 4));  // 45
-```
+<!-- @include: ../../.fragments/modules/algorithm/segment-tree-lazy/updaterange.md -->
 
 ### Negative deltas and empty trees
 
-```tyrus
-const st = SegmentTreeLazy([10, 20, 30]);
-
-st.updateRange(1, 3, -5);
-
-console.log(st.query(0, 3));  // 50
-
-const empty: i32[] = [];
-const emptyTree = SegmentTreeLazy(empty);
-console.log(emptyTree.isEmpty());  // true
-console.log(emptyTree.len());      // 0
-```
+<!-- @include: ../../.fragments/modules/algorithm/segment-tree-lazy/negative-deltas-and-empty-trees.md -->

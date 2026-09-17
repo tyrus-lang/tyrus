@@ -30,10 +30,10 @@ const process = (input: Input): string => {
     }
 };
 
-console.log(process("hello")); // "String: hello"
-console.log(process("")); // "Empty string"
-console.log(process(-5)); // "Negative number"
-console.log(process(0)); // "Zero"
-console.log(process(42)); // "Positive number: 42"
-console.log(process(true)); // "Boolean true"
+print(process("hello")); // "String: hello"
+print(process("")); // "Empty string"
+print(process(-5)); // "Negative number"
+print(process(0)); // "Zero"
+print(process(42)); // "Positive number: 42"
+print(process(true)); // "Boolean true"
 ```

@@ -23,8 +23,4 @@ description: Constructores tipados de error HTTP de tyrus:http.
 <SignatureBlock>const error = HttpError.custom(HttpStatus.TooManyRequests, "rate_limit", "Too many requests");</SignatureBlock>
 
 
-```tyrus
-import { HttpError, HttpStatus } from "tyrus:http";
-
-return reply.error(HttpError.NotFound("User not found"));
-```
+<!-- @include: ../../../.fragments/modules/http/http-error/constructors.md -->

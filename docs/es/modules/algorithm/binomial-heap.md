@@ -45,110 +45,28 @@ El handle nativo se libera automáticamente cuando la variable sale del ámbito.
 
 ### Construcción
 
-```tyrus
-import { BinomialHeap } from "tyrus:algorithm";
-
-const bh = BinomialHeap<i32>();
-```
+<!-- @include: ../../../.fragments/modules/algorithm/binomial-heap/construction.md -->
 
 ### push
 
-```tyrus
-const bh = BinomialHeap<i32>();
-
-bh.push(10);
-bh.push(3);
-bh.push(7);
-
-console.log(bh.len());  // 3
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/binomial-heap/push.md -->
 
 ### pop
 
-```tyrus
-const bh = BinomialHeap<i32>();
-
-bh.push(10);
-bh.push(3);
-bh.push(7);
-
-const p1: i32? = bh.pop();
-if (p1) {
-    console.log(p1);  // 10
-}
-
-const p2: i32? = bh.pop();
-if (p2) {
-    console.log(p2);  // 7
-}
-
-const p3: i32? = bh.pop();
-if (p3) {
-    console.log(p3);  // 3
-}
-
-const p4: i32? = bh.pop();
-console.log(p4 ?? -1);  // -1
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/binomial-heap/pop.md -->
 
 ### peek
 
-```tyrus
-const bh = BinomialHeap<i32>();
-
-bh.push(10);
-bh.push(3);
-
-const top: i32? = bh.peek();
-if (top) {
-    console.log(top);  // 10
-}
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/binomial-heap/peek.md -->
 
 ### len
 
-```tyrus
-const bh = BinomialHeap<i32>();
-
-console.log(bh.len());  // 0
-
-bh.push(5);
-bh.push(1);
-
-console.log(bh.len());  // 2
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/binomial-heap/len.md -->
 
 ### isEmpty
 
-```tyrus
-const bh = BinomialHeap<i32>();
-
-console.log(bh.isEmpty());  // true
-
-bh.push(1);
-
-console.log(bh.isEmpty());  // false
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/binomial-heap/isempty.md -->
 
 ### clear
 
-```tyrus
-const bh = BinomialHeap<i32>();
-
-bh.push(10);
-bh.push(3);
-bh.push(7);
-
-console.log(bh.len());  // 3
-
-bh.clear();
-
-console.log(bh.isEmpty());  // true
-console.log(bh.len());      // 0
-
-```
+<!-- @include: ../../../.fragments/modules/algorithm/binomial-heap/clear.md -->

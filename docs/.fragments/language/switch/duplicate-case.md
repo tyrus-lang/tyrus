@@ -1,10 +1,10 @@
 ```tyrus
 switch (role) {
     case "admin": {
-        console.log("first");
+        print("first");
     }
     case "admin": { // [!code error]
-        console.log("duplicate");
+        print("duplicate");
     }
 }
 ```

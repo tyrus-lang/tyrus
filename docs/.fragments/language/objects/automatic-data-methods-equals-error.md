@@ -6,7 +6,7 @@ const main = (): void => {
     const user: User = { name: "Ada" };
     const other: OtherUser = { name: "Ada" };
     const same: boolean = user.equals(other); // [!code error]
-    console.log(same);
+    print(same);
 };
 ```
 

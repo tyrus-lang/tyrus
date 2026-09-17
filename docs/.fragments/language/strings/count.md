@@ -1,6 +1,6 @@
 ```tyrus
 const banana: string = "banana";
-console.log(banana.count());     // 6
-console.log(banana.count("an")); // 2
-console.log(banana.count("xx")); // 0
+print(banana.count());     // 6
+print(banana.count("an")); // 2
+print(banana.count("xx")); // 0
 ```

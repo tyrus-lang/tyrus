@@ -32,33 +32,10 @@ description: "Probabilistic set-membership structure with a configurable false-p
 
 ### insert
 
-```tyrus
-import { BloomFilter } from "tyrus:algorithm";
-
-const bf = BloomFilter(3, 256);
-bf.insert("apple");
-bf.insert("banana");
-bf.insert("cherry");
-bf.insert("date");
-
-```
+<!-- @include: ../../.fragments/modules/algorithm/bloom-filter/insert.md -->
 
 ### contains
 
-```tyrus
-const bf = BloomFilter(3, 256);
-bf.insert("apple");
-bf.insert("banana");
-bf.insert("cherry");
-bf.insert("date");
-
-console.log(bf.contains("apple"));   // true
-console.log(bf.contains("banana"));  // true
-console.log(bf.contains("egg"));     // false
-console.log(bf.contains("fig"));     // false
-console.log(bf.contains("grape"));   // false
-console.log(bf.contains("honey"));   // false
-
-```
+<!-- @include: ../../.fragments/modules/algorithm/bloom-filter/contains.md -->
 
 The hashing is deterministic, so the misses above are guaranteed, not probabilistic. `contains` still allows false positives in general: once the filter is dense, an absent key may share all `k` bit positions with inserted keys.

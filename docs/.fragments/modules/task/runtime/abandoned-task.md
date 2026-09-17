@@ -4,8 +4,8 @@ import { sleep, spawn } from "tyrus:tasks";
 async function main(): Promise<void> {
     const abandoned = spawn(async (): Promise<void> => {
         await sleep(60000);
-        console.log("never printed");
+        print("never printed");
     });
-    console.log("done");
+    print("done");
 }
 ```

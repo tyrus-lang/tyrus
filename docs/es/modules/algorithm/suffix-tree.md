@@ -31,41 +31,16 @@ description: "Construcción de suffix tree para strings de tyrus:algorithm."
 
 ### banana
 
-```tyrus
-import { suffixTreeUkkonen } from "tyrus:algorithm";
-
-const tree = suffixTreeUkkonen("banana");
-const indices = tree.getSuffixArray();
-
-console.log(indices);  // [5, 3, 1, 0, 4, 2]
-```
+<!-- @include: ../../../.fragments/modules/algorithm/suffix-tree/banana.md -->
 
 ### tipo anotado
 
-```tyrus
-import { suffixTreeUkkonen, SuffixTree } from "tyrus:algorithm";
-
-const tree: SuffixTree = suffixTreeUkkonen("mississippi");
-console.log(tree.getSuffixArray()[0]);   // 10
-console.log(tree.getSuffixArray()[10]);  // 2
-```
+<!-- @include: ../../../.fragments/modules/algorithm/suffix-tree/annotated-type.md -->
 
 ### vacío y un único carácter
 
-```tyrus
-const empty = suffixTreeUkkonen("");
-console.log(empty.getSuffixArray().length);  // 0
-
-const single = suffixTreeUkkonen("a");
-console.log(single.getSuffixArray());  // [0]
-```
+<!-- @include: ../../../.fragments/modules/algorithm/suffix-tree/empty-and-single-character.md -->
 
 ### importación por namespace
 
-```tyrus
-import * as alg from "tyrus:algorithm";
-
-const indices = alg.suffixTreeUkkonen("cocoa").getSuffixArray();
-console.log(indices[0]);  // 4
-console.log(indices[4]);  // 1
-```
+<!-- @include: ../../../.fragments/modules/algorithm/suffix-tree/namespace-import.md -->

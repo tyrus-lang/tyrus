@@ -7,7 +7,7 @@ const name: string = input({ message: "Project name?" });
 const proceed: boolean = confirm({ message: `Create "${name}"?` });
 
 if (proceed) {
-    writeFileSync(`${name}/main.tyr`, `console.log("hello from ${name}");`, "utf8");
-    console.log(styleText("green", `Created ${name}`)); // "\x1b[32mCreated project\x1b[0m"
+    writeFileSync(`${name}/main.tyr`, `print("hello from ${name}");`, "utf8");
+    print(styleText("green", `Created ${name}`)); // "\x1b[32mCreated project\x1b[0m"
 }
 ```

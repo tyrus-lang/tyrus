@@ -1,7 +1,7 @@
 ```tyrus
 const printIssue = (issue: ValidationIssue): void => {
-    console.log(issue.validator); // "email"
-    console.log(issue.message); // "invalid e-mail"
+    print(issue.validator); // "email"
+    print(issue.message); // "invalid e-mail"
 };
 
 const printValidation = (error: ValidationError): void => {

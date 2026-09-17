@@ -11,29 +11,12 @@ O timeout opcional é expresso em milissegundos. O stream retornado oferece leit
 
 <SignatureBlock>tcpConnect(address: string, timeoutMs?: u64): Promise&lt;TcpStream&gt; throws NetError</SignatureBlock>
 
-```tyrus
-import { NetError, TcpStream, tcpConnect } from "tyrus:net";
-
-async function connect(): Promise<void> throws NetError {
-    const stream: TcpStream = await tcpConnect("127.0.0.1:8080", 1000);
-    stream.close();
-}
-```
+<!-- @include: ../../../.fragments/modules/net/tcp-connect/tcpconnect.md -->
 
 ## Tratamento de erro
 
 ::: danger error
-```tyrus
-import { NetError, tcpConnect } from "tyrus:net";
-
-async function connect(): Promise<void> throws NetError {
-    try {
-        await tcpConnect("127.0.0.1:1", 100);
-    } catch (error: NetError) {
-        console.log(error.code); // "ERR_NET_CONNECT"
-    }
-}
-```
+<!-- @include: ../../../.fragments/modules/net/tcp-connect/error-handling.md -->
 :::
 
 Falhas de conexão rejeitam com `ERR_NET_TIMEOUT`, `ERR_NET_REFUSED` ou outro código `ERR_NET_*` dedicado.

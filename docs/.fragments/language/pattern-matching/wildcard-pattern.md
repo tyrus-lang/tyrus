@@ -3,16 +3,16 @@ const status: i32 = 200;
 
 match (status) {
     (200) => {
-        console.log("OK");
+        print("OK");
     }
     404 => {
-        console.log("Not Found");
+        print("Not Found");
     }
     (500) => {
-        console.log("Server Error");
+        print("Server Error");
     }
     _ => {
-        console.log(`Other status: ${status}`);
+        print(`Other status: ${status}`);
     }
 }
 // "OK"

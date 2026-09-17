@@ -9,6 +9,6 @@ const fallback: string = nickname ?? "anonymous"; // "anonymous"
 
 if (nickname) {
     const present: string = nickname;
-    console.log(present); // "nickname value"
+    print(present); // "nickname value"
 }
 ```

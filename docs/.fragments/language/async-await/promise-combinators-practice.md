@@ -17,6 +17,6 @@ async function fetchWithTimeout(url: string, timeoutMs: i64): Promise<string> {
 
 async function main(): Promise<void> {
     const data: string = await fetchWithTimeout("api.example.com", 5000);
-    console.log(data); // "data from api.example.com"
+    print(data); // "data from api.example.com"
 }
 ```

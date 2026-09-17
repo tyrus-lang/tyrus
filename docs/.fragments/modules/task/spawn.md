@@ -27,7 +27,7 @@ async function main(): Promise<void> {
     const exampleAddresses: string[] = await first.join();
     const localAddresses: string[] = await second.join();
 
-    console.log(exampleAddresses.length > 0);
-    console.log(localAddresses.length > 0);
+    print(exampleAddresses.length > 0);
+    print(localAddresses.length > 0);
 }
 ```

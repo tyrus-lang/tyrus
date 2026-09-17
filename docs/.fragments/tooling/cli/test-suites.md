@@ -13,7 +13,7 @@ const clamp = (value: i32, low: i32, high: i32): i32 => {
 
 describe("clamp", () => {
     beforeEach(() => {
-        console.log("runs before every test in this suite");
+        print("runs before every test in this suite");
     });
 
     it("keeps a value inside the range", () => {

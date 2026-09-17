@@ -8,5 +8,5 @@ if (score >= 90) {
     label = "B";
 }
 
-console.log(label); // "B"
+print(label); // "B"
 ```

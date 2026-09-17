@@ -6,7 +6,7 @@
 function main(): void {
   const x = 1;
   if (x > 0) {
-    console.log("positive");
+    print("positive");
   }
 }
 ```
@@ -19,7 +19,7 @@ function main(): void {
 function main(): void {
     const x = 1;
     if (x > 0) {
-        console.log("positive");
+        print("positive");
     }
 }
 ```

@@ -15,5 +15,5 @@ const area = (shape: Shape): f64 => {
 };
 
 const circle: Shape = { kind: "circle", radius: 5.0 };
-console.log(area(circle)); // 78.53975
+print(area(circle)); // 78.53975
 ```

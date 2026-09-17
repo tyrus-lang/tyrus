@@ -4,7 +4,7 @@ interface Config {
 }
 
 const show = (config: readonly Config): void => {
-    console.log(config.port);
+    print(config.port);
 };
 
 export function main(): void {

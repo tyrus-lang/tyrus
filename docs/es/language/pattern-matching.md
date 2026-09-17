@@ -9,14 +9,7 @@ description: Expresiones match, arms con guard, wildcard, narrowing de unions y 
 
 Los arms usan directamente `pattern => body`. Para una única expresión devuelta, usa la forma compacta `pattern => expression;`; el punto y coma es obligatorio. Los arms con bloque siguen siendo compatibles y su punto y coma final es opcional. Los paréntesis alrededor de un patrón son opcionales para todos los patrones soportados, por lo que `"ready" =>` y `("ready") =>` son equivalentes.
 
-```tyrus
-function label(score: i32): string {
-    match (score) {
-        90..=100 => "A";
-        _ => { return "F" }
-    }
-}
-```
+<!-- @include: ../../.fragments/language/pattern-matching/pattern-matching.md -->
 
 ## Match en Unions
 

@@ -15,19 +15,5 @@ Los controllers pueden retornar `void` o `Promise<void>`. Los controllers async 
 
 
 
-```tyrus
-import { HttpStatus } from "tyrus:http";
-
-interface UserResponse {
-    id: i64;
-    email: string;
-}
-
-export function showUser(reply: HttpReply<UserResponse>): void {
-    reply.status(HttpStatus.Ok).send({
-        id: 1,
-        email: "ada@example.com",
-    });
-}
-```
+<!-- @include: ../../../.fragments/modules/http/http-reply/usage.md -->
 `controller-must-send-response` valida que caminos exitosos del controller envíen una respuesta.

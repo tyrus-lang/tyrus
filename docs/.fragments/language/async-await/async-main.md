@@ -5,6 +5,6 @@ async function fetchUser(): Promise<string> {
 
 async function main(): Promise<void> {
     const name: string = await fetchUser();
-    console.log(name); // "Ada"
+    print(name); // "Ada"
 }
 ```

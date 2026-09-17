@@ -6,7 +6,7 @@ interface User {
 
 export function main(): void {
     let user: User = { id: 1, name: "Ada" };
-    console.log(user.id);
+    print(user.id);
     user.id = 2; // [!code error]
 }
 ```

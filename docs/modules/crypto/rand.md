@@ -7,13 +7,7 @@ description: Cryptographically secure random generation through tyrus:crypto.
 
 The `rand` namespace provides cryptographically secure random value generation.
 
-```tyrus
-import { rand } from "tyrus:crypto";
-
-const bytes: u8[] = rand.randomBytes(32);
-const num: i64 = rand.randomInt(1, 100);
-const id: string = rand.uuidv7();
-```
+<!-- @include: ../../.fragments/modules/crypto/rand/rand.md -->
 
 ## Functions
 

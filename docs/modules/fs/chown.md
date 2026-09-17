@@ -18,9 +18,4 @@ this throws `ERR_FS_CHOWN_FAILED`.
 
 ## Example
 
-```tyrus
-import { chown } from "tyrus:fs";
-
-// chown requires appropriate privileges
-chown("./file.txt", 1000, 1000);
-```
+<!-- @include: ../../.fragments/modules/fs/chown/example.md -->

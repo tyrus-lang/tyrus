@@ -38,7 +38,7 @@ Interfaces are nominal, so a literal states the interface it builds instead of h
 | `decimal` | Exact base-ten arithmetic with 34 significant digits. | `const total: decimal = 0.1d + 0.2d;` |
 | `char` | A single Unicode character, for iterating text one character at a time. | `const letter: char = 'A';` |
 | `string` | Owned UTF-8 text. | `const label: string = "tyrus";` |
-| `void` | Functions that do not return a value. | `function log(): void { console.log("ok"); }` |
+| `void` | Functions that do not return a value. | `function log(): void { print("ok"); }` |
 | `unknown` | Values that must be narrowed before use. | `const payload: unknown = readInput();` |
 | `never` | Code paths that do not return normally. | `function fail(message: string): never { throw message; }` |
 
@@ -58,15 +58,7 @@ Use signed integers (`i*`) when values can be negative. Use unsigned integers (`
 
 `Infinity` and `NaN` are reserved floating-point literals available without an import. `-Infinity` is unary `-` applied to `Infinity`. They infer `f64` and may be contextually typed as `f32`, `f64`, or `f128`. Floating-point arithmetic follows IEEE 754, including non-finite results; integer division by zero remains a runtime error.
 
-```tyrus
-const positive: f64 = Infinity;
-const negative: f32 = -Infinity;
-const invalid: f128 = NaN;
-
-console.log(isNaN(invalid)); // true
-console.log(NaN === NaN);    // false
-console.log(NaN !== NaN);    // true
-```
+<!-- @include: ../.fragments/language/types/special-floating-point-values.md -->
 
 `isNaN(value)` accepts one floating-point value and returns `boolean`. Equality cannot identify `NaN`: every equality comparison with it is false, while every inequality comparison with it is true.
 
@@ -173,16 +165,7 @@ The payload types must be exact, and optional payloads such as `Result<User?, st
 
 `onfail` is a terminal guard attached to a simple `const` or `let` initializer. It handles `Result<T, E>`, a direct call with one declared `throws E` effect, or an awaited rejection. The declared name is the error inside the handler and the success value after it. A handler either returns `Err(name)`, returns from a `void` function, or propagates the allowed exception automatically; it never continues with a replacement value.
 
-```tyrus
-function render(): Result<void, string> {
-    const result = loadUser() onfail {
-        console.error(result);
-    };
-
-    console.log(result.name);
-    return Ok();
-}
-```
+<!-- @include: ../.fragments/language/types/inline-failure-handling.md -->
 
 Use `try`/`catch` for multiple protected operations, recovery with a replacement value, or a `finally` block. An enclosing `finally` still runs exactly once when an `onfail` handler exits.
 

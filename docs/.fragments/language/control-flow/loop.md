@@ -12,12 +12,12 @@ loop {
         break;
     }
 
-    console.log(index); // 3, 4
+    print(index); // 3, 4
 }
 
 const found: i32 = loop {
     break 42;
 };
 
-console.log(found); // 42
+print(found); // 42
 ```

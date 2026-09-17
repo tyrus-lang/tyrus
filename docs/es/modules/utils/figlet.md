@@ -11,10 +11,5 @@ description: Renderización de banner FIGlet mediante el módulo nativo tyrus:ut
 
 
 
-```tyrus
-import { figlet, styleText } from "tyrus:utils";
-
-const banner: string = figlet("TYRUS", "slant");
-console.error(styleText("cyan", banner));
-```
+<!-- @include: ../../../.fragments/modules/utils/figlet/figlet.md -->
 La fuente opcional debe ser una string literal soportada. Fuentes desconocidas y variables de fuente en runtime son reportadas por diagnósticos.

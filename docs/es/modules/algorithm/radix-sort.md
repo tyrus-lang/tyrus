@@ -11,8 +11,4 @@ description: "Radix sort en tyrus:algorithm."
 |-----------|---------|------------|
 | `radixSort(values: i32[])` | `i32[]` | O(4n) de tiempo, O(n) de memoria |
 
-```tyrus
-import { radixSort } from "tyrus:algorithm";
-const sorted: i32[] = radixSort([100, -2, 7, 0]);
-console.log(sorted[0], sorted[3]);  // -2 100
-```
+<!-- @include: ../../../.fragments/modules/algorithm/radix-sort/radixsort.md -->

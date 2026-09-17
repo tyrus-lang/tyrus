@@ -22,7 +22,7 @@ async function main(): Promise<void> {
 
     for (let i = 0; i < 2; i = i + 1) {
         const result = await rx.recv();
-        console.log(result ?? "no result");
+        print(result ?? "no result");
     }
     rx.close();
     await worker.join();
