@@ -1399,6 +1399,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn binary_duplex_half_closes_writes_without_losing_remote_messages() {
+        let sent = Arc::new(Mutex::new(Vec::<Outgoing>::new()));
+        let sink = futures_util::sink::unfold(Arc::clone(&sent), |sent, frame| async move {
+            sent.lock().await.push(frame);
+            Ok::<_, Failure>(sent)
+        });
+        let source = stream::iter(vec![
+            Ok(Incoming::Binary(vec![9, 8])),
+            Ok(Incoming::Closed(Some(1000))),
+        ]);
+        let socket = WebSocketHandle::new(Box::pin(sink), Box::pin(source), String::new());
+        socket.take_stream().unwrap();
+        let (readable, producer) = crate::stream::byte_readable_stream(16);
+        let (writable, consumer) = crate::stream::byte_writable_stream(16);
+        spawn_duplex_pumps(Arc::clone(&socket), producer, consumer);
+
+        unsafe {
+            crate::stream::close_byte_writable_stream(writable)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            unsafe { crate::stream::read_byte_stream(readable).await.unwrap() },
+            Some(vec![9, 8])
+        );
+        assert_eq!(
+            unsafe { crate::stream::read_byte_stream(readable).await.unwrap() },
+            None
+        );
+        let sent = sent.lock().await;
+        assert!(
+            sent.iter()
+                .any(|frame| matches!(frame, Outgoing::Close(1000, reason) if reason.is_empty()))
+        );
+        unsafe {
+            crate::stream::tyrus_readable_stream_free(readable);
+            crate::stream::tyrus_writable_stream_free(writable);
+        }
+    }
+
+    #[tokio::test]
     async fn binary_duplex_rejects_a_text_message_without_coercing_it() {
         let sink = futures_util::sink::drain().sink_map_err(|never| match never {});
         let source = stream::iter(vec![Ok(Incoming::Text("text".into()))]);
