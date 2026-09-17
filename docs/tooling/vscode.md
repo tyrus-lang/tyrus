@@ -41,7 +41,7 @@ Expected editor feedback:
 
 ## Completion
 
-Completion includes local symbols, imported symbols, native module exports, keywords, primitive types, validator decorators, object fields, route option keys such as `handler`, `response`, `params`, and `config`, and members for arrays, strings, `Regex`, `HttpRouter`, and `HttpStatus`. Hovering a route option explains its expected value and purpose.
+Completion includes local symbols, imported symbols, native module exports, keywords, primitive types, validator decorators, object fields, route option keys such as `handler`, `response`, `params`, and `config`, nested rate-limit keys such as `max`, `timeWindow`, and `globalMax`, and members for arrays, strings, `Regex`, `HttpRouter`, and `HttpStatus`. Hovering a route option explains its expected value and purpose.
 
 <!-- @include: ../.fragments/tooling/completion.md -->
 

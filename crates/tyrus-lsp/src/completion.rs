@@ -3460,6 +3460,7 @@ pub(super) enum HttpRouteObjectContext {
     WebSocket,
     RouteConfig,
     WebSocketConfig,
+    RateLimit,
 }
 
 fn open_object_brace(tokens: &[(Token, std::ops::Range<usize>)], offset: usize) -> Option<usize> {
@@ -3500,6 +3501,18 @@ fn route_context_at_brace(
                 _ => None,
             };
         }
+        if matches!(
+            tokens.get(brace.wrapping_sub(1)).map(|token| &token.0),
+            Some(Token::Colon)
+        ) && matches!(tokens.get(brace.wrapping_sub(2)).map(|token| &token.0), Some(Token::Ident(name)) if name == "rateLimit")
+        {
+            return match route_context_at_brace(tokens, parent)? {
+                HttpRouteObjectContext::RouteConfig | HttpRouteObjectContext::WebSocketConfig => {
+                    Some(HttpRouteObjectContext::RateLimit)
+                }
+                _ => None,
+            };
+        }
     }
 
     // A route options object is the second argument of `router.get(path, {`.
@@ -3522,6 +3535,9 @@ fn route_context_at_brace(
     let Token::Ident(method) = &tokens.get(opening.checked_sub(1)?)?.0 else {
         return None;
     };
+    if method == "rateLimit" {
+        return Some(HttpRouteObjectContext::RateLimit);
+    }
     let has_first_argument = tokens[opening + 1..brace]
         .iter()
         .any(|(token, _)| matches!(token, Token::Comma));
@@ -3652,6 +3668,24 @@ const HTTP_ROUTE_CONFIG_OPTIONS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+const RATE_LIMIT_OPTIONS: &[(&str, &str, &str)] = &[
+    (
+        "max",
+        "i64",
+        "Limits requests for one client identity during `timeWindow`.",
+    ),
+    (
+        "timeWindow",
+        "string",
+        "Sets the token bucket refill duration, such as `\"1m\"`.",
+    ),
+    (
+        "globalMax",
+        "i64?",
+        "Optionally caps requests from all identities together during `timeWindow`.",
+    ),
+];
+
 fn route_option_fields(
     context: HttpRouteObjectContext,
 ) -> &'static [(&'static str, &'static str, &'static str)] {
@@ -3660,6 +3694,7 @@ fn route_option_fields(
         HttpRouteObjectContext::WebSocket => WEBSOCKET_ROUTE_OPTIONS,
         HttpRouteObjectContext::RouteConfig => HTTP_ROUTE_CONFIG_OPTIONS,
         HttpRouteObjectContext::WebSocketConfig => &HTTP_ROUTE_CONFIG_OPTIONS[1..],
+        HttpRouteObjectContext::RateLimit => RATE_LIMIT_OPTIONS,
     }
 }
 
@@ -3974,6 +4009,16 @@ mod tests {
         let items = http_route_option_completion_items(source, source.len()).unwrap();
         let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
         assert_eq!(labels, vec!["bodyLimit", "rateLimit"]);
+
+        let source = "router.get(\"/users\", { config: { rateLimit: { \n";
+        let items = http_route_option_completion_items(source, source.len()).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, vec!["max", "timeWindow", "globalMax"]);
+
+        let source = "router.rateLimit({ \n";
+        let items = http_route_option_completion_items(source, source.len()).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, vec!["max", "timeWindow", "globalMax"]);
     }
 
     #[test]
@@ -3990,6 +4035,12 @@ mod tests {
         let (range, markdown) = http_route_option_hover_at(source, offset).unwrap();
         assert_eq!(&source[range], "response");
         assert!(markdown.contains("Response schema"));
+
+        let source = "router.get(\"/users\", { config: { rateLimit: { globalMax: 50 } } });";
+        let offset = source.find("globalMax").unwrap() + 2;
+        let (range, markdown) = http_route_option_hover_at(source, offset).unwrap();
+        assert_eq!(&source[range], "globalMax");
+        assert!(markdown.contains("all identities"));
     }
 
     #[test]
