@@ -353,6 +353,10 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   line-height: 1.7;
 }
 
+.tyrus-home-strong {
+  color: var(--vp-c-brand-1) !important;
+}
+
 .tyrus-home-eyebrow {
   margin: 0 0 12px;
   display: inline-flex;

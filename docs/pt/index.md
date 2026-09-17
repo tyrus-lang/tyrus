@@ -161,3 +161,10 @@ features:
 
 </div>
 </section>
+
+<section class="tyrus-home-section">
+<p class="tyrus-home-eyebrow">Por que esse nome</p>
+<h2>Uma rocha e um deus.</h2>
+<p>Tyrus é a grafia em latim de Tiro, a cidade fenícia cujo nome significa "rocha". Tyr é o deus da guerra, da justiça e da coragem na mitologia nórdica.</p>
+<p>Mas o nome é a junção das iniciais de <span class="tyrus-home-strong">Ty</span>peScript e <span class="tyrus-home-strong">Rus</span>t.</p>
+</section>

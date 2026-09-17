@@ -161,3 +161,10 @@ features:
 
 </div>
 </section>
+
+<section class="tyrus-home-section">
+<p class="tyrus-home-eyebrow">Why the name</p>
+<h2>A rock and a god.</h2>
+<p>Tyrus is the Latin spelling of Tyre, the Phoenician city whose name means "rock". Tyr is the Norse god of war, justice, and courage.</p>
+<p>But the name is a combination of the initials of <span class="tyrus-home-strong">Ty</span>peScript and <span class="tyrus-home-strong">Rus</span>t.</p>
+</section>
