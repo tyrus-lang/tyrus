@@ -7,13 +7,25 @@ description: Escrevendo em stdout e stderr com console.log, console.error, conso
 
 O Tyrus oferece duas formas equivalentes de escrever no terminal: o objeto `console`, familiar de TypeScript/JavaScript, e as funções ambientes `print`/`printError`/`printWarn`/`printRaw`/`printCR`, disponíveis sem nenhum import.
 
-## console.log, console.error, console.warn
+## console.log
 
-<!-- @include: ../../.fragments/language/console-print/console-methods.md -->
-
-`console.log` escreve em stdout. `console.error` e `console.warn` escrevem em stderr. Todo argumento precisa ser imprimível: primitivos (`string`, os tipos numéricos, `boolean`, `char`), expressões regulares, arrays e tuplas de valores imprimíveis, e interfaces/objetos, que imprimem como `{ campo: valor, ... }`.
+`console.log` escreve em stdout. Todo argumento precisa ser imprimível: primitivos (`string`, os tipos numéricos, `boolean`, `char`), expressões regulares, arrays e tuplas de valores imprimíveis, e interfaces/objetos, que imprimem como `{ campo: valor, ... }`.
 
 Múltiplos argumentos são unidos por um único espaço na mesma linha, com um `\n` final sempre incluído.
+
+<!-- @include: ../../.fragments/language/console-print/console-log.md -->
+
+## console.error
+
+`console.error` escreve em stderr. Ela aceita os mesmos tipos de argumento que `console.log`, os une do mesmo jeito e acrescenta o mesmo `\n` final.
+
+<!-- @include: ../../.fragments/language/console-print/console-error.md -->
+
+## console.warn
+
+`console.warn` escreve em stderr. Ela aceita os mesmos tipos de argumento que `console.log`, os une do mesmo jeito e acrescenta o mesmo `\n` final.
+
+<!-- @include: ../../.fragments/language/console-print/console-warn.md -->
 
 ## Cor em `warn` e `error`
 
