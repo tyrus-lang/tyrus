@@ -1382,7 +1382,15 @@ pub(crate) fn stream_request_body(
     executor().spawn(async move {
         let mut received = 0usize;
         let mut source = body.into_data_stream();
-        while let Some(chunk) = source.next().await {
+        loop {
+            let chunk = tokio::select! {
+                chunk = source.next() => chunk,
+                () = producer.writable_reader_gone() => return,
+            };
+            let Some(chunk) = chunk else {
+                producer.close();
+                return;
+            };
             let Ok(chunk) = chunk else {
                 producer.fail();
                 return;
@@ -1399,7 +1407,6 @@ pub(crate) fn stream_request_body(
                 return;
             }
         }
-        producer.close();
     });
     readable
 }

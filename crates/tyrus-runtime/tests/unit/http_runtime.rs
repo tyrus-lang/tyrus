@@ -2,7 +2,7 @@ use super::*;
 use crate::temporal::Instant;
 use axum::body::to_bytes;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tower::ServiceExt;
 use tyrus_string::TyrusString;
 
@@ -964,9 +964,9 @@ async fn exposes_a_streamed_request_body_to_the_handler() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 4,
-                -1,
-                -1,
                 ptr::null(),
                 0,
             ),
@@ -1007,6 +1007,190 @@ async fn streamed_request_body_fails_when_it_exceeds_the_route_limit() {
     );
 }
 
+#[tokio::test]
+async fn streamed_request_body_applies_backpressure_to_a_fast_client() {
+    const CHUNK_BYTES: usize = 32 * 1024;
+    const CHUNK_COUNT: usize = 4;
+
+    let polled = Arc::new(AtomicUsize::new(0));
+    let source_polled = Arc::clone(&polled);
+    let source = futures_util::stream::unfold(0usize, move |index| {
+        let polled = Arc::clone(&source_polled);
+        async move {
+            if index == CHUNK_COUNT {
+                return None;
+            }
+            polled.fetch_add(1, Ordering::SeqCst);
+            Some((
+                Ok::<_, std::io::Error>(axum::body::Bytes::from(vec![index as u8; CHUNK_BYTES])),
+                index + 1,
+            ))
+        }
+    });
+    let stream =
+        crate::http::stream_request_body(Body::from_stream(source), CHUNK_BYTES * CHUNK_COUNT);
+    let stream = unsafe { crate::stream::take_owned_readable_stream(stream) };
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while polled.load(Ordering::SeqCst) < 3 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the request pump reaches its bounded buffer");
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(
+        polled.load(Ordering::SeqCst),
+        3,
+        "the request pump polled beyond the one chunk waiting for capacity"
+    );
+
+    for expected in 0..CHUNK_COUNT {
+        let chunk = crate::stream::read_owned_byte_stream(&stream)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(chunk, vec![expected as u8; CHUNK_BYTES]);
+    }
+    assert_eq!(
+        crate::stream::read_owned_byte_stream(&stream)
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn streamed_request_body_waits_for_a_slow_client_and_reports_eof() {
+    let source = futures_util::stream::unfold(0usize, |index| async move {
+        if index == 2 {
+            return None;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        Some((
+            Ok::<_, std::io::Error>(axum::body::Bytes::from(vec![index as u8 + 1])),
+            index + 1,
+        ))
+    });
+    let stream = crate::http::stream_request_body(Body::from_stream(source), 16);
+    let stream = unsafe { crate::stream::take_owned_readable_stream(stream) };
+
+    let mut first = Box::pin(crate::stream::read_owned_byte_stream(&stream));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(5), &mut first)
+            .await
+            .is_err(),
+        "the request stream completed before the client produced a chunk"
+    );
+    assert_eq!(first.await.unwrap(), Some(vec![1]));
+    assert_eq!(
+        crate::stream::read_owned_byte_stream(&stream)
+            .await
+            .unwrap(),
+        Some(vec![2])
+    );
+    assert_eq!(
+        crate::stream::read_owned_byte_stream(&stream)
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn streamed_request_body_preserves_a_client_source_failure() {
+    let source = futures_util::stream::unfold(0usize, |state| async move {
+        match state {
+            0 => Some((
+                Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"first")),
+                1,
+            )),
+            1 => {
+                tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+                Some((Err(std::io::Error::other("client disconnected")), 2))
+            }
+            _ => None,
+        }
+    });
+    let stream = crate::http::stream_request_body(Body::from_stream(source), 16);
+    let stream = unsafe { crate::stream::take_owned_readable_stream(stream) };
+
+    assert_eq!(
+        crate::stream::read_owned_byte_stream(&stream)
+            .await
+            .unwrap(),
+        Some(b"first".to_vec())
+    );
+    assert_eq!(
+        crate::stream::read_owned_byte_stream(&stream)
+            .await
+            .unwrap_err()
+            .code,
+        "ERR_STREAM_SOURCE_FAILED"
+    );
+}
+
+#[tokio::test]
+async fn a_handler_that_ignores_a_streamed_request_cancels_the_idle_client_body() {
+    struct DropMarker(Arc<AtomicBool>);
+
+    impl Drop for DropMarker {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let dropped = Arc::new(AtomicBool::new(false));
+    let source = futures_util::stream::unfold(DropMarker(Arc::clone(&dropped)), |marker| async {
+        std::future::pending::<()>().await;
+        Some((Ok::<_, std::io::Error>(axum::body::Bytes::new()), marker))
+    });
+    let router = tyrus_http_router_new();
+    let path = TyrusString::literal("/ignore-upload");
+    unsafe {
+        assert_eq!(
+            tyrus_http_router_post(
+                router,
+                path.borrow(),
+                Some(health_handler),
+                16,
+                -1,
+                -1,
+                -1,
+                -1,
+                -1,
+                4,
+                ptr::null(),
+                0,
+            ),
+            0
+        );
+    }
+    let app = unsafe { (*router).router.clone() };
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        app.oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/ignore-upload")
+                .body(Body::from_stream(source))
+                .unwrap(),
+        ),
+    )
+    .await
+    .expect("the route responds without waiting for the unused request body")
+    .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !dropped.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the idle client body is dropped after its request reader leaves");
+    unsafe { tyrus_http_router_free(router) };
+}
+
 /// A route can hand its incoming stream straight to its response. This is the
 /// zero-buffer relay shape used for files, media bytes, and arbitrary binary
 /// transfers: the request-side pump and response-side socket advance together.
@@ -1024,9 +1208,9 @@ async fn relays_a_streamed_request_body_without_buffering() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 4,
-                -1,
-                -1,
                 ptr::null(),
                 0,
             ),
@@ -2868,9 +3052,9 @@ async fn a_json_route_refuses_content_in_another_media_type() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 1,
-                -1,
-                -1,
                 ptr::null(),
                 0,
             ),
