@@ -3298,6 +3298,56 @@ async fn serves_a_readable_stream_body_incrementally() {
     );
 }
 
+#[tokio::test]
+async fn a_streamed_response_waits_for_a_slow_server_producer() {
+    use futures_util::StreamExt;
+
+    let (stream, producer) = crate::stream::byte_readable_stream(64);
+    let mut source = HttpResponse::empty();
+    source.status = 200;
+    source.body = HttpBody::from_stream(stream);
+    let response =
+        crate::http::finalize_response(source, ptr::null(), false, false, None, None, None);
+    let mut body = response.into_body().into_data_stream();
+
+    let pending = tokio::time::timeout(std::time::Duration::from_millis(5), body.next()).await;
+    assert!(
+        pending.is_err(),
+        "the response completed before its producer wrote"
+    );
+
+    producer.write(b"delayed".to_vec()).await.unwrap();
+    producer.close();
+    assert_eq!(body.next().await.unwrap().unwrap().as_ref(), b"delayed");
+    assert!(body.next().await.is_none());
+}
+
+#[tokio::test]
+async fn a_streamed_response_preserves_a_source_failure_until_the_http_body() {
+    use futures_util::StreamExt;
+
+    let (stream, producer) = crate::stream::byte_readable_stream(64);
+    let mut source = HttpResponse::empty();
+    source.status = 200;
+    source.body = HttpBody::from_stream(stream);
+    let response =
+        crate::http::finalize_response(source, ptr::null(), false, false, None, None, None);
+    let mut body = response.into_body().into_data_stream();
+
+    producer.write(b"before-failure".to_vec()).await.unwrap();
+    assert_eq!(
+        body.next().await.unwrap().unwrap().as_ref(),
+        b"before-failure"
+    );
+    producer.fail();
+    let error = body
+        .next()
+        .await
+        .expect("the HTTP body reports the stream failure")
+        .expect_err("the failed stream must not become a clean EOF");
+    assert_eq!(error.to_string(), "stream source failed");
+}
+
 /// A client that reads slowly holds the producer back instead of letting the
 /// response run ahead of it. Without this the server would read a file, or a
 /// database, as fast as it can into memory while the socket drains at the
