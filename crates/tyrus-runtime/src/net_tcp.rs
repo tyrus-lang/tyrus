@@ -811,10 +811,8 @@ mod tests {
         unsafe {
             crate::stream::tyrus_readable_stream_free(readable);
             crate::stream::tyrus_writable_stream_free(writable);
-            crate::stream::tyrus_duplex_stream_free(duplex);
             crate::tyrus_promise_free(duplex_promise);
             tyrus_net_tcp_stream_close(handle.cast());
-            tyrus_net_tcp_stream_free(handle.cast());
             crate::tyrus_promise_free(connect);
         }
         server.join().unwrap();
