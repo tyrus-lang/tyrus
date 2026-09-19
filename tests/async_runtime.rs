@@ -1623,20 +1623,28 @@ async function main(): Promise<void> {
 
 #[test]
 fn spawn_runs_multiple_tasks_in_parallel_rather_than_sequentially() {
-    // Two tasks each sleeping 200ms, joined one after the other, finish in
-    // close to 200ms total when `spawn` actually schedules them concurrently
+    // Two tasks each sleeping 400ms, joined one after the other, finish in
+    // close to 400ms total when `spawn` actually schedules them concurrently
     // on the executor instead of only starting the second one after the
-    // first has been awaited (which would take close to 400ms).
+    // first has been awaited (which would take close to 800ms).
+    //
+    // The elapsed time covers process startup as well as the tasks, so the
+    // budget has to hold both. At 200ms sleeps and a 350ms limit it did not:
+    // the run under AddressSanitizer, where startup is dearer and the machine
+    // is loaded by the rest of the suite, spent more than the 150ms that left
+    // and failed a concurrency claim that was true. Doubling the sleeps buys
+    // 250ms of headroom while staying 150ms clear of the sequential 800ms, so
+    // the assertion still separates the two schedules it exists to tell apart.
     let project = AsyncProject::new(
         r#"import { spawn, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const first = spawn(async (): Promise<i32> => {
-        await sleepAsync(200);
+        await sleepAsync(400);
         return 1;
     });
     const second = spawn(async (): Promise<i32> => {
-        await sleepAsync(200);
+        await sleepAsync(400);
         return 2;
     });
     const a = await first.join();
@@ -1663,8 +1671,8 @@ async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "3\n");
     assert!(
-        elapsed < std::time::Duration::from_millis(350),
-        "two 200ms tasks took {elapsed:?}; spawn does not appear to run them concurrently"
+        elapsed < std::time::Duration::from_millis(650),
+        "two 400ms tasks took {elapsed:?}; spawn does not appear to run them concurrently"
     );
 }
 

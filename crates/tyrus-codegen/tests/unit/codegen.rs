@@ -2988,6 +2988,61 @@ fn object_literal_registers_a_boxed_optional_field_as_owned() {
 }
 
 #[test]
+fn an_array_literal_releases_an_element_under_the_plan_it_was_claimed_with() {
+    // An object literal that stores a binding by value owns the box it
+    // allocated around the copy and nothing the copy points at: those
+    // allocations still belong to the binding. The array literal used to ask
+    // only *whether* an element was owned and then free every claimed element
+    // through the type-driven drop glue, which walks the type and freed the
+    // binding's allocations a second time, a double free rather than a leak.
+    //
+    // Carrying each element's plan to the release is the fix, so the claimed
+    // element is reached by name (`native.cleanup.array.slot`) instead of by
+    // the whole-array glue.
+    let source = r#"
+        interface Options {
+            path?: string;
+            secure?: boolean;
+        }
+
+        interface Cookie {
+            name: string;
+            options?: Options;
+        }
+
+        function main() {
+            const options: Options = { path: "/", secure: true };
+            const cookies: Cookie[] = [{ name: "theme", options: options }];
+            console.log(cookies.length);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-array-element-release-plan-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "array_element_release_plan",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("native.cleanup.array.slot"),
+        "expected the element to be released under its own plan:\n{ir}"
+    );
+    assert!(
+        !ir.contains("tyrus_array_drop_owned_contents"),
+        "expected no type-driven drop glue over an element the binding still owns:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn synchronous_owned_field_assignment_promotes_the_root_binding() {
     // The literal starts with a static string and therefore has no allocation
     // to release. Assigning another string clones it into owned storage. The

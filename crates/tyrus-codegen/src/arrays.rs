@@ -465,13 +465,43 @@ impl<'ctx> Codegen<'ctx> {
             .any(|segment| matches!(segment, Segment::Spread { .. }));
         let mut owned_elements = 0usize;
         let mut value_elements = 0usize;
-        let mut owned_indices = Vec::new();
+        let mut owned_indices: Vec<(usize, crate::ReleasePlan)> = Vec::new();
         for (index, segment) in segments.iter_mut().enumerate() {
             if let Segment::Value(value) = segment {
                 value_elements += 1;
-                if self.forget_owned_native_result(*value) {
+                // The plan matters, not merely that there is one. An element
+                // can own *less* than its type describes: an object literal
+                // that stored a binding by value (`[{ options: options }]`)
+                // owns the box it allocated around the copy, while the copy's
+                // own pointers still belong to the binding. Claiming such an
+                // element as fully owned freed those pointers a second time,
+                // a double free rather than a leak, and it reached any
+                // `const a: T = { ... }` with an optional field stored into
+                // another literal.
+                if let Some(plan) = self.take_owned_native_result(*value) {
+                    let plan = if plan == crate::ReleasePlan::Deep || !has_spread {
+                        plan
+                    } else {
+                        // Past a spread the buffer offsets are run-time values,
+                        // so `ArrayElements` cannot name this element and the
+                        // partial plan has nowhere to travel. Cloning gives the
+                        // array an element it genuinely owns all of, and the
+                        // original goes back under the plan it was recorded
+                        // with. A type the clone walker does not cover keeps
+                        // its partial plan and is answered by `Buffer` below,
+                        // which leaks the element rather than freeing what the
+                        // binding still owns.
+                        match self.emit_owned_array_element_clone(*value, element)? {
+                            Some(cloned) => {
+                                self.emit_owned_native_release(*value, element, &plan);
+                                *value = cloned;
+                                crate::ReleasePlan::Deep
+                            }
+                            None => plan,
+                        }
+                    };
                     owned_elements += 1;
-                    owned_indices.push(index);
+                    owned_indices.push((index, plan));
                     continue;
                 }
                 // An element named by a binding is not a temporary this literal
@@ -494,7 +524,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_string_clone(value.into_struct_value(), "array.element.share")?;
                     *value = shared;
                     owned_elements += 1;
-                    owned_indices.push(index);
+                    owned_indices.push((index, crate::ReleasePlan::Deep));
                 }
             }
         }
@@ -610,9 +640,16 @@ impl<'ctx> Codegen<'ctx> {
             // and `Buffer` left every element it was given by a later `push` to
             // leak.
             let element_is_string = matches!(transparent_codegen_type(element), Type::Str);
-            let plan = if claims_elements || element_is_string {
+            // An element claimed under a partial plan cannot go through the
+            // type-driven glue `Deep` routes to, which frees everything the
+            // type says is allocable, including what the element only borrowed.
+            // Naming the elements carries each plan to the release instead.
+            let elements_fully_owned = owned_indices
+                .iter()
+                .all(|(_, plan)| *plan == crate::ReleasePlan::Deep);
+            let plan = if element_is_string || (claims_elements && elements_fully_owned) {
                 crate::ReleasePlan::Deep
-            } else if claims_mixed_elements {
+            } else if !has_spread && (claims_elements || claims_mixed_elements) {
                 crate::ReleasePlan::ArrayElements(owned_indices)
             } else {
                 crate::ReleasePlan::Buffer
@@ -627,6 +664,34 @@ impl<'ctx> Codegen<'ctx> {
         // encloses it: the outermost `emit_array_literal` finishes last.
         self.array_literal_on_stack = on_stack;
         Ok(array.into())
+    }
+
+    /// A deep copy of an array element that owns only part of what its type
+    /// describes, so the array can claim all of it. The same clone `return`
+    /// takes when it hands an owned value to a caller, for the same reason:
+    /// the binding the element was copied from keeps its own allocations.
+    ///
+    /// `None` for a type the clone walker does not cover, where the caller
+    /// keeps the element's partial plan rather than inventing ownership.
+    fn emit_owned_array_element_clone(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        element: &Type,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if !self.async_owned_value_supported(element) {
+            return Ok(None);
+        }
+        let element_type = self.llvm_type(element);
+        let slot = self
+            .builder
+            .build_alloca(element_type, "array.element.owned")
+            .map_err(|error| error.to_string())?;
+        self.emit_async_clone_value_into(slot, value, element)?;
+        let cloned = self
+            .builder
+            .build_load(element_type, slot, "array.element.owned.value")
+            .map_err(|error| error.to_string())?;
+        Ok(Some(cloned))
     }
 
     pub(super) fn emit_array_repeat_literal(
