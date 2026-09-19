@@ -79,5 +79,11 @@ fn the_cli_project_builds_as_generated() {
 
 #[test]
 fn the_api_project_builds_as_generated() {
-    build_generated_project("api");
+    let (_workspace, project) = build_generated_project("api");
+    let lint = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .args(["lint"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert_success(&lint, "linting the generated API project");
 }
