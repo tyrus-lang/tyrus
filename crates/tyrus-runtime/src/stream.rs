@@ -16,11 +16,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::Notify;
 
+use crate::TyrusPromise;
 use crate::abi::TyrusArray;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
 use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
-use crate::TyrusPromise;
 use tyrus_string::TyrusString;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +170,10 @@ impl<T> SharedStream<T> {
         } else {
             None
         }
+    }
+
+    fn failure(&self) -> Option<StreamError> {
+        self.lock().failure
     }
 }
 
@@ -405,6 +409,11 @@ impl<T> ReadableStreamHandle<T> {
 
     pub(crate) fn close(&self) {
         self.shared.close_reader();
+    }
+
+    pub(crate) fn close_result(&self) -> Result<(), StreamError> {
+        self.shared.close_reader();
+        self.shared.failure().map_or(Ok(()), Err)
     }
 }
 
@@ -838,6 +847,24 @@ fn can_reserve(buffered: usize, requested: usize, capacity: usize) -> bool {
     requested <= capacity.saturating_sub(buffered)
 }
 
+fn close_side_once(closed: &mut bool) -> bool {
+    if *closed {
+        false
+    } else {
+        *closed = true;
+        true
+    }
+}
+
+fn record_first_failure(slot: &mut u8, error: u8) -> bool {
+    if *slot != 0 {
+        false
+    } else {
+        *slot = error;
+        true
+    }
+}
+
 /// Creates the two capability handles backed by one bounded queue.
 ///
 /// This constructor is the internal adapter boundary. Public modules such as
@@ -1005,6 +1032,16 @@ fn close_composite_stream(
 ) -> *mut TyrusPromise {
     readable.inner.close();
     writable.inner.close();
+    if let Some(error) = readable
+        .inner
+        .shared
+        .failure()
+        .or_else(|| writable.inner.shared.failure())
+    {
+        let promise = crate::tyrus_promise_pending();
+        reject(promise, error);
+        return promise;
+    }
     let (promise, cancellation) = cancellable_promise();
     let promise_address = promise as usize;
     executor().spawn(async move {
@@ -1105,8 +1142,15 @@ pub unsafe extern "C" fn tyrus_writable_stream_write(
 pub unsafe extern "C" fn tyrus_readable_stream_close(
     stream: *const TyrusReadableStream,
 ) -> *mut TyrusPromise {
-    unsafe { &*stream }.inner.close();
-    crate::tyrus_promise_resolve_void()
+    let promise = crate::tyrus_promise_pending();
+    let result = unsafe { &*stream }.inner.close_result();
+    match result {
+        Ok(()) => unsafe {
+            crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
+        },
+        Err(error) => reject(promise, error),
+    }
+    promise
 }
 
 #[no_mangle]
@@ -1283,6 +1327,32 @@ mod tests {
 
         assert_eq!(reader.read().await.unwrap_err(), error);
         assert_eq!(writer.write(2, 1).await.unwrap_err(), error);
+    }
+
+    #[tokio::test]
+    async fn closing_a_failed_readable_preserves_its_structured_error() {
+        let (reader, _writer, controller) = bounded_stream::<u8>(8);
+        let error = StreamError {
+            code: "ERR_STREAM_TEST_FAILURE",
+            message: "test failure",
+        };
+        controller.fail(error);
+
+        assert_eq!(reader.close_result(), Err(error));
+        assert_eq!(reader.read().await, Err(error));
+    }
+
+    #[test]
+    fn side_closure_is_idempotent_and_failure_slots_are_write_once() {
+        let mut closed = false;
+        assert!(close_side_once(&mut closed));
+        assert!(!close_side_once(&mut closed));
+        assert!(closed);
+
+        let mut slot = 0;
+        assert!(record_first_failure(&mut slot, 1));
+        assert!(!record_first_failure(&mut slot, 2));
+        assert_eq!(slot, 1);
     }
 
     #[tokio::test]
@@ -1571,9 +1641,11 @@ mod tests {
         )
         .await
         .expect("the input learns that the output reader is gone");
-        assert!(write_owned_byte_stream(&writable, vec![1], 64)
-            .await
-            .is_err());
+        assert!(
+            write_owned_byte_stream(&writable, vec![1], 64)
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -1608,7 +1680,7 @@ mod tests {
 
 #[cfg(kani)]
 mod kani_proofs {
-    use super::can_reserve;
+    use super::{can_reserve, close_side_once, record_first_failure};
 
     #[kani::proof]
     fn an_accepted_reservation_never_exceeds_capacity() {
@@ -1618,5 +1690,35 @@ mod kani_proofs {
         kani::assume(buffered <= capacity);
 
         assert!(!can_reserve(buffered, requested, capacity) || buffered + requested <= capacity);
+    }
+
+    #[kani::proof]
+    fn closing_a_side_is_idempotent() {
+        let initially_closed: bool = kani::any();
+        let mut closed = initially_closed;
+        let first = close_side_once(&mut closed);
+        let second = close_side_once(&mut closed);
+
+        assert!(closed);
+        assert!(!second);
+        assert_eq!(first, !initially_closed);
+    }
+
+    #[kani::proof]
+    fn the_first_stream_failure_wins() {
+        let initial: u8 = kani::any();
+        let first: u8 = kani::any();
+        let second: u8 = kani::any();
+        kani::assume(initial <= 1);
+        kani::assume(first > 0);
+        kani::assume(second > 0);
+
+        let mut slot = initial;
+        let accepted = record_first_failure(&mut slot, first);
+        let replaced = record_first_failure(&mut slot, second);
+
+        assert!(!replaced);
+        assert_eq!(slot, if initial == 0 { first } else { initial });
+        assert_eq!(accepted, initial == 0);
     }
 }
