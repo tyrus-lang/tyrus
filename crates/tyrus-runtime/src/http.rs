@@ -2471,8 +2471,8 @@ fn reply_header_key(response: *const HttpResponse) -> usize {
     response as usize
 }
 
-fn reply_headers_lock()
--> std::sync::MutexGuard<'static, HashMap<usize, Vec<(HeaderName, HeaderValue)>>> {
+fn reply_headers_lock(
+) -> std::sync::MutexGuard<'static, HashMap<usize, Vec<(HeaderName, HeaderValue)>>> {
     match REPLY_HEADERS.lock() {
         Ok(headers) => headers,
         Err(poisoned) => poisoned.into_inner(),
@@ -3575,7 +3575,7 @@ where
 
 #[cfg(unix)]
 async fn watch_shutdown_signals() {
-    use tokio::signal::unix::{SignalKind, signal};
+    use tokio::signal::unix::{signal, SignalKind};
     let (Ok(mut interrupt), Ok(mut terminate)) = (
         signal(SignalKind::interrupt()),
         signal(SignalKind::terminate()),
@@ -3700,7 +3700,11 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
         slot.set(pending);
         failed
     });
-    if failed { -1 } else { 0 }
+    if failed {
+        -1
+    } else {
+        0
+    }
 }
 
 /// Allocates the optional `content_type` box the response ABI expects.
@@ -4707,16 +4711,12 @@ mod route_params_tests {
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let start = StdInstant::now();
         assert!(limiter.allow_at(peer.clone(), start).is_ok());
-        assert!(
-            limiter
-                .allow_at(peer.clone(), start + Duration::from_millis(999))
-                .is_err()
-        );
-        assert!(
-            limiter
-                .allow_at(peer, start + Duration::from_millis(1_000))
-                .is_ok()
-        );
+        assert!(limiter
+            .allow_at(peer.clone(), start + Duration::from_millis(999))
+            .is_err());
+        assert!(limiter
+            .allow_at(peer, start + Duration::from_millis(1_000))
+            .is_ok());
     }
 
     #[test]
@@ -4728,21 +4728,15 @@ mod route_params_tests {
         assert!(limiter.allow_at(peer, start).is_ok());
         // Half a window creates exactly one token, not a new two-request
         // window as the old fixed-window implementation did.
-        assert!(
-            limiter
-                .allow_at(peer, start + Duration::from_millis(500))
-                .is_ok()
-        );
-        assert!(
-            limiter
-                .allow_at(peer, start + Duration::from_millis(999))
-                .is_err()
-        );
-        assert!(
-            limiter
-                .allow_at(peer, start + Duration::from_millis(1_000))
-                .is_ok()
-        );
+        assert!(limiter
+            .allow_at(peer, start + Duration::from_millis(500))
+            .is_ok());
+        assert!(limiter
+            .allow_at(peer, start + Duration::from_millis(999))
+            .is_err());
+        assert!(limiter
+            .allow_at(peer, start + Duration::from_millis(1_000))
+            .is_ok());
     }
 
     #[test]
@@ -4815,11 +4809,9 @@ mod route_params_tests {
         drop(state);
         // At one second both buckets have refilled, and the second identity can
         // use its original credit because the rejected request did not spend it.
-        assert!(
-            limiter
-                .allow_at(second, start + Duration::from_millis(1_000))
-                .is_ok()
-        );
+        assert!(limiter
+            .allow_at(second, start + Duration::from_millis(1_000))
+            .is_ok());
     }
 
     #[test]

@@ -13,7 +13,7 @@
 
 use crate::abi::TyrusArray;
 use crate::promise::{PromiseReference, TyrusPromise};
-use crate::stream::{TyrusReadableStream, byte_readable_stream, take_owned_readable_stream};
+use crate::stream::{byte_readable_stream, take_owned_readable_stream, TyrusReadableStream};
 use axum::body::Bytes;
 use std::collections::HashMap;
 use std::ffi::c_void;

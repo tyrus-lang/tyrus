@@ -23,9 +23,9 @@
 use crate::abi::{TyrusArray, TyrusStringArray};
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
-use crate::types::{HttpRouter, text};
+use crate::types::{text, HttpRouter};
 use axum::extract::ws::{self as axum_ws, WebSocketUpgrade};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use std::ffi::c_void;
@@ -33,7 +33,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Weak};
-use tokio::sync::{Mutex, mpsc, watch};
+use tokio::sync::{mpsc, watch, Mutex};
 use tokio_tungstenite::tungstenite;
 use tyrus_string::TyrusString;
 
@@ -1429,10 +1429,9 @@ mod tests {
             None
         );
         let sent = sent.lock().await;
-        assert!(
-            sent.iter()
-                .any(|frame| matches!(frame, Outgoing::Close(1000, reason) if reason.is_empty()))
-        );
+        assert!(sent
+            .iter()
+            .any(|frame| matches!(frame, Outgoing::Close(1000, reason) if reason.is_empty())));
         unsafe {
             crate::stream::tyrus_readable_stream_free(readable);
             crate::stream::tyrus_writable_stream_free(writable);

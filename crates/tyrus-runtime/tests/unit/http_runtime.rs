@@ -1,8 +1,8 @@
 use super::*;
 use crate::temporal::Instant;
 use axum::body::to_bytes;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 use tower::ServiceExt;
 use tyrus_string::TyrusString;
 
@@ -499,7 +499,7 @@ async fn writable_reply_stream_sends_the_response_before_its_handler_settles() {
                 -1,
                 -1,
                 -1,
-                0,
+                -1,
                 -1,
                 0,
                 ptr::null(),
@@ -749,7 +749,7 @@ async fn dispatches_registered_routes_and_fallbacks() {
                 -1,
                 -1,
                 -1,
-                0,
+                -1,
                 -1,
                 0,
                 std::ptr::null(),
@@ -766,9 +766,9 @@ async fn dispatches_registered_routes_and_fallbacks() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -843,7 +843,7 @@ async fn waits_for_async_handler_before_finalizing_response() {
                 -1,
                 -1,
                 -1,
-                0,
+                -1,
                 -1,
                 0,
                 ptr::null(),
@@ -884,9 +884,9 @@ async fn enforces_per_route_body_limit() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -901,9 +901,9 @@ async fn enforces_per_route_body_limit() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -1316,9 +1316,9 @@ async fn pre_handler_chain_short_circuits() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 deny_chain.as_ptr(),
                 deny_chain.len()
             ),
@@ -1333,9 +1333,9 @@ async fn pre_handler_chain_short_circuits() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 allow_chain.as_ptr(),
                 allow_chain.len()
             ),
@@ -1421,9 +1421,9 @@ async fn no_content_response_discards_a_native_callback_body() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 chain.as_ptr(),
                 chain.len()
             ),
@@ -1442,12 +1442,10 @@ async fn no_content_response_discards_a_native_callback_body() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert!(response.headers().get("content-type").is_none());
-    assert!(
-        to_bytes(response.into_body(), 1024)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
     unsafe { tyrus_http_router_free(router) };
 }
 
@@ -1465,9 +1463,9 @@ async fn exposes_route_request_parts_as_json() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -1515,9 +1513,9 @@ async fn head_response_preserves_headers_without_a_body() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -1548,12 +1546,10 @@ async fn head_response_preserves_headers_without_a_body() {
         response.headers().get("content-length").unwrap(),
         HEALTH_BODY_TEXT.len().to_string().as_str()
     );
-    assert!(
-        to_bytes(response.into_body(), 1024)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1572,9 +1568,9 @@ async fn if_none_match_returns_304_without_a_body_and_preserves_the_etag() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -1603,12 +1599,10 @@ async fn if_none_match_returns_304_without_a_body_and_preserves_the_etag() {
         response.headers().get("cache-control").unwrap(),
         "private, max-age=60"
     );
-    assert!(
-        to_bytes(response.into_body(), 1024)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1627,9 +1621,9 @@ async fn if_modified_since_returns_304_and_if_none_match_has_precedence() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -1650,12 +1644,10 @@ async fn if_modified_since_returns_304_and_if_none_match_has_precedence() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
-    assert!(
-        to_bytes(response.into_body(), 1024)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
 
     let response = app
         .oneshot(
@@ -1689,9 +1681,9 @@ async fn gzip_is_negotiated_only_when_accepted_and_beneficial() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -1712,16 +1704,14 @@ async fn gzip_is_negotiated_only_when_accepted_and_beneficial() {
         .await
         .unwrap();
     assert_eq!(response.headers().get("content-encoding").unwrap(), "gzip");
-    assert!(
-        response
-            .headers()
-            .get("vary")
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .split(',')
-            .any(|value| value.trim().eq_ignore_ascii_case("accept-encoding"))
-    );
+    assert!(response
+        .headers()
+        .get("vary")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(',')
+        .any(|value| value.trim().eq_ignore_ascii_case("accept-encoding")));
     let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
     let mut text = String::new();
     flate2::read::GzDecoder::new(bytes.as_ref())
@@ -1761,9 +1751,9 @@ async fn brotli_is_preferred_when_the_client_accepts_it() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -1849,12 +1839,10 @@ async fn head_rate_limit_error_preserves_headers_without_a_body() {
     // An early error answers HEAD the same way a route does: the length of the
     // body it would have sent, and no body.
     assert_ne!(response.headers().get("content-length").unwrap(), "0");
-    assert!(
-        to_bytes(response.into_body(), 1024)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1873,9 +1861,9 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -1901,11 +1889,9 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
         .map(|value| value.to_str().unwrap().to_string())
         .collect::<Vec<_>>();
     assert!(cookies.iter().any(|cookie| cookie == "session=abc"));
-    assert!(
-        cookies
-            .iter()
-            .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT")
-    );
+    assert!(cookies
+        .iter()
+        .any(|cookie| cookie == "preview=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -1942,9 +1928,9 @@ async fn sets_a_cookie_list_at_once_and_clears_every_cookie_the_request_sent() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -1993,9 +1979,9 @@ async fn sends_reply_cookie_options_and_rejects_insecure_samesite_none() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -2041,9 +2027,9 @@ async fn sends_validated_reply_headers_without_exposing_response_abi_metadata() 
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -2085,12 +2071,10 @@ async fn sends_validated_reply_headers_without_exposing_response_abi_metadata() 
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers().get("x-request-id").unwrap(), "second");
-    assert!(
-        to_bytes(response.into_body(), 1024)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
 
     unsafe { tyrus_http_router_free(router) };
 }
@@ -2109,9 +2093,9 @@ async fn sends_reply_error_as_standard_json() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -2153,9 +2137,9 @@ async fn hides_unexpected_handler_errors_behind_internal_server_error() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -2197,9 +2181,9 @@ async fn sends_http_validation_errors_as_standard_json() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -2258,9 +2242,9 @@ async fn handles_cors_preflight_requests() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -2338,9 +2322,9 @@ fn rejects_routes_without_an_absolute_path() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -2401,7 +2385,7 @@ async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
                 -1,
                 -1,
                 -1,
-                0,
+                -1,
                 -1,
                 0,
                 ptr::null(),
@@ -2468,9 +2452,9 @@ async fn a_rejected_request_reports_the_field_and_rule_that_failed() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 ptr::null(),
                 0,
             ),
@@ -2527,9 +2511,9 @@ async fn a_failed_response_tells_the_client_nothing_about_the_server() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 ptr::null(),
                 0,
             ),
@@ -2879,9 +2863,9 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 ptr::null(),
                 0,
             ),
@@ -2896,9 +2880,9 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 ptr::null(),
                 0,
             ),
@@ -2956,9 +2940,9 @@ async fn a_server_at_its_concurrency_limit_answers_instead_of_queueing_forever()
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 ptr::null(),
                 0,
             ),
@@ -3023,9 +3007,9 @@ async fn a_route_registered_with_unknown_body_flags_is_refused() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 8,
-                -1,
-                -1,
                 ptr::null(),
                 0,
             ),
@@ -3152,9 +3136,9 @@ async fn a_route_without_a_body_schema_ignores_the_media_type() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 ptr::null(),
                 0,
             ),
@@ -3201,9 +3185,9 @@ async fn serves_a_binary_body_unchanged() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -3218,9 +3202,9 @@ async fn serves_a_binary_body_unchanged() {
                 -1,
                 -1,
                 -1,
+                -1,
+                -1,
                 0,
-                -1,
-                -1,
                 std::ptr::null(),
                 0
             ),
@@ -3258,12 +3242,10 @@ async fn serves_a_binary_body_unchanged() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert!(
-        to_bytes(response.into_body(), 1024)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap()
+        .is_empty());
 
     unsafe { tyrus_http_router_free(router) };
 }

@@ -6,12 +6,12 @@ use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
 use std::ffi::c_void;
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, Ordering},
+    Arc,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{watch, Mutex};
 use tyrus_string::TyrusString;
 
 pub struct TcpStreamHandle {

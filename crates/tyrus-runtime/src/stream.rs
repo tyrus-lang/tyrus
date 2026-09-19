@@ -16,11 +16,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::Notify;
 
-use crate::TyrusPromise;
 use crate::abi::TyrusArray;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
 use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
+use crate::TyrusPromise;
 use tyrus_string::TyrusString;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1641,11 +1641,9 @@ mod tests {
         )
         .await
         .expect("the input learns that the output reader is gone");
-        assert!(
-            write_owned_byte_stream(&writable, vec![1], 64)
-                .await
-                .is_err()
-        );
+        assert!(write_owned_byte_stream(&writable, vec![1], 64)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
