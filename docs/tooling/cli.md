@@ -38,6 +38,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compiles and runs `src/main.tyr`, or the specified file as a standalone entry; arguments after `--` are passed to the program. |
 | `tyrus test [--release]` | Runs functions marked for the test harness. |
 | `tyrus watch [--run\|--test\|--command <cmd>] [--debounce <ms>] [--clear]` | Builds again whenever a `.tyr` file or `tyrus.json` changes; `--run` starts the program after each successful build, `--test` runs the tests, and `--command` runs a shell command instead. |
+| `tyrus dev [--debounce <ms>] [--clear]` | Rebuilds and restarts the project after every source change using the same watcher and graceful process replacement as `tyrus watch --run`. |
 
 Pass a source path to `tyrus run` to execute a separate file without changing `src/main.tyr`. This is useful for quick experiments and examples that contain top-level statements:
 
@@ -46,6 +47,8 @@ Pass a source path to `tyrus run` to execute a separate file without changing `s
 Without a path, `tyrus run` continues to compile and execute `src/main.tyr`.
 
 `tyrus watch` observes `src/` (and `tests/` with `--test`) and waits `--debounce` milliseconds, 300 by default, so a save that touches several files starts one cycle. A failed build prints its diagnostics and keeps watching. With `--run`, the program from the previous cycle is stopped before the next build, so a server releases its port. `target/` and `.git` are always ignored; list further paths in a `.tyrusignore` file at the project root, one per line, where `src/generated` ignores that directory and a bare name such as `fixtures` ignores any directory with that name. Status lines go to stderr, so the output of the program or command stays on stdout.
+
+`tyrus dev` is the focused development shortcut for `tyrus watch --run`: it accepts only `--debounce` and `--clear`, rebuilds after changes under `src/` or `tyrus.json`, stops the previous program before starting the replacement, and keeps watcher status on stderr.
 
 ## Tooling Commands
 

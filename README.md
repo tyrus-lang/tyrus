@@ -598,6 +598,8 @@ tyrus run [<path>] [--rotate-seal-key]
 tyrus watch [--run | --test | --command <cmd>] [--debounce <ms>] [--clear]
                    # rebuild whenever a .tyr file or tyrus.json changes; --run restarts
                    # the program, --test reruns the tests, .tyrusignore lists skipped paths
+tyrus dev [--debounce <ms>] [--clear]
+                   # rebuild and restart the project after every source change
 tyrus fmt [--check] # format source files (use --check to verify without writing)
 tyrus explain <error-code>
                    # explain a public compiler diagnostic, such as E0308

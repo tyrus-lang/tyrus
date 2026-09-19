@@ -40,6 +40,8 @@ Usage:
                            Rebuild whenever a `.tyr` file or tyrus.json changes
                            --run starts the program after each successful build
                            --test runs the tests; --command runs a shell command instead
+  tyrus dev [--debounce <ms>] [--clear]
+                           Rebuild and restart the project after every source change
    tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]
                            Format source files in the project
                            --init adds any missing options to tyrus-fmt.json (keeps existing)
@@ -170,6 +172,14 @@ fn main() {
         Some("watch") => {
             let dir = env::current_dir().unwrap();
             let options = watch::parse_watch_args(&args[2..]).unwrap_or_else(|error| {
+                eprintln!("error: {error}\nRun `tyrus --help` for usage.");
+                process::exit(1);
+            });
+            watch::run(&dir, options);
+        }
+        Some("dev") => {
+            let dir = env::current_dir().unwrap();
+            let options = watch::parse_dev_args(&args[2..]).unwrap_or_else(|error| {
                 eprintln!("error: {error}\nRun `tyrus --help` for usage.");
                 process::exit(1);
             });

@@ -13,6 +13,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const DEFAULT_DEBOUNCE_MILLIS: u64 = 300;
+const RESTART_GRACE_MILLIS: u64 = 5_000;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum WatchAction {
@@ -87,6 +88,16 @@ pub(crate) fn parse_watch_args(args: &[String]) -> Result<WatchOptions, String> 
         debounce,
         clear,
     })
+}
+
+/// Parses the development shortcut without creating a second watcher
+/// contract: `tyrus dev` is exactly `tyrus watch --run` with only the shared
+/// debounce and screen-clearing options available.
+pub(crate) fn parse_dev_args(args: &[String]) -> Result<WatchOptions, String> {
+    let mut forwarded = Vec::with_capacity(args.len() + 1);
+    forwarded.push("--run".to_string());
+    forwarded.extend(args.iter().cloned());
+    parse_watch_args(&forwarded)
 }
 
 /// Paths a project asks the watcher to ignore, read from `.tyrusignore`.
@@ -190,7 +201,39 @@ fn project_name(root: &Path) -> Option<String> {
 }
 
 fn stop(running: &mut Option<Child>) {
-    if let Some(mut child) = running.take() {
+    let Some(mut child) = running.take() else {
+        return;
+    };
+
+    #[cfg(unix)]
+    let graceful = {
+        let sent = unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) } == 0;
+        if sent {
+            let deadline = Instant::now() + Duration::from_millis(RESTART_GRACE_MILLIS);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break true,
+                    Ok(None) if Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    Ok(None) | Err(_) => break false,
+                }
+            }
+        } else {
+            false
+        }
+    };
+
+    #[cfg(not(unix))]
+    let graceful = false;
+
+    if !graceful {
+        if cfg!(unix) {
+            eprintln!(
+                "[Restart] graceful shutdown exceeded {}ms; forcing the previous process",
+                RESTART_GRACE_MILLIS
+            );
+        }
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -414,6 +457,28 @@ mod tests {
         assert_eq!(
             parse_watch_args(&args(&["--test"])).unwrap().action,
             WatchAction::Test
+        );
+    }
+
+    #[test]
+    fn dev_reuses_the_run_watcher_and_rejects_other_actions() {
+        assert_eq!(
+            parse_dev_args(&args(&["--debounce", "150", "--clear"])).unwrap(),
+            WatchOptions {
+                action: WatchAction::Run,
+                debounce: Duration::from_millis(150),
+                clear: true,
+            }
+        );
+        assert!(
+            parse_dev_args(&args(&["--test"]))
+                .unwrap_err()
+                .contains("cannot be combined")
+        );
+        assert!(
+            parse_dev_args(&args(&["--command", "echo nope"]))
+                .unwrap_err()
+                .contains("cannot be combined")
         );
     }
 
