@@ -191,6 +191,35 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn a_generated_server_shutdown_closes_a_pending_websocket_handler() {
+    let stdout = build_and_run(
+        "websocket-shutdown",
+        r#"import { connectWebSocket, createRouter, HttpError, HttpRouter, HttpServer, WebSocket, WebSocketMessage } from "tyrus:http";
+
+async function waitForClose(socket: WebSocket): Promise<void> throws HttpError {
+    const message: WebSocketMessage? = await socket.receive();
+    console.log("handler", message ? "message" : "closed");
+}
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.ws("/pending", { handler: waitForClose });
+    try {
+        const server: HttpServer = app.start(0);
+        const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/pending`);
+        await server.close();
+        const message: WebSocketMessage? = await socket.receive();
+        console.log("client", message ? "message" : "closed", socket.closeCode() ?? -1);
+    } catch (error: HttpError) {
+        console.error("unexpected", error.code);
+    }
+}
+"#,
+    );
+    assert_eq!(stdout, "handler closed\nclient closed 1001\n");
+}
+
+#[test]
 fn a_websocket_connection_refused_rejects_with_a_stable_code() {
     let stdout = build_and_run(
         "websocket-refused",
