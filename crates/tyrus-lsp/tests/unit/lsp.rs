@@ -2705,7 +2705,7 @@ fn completes_http_router_methods() {
         .expect("trustedProxies is part of the router surface");
     assert_eq!(
         trusted.detail.as_deref(),
-        Some("(proxies: string[]) => void")
+        Some("(proxies: string[], identityHeader?: string) => void")
     );
     let fetch_policy = items
         .iter()
