@@ -242,7 +242,7 @@ fn fetch_stream_exposes_the_response_body_as_a_readable_stream() {
         &format!(
             r#"
 import {{ fetch, HttpClientStreamResponse, HttpError }} from "tyrus:http";
-import {{ ReadableStream }} from "tyrus:stream";
+import {{ ReadableStream, WritableStream }} from "tyrus:stream";
 
 async function main(): Promise<void> {{
     try {{
@@ -312,7 +312,7 @@ fn fetch_sends_a_readable_stream_body_without_buffering_it() {
             r#"
 import {{ fetch, FetchOptions, HttpClientResponse, HttpError }} from "tyrus:http";
 import {{ FsError, readFileStream }} from "tyrus:fs";
-import {{ ReadableStream }} from "tyrus:stream";
+import {{ ReadableStream, WritableStream }} from "tyrus:stream";
 
 async function main(): Promise<void> {{
     let source: ReadableStream<u8[]>;
@@ -358,6 +358,103 @@ async function main(): Promise<void> {{
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "3 0 255 10\n");
 }
+
+/// A generated client copies a chunked response to a file through the stream
+/// API. The client never calls `bytes()` or `text()`, so a large transfer has
+/// to keep its bounded stream contract until the destination closes.
+#[test]
+fn generated_client_copies_a_progressive_http_response() {
+    let origin_port = test_port();
+    let mut origin = Command::new("python3")
+        .arg("-c")
+        .arg(PROGRESSIVE_ORIGIN.replace("ORIGIN_PORT", &origin_port.to_string()))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::{BufRead, BufReader};
+        let stdout = origin.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "ready", "the origin did not start");
+    }
+
+    let client_root = project_root("http-stream-copy-client");
+    build(
+        &client_root,
+        "client",
+        &format!(
+            r#"
+import {{ fetch, HttpClientStreamResponse, HttpError }} from "tyrus:http";
+import {{ FsError, writeFileStream }} from "tyrus:fs";
+import {{ ReadableStream, WritableStream, StreamError }} from "tyrus:stream";
+
+async function transfer(): Promise<void> throws HttpError | FsError | StreamError {{
+    const response: HttpClientStreamResponse = await fetch.stream("http://127.0.0.1:{origin_port}/source");
+    const body: ReadableStream<u8[]> = await response.stream();
+    const destination: WritableStream<u8[]> = writeFileStream("proxy-output.bin");
+    await body.pipeTo(destination);
+    await destination.close();
+    response.close();
+}}
+
+async function main(): Promise<void> {{
+    try {{
+        await transfer();
+        console.log("copied");
+    }} catch (error: HttpError | FsError | StreamError) {{
+        console.log("unexpected", error.code);
+    }}
+}}
+"#
+        ),
+    );
+    let output = Command::new(client_root.join("target").join("http-stream-copy-client"))
+        .current_dir(&client_root)
+        .output()
+        .unwrap();
+    let _ = origin.kill();
+    let _ = origin.wait();
+
+    assert!(
+        output.status.success(),
+        "the streamed copy client failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "copied\n");
+    let copied = fs::read(client_root.join("proxy-output.bin")).unwrap();
+    assert_eq!(copied.len(), 262144);
+    assert_eq!(&copied[..131072], vec![1_u8; 131072].as_slice());
+    assert_eq!(&copied[131072..], vec![2_u8; 131072].as_slice());
+    let _ = fs::remove_dir_all(&client_root);
+}
+
+const PROGRESSIVE_ORIGIN: &str = r#"
+import http.server, threading, time
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/source":
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(262144))
+        self.end_headers()
+        for value in (1, 2):
+            data = bytes([value]) * 131072
+            self.wfile.write(data)
+            self.wfile.flush()
+            time.sleep(0.05)
+    def log_message(self, *args): pass
+
+server = http.server.HTTPServer(("127.0.0.1", ORIGIN_PORT), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+print("ready", flush=True)
+time.sleep(120)
+"#;
 
 /// A streamed upload is one-shot, so a redirect is returned instead of trying
 /// to replay a body whose producer has already been consumed.
