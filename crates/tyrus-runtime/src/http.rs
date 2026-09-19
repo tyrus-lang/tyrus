@@ -593,21 +593,31 @@ impl RateLimiter {
 
     fn refill(bucket: &mut RateLimitBucket, now: StdInstant, max: u64, capacity: u128) {
         let elapsed = now.saturating_duration_since(bucket.updated_at).as_nanos();
-        bucket.credit = bucket
-            .credit
-            .saturating_add(elapsed.saturating_mul(u128::from(max)))
-            .min(capacity);
+        bucket.credit = refill_credit(bucket.credit, elapsed, max, capacity);
         bucket.updated_at = now;
     }
 
     fn retry_after(bucket: &RateLimitBucket, cost: u128, max: u64) -> Option<Duration> {
-        (bucket.credit < cost).then(|| {
-            let missing = cost - bucket.credit;
-            let nanos =
-                missing.saturating_add(u128::from(max).saturating_sub(1)) / u128::from(max).max(1);
-            Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
-        })
+        retry_after_nanos(bucket.credit, cost, max).map(Duration::from_nanos)
     }
+}
+
+/// Refills a token bucket without exposing the clock or its lock to formal
+/// verification. Credit is measured in nanosecond-token units and is always
+/// capped at the bucket capacity.
+fn refill_credit(credit: u128, elapsed_nanos: u128, max: u64, capacity: u128) -> u128 {
+    credit
+        .saturating_add(elapsed_nanos.saturating_mul(u128::from(max)))
+        .min(capacity)
+}
+
+fn retry_after_nanos(credit: u128, cost: u128, max: u64) -> Option<u64> {
+    (credit < cost).then(|| {
+        let missing = cost - credit;
+        let divisor = u128::from(max).max(1);
+        let nanos = missing.saturating_add(divisor - 1) / divisor;
+        u64::try_from(nanos).unwrap_or(u64::MAX)
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4813,6 +4823,14 @@ mod route_params_tests {
     }
 
     #[test]
+    fn rate_limit_numeric_helpers_cap_credit_and_round_retry_up() {
+        assert_eq!(refill_credit(3, 10, 2, 20), 20);
+        assert_eq!(refill_credit(3, 2, 2, 20), 7);
+        assert_eq!(retry_after_nanos(3, 8, 2), Some(3));
+        assert_eq!(retry_after_nanos(8, 8, 2), None);
+    }
+
+    #[test]
     fn csrf_requires_matching_cookie_and_header_only_for_unsafe_methods() {
         let csrf = CsrfConfig {
             cookie: "__Host-csrf".to_string(),
@@ -4843,5 +4861,39 @@ mod route_params_tests {
         assert!(!csrf_tokens_match("same", "same-but-longer"));
         assert!(!csrf_tokens_match("same-but-longer", "same"));
         assert!(!csrf_tokens_match("same", "sane"));
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::{refill_credit, retry_after_nanos};
+
+    #[kani::proof]
+    fn rate_limit_refill_never_exceeds_capacity() {
+        let credit: u128 = kani::any();
+        let elapsed_nanos: u128 = kani::any();
+        let max: u64 = kani::any();
+        let capacity: u128 = kani::any();
+        kani::assume(credit <= capacity);
+
+        let refilled = refill_credit(credit, elapsed_nanos, max, capacity);
+
+        assert!(refilled <= capacity);
+        assert!(refilled >= credit);
+    }
+
+    #[kani::proof]
+    fn rate_limit_retry_after_is_precise_or_absent() {
+        let credit: u128 = kani::any();
+        let cost: u128 = kani::any();
+        let max: u64 = kani::any();
+
+        match retry_after_nanos(credit, cost, max) {
+            None => assert!(credit >= cost),
+            Some(delay) => {
+                assert!(credit < cost);
+                assert!(delay > 0);
+            }
+        }
     }
 }
