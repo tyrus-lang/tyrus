@@ -1722,6 +1722,25 @@ mod stream_tests {
         .expect("dropping the writable stream must flush its accepted bytes");
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_full_device_preserves_the_stream_failure_through_close() {
+        let path =
+            unsafe { TyrusString::lend("/dev/full") }.expect("the Unix full device path is valid");
+        let destination = unsafe { tyrus_fs_write_file_stream(path) };
+        assert!(!destination.is_null());
+
+        unsafe {
+            crate::stream::write_byte_stream(destination, vec![7; 4096])
+                .await
+                .unwrap();
+        }
+        let error = unsafe { crate::stream::close_byte_writable_stream(destination).await }
+            .expect_err("closing /dev/full must preserve the failed write or flush");
+        assert_eq!(error.code, "ERR_STREAM_DESTINATION_FAILED");
+        unsafe { crate::stream::tyrus_writable_stream_free(destination) };
+    }
 }
 
 fn crypto_malloc(size: usize) -> *mut u8 {
