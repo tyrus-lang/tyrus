@@ -7,6 +7,7 @@
 //! to disguise.
 
 use std::path::{Path, PathBuf};
+use tyrus_core::module_loader::ModuleRestriction;
 
 fn project_with(label: &str, source: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
@@ -21,12 +22,12 @@ fn project_with(label: &str, source: &str) -> PathBuf {
     root
 }
 
-fn load(root: &Path, sandbox: bool) -> Result<(), String> {
+fn load(root: &Path, sandbox: ModuleRestriction) -> Result<(), String> {
     tyrus_core::module_loader::load_program_sandboxed(&root.join("src/main.tyr"), None, sandbox)
         .map(|_| ())
 }
 
-fn check(label: &str, source: &str, sandbox: bool) -> Result<(), String> {
+fn check(label: &str, source: &str, sandbox: ModuleRestriction) -> Result<(), String> {
     let root = project_with(label, source);
     let result = load(&root, sandbox);
     let _ = std::fs::remove_dir_all(&root);
@@ -39,7 +40,7 @@ const MAIN: &str = "const main = (): void => { console.log(1); };";
 fn a_sandboxed_build_refuses_every_capability_module() {
     for module in tyrus_core::module_loader::SANDBOX_FORBIDDEN_MODULES {
         let source = format!("import * as m from \"{module}\";\n{MAIN}");
-        let error = check("forbidden", &source, true)
+        let error = check("forbidden", &source, ModuleRestriction::Sandbox)
             .expect_err(&format!("`{module}` must be refused in a sandboxed build"));
         assert!(
             error.contains(module) && error.contains("sandboxed build"),
@@ -58,7 +59,7 @@ fn a_comment_does_not_disguise_a_forbidden_import() {
     ] {
         let program = format!("{source}\n{MAIN}");
         assert!(
-            check("disguised", &program, true).is_err(),
+            check("disguised", &program, ModuleRestriction::Sandbox).is_err(),
             "a sandboxed build must refuse this import regardless of spacing:\n{source}"
         );
     }
@@ -72,7 +73,7 @@ fn the_pure_modules_stay_available_in_a_sandbox() {
         "import { median } from \"tyrus:math\";\nconst main = (): void => { console.log(median([1.0, 2.0])); };",
         "import { instantNow } from \"tyrus:temporal\";\nconst main = (): void => { const now = instantNow(); };",
     ] {
-        check("allowed", source, true)
+        check("allowed", source, ModuleRestriction::Sandbox)
             .unwrap_or_else(|error| panic!("a pure module must load in a sandbox: {error}"));
     }
 }
@@ -82,8 +83,29 @@ fn an_unsandboxed_build_keeps_every_module() {
     for module in tyrus_core::module_loader::SANDBOX_FORBIDDEN_MODULES {
         let source = format!("import * as m from \"{module}\";\n{MAIN}");
         assert!(
-            check("native", &source, false).is_ok(),
+            check("native", &source, ModuleRestriction::None).is_ok(),
             "`{module}` must still load for a native build"
+        );
+    }
+}
+
+/// Compiling to WebAssembly refuses the same modules, because that target has
+/// no operating system under it either. Without this the program reached the
+/// linker and failed with an undefined runtime symbol, which names a mangled
+/// function instead of the import the author has to remove.
+#[test]
+fn a_webassembly_build_refuses_every_capability_module() {
+    for module in tyrus_core::module_loader::SANDBOX_FORBIDDEN_MODULES {
+        let source = format!("import * as m from \"{module}\";\n{MAIN}");
+        let error = check("wasm", &source, ModuleRestriction::WasmTarget)
+            .expect_err("a WebAssembly build must refuse a capability module");
+        assert!(
+            error.contains(module) && error.contains("WebAssembly"),
+            "the diagnostic must name the module and the target: {error}"
+        );
+        assert!(
+            error.contains("help:"),
+            "the diagnostic must say what to do instead: {error}"
         );
     }
 }

@@ -2155,7 +2155,17 @@ impl<'ctx> Codegen<'ctx> {
         Some((|| {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let stream = self.emit_expr(object)?.into_pointer_value();
-            match (name.as_str(), method) {
+            // Composite and process stream accessors return a retained
+            // capability. A method call only needs that reference until the
+            // runtime has cloned the handle into its operation, so release a
+            // temporary receiver immediately after dispatch. In async code a
+            // generic pending-result registration is intentionally suppressed
+            // because it cannot cross suspension; leaving this accessor-owned
+            // reference to the statement-end sweep therefore leaked every
+            // `duplex.readable.read()` and `duplex.writable.write()` receiver.
+            let receiver_is_owned = self.forget_owned_native_result(stream.into())
+                || self.owned_stream_capability_expression(object);
+            let result = match (name.as_str(), method) {
                 ("ReadableStream", "read") if args.is_empty() => {
                     let read = self.declare_libc_fn(
                         "tyrus_readable_stream_read",
@@ -2172,18 +2182,31 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 ("ReadableStream", "pipeTo") if args.len() == 1 => {
                     let destination = self.emit_expr(&args[0])?.into_pointer_value();
+                    let destination_is_owned = self.forget_owned_native_result(destination.into())
+                        || self.owned_stream_capability_expression(&args[0]);
                     let pipe = self.declare_libc_fn(
                         "tyrus_readable_stream_pipe_to",
                         &[pointer.into(), pointer.into()],
                         Some(pointer.into()),
                     );
-                    Ok(self
+                    let result = self
                         .builder
                         .build_call(pipe, &[stream.into(), destination.into()], "stream.pipe_to")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap())
+                        .unwrap();
+                    if destination_is_owned {
+                        let free = self.declare_libc_fn(
+                            "tyrus_writable_stream_free",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(free, &[destination.into()], "")
+                            .unwrap();
+                    }
+                    Ok(result)
                 }
                 ("WritableStream", "write") if args.len() == 1 => {
                     let value = self.emit_expr_as(&args[0], &payload_ty)?;
@@ -2200,6 +2223,14 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_store(boxed, value)
                         .map_err(|error| error.to_string())?;
+                    // The payload now belongs to the stream, which releases it
+                    // through `drop_payload` once it has been consumed. Leaving
+                    // it on the pending list would let the statement-end sweep
+                    // free it as well, under a reader that is still copying it.
+                    // For a `string` this forgets the clone made just above,
+                    // and the original stays tracked, which is what keeps the
+                    // caller's own value alive.
+                    self.forget_owned_native_result(value);
                     let drop_symbol = match transparent_codegen_type(&payload_ty) {
                         Type::Str => "tyrus_drop_async_string",
                         Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",
@@ -2289,8 +2320,45 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap())
                 }
                 _ => Err(format!("error: unknown {name} method `{method}`")),
+            }?;
+            if receiver_is_owned {
+                let symbol = if name == "ReadableStream" {
+                    "tyrus_readable_stream_free"
+                } else {
+                    "tyrus_writable_stream_free"
+                };
+                let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
+                self.builder.build_call(free, &[stream.into()], "").unwrap();
             }
+            Ok(result)
         })())
+    }
+
+    fn owned_stream_capability_expression(&self, expression: &Expr) -> bool {
+        match expression.kind() {
+            ExprKind::FieldAccess { object, field } => {
+                let Some(object_type) = self.expr_type_hint(object) else {
+                    return false;
+                };
+                matches!(
+                    transparent_codegen_type(&object_type),
+                    Type::Apply { name, args }
+                        if matches!(name.as_str(), "DuplexStream" | "TransformStream")
+                            && args.len() == 2
+                            && matches!(field.as_str(), "readable" | "writable")
+                ) || matches!(
+                    transparent_codegen_type(&object_type),
+                    Type::Named(name)
+                        if name == "ChildProcess"
+                            && matches!(field.as_str(), "stdin" | "stdout" | "stderr")
+                )
+            }
+            ExprKind::FnCall { callee, .. } => matches!(
+                callee.as_str(),
+                "__tyrus_fs_readFileStream" | "__tyrus_fs_writeFileStream"
+            ),
+            _ => false,
+        }
     }
 
     pub(super) fn emit_mutex_instance_method(
@@ -13347,6 +13415,29 @@ impl<'ctx> Codegen<'ctx> {
         Ok(phi.as_basic_value())
     }
 
+    /// `response.header(name)` on either HTTP client response, whose box is a
+    /// `string?` the runtime built with a fresh `alloc_string` for a header it
+    /// found and a null pointer for one it did not.
+    ///
+    /// It belongs with the other provably owned shapes in `??`: the payload is
+    /// never a static or borrowed string, so discarding the box's original
+    /// after the merged result has cloned it is a release and not corruption.
+    /// Without it, `response.header("location") ?? "missing"` leaked the
+    /// header's text once per read.
+    fn http_response_header_call(&mut self, expr: &Expr) -> bool {
+        let ExprKind::MethodCall { object, method, .. } = expr.kind() else {
+            return false;
+        };
+        if method != "header" {
+            return false;
+        }
+        matches!(
+            self.expr_type_hint(object),
+            Some(Type::Named(ref name))
+                if name == "HttpClientResponse" || name == "HttpClientStreamResponse"
+        )
+    }
+
     fn emit_null_coalesce(
         &mut self,
         left: &Expr,
@@ -13380,6 +13471,7 @@ impl<'ctx> Codegen<'ctx> {
         let present_payload_is_provably_owned = owned_result
             && (matches!(left.kind(), ExprKind::OptionalMethodCall { .. })
                 || self.async_owned_array_removal(left)
+                || self.http_response_header_call(left)
                 || matches!(
                     left.kind(),
                     ExprKind::FnCall { callee, .. }
@@ -14141,13 +14233,11 @@ impl<'ctx> Codegen<'ctx> {
                     "race" | "any" => {
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![
-                                type_args
-                                    .first()
-                                    .cloned()
-                                    .or_else(|| self.promise_combinator_payload(args))
-                                    .unwrap_or(Type::Unknown),
-                            ],
+                            args: vec![type_args
+                                .first()
+                                .cloned()
+                                .or_else(|| self.promise_combinator_payload(args))
+                                .unwrap_or(Type::Unknown)],
                         });
                     }
                     "withResolvers" => {
@@ -16240,7 +16330,11 @@ impl<'ctx> Codegen<'ctx> {
             }
         };
         self.builder.build_store(ptr, result).unwrap();
-        if is_post { Ok(val) } else { Ok(result) }
+        if is_post {
+            Ok(val)
+        } else {
+            Ok(result)
+        }
     }
 
     /// Whether a ternary arm can be evaluated unconditionally, which is what

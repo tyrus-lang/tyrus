@@ -1201,16 +1201,12 @@ fn skips_static_validator_diagnostics_for_dynamic_values() {
             };
             "#,
     );
-    assert!(
-        diagnostics
-            .iter()
-            .all(|diagnostic| diagnostic.code != "E3165")
-    );
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E3011")
-    );
+    assert!(diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.code != "E3165"));
+    assert!(diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "E3011"));
 }
 
 #[test]
@@ -1903,11 +1899,9 @@ fn accepts_recursive_owned_async_parameter_frames() {
             .any(|diagnostic| diagnostic.code == "E3086"),
         "{diagnostics:#?}"
     );
-    assert!(
-        !diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E3087")
-    );
+    assert!(!diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "E3087"));
 }
 
 #[test]

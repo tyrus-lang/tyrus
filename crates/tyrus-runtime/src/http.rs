@@ -16,6 +16,11 @@ use std::time::{Instant as StdInstant, UNIX_EPOCH};
 use tyrus_string::TyrusString;
 
 const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
+
+/// How much of a full bucket table one eviction pass clears, as a divisor of
+/// its capacity. Clearing a slice rather than a single entry is what keeps the
+/// scan off every request of an address flood; see `evict_oldest_batch`.
+const RATE_LIMIT_EVICTION_DIVISOR: usize = 16;
 const MIN_COMPRESSIBLE_RESPONSE_BYTES: usize = 1024;
 const HTTP_STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
@@ -428,6 +433,13 @@ struct RateLimitBucket {
     banned_until: Option<StdInstant>,
 }
 
+impl RateLimitBucket {
+    /// Whether this identity is serving a ban that has not run out yet.
+    fn is_banned_at(&self, now: StdInstant) -> bool {
+        self.banned_until.is_some_and(|until| now < until)
+    }
+}
+
 struct RateLimiterState {
     buckets: HashMap<IpAddr, RateLimitBucket>,
     global: Option<RateLimitBucket>,
@@ -509,22 +521,32 @@ impl RateLimiter {
         };
         let RateLimiterState { buckets, global } = &mut *state;
         if !buckets.contains_key(&peer) && buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
-            buckets.retain(|_, bucket| now.duration_since(bucket.updated_at) < self.window);
-            // Every bucket is still active, so nothing expired. The oldest one
-            // gives way. Refusing the new client instead would turn
+            // A bucket serving a live ban is kept whatever its age. It is the
+            // one record whose whole purpose is to outlive the window, and it
+            // is also the stalest thing in the table, because a banned request
+            // is refused before the refill that would move `updated_at`. Both
+            // sweeps below used to pick it first, so a ban ended the moment the
+            // table filled up, which an attacker provokes by arriving from
+            // enough addresses: the defence undid itself exactly when it was
+            // needed.
+            buckets.retain(|_, bucket| {
+                bucket.is_banned_at(now) || now.duration_since(bucket.updated_at) < self.window
+            });
+            // Every bucket is still active, so nothing expired. The oldest ones
+            // give way. Refusing the new client instead would turn
             // the limiter into the attack: filling the table from many
             // addresses would answer 429 to every address the server had not
             // seen yet, which is a denial of service delivered by the defence.
             // Losing the oldest window costs that one client its history.
-            while buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
-                let Some(oldest) = buckets
-                    .iter()
-                    .min_by_key(|(_, bucket)| bucket.updated_at)
-                    .map(|(peer, _)| *peer)
-                else {
-                    break;
-                };
-                buckets.remove(&oldest);
+            //
+            // They go in one batch rather than one at a time. Removing a single
+            // bucket per arrival means re-scanning the whole table on the next
+            // arrival too, and the table is at its cap precisely while a flood
+            // of new addresses is arriving, so that scan lands on every request
+            // of the flood while the limiter's lock is held. One pass that
+            // clears a slice of the table amortises to a constant per arrival.
+            if buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
+                Self::evict_oldest_batch(buckets, now);
             }
         }
         let bucket = buckets.entry(peer).or_insert(RateLimitBucket {
@@ -535,6 +557,9 @@ impl RateLimiter {
         });
         if let Some(until) = bucket.banned_until {
             if now < until {
+                // Keeping the record current is what stops the sweep above from
+                // treating a ban in progress as an abandoned bucket.
+                bucket.updated_at = now;
                 return Err(RateLimitRejection::Banned(until.duration_since(now)));
             }
             bucket.banned_until = None;
@@ -589,6 +614,42 @@ impl RateLimiter {
             return RateLimitRejection::Banned(self.ban_window);
         }
         RateLimitRejection::Limited(retry_after)
+    }
+
+    /// Clears a slice of the least recently used buckets in a single pass.
+    ///
+    /// Buckets serving a live ban are passed over while any other candidate
+    /// exists, for the reason given at the call site. When every bucket is
+    /// banned there is nothing else to take, and bounded memory wins: the
+    /// table cannot be allowed to grow without limit just because its entries
+    /// are all under sanction.
+    fn evict_oldest_batch(buckets: &mut HashMap<IpAddr, RateLimitBucket>, now: StdInstant) {
+        let target = (MAX_RATE_LIMIT_BUCKETS / RATE_LIMIT_EVICTION_DIVISOR).max(1);
+        let mut candidates = buckets
+            .iter()
+            .filter(|(_, bucket)| !bucket.is_banned_at(now))
+            .map(|(peer, bucket)| (bucket.updated_at, *peer))
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            candidates = buckets
+                .iter()
+                .map(|(peer, bucket)| (bucket.updated_at, *peer))
+                .collect();
+        }
+        let target = target.min(candidates.len());
+        if target == 0 {
+            return;
+        }
+        // Only the oldest `target` have to be identified, not the whole order,
+        // so the table is partitioned rather than sorted.
+        candidates.select_nth_unstable(target - 1);
+        let doomed = candidates[..target]
+            .iter()
+            .map(|(_, peer)| *peer)
+            .collect::<Vec<_>>();
+        for peer in doomed {
+            buckets.remove(&peer);
+        }
     }
 
     fn refill(bucket: &mut RateLimitBucket, now: StdInstant, max: u64, capacity: u128) {
@@ -1292,23 +1353,48 @@ pub(crate) fn client_address(
     if trusted.is_empty() || !trusted.iter().any(|proxy| proxy.contains(peer)) {
         return peer;
     }
-    let forwarded = identity_header
-        .as_deref()
-        .map(|header| forwarded_addresses_from_header(headers, header))
-        .unwrap_or_else(|| forwarded_addresses(headers));
-    forwarded
-        .iter()
-        .rev()
-        .find(|address| !trusted.iter().any(|proxy| proxy.contains(**address)))
-        .copied()
-        .unwrap_or(peer)
+    let chains = match identity_header.as_deref() {
+        // The operator named the header, so it is the only one read and there
+        // is nothing to disagree with.
+        Some(header) => vec![forwarded_addresses_from_header(headers, header)],
+        None => forwarded_chains(headers),
+    };
+    let mut agreed: Option<IpAddr> = None;
+    for chain in chains {
+        let Some(candidate) = chain
+            .iter()
+            .rev()
+            .find(|address| !trusted.iter().any(|proxy| proxy.contains(**address)))
+            .copied()
+        else {
+            continue;
+        };
+        match agreed {
+            // Two headers naming different clients means at least one of them
+            // was written by the caller, and there is no way to tell which. The
+            // peer is the only address this server observed for itself, so the
+            // request counts against the proxy rather than against a client the
+            // caller chose.
+            Some(previous) if previous != candidate => return peer,
+            _ => agreed = Some(candidate),
+        }
+    }
+    agreed.unwrap_or(peer)
 }
 
-/// The addresses a request's forwarding headers claim, left to right.
+/// The forwarding chains a request carries, one per header family present,
+/// each left to right.
 ///
-/// `Forwarded` is the standard spelling and wins when both are present;
-/// `X-Forwarded-For` is the one deployments actually emit.
-fn forwarded_addresses(headers: &axum::http::HeaderMap) -> Vec<IpAddr> {
+/// Both spellings are returned rather than one winning, because letting either
+/// win is a way to choose your own identity. A proxy typically writes one of
+/// them: `X-Forwarded-For` is what deployments actually emit, `Forwarded` is
+/// the standard. Whichever it writes, it does not necessarily strip the other,
+/// so a client can send the one the proxy leaves alone. If that header decided
+/// the answer, the caller would name its own address, defeating the limit, the
+/// ban and the global cap at once, and letting it poison another client's
+/// bucket. [`client_address`] therefore requires every chain present to point
+/// at the same client.
+fn forwarded_chains(headers: &axum::http::HeaderMap) -> Vec<Vec<IpAddr>> {
     let standard = headers
         .get_all(axum::http::header::FORWARDED)
         .iter()
@@ -1316,15 +1402,16 @@ fn forwarded_addresses(headers: &axum::http::HeaderMap) -> Vec<IpAddr> {
         .flat_map(|value| value.split(','))
         .filter_map(forwarded_element_address)
         .collect::<Vec<_>>();
-    if !standard.is_empty() {
-        return standard;
-    }
-    headers
+    let legacy = headers
         .get_all("x-forwarded-for")
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .filter_map(|value| parse_forwarded_address(value.trim()))
+        .collect::<Vec<_>>();
+    [standard, legacy]
+        .into_iter()
+        .filter(|chain| !chain.is_empty())
         .collect()
 }
 
@@ -1413,8 +1500,14 @@ pub(crate) fn stream_request_body(
                 }
             };
             received = next;
-            if producer.write(chunk.to_vec()).await.is_err() {
-                return;
+            // Split for the reason given in the client's response pump: the
+            // transport groups the body as it pleases, and a piece larger than
+            // the stream's capacity would be refused rather than awaited,
+            // making the transfer depend on timing the program cannot see.
+            for piece in chunk.chunks(capacity) {
+                if producer.write(piece.to_vec()).await.is_err() {
+                    return;
+                }
             }
         }
     });
@@ -4470,6 +4563,34 @@ mod route_params_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    /// A body that arrives in one piece larger than the stream's capacity has
+    /// to be split, not refused.
+    ///
+    /// How the transport groups a body is not something the program chooses:
+    /// it coalesces, so a busy machine that reads the socket late is handed
+    /// bigger pieces. Failing on a piece wider than the buffer made a transfer
+    /// succeed or fail by timing alone, which is what a stream's capacity must
+    /// never mean.
+    #[tokio::test]
+    async fn a_request_body_piece_wider_than_the_capacity_is_split_rather_than_refused() {
+        let oversized = vec![7_u8; HTTP_STREAM_BUFFER_BYTES * 3 + 11];
+        let readable = stream_request_body(Body::from(oversized.clone()), oversized.len() + 1);
+        let stream = unsafe { crate::stream::take_owned_readable_stream(readable) };
+
+        let mut received = Vec::new();
+        while let Some(chunk) = crate::stream::read_owned_byte_stream(&stream)
+            .await
+            .unwrap()
+        {
+            assert!(
+                chunk.len() <= HTTP_STREAM_BUFFER_BYTES,
+                "a chunk wider than the capacity reached the reader"
+            );
+            received.extend_from_slice(&chunk);
+        }
+        assert_eq!(received, oversized);
+    }
+
     /// A route's shape is fixed, so its parameters are resolved once at
     /// registration. What a request then does is index its own segments.
     #[test]
@@ -4588,6 +4709,42 @@ mod route_params_tests {
         );
     }
 
+    /// A ban has to outlive the pressure that provoked it. The banned bucket is
+    /// the stalest record in the table by construction, because a refused
+    /// request never reaches the refill that moves its clock, so both sweeps
+    /// that keep the table bounded used to remove it first and hand the
+    /// attacker an early pardon for the cost of arriving from more addresses.
+    #[test]
+    fn a_ban_survives_a_table_full_of_other_clients() {
+        // One request per minute, banned after a single exceeded request, for
+        // an hour: a ban far longer than the window, which is the point.
+        let limiter = RateLimiter::new_with_ban(1, 60_000, -1, 0, 3_600_000);
+        let start = StdInstant::now();
+        let offender = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9));
+
+        assert!(limiter.allow_at(offender, start).is_ok());
+        assert!(matches!(
+            limiter.allow_at(offender, start),
+            Err(RateLimitRejection::Banned(_))
+        ));
+
+        // The table fills from elsewhere, well past the window, which is what
+        // triggers both the expiry sweep and the batch eviction.
+        let later = start + Duration::from_millis(120_000);
+        for index in 0..MAX_RATE_LIMIT_BUCKETS {
+            let peer = IpAddr::V4(Ipv4Addr::from((index as u32).to_be_bytes()));
+            let _ = limiter.allow_at(peer, later);
+        }
+
+        assert!(
+            matches!(
+                limiter.allow_at(offender, later),
+                Err(RateLimitRejection::Banned(_))
+            ),
+            "a banned client was pardoned by the table filling up"
+        );
+    }
+
     #[test]
     fn a_trusted_proxy_matches_only_its_own_network() {
         let network = TrustedProxy::parse("10.0.0.0/8").unwrap();
@@ -4682,8 +4839,8 @@ mod route_params_tests {
         );
     }
 
-    /// `Forwarded` is the standard spelling and wins, and both forms tolerate a
-    /// port and a bracketed IPv6 literal.
+    /// Both spellings are read, each as its own chain, and both tolerate a port
+    /// and a bracketed IPv6 literal.
     #[test]
     fn forwarded_addresses_are_read_in_every_shape_they_arrive_in() {
         let mut headers = axum::http::HeaderMap::new();
@@ -4693,15 +4850,70 @@ mod route_params_tests {
             r#"for="[2001:db8::1]:8080";proto=https"#.parse().unwrap(),
         );
         assert_eq!(
-            forwarded_addresses(&headers),
-            vec!["2001:db8::1".parse::<IpAddr>().unwrap()]
+            forwarded_chains(&headers),
+            vec![
+                vec!["2001:db8::1".parse::<IpAddr>().unwrap()],
+                vec!["198.51.100.1".parse::<IpAddr>().unwrap()],
+            ]
         );
 
         let mut ports = axum::http::HeaderMap::new();
         ports.insert("x-forwarded-for", "198.51.100.1:4321".parse().unwrap());
         assert_eq!(
-            forwarded_addresses(&ports),
-            vec!["198.51.100.1".parse::<IpAddr>().unwrap()]
+            forwarded_chains(&ports),
+            vec![vec!["198.51.100.1".parse::<IpAddr>().unwrap()]]
+        );
+    }
+
+    /// A caller behind a trusted proxy must not be able to choose its own
+    /// identity by sending the forwarding header the proxy leaves alone.
+    #[test]
+    fn forwarding_headers_that_disagree_fall_back_to_the_peer() {
+        let peer: IpAddr = "127.0.0.1".parse().unwrap();
+        let config = std::sync::RwLock::new(HttpServerConfig {
+            trusted_proxies: vec![TrustedProxy::parse("127.0.0.0/8").unwrap()],
+            ..HttpServerConfig::default()
+        });
+
+        // The proxy appended the real client; the caller wrote the other
+        // header itself, naming an address of its choosing.
+        let mut forged = axum::http::HeaderMap::new();
+        forged.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        forged.insert(
+            axum::http::header::FORWARDED,
+            "for=198.51.100.7".parse().unwrap(),
+        );
+        assert_eq!(client_address(peer, &forged, &config), peer);
+
+        // Both spellings naming the same client is a proxy writing both, and
+        // it is believed.
+        let mut agreeing = axum::http::HeaderMap::new();
+        agreeing.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        agreeing.insert(
+            axum::http::header::FORWARDED,
+            "for=203.0.113.9".parse().unwrap(),
+        );
+        assert_eq!(
+            client_address(peer, &agreeing, &config),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
+        );
+
+        // A declared identity header is the only one read, so the caller's
+        // spare header has nothing to disagree with.
+        let declared = std::sync::RwLock::new(HttpServerConfig {
+            trusted_proxies: vec![TrustedProxy::parse("127.0.0.0/8").unwrap()],
+            trusted_proxy_identity_header: Some("x-client-ip".to_string()),
+            ..HttpServerConfig::default()
+        });
+        let mut mixed = axum::http::HeaderMap::new();
+        mixed.insert("x-client-ip", "203.0.113.9".parse().unwrap());
+        mixed.insert(
+            axum::http::header::FORWARDED,
+            "for=198.51.100.7".parse().unwrap(),
+        );
+        assert_eq!(
+            client_address(peer, &mixed, &declared),
+            "203.0.113.9".parse::<IpAddr>().unwrap()
         );
     }
 

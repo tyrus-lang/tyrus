@@ -111,9 +111,13 @@ fn ipv4_is_internal(address: Ipv4Addr) -> bool {
     address.is_loopback()
         || address.is_private()
         || address.is_link_local()
-        || address.is_unspecified()
         || address.is_broadcast()
         || address.is_multicast()
+        // "This network", 0.0.0.0/8, rather than the unspecified address
+        // alone. The whole block is unroutable, and several stacks answer an
+        // address inside it from the local host, so `0.1.2.3` is another
+        // spelling of a destination this policy exists to refuse.
+        || a == 0
         // Carrier-grade NAT, 100.64.0.0/10.
         || (a == 100 && (64..128).contains(&b))
         // Benchmarking, 198.18.0.0/15.
@@ -305,6 +309,9 @@ mod tests {
             "172.31.255.255",
             "192.168.1.1",
             "0.0.0.0",
+            // The rest of 0.0.0.0/8, not only the unspecified address.
+            "0.1.2.3",
+            "0.255.255.255",
             "100.64.0.1",
             "198.18.0.1",
             "240.0.0.1",

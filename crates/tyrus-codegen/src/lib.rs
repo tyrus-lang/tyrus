@@ -3,7 +3,6 @@
 //! The public facade owns the shared code-generation state. Implementation
 //! details are grouped by backend responsibility in sibling modules.
 
-use inkwell::IntPredicate;
 use inkwell::attributes::{Attribute, AttributeLoc};
 use inkwell::basic_block::BasicBlock;
 use inkwell::builder::Builder;
@@ -20,6 +19,7 @@ use inkwell::values::{
     AsValueRef, BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue, GlobalValue,
     IntValue, PointerValue, StructValue,
 };
+use inkwell::IntPredicate;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tyrus_core::ast::*;

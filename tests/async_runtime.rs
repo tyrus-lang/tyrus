@@ -6766,7 +6766,7 @@ export async function main(): Promise<void> {
 fn a_tcp_stream_becomes_a_half_closable_byte_duplex() {
     let project = AsyncProject::new(
         r#"import { NetError, TcpListener, TcpStream, tcpConnect, tcpListen } from "tyrus:net";
-import { DuplexStream, StreamError } from "tyrus:stream";
+import { DuplexStream, StreamError, WritableStream } from "tyrus:stream";
 
 async function exchange(client: DuplexStream<u8[], u8[]>, server: DuplexStream<u8[], u8[]>): Promise<string> throws StreamError {
     await client.writable.write([112, 105, 110, 103]);
@@ -6815,6 +6815,22 @@ export async function main(): Promise<void> {
         "build failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&build.stdout),
         String::from_utf8_lossy(&build.stderr)
+    );
+    let ir = project.emitted_ir();
+    let exchange_poll = async_poll_function(&ir, "__tyrus_module_0_exchange");
+    assert_eq!(
+        exchange_poll
+            .matches("call void @tyrus_readable_stream_free")
+            .count(),
+        4,
+        "every retained readable capability must be released:\n{exchange_poll}"
+    );
+    assert_eq!(
+        exchange_poll
+            .matches("call void @tyrus_writable_stream_free")
+            .count(),
+        4,
+        "every retained writable capability must be released:\n{exchange_poll}"
     );
     let output = project.run();
     assert!(
@@ -6936,4 +6952,69 @@ async function main(): Promise<void> {
         "ERR_SYNC sync failure\nERR_ASYNC async failure\n"
     );
     assert!(output.stderr.is_empty());
+}
+
+/// A thrown `Error` gives back both of its strings, not only the first.
+///
+/// The guard wrapper turns a `throw` that leaves an async function into a
+/// rejected Promise. The rejection *copies* what it needs, so the thrown value
+/// still owns its strings and the wrapper has to release them. It released
+/// field zero alone, which let an `Error`'s `code` leak on every throw that
+/// reached it, and the throw that reaches it is every rethrow out of a `catch`
+/// that had suspended, because that binding is materialized by cloning both
+/// strings.
+///
+/// Asserted on the emitted IR because the cost of getting this wrong is a leak,
+/// which no assertion on a program's output can see.
+#[test]
+fn a_thrown_error_releases_its_code_as_well_as_its_message() {
+    let project = AsyncProject::new(
+        r#"async function step(): Promise<void> throws Error {
+    const failure: Error = { message: "boom", code: "ERR_BOOM" };
+    throw failure;
+}
+
+async function pause(): Promise<void> { return; }
+
+async function rethrower(): Promise<void> throws Error {
+    try {
+        await step();
+    } catch (error: Error) {
+        await pause();
+        throw error;
+    }
+}
+
+export async function main(): Promise<void> {
+    try {
+        await rethrower();
+    } catch (error: Error) {
+        console.log(error.message, error.code);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let ir = project.emitted_ir();
+    let releases = ir.matches("guard.owned.field").count();
+    assert!(
+        releases >= 2,
+        "the guard must give back every string the thrown value owns, found {releases} field reads:\n{ir}"
+    );
+
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "boom ERR_BOOM\n");
 }

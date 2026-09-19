@@ -6656,25 +6656,26 @@ impl<'ctx> Codegen<'ctx> {
                 .build_conditional_branch(owned, release, completed)
                 .unwrap();
             self.builder.position_at_end(release);
-            let owned_value = match thrown {
-                ThrownValue::Str => value,
-                ThrownValue::Other if value.is_struct_value() => self
-                    .builder
-                    .build_extract_value(value.into_struct_value(), 0, "async.throw.owned.message")
-                    .map_err(|error| error.to_string())?,
-                ThrownValue::Other | ThrownValue::Validation => value,
-            };
-            // The thrown message is a string value, released through its own
-            // ownership bit; a validation error carries a handle the runtime
-            // frees. Any other thrown value is never owned here (its bit is
-            // always clear), so there is nothing to release.
-            if self.is_string_value(owned_value) {
-                self.emit_string_release(owned_value.into_struct_value())?;
+            // The rejection copied the thrown value's public error fields, so
+            // an owned `Error` rethrow gives up both strings here. Releasing
+            // only `message` left the cloned `code` behind on every async
+            // rethrow; releasing the catch binding before this call instead
+            // handed freed strings to the runtime while it copied them.
+            if matches!(self.resolve_type(thrown_type), Type::Named(ref name) if name == "Error") {
+                let error = value.into_struct_value();
+                for (index, label) in [(0, "message"), (1, "code")] {
+                    let field = self
+                        .builder
+                        .build_extract_value(error, index, &format!("async.throw.owned.{label}"))
+                        .map_err(|error| error.to_string())?
+                        .into_struct_value();
+                    self.emit_string_release(field)?;
+                }
+            } else if matches!(thrown, ThrownValue::Str) {
+                self.emit_string_release(value.into_struct_value())?;
             } else if matches!(thrown, ThrownValue::Validation) {
                 let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
-                self.builder
-                    .build_call(free, &[owned_value.into()], "")
-                    .unwrap();
+                self.builder.build_call(free, &[value.into()], "").unwrap();
             }
             self.builder.build_unconditional_branch(completed).unwrap();
             self.builder.position_at_end(completed);

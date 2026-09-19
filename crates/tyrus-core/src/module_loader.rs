@@ -2699,6 +2699,46 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
 ///
 /// `tyrus:math`, `tyrus:temporal` and `tyrus:utils` are absent on purpose: they
 /// are pure computation and work in the sandbox exactly as they do natively.
+/// Why a build refuses the capability modules, and what to tell the author.
+///
+/// The two reasons forbid the same modules for the same underlying fact, that
+/// the target cannot provide operating system access, but they are different
+/// situations and a single message would be wrong for one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModuleRestriction {
+    /// Every module is available: an ordinary native build.
+    #[default]
+    None,
+    /// `tyrus build --sandbox`: the playground compiles untrusted code.
+    Sandbox,
+    /// `tyrus build --compile-target wasm`: the WASM runtime has stubs for
+    /// some of these and no symbol at all for others, so a program that got
+    /// past this point would fail in `wasm-ld` with an undefined symbol
+    /// instead of a diagnostic naming the module it cannot have.
+    WasmTarget,
+}
+
+impl ModuleRestriction {
+    fn forbids(self, source: &str) -> bool {
+        self != Self::None && SANDBOX_FORBIDDEN_MODULES.contains(&source)
+    }
+
+    fn explain(self, source: &str) -> String {
+        match self {
+            Self::None => String::new(),
+            Self::Sandbox => format!(
+                "error: module `{source}` is not available in a sandboxed build; it needs \
+                 operating system access that the playground does not have"
+            ),
+            Self::WasmTarget => format!(
+                "error: module `{source}` is not available when compiling to WebAssembly; it \
+                 needs operating system access that the WebAssembly target does not have\n\
+                 help: build this program for the native target, or remove the import"
+            ),
+        }
+    }
+}
+
 pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:cli",
     "tyrus:crypto",
@@ -3009,7 +3049,7 @@ pub fn native_export_behavior(source: &str, name: &str) -> Option<BehaviorInterf
 }
 
 pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Program, String> {
-    load_program_sandboxed(entry, env_schema, false)
+    load_program_sandboxed(entry, env_schema, ModuleRestriction::None)
 }
 
 /// Load a program, optionally refusing the modules a sandbox cannot provide.
@@ -3021,7 +3061,7 @@ pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Prog
 pub fn load_program_sandboxed(
     entry: &Path,
     env_schema: Option<&EnvSchema>,
-    sandbox: bool,
+    sandbox: ModuleRestriction,
 ) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
@@ -3082,7 +3122,7 @@ struct ModuleLoader<'a> {
     /// Any module may read `process.env`, so the schema applies to all of them.
     env_schema: Option<&'a EnvSchema>,
     /// Reject imports of capability modules (see [`SANDBOX_FORBIDDEN_MODULES`]).
-    sandbox: bool,
+    sandbox: ModuleRestriction,
 }
 
 #[derive(Debug, Clone)]
@@ -3171,11 +3211,8 @@ impl ModuleLoader<'_> {
     /// author is not left guessing whether their code or the environment is at
     /// fault.
     fn reject_if_sandboxed(&self, source: &str) -> Result<(), String> {
-        if self.sandbox && SANDBOX_FORBIDDEN_MODULES.contains(&source) {
-            return Err(format!(
-                "error: module `{source}` is not available in a sandboxed build; it needs \
-                 operating system access that the playground does not have"
-            ));
+        if self.sandbox.forbids(source) {
+            return Err(self.sandbox.explain(source));
         }
         Ok(())
     }

@@ -685,9 +685,23 @@ async fn perform_stream(
                 }
             };
             received = received.saturating_add(chunk.len() as u64);
-            if received > max_body_bytes || producer.write(chunk.to_vec()).await.is_err() {
+            if received > max_body_bytes {
                 producer.fail();
                 return;
+            }
+            // The transport decides how much of the body arrives at once, and
+            // it coalesces: a busy machine reads the socket late, so what the
+            // body yields in one piece grows with load. The stream's capacity
+            // is a backpressure bound, not a limit on what may arrive, and a
+            // piece larger than it is refused outright rather than made to
+            // wait. Splitting is what keeps a transfer from depending on how
+            // the bytes happened to be grouped, which is not something the
+            // program can see or control.
+            for piece in chunk.chunks(HTTP_STREAM_BUFFER_BYTES) {
+                if producer.write(piece.to_vec()).await.is_err() {
+                    producer.fail();
+                    return;
+                }
             }
         }
     });

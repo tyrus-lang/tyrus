@@ -14093,7 +14093,11 @@ impl<'ctx> Codegen<'ctx> {
             0
         } else {
             let previous = await_sites[segment_index - 1].outer_index;
-            if previous == end { end } else { previous + 1 }
+            if previous == end {
+                end
+            } else {
+                previous + 1
+            }
         };
         for (offset, stmt) in body[start..end].iter().enumerate() {
             let outer_index = start + offset;
@@ -18449,6 +18453,10 @@ impl<'ctx> Codegen<'ctx> {
                             | "RwReadGuard"
                             | "RwWriteGuard"
                     ) && args.len() == 1
+            ) || matches!(
+                transparent_codegen_type(&parameter.ty),
+                Type::Apply { name, args }
+                    if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2
             ) || matches!(
                 transparent_codegen_type(&parameter.ty),
                 Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit" | "ChildProcess" | "WebSocket")
@@ -24631,6 +24639,10 @@ fn async_ref_counted_native_handle(ty: &Type) -> bool {
         Type::Apply { name, args }
             if matches!(name.as_str(), "Sender" | "Receiver" | "Mutex" | "RwLock")
                 && args.len() == 1
+    ) || matches!(
+        transparent_codegen_type(ty),
+        Type::Apply { name, args }
+            if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2
     ) || matches!(transparent_codegen_type(ty), Type::Named(name) if matches!(name.as_str(), "Semaphore" | "ChildProcess" | "WebSocket"))
 }
 

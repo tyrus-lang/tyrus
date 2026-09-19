@@ -89,6 +89,27 @@ for arg in "$@"; do
     esac
 done
 
+# Without a symbolizer the reports are raw addresses, which say nothing about
+# which allocation leaked. The plain `llvm-symbolizer` name is frequently
+# absent on distributions that ship only the version-suffixed binaries, so the
+# suffixed ones are accepted too, and a run with none of them says so instead
+# of producing a report nobody can read.
+if [[ -z ${ASAN_SYMBOLIZER_PATH:-} ]]; then
+    for candidate in llvm-symbolizer llvm-symbolizer-18 llvm-symbolizer-17; do
+        if command -v "${candidate}" >/dev/null 2>&1; then
+            ASAN_SYMBOLIZER_PATH="$(command -v "${candidate}")"
+            break
+        fi
+    done
+fi
+if [[ -n ${ASAN_SYMBOLIZER_PATH:-} ]]; then
+    export ASAN_SYMBOLIZER_PATH
+    echo "    symbolizer: ${ASAN_SYMBOLIZER_PATH}"
+else
+    echo "warning: no llvm-symbolizer found; sanitizer reports will carry raw addresses." >&2
+    echo "         install LLVM, or set ASAN_SYMBOLIZER_PATH to the binary to use." >&2
+fi
+
 RUSTFLAGS="${RUSTFLAGS:-} -Zsanitizer=address"
 ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:halt_on_error=1}"
 LSAN_OPTIONS="${LSAN_OPTIONS:-halt_on_error=1}"

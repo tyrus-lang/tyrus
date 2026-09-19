@@ -1,0 +1,8 @@
+# The style the repository is written in, pinned so it does not depend on the
+# crate edition or on which machine runs the formatter.
+#
+# rustfmt derives `style_edition` from `edition` in `Cargo.toml`, which is 2021
+# here. Leaving it implicit meant a checkout formatted with a 2024-style
+# rustfmt and one formatted with the default disagreed about the same file, and
+# `cargo fmt --all -- --check` failed in both directions.
+style_edition = "2021"

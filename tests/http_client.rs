@@ -10,6 +10,7 @@
 
 use std::fs;
 use std::process::Command;
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn project_root(name: &str) -> std::path::PathBuf {
@@ -38,12 +39,33 @@ fn project_root(name: &str) -> std::path::PathBuf {
     root
 }
 
+/// A port for one fixture, distinct from every other port this binary hands out.
+///
+/// Binding port 0 and closing the listener answers a port that is free at that
+/// instant and reserved by nobody, so two tests running in parallel here were
+/// regularly handed the same number: each then started a fixture on it, one
+/// won the bind, and the other test's client spoke to the wrong server. The
+/// symptom was a transfer that failed under load and passed on its own, which
+/// reads like a runtime bug and is not one.
+///
+/// A counter is what makes the numbers distinct within this process, and the
+/// bind is what skips a number something outside it already holds.
 fn test_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0))
-        .expect("the loopback interface always has a free port")
-        .local_addr()
-        .expect("a bound listener has an address")
-        .port()
+    const FIRST: u16 = 20_000;
+    const COUNT: u16 = 40_000;
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    // Two test binaries running at once start from different offsets, which
+    // makes a collision between them unlikely rather than systematic.
+    static START: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    let start = *START.get_or_init(|| (std::process::id() % u32::from(COUNT)) as u16);
+    for _ in 0..COUNT {
+        let offset = NEXT.fetch_add(1, Ordering::Relaxed);
+        let candidate = FIRST + (start.wrapping_add(offset) % COUNT);
+        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
+            return candidate;
+        }
+    }
+    panic!("no free port on the loopback interface");
 }
 
 struct ServerProcess(Option<std::process::Child>);
@@ -433,6 +455,19 @@ async function main(): Promise<void> {{
 const PROGRESSIVE_ORIGIN: &str = r#"
 import http.server, threading, time
 
+# The port was chosen by binding a listener and closing it, so it is free at
+# that instant and not reserved. Another process can take it before this one
+# binds, and the retry is what keeps that from failing the test outright.
+def bind_http(address, handler):
+    deadline = time.time() + 10
+    while True:
+        try:
+            return http.server.HTTPServer(address, handler)
+        except OSError:
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.05)
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/source":
@@ -450,10 +485,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             time.sleep(0.05)
     def log_message(self, *args): pass
 
-server = http.server.HTTPServer(("127.0.0.1", ORIGIN_PORT), Handler)
+server = bind_http(("127.0.0.1", ORIGIN_PORT), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 print("ready", flush=True)
-time.sleep(120)
+threading.Event().wait()
 "#;
 
 /// A streamed upload is one-shot, so a redirect is returned instead of trying
@@ -521,6 +556,19 @@ import http.server
 import threading
 import time
 
+# The port was chosen by binding a listener and closing it, so it is free at
+# that instant and not reserved. Another process can take it before this one
+# binds, and the retry is what keeps that from failing the test outright.
+def bind_http(address, handler):
+    deadline = time.time() + 10
+    while True:
+        try:
+            return http.server.HTTPServer(address, handler)
+        except OSError:
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.05)
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/upload":
@@ -532,10 +580,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
     def log_message(self, *args): pass
 
-server = http.server.HTTPServer(("127.0.0.1", PORT), Handler)
+server = bind_http(("127.0.0.1", PORT), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 print("ready", flush=True)
-time.sleep(120)
+threading.Event().wait()
 "#;
 
 /// A request that never reaches a server rejects, and says why.
@@ -676,6 +724,19 @@ async function main(): Promise<void> {
 const ORIGINS: &str = r#"
 import http.server, threading, time
 
+# The port was chosen by binding a listener and closing it, so it is free at
+# that instant and not reserved. Another process can take it before this one
+# binds, and the retry is what keeps that from failing the test outright.
+def bind_http(address, handler):
+    deadline = time.time() + 10
+    while True:
+        try:
+            return http.server.HTTPServer(address, handler)
+        except OSError:
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.05)
+
 PORT_A, PORT_B = FIRST_PORT, SECOND_PORT
 
 def echo(handler):
@@ -708,10 +769,10 @@ class B(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
 for port, handler in ((PORT_A, A), (PORT_B, B)):
-    srv = http.server.HTTPServer(("127.0.0.1", port), handler)
+    srv = bind_http(("127.0.0.1", port), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 print("ready", flush=True)
-time.sleep(120)
+threading.Event().wait()
 "#;
 
 /// The verbs hang off `fetch` itself.
@@ -1049,10 +1110,15 @@ async function main(): Promise<void> {
 
 /// A server that answers every path differently, for the edge cases above.
 const EDGES: &str = r#"
-import socket, threading, time
+import socket, sys, threading, time
 
 def serve(conn):
-    conn.settimeout(10)
+    # The timeout is here so a stuck fixture cannot hang the suite, not to bound
+    # a healthy transfer. It applies to each socket operation, including a
+    # `sendall` of 200 KB, which blocks whenever the reader is slow: on a
+    # saturated machine a value near the transfer time expires mid-body and
+    # truncates the response, which reads as a client failure and is not one.
+    conn.settimeout(120)
     try:
         request = conn.recv(8192).decode(errors="replace")
         path = request.split(" ")[1] if " " in request else "/"
@@ -1076,15 +1142,27 @@ def serve(conn):
             conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
         else:
             conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-    except Exception:
-        pass
+    except Exception as error:
+        # Never silent: a fixture that gives up has to say so, or its failure
+        # is indistinguishable from the client's.
+        print(f"fixture error: {error!r}", file=sys.stderr, flush=True)
     finally:
         conn.close()
 
 def listener(port, handler):
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", port))
+    # The port was free when the test picked it and released it, not reserved,
+    # so another process can take it in between; retry rather than fail.
+    deadline = time.time() + 10
+    while True:
+        try:
+            srv.bind(("127.0.0.1", port))
+            break
+        except OSError:
+            if time.time() >= deadline:
+                raise
+            time.sleep(0.05)
     srv.listen(64)
     def loop():
         while True:
@@ -1097,7 +1175,7 @@ def listener(port, handler):
 listener(EDGE_PORT, serve)
 listener(PLAIN_PORT, serve)
 print("ready", flush=True)
-time.sleep(120)
+threading.Event().wait()
 "#;
 
 const CLIENT_EDGES: &str = r#"
@@ -1154,7 +1232,7 @@ async function main(): Promise<void> {
 
 /// Counts the connections it accepts, and reports on a line of input.
 const COUNTER: &str = r#"
-import socket, threading, sys
+import socket, threading, sys, time
 
 connections = 0
 lock = threading.Lock()
@@ -1163,7 +1241,10 @@ def serve(conn):
     global connections
     with lock:
         connections += 1
-    conn.settimeout(3)
+    # Long enough that a pause between two requests on a kept-alive connection
+    # cannot end it on a loaded machine, short enough that the handler still
+    # finishes once the client is gone.
+    conn.settimeout(30)
     try:
         while True:
             if not conn.recv(4096):
@@ -1172,14 +1253,23 @@ def serve(conn):
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
                 b"Content-Length: 2\r\nConnection: keep-alive\r\n\r\nok"
             )
-    except Exception:
-        pass
+    except Exception as error:
+        print(f"fixture error: {error!r}", file=sys.stderr, flush=True)
     finally:
         conn.close()
 
 srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-srv.bind(("127.0.0.1", COUNT_PORT))
+# See the note in the edge fixture: the chosen port is free, not reserved.
+_deadline = time.time() + 10
+while True:
+    try:
+        srv.bind(("127.0.0.1", COUNT_PORT))
+        break
+    except OSError:
+        if time.time() >= _deadline:
+            raise
+        time.sleep(0.05)
 srv.listen(64)
 
 def loop():
@@ -1377,4 +1467,43 @@ const main = async (): Promise<void> => {
         String::from_utf8_lossy(&output.stdout),
         "router\nERR_HTTP_FETCH_CONNECT\n"
     );
+}
+
+/// A header read through `??` gives the header's text back.
+///
+/// `response.header(name)` hands over a `string?` the runtime boxed around a
+/// fresh allocation, and `??` clones the payload into its merged result. The
+/// box's original was only discarded for the shapes `??` could prove owned,
+/// and a method call on a response was not one of them, so every
+/// `response.header("x") ?? "y"` leaked the header's text once per read.
+///
+/// Asserted on the emitted IR: a leak is invisible to any assertion on what
+/// the program prints.
+#[test]
+fn a_coalesced_header_read_gives_back_the_text_it_cloned() {
+    let root = project_root("http-client-header-coalesce");
+    build(
+        &root,
+        "client",
+        r#"
+import { fetch, HttpClientResponse, HttpError } from "tyrus:http";
+
+async function main(): Promise<void> {
+    try {
+        const response: HttpClientResponse = await fetch("http://127.0.0.1:1/x");
+        console.log(response.header("location") ?? "missing");
+        response.close();
+    } catch (error: HttpError) {
+        console.log("unexpected", error.code);
+    }
+}
+"#,
+    );
+    let ir =
+        fs::read_to_string(root.join("target").join("http-client-header-coalesce.ll")).unwrap();
+    assert!(
+        ir.contains("coalesce.present.discard"),
+        "the present branch must release the payload it cloned:\n{ir}"
+    );
+    let _ = fs::remove_dir_all(&root);
 }

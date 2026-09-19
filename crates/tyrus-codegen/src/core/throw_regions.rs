@@ -787,15 +787,34 @@ impl<'ctx> Codegen<'ctx> {
                 .build_conditional_branch(owned, release, done)
                 .unwrap();
             self.builder.position_at_end(release);
-            let owned_value = match kind {
-                ThrownValue::Other if value.is_struct_value() => self
-                    .builder
-                    .build_extract_value(value.into_struct_value(), 0, "guard.owned.message")
-                    .map_err(|error| error.to_string())?,
-                _ => value,
-            };
-            if self.is_string_value(owned_value) {
-                self.emit_string_release(owned_value.into_struct_value())?;
+            // Every string the thrown value owns, not only its first field.
+            // The rejection copied what it needed (`message_from_ptr` ends in
+            // `to_owned`), so the cell still owns all of them. Releasing field
+            // zero alone left an `Error`'s `code` behind on every throw that
+            // reached this wrapper, which is every `throw` out of an async
+            // function whose `catch` had suspended: the binding materialized
+            // there clones both strings, and only one of them was ever given
+            // back. The same mistake was found and fixed once at the direct
+            // rejection site in `statements.rs`; this is the second place it
+            // lived.
+            match kind {
+                ThrownValue::Other if value.is_struct_value() => {
+                    let error = value.into_struct_value();
+                    for index in 0..error.get_type().count_fields() {
+                        let field = self
+                            .builder
+                            .build_extract_value(error, index, "guard.owned.field")
+                            .map_err(|error| error.to_string())?;
+                        if self.is_string_value(field) {
+                            self.emit_string_release(field.into_struct_value())?;
+                        }
+                    }
+                }
+                _ => {
+                    if self.is_string_value(value) {
+                        self.emit_string_release(value.into_struct_value())?;
+                    }
+                }
             }
             self.builder.build_unconditional_branch(done).unwrap();
             self.builder.position_at_end(next);

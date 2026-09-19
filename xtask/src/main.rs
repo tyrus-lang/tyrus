@@ -699,6 +699,13 @@ const EM_DASH_SKIPPED_DIRECTORIES: &[&str] = &[
     "target",
     "node_modules",
     "graphify-out",
+    // The rendered documentation site. VitePress runs the markdown-it
+    // typographer, which turns `--` in a clean source page into U+2014 in the
+    // HTML and the JS chunk beside it. The directory is generated and ignored
+    // by Git, so scanning it reports the renderer's punctuation as if it were
+    // repository content and fails this check on every machine that has run
+    // `npm run docs:build`.
+    "dist",
     ".git",
     ".claude",
     ".codex",
@@ -829,9 +836,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("xtask-em-dash-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::create_dir_all(root.join("dist")).unwrap();
         fs::write(root.join("clean.rs"), "// plain comment\n").unwrap();
         fs::write(root.join("dirty.md"), "first\nsecond \u{2014} third\n").unwrap();
         fs::write(root.join("node_modules/vendor.js"), "\u{2014}\n").unwrap();
+        // Rendered documentation: the typographer wrote this, not an author.
+        fs::write(root.join("dist/page.html"), "\u{2014}\n").unwrap();
         let found = em_dash_occurrences(&root);
         assert_eq!(found, vec![(root.join("dirty.md"), 2)]);
         fs::remove_dir_all(&root).unwrap();

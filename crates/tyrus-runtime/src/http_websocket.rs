@@ -367,28 +367,30 @@ impl WebSocketHandle {
         let Ok(mut source) = self.source.try_lock() else {
             return Err(WebSocketError::BUSY);
         };
+        // One `recv` answers this call. The pump task is what loops: it
+        // consumes `Ping`, `Pong` and `Control` itself and forwards only the
+        // frames a receiver is allowed to see, so there is no frame here worth
+        // skipping and nothing to read a second time.
         let read = async {
-            loop {
-                match source.recv().await {
-                    Some(Ok(Incoming::Closed(code))) => {
-                        if let Some(code) = code {
-                            self.peer_close_code
-                                .store(i32::from(code), Ordering::Release);
-                        }
-                        return Ok(None);
+            match source.recv().await {
+                Some(Ok(Incoming::Closed(code))) => {
+                    if let Some(code) = code {
+                        self.peer_close_code
+                            .store(i32::from(code), Ordering::Release);
                     }
-                    None => {
-                        return if self.closed.load(Ordering::Acquire) {
-                            self.closed_receive()
-                        } else {
-                            Ok(None)
-                        };
-                    }
-                    Some(Err(Failure::Closed)) => return Ok(None),
-                    Some(Ok(message)) => return Ok(Some(message)),
-                    Some(Err(Failure::TooLarge)) => return Err(WebSocketError::MESSAGE_TOO_LARGE),
-                    Some(Err(Failure::Transport)) => return Err(WebSocketError::RECEIVE),
+                    Ok(None)
                 }
+                None => {
+                    if self.closed.load(Ordering::Acquire) {
+                        self.closed_receive()
+                    } else {
+                        Ok(None)
+                    }
+                }
+                Some(Err(Failure::Closed)) => Ok(None),
+                Some(Ok(message)) => Ok(Some(message)),
+                Some(Err(Failure::TooLarge)) => Err(WebSocketError::MESSAGE_TOO_LARGE),
+                Some(Err(Failure::Transport)) => Err(WebSocketError::RECEIVE),
             }
         };
         tokio::select! {

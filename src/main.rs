@@ -1226,11 +1226,23 @@ fn cmd_build(
     // 3. Resolve, parse and bundle the entry point and all of its modules --
     //    `load_program` already checks the entry point's `main` signature
     //    (E0580/E0601) as part of its semantic analysis.
-    let mut program = module_loader::load_program_sandboxed(&entry, env_schema.as_ref(), sandbox)
-        .unwrap_or_else(|e| {
-            eprintln!("{e}");
-            process::exit(1);
-        });
+    // The WASM runtime has no operating system under it. Refusing the modules
+    // that need one here is what turns an undefined symbol from `wasm-ld`,
+    // which names a mangled runtime function, into a diagnostic that names the
+    // import the program cannot have on that target.
+    let restriction = if sandbox {
+        module_loader::ModuleRestriction::Sandbox
+    } else if matches!(compile_target, codegen::CompileTarget::Wasm) {
+        module_loader::ModuleRestriction::WasmTarget
+    } else {
+        module_loader::ModuleRestriction::None
+    };
+    let mut program =
+        module_loader::load_program_sandboxed(&entry, env_schema.as_ref(), restriction)
+            .unwrap_or_else(|e| {
+                eprintln!("{e}");
+                process::exit(1);
+            });
 
     // In test mode, replace the entry point with a harness that runs every
     // `@test` function, isolating failures with try/catch.

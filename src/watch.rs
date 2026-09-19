@@ -470,16 +470,12 @@ mod tests {
                 clear: true,
             }
         );
-        assert!(
-            parse_dev_args(&args(&["--test"]))
-                .unwrap_err()
-                .contains("cannot be combined")
-        );
-        assert!(
-            parse_dev_args(&args(&["--command", "echo nope"]))
-                .unwrap_err()
-                .contains("cannot be combined")
-        );
+        assert!(parse_dev_args(&args(&["--test"]))
+            .unwrap_err()
+            .contains("cannot be combined"));
+        assert!(parse_dev_args(&args(&["--command", "echo nope"]))
+            .unwrap_err()
+            .contains("cannot be combined"));
     }
 
     #[test]
