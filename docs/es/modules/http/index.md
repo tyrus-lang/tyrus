@@ -49,6 +49,8 @@ Usa `fetch.stream(url, options?)` cuando el cuerpo deba leerse progresivamente. 
 
 Usa `bodyStream` para enviar un cuerpo de petición progresivo. Está separado del `body` textual, así que la transferencia es visible en el lugar de la llamada; el transporte toma cada chunk solo cuando puede aceptarlo, llevando el backpressure hasta la fuente. `fetch(...)` y cada verbo siguen resolviéndose en el `HttpClientResponse` normal en búfer.
 
+Un cuerpo de petición en stream se consume una sola vez y no se puede reenviar. Si `fetch.stream(...)` o `FetchOptions.bodyStream` recibe una redirección, el cliente conserva la respuesta 3xx y no emite una segunda petición; lea `status()` y `header("location")` si el programa quiere decidir qué hacer.
+
 <!-- @include: ../../../.fragments/modules/http/index/exported-items.md -->
 
 Los verbos cuelgan del propio `fetch`: `fetch.get(url)`, `fetch.post(url, options)`, y lo mismo para `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` y `trace`. No se exportan por su cuenta, porque `import { get, post }` pondría esos nombres en el ámbito de todo archivo que quisiera uno, y `get` es un nombre que un programa tiene sus propios usos para. El verbo es la única forma de nombrar un método: `FetchOptions` no tiene campo `method`, así que un `fetch(url, options)` simple envía `GET` y todo lo demás es verbo. Escribir `method` de todos modos se rechaza con un mensaje que nombra el verbo a usar. Un programa es libre de nombrar un valor suyo `fetch`, y entonces los métodos son suyos.

@@ -49,6 +49,8 @@ Use `fetch.stream(url, options?)` when the body must be read progressively. It r
 
 Use `bodyStream` to send a progressive request body. It is separate from textual `body`, so the transfer is visible at the call site; the transport pulls each chunk only when it can accept it, carrying backpressure to the source. `fetch(...)` and every verb still resolve to the ordinary buffered `HttpClientResponse`.
 
+A streamed request body is one-shot and cannot be replayed. If `fetch.stream(...)` or `FetchOptions.bodyStream` receives a redirect, the client preserves the 3xx response and does not issue a second request; inspect its `status()` and `header("location")` if the program wants to decide what to do next.
+
 <!-- @include: ../../.fragments/modules/http/index/exported-items.md -->
 
 The verbs hang off `fetch` itself: `fetch.get(url)`, `fetch.post(url, options)`, and the same for `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` and `trace`. They are not exported on their own, because `import { get, post }` would put those names in the scope of every file that wanted one, and `get` is a name a program has its own uses for. The verb is the only way to name a method: `FetchOptions` has no `method` field, so a plain `fetch(url, options)` sends `GET` and everything else is a verb. Writing `method` anyway is refused with a message that names the verb to use. A program is free to name its own value `fetch`, and then the methods are its own.

@@ -359,6 +359,88 @@ async function main(): Promise<void> {{
     assert_eq!(String::from_utf8_lossy(&output.stdout), "3 0 255 10\n");
 }
 
+/// A streamed upload is one-shot, so a redirect is returned instead of trying
+/// to replay a body whose producer has already been consumed.
+#[test]
+fn a_streamed_upload_preserves_the_redirect_response() {
+    let port = test_port();
+    let mut server = Command::new("python3")
+        .arg("-c")
+        .arg(REDIRECT_UPLOAD_SERVER.replace("PORT", &port.to_string()))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        use std::io::{BufRead, BufReader};
+        let stdout = server.stdout.take().unwrap();
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), "ready", "the redirect server did not start");
+    }
+
+    let root = project_root("http-client-stream-redirect");
+    fs::write(root.join("upload-source.bin"), [1_u8, 2, 3]).unwrap();
+    build(
+        &root,
+        "client",
+        &format!(
+            r#"
+import {{ fetch, FetchOptions, HttpClientResponse, HttpError }} from "tyrus:http";
+import {{ ReadableStream }} from "tyrus:stream";
+import {{ FsError, readFileStream }} from "tyrus:fs";
+
+async function main(): Promise<void> {{
+    try {{
+        const source: ReadableStream<u8[]> = readFileStream("upload-source.bin");
+        const response: HttpClientResponse = await fetch.post("http://127.0.0.1:{port}/upload", {{ bodyStream: source }});
+        console.log(response.status(), response.header("location") ?? "missing");
+        response.close();
+    }} catch (error: HttpError | FsError) {{
+        console.log("unexpected", error.code);
+    }}
+}}
+"#
+        ),
+    );
+    let output = Command::new(root.join("target").join("http-client-stream-redirect"))
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let _ = server.kill();
+    let _ = server.wait();
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(
+        output.status.success(),
+        "the streamed redirect client failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "307 /landing\n");
+}
+
+const REDIRECT_UPLOAD_SERVER: &str = r#"
+import http.server
+import threading
+import time
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path == "/upload":
+            self.send_response(307)
+            self.send_header("Location", "/landing")
+            self.end_headers()
+        else:
+            self.send_response(500)
+            self.end_headers()
+    def log_message(self, *args): pass
+
+server = http.server.HTTPServer(("127.0.0.1", PORT), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+print("ready", flush=True)
+time.sleep(120)
+"#;
+
 /// A request that never reaches a server rejects, and says why.
 ///
 /// The code is what the caller acts on: a connection refused is not a name that

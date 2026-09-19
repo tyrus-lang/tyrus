@@ -13,7 +13,7 @@
 
 use crate::abi::TyrusArray;
 use crate::promise::{PromiseReference, TyrusPromise};
-use crate::stream::{byte_readable_stream, take_owned_readable_stream, TyrusReadableStream};
+use crate::stream::{TyrusReadableStream, byte_readable_stream, take_owned_readable_stream};
 use axum::body::Bytes;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -532,6 +532,15 @@ async fn perform(
     max_body_bytes: u64,
     redirects: i64,
 ) -> Result<HttpClientResponse, (&'static str, &'static str)> {
+    // A streamed request body is a one-shot producer. Following a redirect
+    // would require replaying bytes that have already been consumed, so expose
+    // the redirect response to the program instead of silently issuing a
+    // second request with a partial body.
+    let redirects = if matches!(body.as_ref(), Some(RequestBody::Stream(_))) {
+        0
+    } else {
+        redirects
+    };
     let method = match method.as_deref() {
         None => reqwest::Method::GET,
         Some(name) => reqwest::Method::from_bytes(name.as_bytes())
@@ -606,6 +615,13 @@ async fn perform_stream(
     max_body_bytes: u64,
     redirects: i64,
 ) -> Result<HttpClientStreamResponse, (&'static str, &'static str)> {
+    // A streamed request body is not replayable. Preserve the redirect head
+    // for the same reason as the buffered-response path above.
+    let redirects = if matches!(body.as_ref(), Some(RequestBody::Stream(_))) {
+        0
+    } else {
+        redirects
+    };
     let method = match method.as_deref() {
         None => reqwest::Method::GET,
         Some(name) => reqwest::Method::from_bytes(name.as_bytes())
