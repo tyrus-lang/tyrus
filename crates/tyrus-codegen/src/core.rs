@@ -8594,7 +8594,34 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
                     for statement in catch_body {
-                        if matches!(statement.kind(), StmtKind::Return(_)) {
+                        // Every way out of the handler releases the clone this
+                        // binding owns, and `throw` was missing from all three
+                        // emitters of this handler: it leaves by a branch that
+                        // never reaches the release at the end of the block, so
+                        // the clone stayed behind. Measured at 19 bytes an
+                        // iteration for a `catch (error: string)` whose body
+                        // throws a value of its own.
+                        //
+                        // Rethrowing the binding is the exception, and only for
+                        // `throw`: the value travels on to the next catch, and
+                        // releasing it here hands that reader freed memory while
+                        // it is still copying the strings out. `return error;`
+                        // is not an exception, because an async return clones
+                        // into storage of its own before this runs.
+                        let rethrows_binding = matches!(
+                            statement.kind(),
+                            StmtKind::Throw(expression)
+                                if matches!(
+                                    expression.kind(),
+                                    ExprKind::Ident(name) if name == catch_binding
+                                )
+                        );
+                        if matches!(
+                            statement.kind(),
+                            StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
+                        ) || (!rethrows_binding
+                            && matches!(statement.kind(), StmtKind::Throw(_)))
+                        {
                             self.emit_async_error_cleanup(&error_cleanup);
                         }
                         self.emit_stmt(statement, poll)?;
@@ -8805,7 +8832,34 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
                     for statement in catch_body {
-                        if matches!(statement.kind(), StmtKind::Return(_)) {
+                        // Every way out of the handler releases the clone this
+                        // binding owns, and `throw` was missing from all three
+                        // emitters of this handler: it leaves by a branch that
+                        // never reaches the release at the end of the block, so
+                        // the clone stayed behind. Measured at 19 bytes an
+                        // iteration for a `catch (error: string)` whose body
+                        // throws a value of its own.
+                        //
+                        // Rethrowing the binding is the exception, and only for
+                        // `throw`: the value travels on to the next catch, and
+                        // releasing it here hands that reader freed memory while
+                        // it is still copying the strings out. `return error;`
+                        // is not an exception, because an async return clones
+                        // into storage of its own before this runs.
+                        let rethrows_binding = matches!(
+                            statement.kind(),
+                            StmtKind::Throw(expression)
+                                if matches!(
+                                    expression.kind(),
+                                    ExprKind::Ident(name) if name == catch_binding
+                                )
+                        );
+                        if matches!(
+                            statement.kind(),
+                            StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
+                        ) || (!rethrows_binding
+                            && matches!(statement.kind(), StmtKind::Throw(_)))
+                        {
                             self.emit_async_error_cleanup(&error_cleanup);
                         }
                         self.emit_stmt(statement, poll)?;
@@ -18717,10 +18771,33 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
         for statement in catch_body {
+            // Every way out of the handler releases the clone this
+            // binding owns, and `throw` was missing from all three
+            // emitters of this handler: it leaves by a branch that
+            // never reaches the release at the end of the block, so
+            // the clone stayed behind. Measured at 19 bytes an
+            // iteration for a `catch (error: string)` whose body
+            // throws a value of its own.
+            //
+            // Rethrowing the binding is the exception, and only for
+            // `throw`: the value travels on to the next catch, and
+            // releasing it here hands that reader freed memory while
+            // it is still copying the strings out. `return error;`
+            // is not an exception, because an async return clones
+            // into storage of its own before this runs.
+            let rethrows_binding = matches!(
+                statement.kind(),
+                StmtKind::Throw(expression)
+                    if matches!(
+                        expression.kind(),
+                        ExprKind::Ident(name) if name == catch_binding
+                    )
+            );
             if matches!(
                 statement.kind(),
                 StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
-            ) {
+            ) || (!rethrows_binding && matches!(statement.kind(), StmtKind::Throw(_)))
+            {
                 self.emit_async_error_cleanup(&error_cleanup);
             }
             self.emit_stmt(statement, poll)?;
