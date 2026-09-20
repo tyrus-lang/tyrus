@@ -773,6 +773,12 @@ impl<'ctx> Codegen<'ctx> {
             self.async_results.push(promise);
             let rejection = self.async_throw_rejection(&candidate, value, kind);
             self.async_results.pop();
+            // Before the rejection, never after. `reject_pending` releases
+            // the lock and wakes the waiters as it returns, so a tag attached
+            // afterwards can be read as 0 by an awaiting task already running
+            // on another worker. The runtime stages the cell on the pending
+            // promise and the rejection publishes both under one lock.
+            self.emit_attach_thrown_cell(promise, value, &candidate)?;
             match rejection? {
                 Some((_, rejection)) => self.emit_async_reject_call(promise, rejection, value)?,
                 None => {
@@ -780,7 +786,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_async_reject_call(promise, AsyncRejection::Message(message), value)?;
                 }
             }
-            self.emit_attach_thrown_cell(promise, value, &candidate)?;
             self.builder.build_call(free, &[cell.into()], "").unwrap();
             let release = self.context.append_basic_block(function, "guard.release");
             self.builder

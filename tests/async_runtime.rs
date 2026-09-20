@@ -6780,6 +6780,37 @@ export async function main(): Promise<void> {
     );
 }
 
+#[test]
+fn writing_a_borrowed_byte_array_clones_the_stream_payload() {
+    let project = AsyncProject::new(
+        r#"import { StreamError, WritableStream } from "tyrus:stream";
+
+async function writeBorrowed(stream: WritableStream<u8[]>, bytes: u8[]): Promise<void> throws StreamError {
+    await stream.write(bytes);
+}
+
+async function main(): Promise<void> {}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let ir = project.emitted_ir();
+    let poll = async_poll_function(&ir, "__tyrus_module_0_writeBorrowed");
+    assert!(
+        poll.contains("call i32 @tyrus_array_clone_owned"),
+        "a stream write must clone a borrowed array before dispatch:\n{poll}"
+    );
+    assert!(
+        poll.contains("call ptr @tyrus_writable_stream_write"),
+        "the cloned payload must be dispatched to the stream:\n{poll}"
+    );
+}
+
 /// A TCP connection handed to `stream()` is a bounded byte duplex: closing the
 /// writable side shuts down only the write direction, so the peer reads
 /// end-of-file while this side can still read the answer, and the direct

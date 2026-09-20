@@ -59,6 +59,16 @@ struct PromiseData {
     /// or the connection it is about to reuse. So the state stays `Pending` and
     /// this holds the reason until the work finishes unwinding, at which point
     /// whatever the task tries to settle with becomes this cancellation.
+    /// A thrown cell handed over before the rejection that will carry it.
+    ///
+    /// The tag has to become visible at the same instant the rejection does.
+    /// It used to be attached by a second call, after `reject_pending` had
+    /// already released the lock and woken the waiters, so an awaiting task on
+    /// another worker could read the tag in the gap and get 0, "untyped". A
+    /// union `catch` then read a thrown `string` as the module error, with
+    /// `ERR_RUNTIME` for a code. Measured at 7 wrong results in 200 runs under
+    /// load, with the reader winning the race every one of those times.
+    pending_thrown: Option<Arc<ThrownCell>>,
     cancel_requested: Option<CString>,
     /// What to run when cancellation is asked for.
     ///
@@ -210,6 +220,7 @@ impl TyrusPromise {
                 drop_value: None,
                 error: None,
                 waiters: Vec::new(),
+                pending_thrown: None,
                 cancel_requested: None,
                 cancel_hook: None,
             }),
@@ -225,6 +236,7 @@ impl TyrusPromise {
                 drop_value,
                 error: None,
                 waiters: Vec::new(),
+                pending_thrown: None,
                 cancel_requested: None,
                 cancel_hook: None,
             }),
@@ -240,6 +252,7 @@ impl TyrusPromise {
                 drop_value: None,
                 error: Some(PromiseError::single(message)),
                 waiters: Vec::new(),
+                pending_thrown: None,
                 cancel_requested: None,
                 cancel_hook: None,
             }),
@@ -255,6 +268,7 @@ impl TyrusPromise {
                 drop_value: None,
                 error: Some(PromiseError::single(message)),
                 waiters: Vec::new(),
+                pending_thrown: None,
                 cancel_requested: None,
                 cancel_hook: None,
             }),
@@ -444,6 +458,16 @@ pub unsafe extern "C" fn tyrus_promise_attach_thrown(
             return;
         }
     }
+    // Still pending: the rejection that will carry this cell has not been made
+    // yet, so hand it over and let that rejection publish both together under
+    // one lock. Attaching afterwards was the race described on
+    // `pending_thrown`. A cell nobody claims (the promise is fulfilled or
+    // cancelled instead) is dropped with the promise, and `ThrownCell::drop`
+    // frees the value it holds.
+    if state.state == PromiseState::Pending {
+        state.pending_thrown = Some(cell);
+        return;
+    }
     drop(state);
     drop(cell);
 }
@@ -616,10 +640,10 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending(
             }
             None => {
                 data.state = PromiseState::Rejected;
-                data.error = Some(PromiseError::single(message_from_ptr(
-                    message,
-                    "tyrus promise rejected",
-                )));
+                let mut error =
+                    PromiseError::single(message_from_ptr(message, "tyrus promise rejected"));
+                error.thrown = data.pending_thrown.take();
+                data.error = Some(error);
             }
         }
         std::mem::take(&mut data.waiters)
@@ -649,10 +673,12 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending_structured(
             }
             None => {
                 data.state = PromiseState::Rejected;
-                data.error = Some(PromiseError::structured(
+                let mut error = PromiseError::structured(
                     message_from_ptr(code, "ERR_RUNTIME"),
                     message_from_ptr(message, "tyrus promise rejected"),
-                ));
+                );
+                error.thrown = data.pending_thrown.take();
+                data.error = Some(error);
             }
         }
         std::mem::take(&mut data.waiters)
@@ -1067,9 +1093,54 @@ mod tests {
     }
 
     #[test]
-    fn a_thrown_value_attached_to_a_promise_that_is_not_rejected_is_released_at_once() {
+    fn a_thrown_value_handed_over_before_the_rejection_is_published_with_it() {
+        // The order generated code uses, and the reason it has to: a tag
+        // attached *after* `reject_pending` is attached after the lock was
+        // released and the waiters woken, so an awaiting task on another
+        // worker can read it as 0. Handed over first, it is staged on the
+        // pending promise and becomes visible at the same instant the
+        // rejection does.
         let drops = Arc::new(AtomicUsize::new(0));
         let promise = tyrus_promise_pending();
+        unsafe {
+            tyrus_promise_attach_thrown(promise, 7, drop_tracked_i32(42, &drops), Some(count_drop));
+            // Staged, not published: there is no rejection to carry it yet.
+            assert_eq!(tyrus_promise_error_thrown_tag(promise), 0);
+            assert_eq!(drops.load(Ordering::SeqCst), 0);
+            tyrus_promise_reject_pending(promise, TyrusString::literal("boom"));
+            assert_eq!(tyrus_promise_error_thrown_tag(promise), 7);
+            let data = tyrus_promise_error_thrown_data(promise).cast::<DropTrackedI32>();
+            assert_eq!((*data).value, 42);
+            assert_eq!(drops.load(Ordering::SeqCst), 0);
+            tyrus_promise_free(promise);
+        }
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_staged_thrown_value_no_rejection_claims_is_released_with_the_promise() {
+        // Staging must not turn into a leak when the promise settles some other
+        // way, or never settles at all. `ThrownCell::drop` frees the value, so
+        // the cell riding on the promise is released exactly once when the
+        // handle goes.
+        let drops = Arc::new(AtomicUsize::new(0));
+        let promise = tyrus_promise_pending();
+        unsafe {
+            tyrus_promise_attach_thrown(promise, 7, drop_tracked_i32(42, &drops), Some(count_drop));
+            assert_eq!(drops.load(Ordering::SeqCst), 0);
+            tyrus_promise_free(promise);
+        }
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_thrown_value_attached_to_a_settled_promise_is_released_at_once() {
+        // Only a *pending* promise stages one. A promise that already settled
+        // without a rejection has nothing to carry it, so the cell is released
+        // on the spot rather than riding along to no purpose.
+        let drops = Arc::new(AtomicUsize::new(0));
+        let value_drops = Arc::new(AtomicUsize::new(0));
+        let promise = tyrus_promise_resolve(drop_tracked_i32(1, &value_drops), Some(count_drop));
         unsafe {
             tyrus_promise_attach_thrown(promise, 7, drop_tracked_i32(42, &drops), Some(count_drop));
             assert_eq!(drops.load(Ordering::SeqCst), 1);

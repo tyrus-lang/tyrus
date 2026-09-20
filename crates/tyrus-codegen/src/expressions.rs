@@ -2210,27 +2210,42 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 ("WritableStream", "write") if args.len() == 1 => {
                     let value = self.emit_expr_as(&args[0], &payload_ty)?;
-                    let value = if matches!(transparent_codegen_type(&payload_ty), Type::Str) {
-                        self.emit_string_clone(
-                            value.into_struct_value(),
-                            "stream.write.string.clone",
-                        )?
-                    } else {
-                        value
-                    };
                     let boxed =
                         self.heap_alloc(self.llvm_type(&payload_ty), "stream.write.payload")?;
-                    self.builder
-                        .build_store(boxed, value)
-                        .map_err(|error| error.to_string())?;
-                    // The payload now belongs to the stream, which releases it
-                    // through `drop_payload` once it has been consumed. Leaving
-                    // it on the pending list would let the statement-end sweep
-                    // free it as well, under a reader that is still copying it.
-                    // For a `string` this forgets the clone made just above,
-                    // and the original stays tracked, which is what keeps the
-                    // caller's own value alive.
-                    self.forget_owned_native_result(value);
+                    let value = match transparent_codegen_type(&payload_ty) {
+                        Type::Str => {
+                            let clone = self.emit_string_clone(
+                                value.into_struct_value(),
+                                "stream.write.string.clone",
+                            )?;
+                            self.builder
+                                .build_store(boxed, clone)
+                                .map_err(|error| error.to_string())?;
+                            // The clone now belongs to the stream, which drops
+                            // it after consumption. The source remains borrowed.
+                            self.forget_owned_native_result(clone);
+                            clone
+                        }
+                        Type::Array(element) if element.is_copy() => {
+                            // Calls borrow their arguments. Give the stream an
+                            // independent buffer instead of transferring a
+                            // local's allocation: the operation may consume it
+                            // before the async frame drops that local.
+                            self.emit_async_clone_value_into(boxed, value, &payload_ty)?;
+                            self.emit_async_cleanup_source_expression(
+                                value,
+                                &payload_ty,
+                                &args[0],
+                            )?;
+                            value
+                        }
+                        _ => {
+                            self.builder
+                                .build_store(boxed, value)
+                                .map_err(|error| error.to_string())?;
+                            value
+                        }
+                    };
                     let drop_symbol = match transparent_codegen_type(&payload_ty) {
                         Type::Str => "tyrus_drop_async_string",
                         Type::Array(element) if element.is_copy() => "tyrus_drop_async_copy_array",

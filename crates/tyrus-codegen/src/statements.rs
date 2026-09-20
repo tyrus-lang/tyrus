@@ -6641,11 +6641,19 @@ impl<'ctx> Codegen<'ctx> {
         // frame reaches the abort below.
         self.builder.position_at_end(uncaught_bb);
         if let Some((async_result, rejection)) = async_throw {
-            self.emit_async_reject_call(async_result, rejection, value)?;
             // The rejection also carries the thrown value, so an awaiting
             // `catch` that names its type reads every field and not only the
-            // text above.
+            // text below.
+            //
+            // Handed over before the rejection, never after. `reject_pending`
+            // releases the lock and wakes the waiters as it returns, so a tag
+            // attached afterwards can be read as 0 by an awaiting task already
+            // running on another worker, and a union `catch` then read a thrown
+            // `string` as the module error with `ERR_RUNTIME` for a code. The
+            // runtime stages the cell on the pending promise and the rejection
+            // publishes both under one lock.
             self.emit_attach_thrown_cell(async_result, value, thrown_type)?;
+            self.emit_async_reject_call(async_result, rejection, value)?;
             let release = self
                 .context
                 .append_basic_block(fn_val, "async.throw.release");
