@@ -862,12 +862,15 @@ mod tests {
                 tyrus_http_router_docs(router, &options, std::ptr::null(), 0,),
                 0
             );
-            let described = fragment("/users/{id}", "get", "User");
+            // `literal` wants a `&'static str` and this fragment is built at
+            // run time, so it has to outlive the call. A `Box::leak` gave it
+            // that lifetime by abandoning the block, which LeakSanitizer counts
+            // as a leak because nothing points at it any more. A static keeps a
+            // root to the same one allocation, so it is bounded and reachable.
+            static DESCRIBED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            let described = DESCRIBED.get_or_init(|| fragment("/users/{id}", "get", "User"));
             assert_eq!(
-                tyrus_http_router_describe(
-                    router,
-                    TyrusString::literal(Box::leak(described.into_boxed_str()))
-                ),
+                tyrus_http_router_describe(router, TyrusString::literal(described.as_str())),
                 0
             );
         }

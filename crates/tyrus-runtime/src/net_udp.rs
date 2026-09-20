@@ -324,7 +324,10 @@ mod tests {
             {
                 continue;
             }
-            let code: &'static str = Box::leak(code.to_string().into_boxed_str());
+            // `include_str!` hands back a `&'static str`, and a slice of one is
+            // still `'static`, so the `&'static str` this asks for is already in
+            // hand. Boxing and leaking a copy to get it left one allocation per
+            // code behind, which LeakSanitizer reports as a leak because it is one.
             if super::rejection_text(code).0 != code {
                 unmapped.push(code);
             }
