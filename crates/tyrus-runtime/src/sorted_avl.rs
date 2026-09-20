@@ -1,6 +1,6 @@
 //! Shared self-balancing AVL tree core for `SortedSet<T>` and `SortedMap<K, V>`.
 //!
-//! Nodes carry an opaque key byte string plus an optional value byte string —
+//! Nodes carry an opaque key byte string plus an optional value byte string,
 //! `SortedSet` uses `value: None` and `SortedMap` stores one `value_size`-wide
 //! blob per key. The caller owns the comparison function (an `extern "C"`
 //! `fn(*const u8, *const u8) -> i32` supplied by generated code) and the

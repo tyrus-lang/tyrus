@@ -4,7 +4,7 @@
 // ceremony.
 //
 // The hash table behind each is a native allocation, so the binding has to be
-// registered as owning it exactly as the explicit constructor's result was —
+// registered as owning it exactly as the explicit constructor's result was,
 // this case is here because that registration is easy to forget when the value
 // is produced by the declaration itself rather than by an initializer.
 const main = (): void => {

@@ -7,6 +7,8 @@ description: Errores de los decodificadores estrictos de texto.
 
 <SignatureBlock>interface EncodingError { readonly code: string; readonly message: string; }</SignatureBlock>
 
+`EncodingError` es un `Error`: un `catch (error)` sin anotación lo recibe, y `error is EncodingError` estrecha el binding a él, con todos los campos de `EncodingError`.
+
 Los decodificadores estrictos de `tyrus:encoding` lanzan `EncodingError` cuando la entrada no está bien formada. Su `code` es estable para el manejo programático y su `message` describe el fallo. Los codecs estrictos y el análisis radix comparten los códigos estables `ERR_ENCODING_INVALID_UTF8`, `ERR_ENCODING_INVALID_UTF16`, `ERR_ENCODING_INVALID_HEX`, `ERR_ENCODING_INVALID_BASE64`, `ERR_ENCODING_INVALID_BASE32`, `ERR_ENCODING_INVALID_RADIX` y `ERR_ENCODING_INPUT_TOO_LARGE` (para desbordamiento de radix).
 
 <!-- @include: ../../../.fragments/modules/encoding/errors/encodingerror.md -->

@@ -1,9 +1,9 @@
 ```tyrus
 const html: string = "<p>Hello <b>World</b></p>";
-const text: string = html.stripHtml(); // "Hello World"
+const text: string = html.stripHtml(); // Hello World
 
 const link: string = "<a href=\"url\">click here</a>";
-const plain: string = link.stripHtml(); // "click here"
+const plain: string = link.stripHtml(); // click here
 ```
 
 ::: danger error

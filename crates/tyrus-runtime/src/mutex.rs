@@ -10,7 +10,7 @@
 //! the *same* boxed storage the `Mutex<T>` owns, for as long as the guard
 //! holds the lock. `guard.value` (codegen, `crates/tyrus-codegen/src/
 //! expressions.rs`) reads/writes that storage directly through a pointer
-//! this module exposes — there is no copy in either direction.
+//! this module exposes, there is no copy in either direction.
 
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -23,7 +23,7 @@ use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise
 use crate::TyrusPromise;
 
 /// The `Mutex<T>` runtime handle. Reference-counted like `Sender<T>`/
-/// `Receiver<T>`'s own handles, so codegen can retain/free it the same way —
+/// `Receiver<T>`'s own handles, so codegen can retain/free it the same way,
 /// a `Mutex<T>` moved into a `spawn` task needs its own independent
 /// reference, distinct from a binding still held by the caller.
 pub struct TyrusMutex {
@@ -33,7 +33,7 @@ pub struct TyrusMutex {
 }
 
 // SAFETY: `storage` is only ever read or written while the associated
-// `lock` is held by whichever `TyrusMutexGuard` currently exists — the same
+// `lock` is held by whichever `TyrusMutexGuard` currently exists, the same
 // mutual exclusion a real `std`/`tokio` `Mutex<T>` would provide, just
 // enforced across the FFI boundary instead of by the type system.
 unsafe impl Send for TyrusMutex {}
@@ -57,7 +57,7 @@ pub struct TyrusMutexGuard {
     _permit: OwnedMutexGuard<()>,
 }
 
-/// Create a `Mutex<T>` — `Mutex<T>(value)`. Takes ownership of `value`
+/// Create a `Mutex<T>`, `Mutex<T>(value)`. Takes ownership of `value`
 /// exactly like a channel `send`/a resolved `Promise<T>` payload: `value`
 /// must already be a heap-allocated box matching `T`'s layout, and
 /// `drop_value` is the matching drop function codegen picked for `T`.
@@ -98,10 +98,10 @@ pub unsafe extern "C" fn tyrus_mutex_free(mutex: *const TyrusMutex) {
     }
 }
 
-/// `Mutex<T>.lock(): Promise<MutexGuard<T>>` — waits for the lock, then
+/// `Mutex<T>.lock(): Promise<MutexGuard<T>>`, waits for the lock, then
 /// resolves with a boxed pointer to the acquired guard. The box holds only
 /// that one pointer (`tyrus_drop_async_box` frees just the box if the
-/// `Promise` is dropped without being awaited — the guard itself is not a
+/// `Promise` is dropped without being awaited, the guard itself is not a
 /// pending `tyrus:task` allocation to reap: an unawaited `Promise<T>` is
 /// already rejected everywhere else in the language, so this path is not
 /// reachable without also holding the lock forever, which callers of `lock`
@@ -140,7 +140,7 @@ pub unsafe extern "C" fn tyrus_mutex_lock(mutex: *const TyrusMutex) -> *mut Tyru
     promise
 }
 
-/// `Mutex<T>.tryLock(): MutexGuard<T>?` — never waits: the acquired guard's
+/// `Mutex<T>.tryLock(): MutexGuard<T>?`, never waits: the acquired guard's
 /// pointer directly (an `Optional<T>` is always a pointer, and a guard's own
 /// representation already is one, so there is no separate box to allocate),
 /// or null if the lock is currently held elsewhere.

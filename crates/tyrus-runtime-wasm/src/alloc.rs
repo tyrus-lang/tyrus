@@ -2,7 +2,7 @@
 //! error instead of a bare WASM trap.
 //!
 //! Without this, a failed allocation reaches Rust's `handle_alloc_error`, which
-//! aborts with no message — the host only sees `unreachable`, which reads like
+//! aborts with no message, the host only sees `unreachable`, which reads like
 //! the sandbox itself broke. Worse, code paths that check the returned pointer
 //! for null (`types::realloc` and its C-ABI callers) would silently continue
 //! with a null buffer and produce corrupt values rather than stopping.
@@ -41,7 +41,7 @@ impl Write for FixedBuf {
     }
 }
 
-/// Builds the message without emitting it, so it can be asserted in tests —
+/// Builds the message without emitting it, so it can be asserted in tests,
 /// `report_oom` itself diverges and cannot be called from one.
 fn oom_message(size: usize) -> FixedBuf {
     let mut msg = FixedBuf::new();
@@ -57,7 +57,7 @@ fn oom_message(size: usize) -> FixedBuf {
 fn report_oom(size: usize) -> ! {
     let msg = oom_message(size);
 
-    // SAFETY: WASM is single-threaded and the buffer is a static array — this
+    // SAFETY: WASM is single-threaded and the buffer is a static array, this
     // writes no heap memory, which is what makes it usable while OOM.
     unsafe {
         crate::output::write_stderr(msg.as_bytes());

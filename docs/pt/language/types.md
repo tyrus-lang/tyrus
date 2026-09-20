@@ -221,3 +221,8 @@ Parênteses agrupam um tipo, então um array de tipo função pode ser escrito n
 <!-- @include: ../../.fragments/language/types/parenthesized-types.md -->
 
 O que separa um grupo de uma lista de parâmetros é a seta, e ela só é legível depois do parêntese de fechamento: `(n: i32) => i32` é um tipo função, `(i32)[]` é um array de `i32`. Um grupo contém um tipo só, sem nome e sem `...`; qualquer outra coisa é lista de parâmetros e continua exigindo a seta.
+
+
+Um tipo de função pode declarar o que a função pode lançar: `(string) => i32 throws string`. Uma chamada através de um valor desse tipo precisa capturar ou propagar esses erros, como uma chamada direta, e uma função que lança não pode ser usada onde o tipo de função não os declara (`E3298`). Uma função `async` reporta seus erros como rejeição, então cabe num tipo de função sem `throws`.
+
+<!-- @include: ../../.fragments/language/types/function-throws.md -->

@@ -1,8 +1,8 @@
 ```tyrus
-import { spawn, race, sleep } from "tyrus:tasks";
+import { spawn, race, sleepAsync } from "tyrus:task";
 
 async function fetchReplica(id: i32, delayMs: u64): Promise<i32> {
-    await sleep(delayMs);
+    await sleepAsync(delayMs);
     return id;
 }
 

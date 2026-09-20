@@ -899,9 +899,9 @@ impl<'ctx> Codegen<'ctx> {
         // staying flat. Nothing reads the slot before the slice below fills it:
         // `tyrus_array_slice` overwrites the whole `TyrusArray` and allocates
         // the window's buffer itself. Reserving capacity here first was both
-        // unsound — `tyrus_array_reserve` reads `data`/`capacity`, and a fresh
+        // unsound, `tyrus_array_reserve` reads `data`/`capacity`, and a fresh
         // `alloca` holds whatever the stack left behind, so it called `realloc`
-        // on a garbage pointer — and a leak, since the slice replaced the
+        // on a garbage pointer, and a leak, since the slice replaced the
         // buffer it had just allocated.
         let window_type = self.llvm_type(&output_element);
         let window = self.entry_alloca(window_type, "windows_window").unwrap();
@@ -1457,7 +1457,7 @@ impl<'ctx> Codegen<'ctx> {
             .and_then(|block| block.get_parent())
             .ok_or("internal: zip outside function")?;
         // The two collections must have the same length. A mismatch is a
-        // recoverable `ZipError` — never a panic — so the caller can catch it.
+        // recoverable `ZipError`, never a panic, so the caller can catch it.
         let same_length = self
             .builder
             .build_int_compare(
@@ -1526,11 +1526,17 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(error, message, 1, "zip.error.value.message")
             .map_err(|error| error.to_string())?
             .into_struct_value();
-        let async_throw = self
-            .async_results
-            .last()
-            .copied()
-            .map(|promise| (promise, message.into()));
+        let async_throw = self.async_results.last().copied().map(|promise| {
+            (
+                promise,
+                // `ZipError` is `{ code, message }`, so the rejection
+                // carries both and an awaiting `catch` reads the code.
+                super::statements::AsyncRejection::Structured {
+                    code_index: 0,
+                    message_index: 1,
+                },
+            )
+        });
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into(),
@@ -1538,6 +1544,7 @@ impl<'ctx> Codegen<'ctx> {
             function,
             async_throw,
             self.context.bool_type().const_zero(),
+            &Type::Named("ZipError".to_string()),
         )?;
         Ok(())
     }
@@ -1772,12 +1779,12 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// `array.count(...)`: no argument returns the length (`view.length`,
-    /// already extracted — zero allocation, zero loop, same value `.length`
+    /// already extracted, zero allocation, zero loop, same value `.length`
     /// itself reads); one argument is either a plain value to compare every
     /// element against (`tyrus_array_count_equal`, the same comparison
     /// `.includes()`/`.indexOf()` already use, adapted to visit every
-    /// element instead of stopping at the first) or — when it references
-    /// exactly one name not already bound in scope — an implicit per-element
+    /// element instead of stopping at the first) or, when it references
+    /// exactly one name not already bound in scope, an implicit per-element
     /// condition, sugar for `count((implicitParam: T): boolean => condition)`.
     ///
     /// The type checker (`type_checker/count.rs`) already decided which
@@ -1785,7 +1792,7 @@ impl<'ctx> Codegen<'ctx> {
     /// name, a value of the wrong type); this only ever runs on an
     /// already-valid program, so it re-derives the same "is there a free
     /// name" answer independently rather than needing a channel from that
-    /// earlier pass — the same pattern `expr_type_hint` already uses
+    /// earlier pass, the same pattern `expr_type_hint` already uses
     /// elsewhere in this crate.
     fn emit_count(
         &mut self,
@@ -2027,13 +2034,13 @@ impl<'ctx> Codegen<'ctx> {
     /// function is compiled through `emit_arrow_fn`, and every one of its
     /// `return`s already clones into a fresh, independently-owned value
     /// whenever the return type is owned-value-supported (`Str` among
-    /// them) — that is the same general rule a plain function's owned return
+    /// them), that is the same general rule a plain function's owned return
     /// already relies on, not something specific to `reduce`. A first
     /// attempt here tried to prove freshness from the callback's AST shape
     /// instead (matching `acc.concat(w)`, rejecting a bare `acc`) and got it
     /// backwards: a bare `(acc, w) => acc` clones just as much as a `concat`
     /// call does, so restricting to a handful of provable shapes only
-    /// under-counted which calls actually needed freeing — narrowed to
+    /// under-counted which calls actually needed freeing, narrowed to
     /// `Str` here rather than every owned-value-supported type since that is
     /// what was actually reported leaking; broadening to `Array`/`Optional`/
     /// object accumulators is a distinct change with its own performance
@@ -2056,7 +2063,7 @@ impl<'ctx> Codegen<'ctx> {
         let callback_builds_fresh_string = self.reduce_callback_result_is_owned(&accumulator_type);
         // The loop below is compiled exactly once and runs at runtime for
         // however many elements the array holds, so whether the accumulator
-        // is currently owned cannot be tracked as a plain Rust `bool` — that
+        // is currently owned cannot be tracked as a plain Rust `bool`, that
         // would bake a single yes/no decision into the loop body for every
         // pass through it. It has to be a runtime bit, read and rewritten on
         // each iteration, the same fix `mutable-string-reassignment-in-loop`
@@ -2196,7 +2203,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         if callback_builds_fresh_string {
             // `next` is a brand new allocation on every call this predicate
-            // proved — never the same pointer as `current` — so freeing
+            // proved (never the same pointer as `current`) so freeing
             // whatever `current` held right before it is overwritten can
             // never double free `next` itself. Whether *this* runtime pass
             // needs that free depends on the bit, not on anything knowable
@@ -2262,7 +2269,7 @@ impl<'ctx> Codegen<'ctx> {
         if callback_builds_fresh_string {
             // Whether the final value is owned depends on how many times the
             // loop actually ran at runtime (zero iterations returns the seed
-            // unchanged) — exactly the "known only at runtime" shape
+            // unchanged), exactly the "known only at runtime" shape
             // `record_conditionally_owned_result` exists for, reusing the
             // same mechanism a user function's per-path-owned return already
             // relies on.
@@ -3550,13 +3557,13 @@ impl<'ctx> Codegen<'ctx> {
                 .emit_closure_call(callback, &callback_params, &callback_return, &arguments)?
                 .ok_or("internal: flatMap callback returned void")?;
             this.emit_flattened_value(output, output_element, &callback_return, mapped, 1)?;
-            // `mapped` is a fresh array built once per call by the callback —
+            // `mapped` is a fresh array built once per call by the callback,
             // unlike `.flat()`'s own recursive case, which flattens an
             // element already owned by the *receiver* array (freeing it here
             // would double-free that receiver's own later cleanup), this one
             // has no other owner. Every element was already copied out by
-            // value above, so only the buffer — never reachable again after
-            // this call returns — needs releasing, mirroring the
+            // value above, so only the buffer, never reachable again after
+            // this call returns, needs releasing, mirroring the
             // buffer-only release an array literal's own buffer gets.
             let data = this
                 .builder
@@ -3624,7 +3631,7 @@ impl<'ctx> Codegen<'ctx> {
 }
 
 /// Builds `(freeName): boolean => body`, mirroring
-/// `type_checker::count::implicit_count_condition` exactly — the type
+/// `type_checker::count::implicit_count_condition` exactly, the type
 /// checker only ever synthesizes this transiently for its own check, so
 /// codegen has to build the identical node again from the same source
 /// expression rather than reading it back from the AST.

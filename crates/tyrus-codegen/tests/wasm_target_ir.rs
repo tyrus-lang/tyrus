@@ -8,8 +8,8 @@
 //! `map`, `filter`, `reduce` and `sort` all failed to build for wasm while
 //! working natively.
 //!
-//! Every program below is emitted for both targets. Native is the control — a
-//! failure there is an ordinary codegen bug — and wasm is the case that
+//! Every program below is emitted for both targets. Native is the control, a
+//! failure there is an ordinary codegen bug, and wasm is the case that
 //! regressed. Add a program here whenever a construct does index or length
 //! arithmetic over a heap-backed value.
 
@@ -197,7 +197,7 @@ fn length_arithmetic_emits_valid_ir_for_native() {
 /// hand-written copy implemented a subset of the native one, so a program
 /// using any of these failed to link (`undefined symbol`) for wasm while
 /// working natively. They are shared source now, so the gap cannot reopen
-/// silently — but emitting them keeps that wired up.
+/// silently, but emitting them keeps that wired up.
 const SHARED_RUNTIME_BUILTINS: &[(&str, &str)] = &[
     (
         "array-slice-splice-with",

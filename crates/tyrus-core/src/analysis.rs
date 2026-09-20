@@ -239,7 +239,72 @@ pub struct AnalyzeContext<'a> {
     pub import_type_aliases: Option<&'a HashMap<String, Type>>,
     pub import_enums: Option<&'a HashMap<String, crate::ast::ResolvedEnum>>,
     pub import_throws: Option<&'a HashMap<String, Vec<Type>>>,
+    /// Interfaces of imported modules that this module reaches through the
+    /// fields of an interface it imports, without importing them by name. Their
+    /// fields resolve, and writing the name still needs the import.
+    pub reachable_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
     pub env_schema: Option<&'a crate::env::EnvSchema>,
+}
+
+/// Adds to `reachable` every interface reached through the fields of `roots`,
+/// transitively. `lookup` answers the fields of an interface the imported module
+/// exports by that name, and anything it does not know is left out.
+pub fn collect_reachable_interfaces(
+    roots: &[Vec<Field>],
+    lookup: &dyn Fn(&str) -> Option<Vec<Field>>,
+    reachable: &mut HashMap<String, Vec<Field>>,
+) {
+    let mut pending = roots
+        .iter()
+        .flatten()
+        .map(|field| field.ty.clone())
+        .collect::<Vec<_>>();
+    while let Some(ty) = pending.pop() {
+        let mut names = Vec::new();
+        named_types_in(&ty, &mut names);
+        for name in names {
+            if reachable.contains_key(&name) {
+                continue;
+            }
+            if let Some(fields) = lookup(&name) {
+                pending.extend(fields.iter().map(|field| field.ty.clone()));
+                reachable.insert(name, fields);
+            }
+        }
+    }
+}
+
+fn named_types_in(ty: &Type, names: &mut Vec<String>) {
+    match ty {
+        Type::Named(name) => names.push(name.clone()),
+        Type::Apply { name, args } => {
+            names.push(name.clone());
+            for arg in args {
+                named_types_in(arg, names);
+            }
+        }
+        Type::Array(inner)
+        | Type::Optional(inner)
+        | Type::Readonly(inner)
+        | Type::Ref(inner)
+        | Type::MutRef(inner)
+        | Type::KeyOf(inner) => named_types_in(inner, names),
+        Type::Result { success, error } => {
+            named_types_in(success, names);
+            named_types_in(error, names);
+        }
+        Type::Tuple(items) | Type::Union(items) => {
+            for item in items {
+                named_types_in(item, names);
+            }
+        }
+        Type::Object(fields) => {
+            for field in fields {
+                named_types_in(&field.ty, names);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn analyze(source: &str) -> DocumentAnalysis {
@@ -263,6 +328,7 @@ pub fn analyze_with_imports(
             import_type_aliases: Some(import_type_aliases),
             import_enums: None,
             import_throws: None,
+            reachable_interfaces: None,
             env_schema: None,
         },
     )
@@ -281,6 +347,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let import_type_aliases = context.import_type_aliases.unwrap_or(&empty_aliases);
     let import_enums = context.import_enums.unwrap_or(&empty_enums);
     let import_throws = context.import_throws.unwrap_or(&empty_throws);
+    let empty_reachable = HashMap::new();
+    let reachable_interfaces = context.reachable_interfaces.unwrap_or(&empty_reachable);
     let mut diagnostics = Vec::new();
     let tokens = match crate::lexer::lex_spanned(source) {
         Ok(tokens) => tokens
@@ -336,7 +404,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     // module loader registered in `import_types`. The loader applies the same
     // rewrite to the AST it hands to codegen.
     crate::module_loader::desugar_namespace_imports(&mut program);
-    let resolve_diagnostics = crate::type_resolve::normalize_program(&mut program);
+    let resolve_diagnostics =
+        crate::type_resolve::normalize_program_with_imports(&mut program, import_type_aliases);
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::new();
     let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
@@ -490,6 +559,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             type_aliases: import_type_aliases,
             enums: import_enums,
             throws: import_throws,
+            reachable_interfaces,
         },
     );
     // `onfail` reuses the declaration name as a contextual error binding only
@@ -588,15 +658,15 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut continue_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
         // The node the diagnostic came from. Every diagnostic the checker raises
-        // carries one — `every_diagnostic_the_checker_raises_carries_a_span`
-        // pins that down — so the `None` arm below is reachable only for a node
+        // carries one, `every_diagnostic_the_checker_raises_carries_a_span`
+        // pins that down, so the `None` arm below is reachable only for a node
         // the compiler synthesized, which has no place in the source.
         let node = diagnostic.span.map(Span::to_range);
         // The name-based search survives as a *refinement*, not as the anchor:
         // `badHandler` in `app.get(..., { handler: badHandler })` is tighter than
-        // the whole call. It is trusted only when it lands inside the node —
+        // the whole call. It is trusted only when it lands inside the node,
         // outside the node it is the old bug, a caret jumping to a different
-        // occurrence of the same name — which is what the containment check
+        // occurrence of the same name, which is what the containment check
         // below enforces, on this range and on every locator's.
         let mut range = diagnostic
             .subject
@@ -613,14 +683,13 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             .unwrap_or_else(|| fallback_diagnostic_range(&diagnostic.message, &tokens));
         let mut message = diagnostic.message;
         let mut related = Vec::new();
-        let mut help = Vec::new();
+        // Seeded with what the checker already wrote: it knows which shape it
+        // refused and this layer does not, so starting empty discarded the
+        // specific line and left only the canned one below.
+        let mut help = diagnostic.help.clone();
         if matches!(
             diagnostic.code,
-            "validator-decorations-unknown"
-                | "validator-decorations-invalid-target"
-                | "validator-decorations-invalid-argument"
-                | "validator-decorations-contradictory"
-                | "validator-decorations-redundant"
+            "E3160" | "E3161" | "E3162" | "E3163" | "E3164"
         ) {
             if let Some(precise) = locate_validator(
                 diagnostic.subject.as_deref(),
@@ -733,14 +802,14 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 });
             }
         }
-        if diagnostic.code == "async-missing-promise-return" {
+        if diagnostic.code == "E3003" {
             if let Some(precise) =
                 locate_async_return_annotation(&tokens, &mut async_return_sites_used)
             {
                 range = precise;
             }
         }
-        if diagnostic.code == "async-return-type-mismatch" {
+        if diagnostic.code == "E3296" {
             if let Some(annotation) = locate_async_return_annotation_before(&tokens, range.start) {
                 related.push(AnalysisRelatedInformation {
                     range: annotation,
@@ -748,7 +817,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 });
             }
         }
-        if diagnostic.code == "async-missing-return" {
+        if diagnostic.code == "E3004" {
             if let Some(annotation) =
                 locate_async_return_annotation(&tokens, &mut async_return_sites_used)
             {
@@ -761,12 +830,12 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = annotation;
             }
         }
-        if diagnostic.code == "async-await-outside-async" {
+        if diagnostic.code == "E3000" {
             if let Some(precise) = locate_token(Token::Await, &tokens, &mut await_sites_used) {
                 range = precise;
             }
         }
-        if diagnostic.code == "async-await-non-promise" {
+        if diagnostic.code == "E3001" {
             if let Some(await_range) = locate_token(Token::Await, &tokens, &mut await_sites_used) {
                 if range != await_range {
                     related.push(AnalysisRelatedInformation {
@@ -818,7 +887,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 _ => {}
             }
         }
-        if diagnostic.code == "async-await-position-unsupported" {
+        if diagnostic.code == "E3002" {
             if let Some(await_range) =
                 locate_token_after(Token::Await, &tokens, range.start.saturating_sub(1))
             {
@@ -831,12 +900,17 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                         .to_string(),
                 });
             }
-            help.push(
-                "move the suspension to a standalone statement, for example `const value = await promise;`"
-                    .to_string(),
-            );
+            // Only when the checker had nothing more specific to say. It knows
+            // which shape was refused and this layer does not, so a canned line
+            // added on top would bury the one that names the way out.
+            if help.is_empty() {
+                help.push(
+                    "move the suspension to a standalone statement, for example `const value = await promise;`"
+                        .to_string(),
+                );
+            }
         }
-        if diagnostic.code == "async-loop-guard-before-await" {
+        if diagnostic.code == "E3010" {
             if let Some(await_range) =
                 locate_token_after(Token::Await, &tokens, range.start.saturating_sub(1))
             {
@@ -854,7 +928,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     .to_string(),
             );
         }
-        if diagnostic.code == "async-unsupported-capture" {
+        if diagnostic.code == "E3085" {
             if let (Some(name), Some(node)) = (diagnostic.subject.as_deref(), node.as_ref()) {
                 if let Some(reference) = references.iter().find(|reference| {
                     reference.name == name
@@ -879,19 +953,19 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 ));
             }
         }
-        if diagnostic.code == "async-parameter-frame-unsupported" {
+        if diagnostic.code == "E3086" {
             help.push(
                 "use Copy or string array elements, or an object whose stored fields are Copy, string, or string arrays; other owned parameter patterns require deep frame cleanup"
                     .to_string(),
             );
         }
-        if diagnostic.code == "async-owned-parameter-unsupported" {
+        if diagnostic.code == "E3087" {
             help.push(
                 "pass a Copy value or a native `Promise<T>` handle until deep async frame cleanup supports this type"
                     .to_string(),
             );
         }
-        if diagnostic.code == "async-owned-local-unsupported" {
+        if diagnostic.code == "E3088" {
             if let Some(name) = diagnostic.subject.as_deref() {
                 let declaration = symbols
                     .iter()
@@ -933,13 +1007,13 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 }
             }
         }
-        if diagnostic.code == "async-owned-payload-unsupported" {
+        if diagnostic.code == "E3007" {
             help.push(
                 "return a Copy value, `string`, or an array of Copy elements until this payload has a deep-drop implementation"
                     .to_string(),
             );
         }
-        if diagnostic.code == "async-borrow-across-await" {
+        if diagnostic.code == "E3082" {
             if let Some(await_range) = locate_token_after(Token::Await, &tokens, range.end) {
                 related.push(AnalysisRelatedInformation {
                     range: await_range,
@@ -947,10 +1021,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 });
             }
         }
-        if matches!(
-            diagnostic.code,
-            "styletext-arity" | "styletext-non-literal-style" | "styletext-incomplete"
-        ) {
+        if matches!(diagnostic.code, "E3270" | "E3272" | "E3271") {
             if let Some(precise) = locate_style_text(
                 diagnostic.code,
                 diagnostic.subject.as_deref(),
@@ -960,13 +1031,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = precise;
             }
         }
-        if matches!(
-            diagnostic.code,
-            "figlet-unknown-font"
-                | "figlet-arity"
-                | "figlet-non-literal-font"
-                | "figlet-incomplete"
-        ) {
+        if matches!(diagnostic.code, "E3277" | "E3274" | "E3276" | "E3275") {
             if let Some(precise) = locate_figlet(
                 diagnostic.code,
                 diagnostic.subject.as_deref(),
@@ -976,13 +1041,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = precise;
             }
         }
-        if matches!(
-            diagnostic.code,
-            "env-undeclared-variable"
-                | "env-not-configured"
-                | "env-invalid-process-use"
-                | "env-index-access"
-        ) {
+        if matches!(diagnostic.code, "E3141" | "E3140" | "E3145" | "E3144") {
             if let Some(precise) = locate_process_env(
                 diagnostic.code,
                 diagnostic.subject.as_deref(),
@@ -995,7 +1054,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 .env_schema
                 .map(|schema| schema.file_path.display().to_string());
             match diagnostic.code {
-                "env-undeclared-variable" => {
+                "E3141" => {
                     if let Some(name) = diagnostic.subject.as_deref() {
                         let env_file = env_file.as_deref().unwrap_or(".env");
                         help.push(format!(
@@ -1003,7 +1062,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                         ));
                     }
                 }
-                "env-not-configured" => {
+                "E3140" => {
                     help.push(
                         "add `\"security\": { \"envFile\": \".env\" }` to tyrus.json or run `tyrus --init`"
                             .to_string(),
@@ -1012,11 +1071,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 _ => {
                     help.push("access environment variables with `process.env.<NAME>`".to_string());
                 }
-            }
-        }
-        if diagnostic.code == "http-invalid-error-code" {
-            if let Some(precise) = locate_string_literal(diagnostic.subject.as_deref(), &tokens) {
-                range = precise;
             }
         }
         // A numeric mismatch has one concrete fix, so the help names the target
@@ -1053,9 +1107,9 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             }
         }
         // The node the diagnostic came from bounds the anchor. A dedicated
-        // locator above may still *refine* it — pointing at the `break` keyword
+        // locator above may still *refine* it, pointing at the `break` keyword
         // inside a `break` statement, or at the offending flag inside a regex
-        // literal — because those ranges lie within the node. What a locator may
+        // literal, because those ranges lie within the node. What a locator may
         // no longer do is land outside the node: that is the old bug, where a
         // name was re-found in the token stream and the caret jumped to a
         // different occurrence of the same symbol.
@@ -1119,6 +1173,14 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut projected_program = program.clone();
     crate::ctfe::apply_evaluations(&mut projected_program, &ctfe.evaluations);
     let mut checker = BorrowChecker::new();
+    let mut interface_fields = crate::builtin_interfaces::builtin_interfaces();
+    interface_fields.extend(
+        import_interfaces
+            .iter()
+            .chain(reachable_interfaces.iter())
+            .map(|(name, fields)| (name.clone(), fields.clone())),
+    );
+    checker.set_interface_fields(interface_fields);
     for message in checker.check_program(&projected_program) {
         push_checker_diagnostic(
             &mut diagnostics,
@@ -1218,7 +1280,7 @@ fn collect_template_references(
     }
 }
 
-/// Whether `token` is the object-literal key named `name` — either a plain
+/// Whether `token` is the object-literal key named `name`, either a plain
 /// identifier or a reserved word used as a property name (`default`, `type`, …).
 /// Missing the keyword case desyncs the token cursor and misaligns every later
 /// expression range.
@@ -1265,7 +1327,7 @@ impl<'a> NodeSpanCollector<'a> {
                 // Only a named specifier writes the imported name as an
                 // identifier token. `import x from` and `import * as x` write
                 // just the local, and `{ default as x }` writes the `default`
-                // keyword — seeking an `Ident("default")` there would run past
+                // keyword, seeking an `Ident("default")` there would run past
                 // the specifier and shift every following range.
                 let writes_imported_ident = specifier.kind == crate::ast::ImportKind::Named
                     && specifier.imported != crate::ast::DEFAULT_EXPORT;
@@ -1668,7 +1730,7 @@ impl<'a> NodeSpanCollector<'a> {
                     self.seek(|token| object_key_matches(token, name));
                     // Shorthand (`{ name }`): the parser desugars this to a
                     // field whose value is `Ident(name)`, but the source has
-                    // only the one `name` token, already consumed above —
+                    // only the one `name` token, already consumed above,
                     // seeking a *second* occurrence the way a spelled-out
                     // `{ name: name }` value would runs the cursor to the end
                     // of the file with no match, corrupting every span after
@@ -2281,6 +2343,17 @@ fn push_checker_diagnostic(
     {
         return;
     }
+    // `cannot move out of `owner`: taking ownership of field `field`` names both
+    // halves, and the access is where the two meet.
+    let field_move = if message.contains("cannot move out of") {
+        let mut quotes = message.split('`').skip(1).step_by(2);
+        match (quotes.next(), quotes.next()) {
+            (Some(owner), Some(field)) => locate_field_access(tokens, owner, field),
+            _ => None,
+        }
+    } else {
+        None
+    };
     let quoted = message
         .split('`')
         .nth(1)
@@ -2299,6 +2372,9 @@ fn push_checker_diagnostic(
             }
             let reference = if message.contains("use of moved value")
                 || message.contains("use of dropped value")
+                // The offending mention is the field access in the initializer,
+                // not the field's own declaration or the literal that filled it.
+                || (message.contains("cannot move") && message.contains("out of"))
             {
                 references
                     .iter()
@@ -2317,8 +2393,20 @@ fn push_checker_diagnostic(
                 })
         })
         .unwrap_or(0..0);
+    // `use of moved value: `order.items`` names a path, and the use is the last
+    // access to it.
+    let moved_path = if message.contains("use of moved value") {
+        message
+            .split('`')
+            .nth(1)
+            .and_then(|path| path.rsplit_once('.'))
+            .and_then(|(owner, field)| locate_last_field_access(tokens, owner, field))
+    } else {
+        None
+    };
+    let quoted = field_move.or(moved_path).unwrap_or(quoted);
     let mut related = checker_related_information(&message, references);
-    if code == "async-borrow-across-await" {
+    if code == "E3082" {
         if let Some(await_range) = locate_token_after(Token::Await, tokens, quoted.end) {
             related.push(AnalysisRelatedInformation {
                 range: await_range,
@@ -2368,8 +2456,10 @@ fn checker_diagnostic_code(fallback: &str, message: &str) -> String {
         || message.contains("while it is mutably borrowed")
     {
         "E0502".to_string()
+    } else if message.contains("cannot move") && message.contains("out of") {
+        "E3081".to_string()
     } else if message.contains("crosses `await`") {
-        "async-borrow-across-await".to_string()
+        "E3082".to_string()
     } else {
         fallback.to_string()
     }
@@ -2419,25 +2509,61 @@ fn checker_help(
     symbols: &[Symbol],
 ) -> Vec<String> {
     match code {
-        "crypto-insecure-md5" => {
+        "E3278" => {
             return vec!["use `digest.sha256` for non-keyed digests or `hmac.sha256` when authenticity is required; retain `digest.md5` only for an explicitly legacy protocol".to_string()];
         }
-        "http-missing-response" => {
+        "E3100" => {
             return vec![
                 "call `reply.status(HttpStatus.X).send(value)` before the handler returns on each success path"
                     .to_string(),
             ];
         }
-        "http-missing-send" => {
+        "E3102" => {
             return vec!["append `.send(value)` to the `reply.status(...)` call".to_string()];
         }
-        "http-response-already-sent" => {
+        "E3101" => {
+            return vec![
+                "insert `.status(HttpStatus.X)` before `.send(...)`, choosing the status declared for this response in the route"
+                    .to_string(),
+            ];
+        }
+        "E3113" => {
+            return vec!["write the options inline, as `listen(port, { host: \"127.0.0.1\", requestTimeout: \"30s\" })`; the duration formats are parsed during compilation, which needs the values to be visible at the call".to_string()];
+        }
+        "E3116" => {
+            return vec!["use an address like `10.0.0.1` or a network in CIDR form like `10.0.0.0/8`; the prefix cannot exceed 32 for IPv4 or 128 for IPv6".to_string()];
+        }
+        "E3110" => {
+            return vec![
+                "add the type to this module's import from the handler's module; a route resolves a handler against its own signature, so every type that signature names must be visible here, even when this file never writes it"
+                    .to_string(),
+            ];
+        }
+        "E3117" => {
+            return vec![
+                "use only letters, digits and the characters `!#$%&'*+-.^_`|~`; a header name cannot contain a space, a colon or a control character"
+                    .to_string(),
+            ];
+        }
+        "E3118" => {
+            return vec![
+                "remove the call: `connection`, `content-length` and `transfer-encoding` describe the message the runtime sends, and `set-cookie` is written with `reply.setCookie(name, value, options?)`"
+                    .to_string(),
+            ];
+        }
+        "E3104" => {
             return vec![
                 "keep a single `reply.status(...).send(...)` finalization for each handler path"
                     .to_string(),
             ];
         }
-        "http-status-already-set" => {
+        "E3119" => {
+            return vec![
+                "configure headers and cookies before `reply.stream()`, then use only the returned `WritableStream<u8[]>`"
+                    .to_string(),
+            ];
+        }
+        "E3103" => {
             return vec![
                 "set the HTTP status once and chain metadata methods before `status(...)`"
                     .to_string(),
@@ -2491,7 +2617,7 @@ fn checker_help(
 }
 
 /// The `expected`/`found` pair of a type mismatch, when both sides are numeric
-/// scalars — the case where `as <type>` is the whole fix.
+/// scalars, the case where `as <type>` is the whole fix.
 /// Parses an `E0308` message into the two numeric types it names (`(expected,
 /// found)`), returning `None` when either side is not a numeric type name or
 /// when both are the same. Also shared by the LSP so the Quick Fix casts to
@@ -2512,7 +2638,7 @@ pub fn numeric_mismatch_types(message: &str) -> Option<(String, String)> {
 /// A concrete `help:` for the most common type-checker errors.
 fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
     match code {
-        "crypto-insecure-md5" => Some("use `digest.sha256` for non-keyed digests or `hmac.sha256` when authenticity is required; retain `digest.md5` only for an explicitly legacy protocol".to_string()),
+        "E3278" => Some("use `digest.sha256` for non-keyed digests or `hmac.sha256` when authenticity is required; retain `digest.md5` only for an explicitly legacy protocol".to_string()),
         "E0308" => Some(
             "change the value or the annotation so their types match; convert numbers explicitly with `value as <type>`"
                 .to_string(),
@@ -2565,55 +2691,63 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             "build the target value from the source instead of asserting it, or annotate the value with the target type where it is created"
                 .to_string(),
         ),
-        "http-missing-response" => Some(
+        "E3100" => Some(
             "call `reply.status(HttpStatus.X).send(value)` before the handler returns on each success path"
                 .to_string(),
         ),
-        "http-missing-send" => {
+        "E3102" => {
             Some("append `.send(value)` to the `reply.status(...)` call".to_string())
         }
-        "http-response-already-sent" => Some(
+        "E3101" => Some(
+            "insert `.status(HttpStatus.X)` before `.send(...)`, choosing the status declared for this response in the route"
+                .to_string(),
+        ),
+        "E3113" => Some("write the options inline, as `listen(port, { host: \"127.0.0.1\", requestTimeout: \"30s\" })`; the duration formats are parsed during compilation, which needs the values to be visible at the call".to_string()),
+        "E3116" => Some("use an address like `10.0.0.1` or a network in CIDR form like `10.0.0.0/8`; the prefix cannot exceed 32 for IPv4 or 128 for IPv6".to_string()),
+        "E3110" => Some(
+            "add the type to this module's import from the handler's module; a route resolves a handler against its own signature, so every type that signature names must be visible here, even when this file never writes it"
+                .to_string(),
+        ),
+        "E3117" => Some(
+            "use only letters, digits and the characters `!#$%&'*+-.^_`|~`; a header name cannot contain a space, a colon or a control character"
+                .to_string(),
+        ),
+        "E3118" => Some(
+            "remove the call: `connection`, `content-length` and `transfer-encoding` describe the message the runtime sends, and `set-cookie` is written with `reply.setCookie(name, value, options?)`"
+                .to_string(),
+        ),
+        "E3104" => Some(
             "keep a single `reply.status(...).send(...)` finalization for each handler path"
                 .to_string(),
         ),
-        "http-status-already-set" => Some(
+        "E3119" => Some(
+            "configure headers and cookies before `reply.stream()`, then use only the returned `WritableStream<u8[]>`"
+                .to_string(),
+        ),
+        "E3103" => Some(
             "set the HTTP status once and chain metadata methods before `status(...)`".to_string(),
         ),
-        "async-missing-promise-return" => subject
+        "E3003" => subject
             .filter(|ty| !ty.starts_with("Promise<"))
             .map(|ty| format!("change the return type to `Promise<{ty}>`")),
-        "async-return-type-mismatch" => subject
+        "E3296" => subject
             .map(|ty| format!("return a value assignable to `{ty}`"))
             .or_else(|| Some("return a value matching the declared promise payload type".to_string())),
-        "async-missing-return" => subject
+        "E3004" => subject
             .map(|ty| format!("return a value assignable to `{ty}` on every path")),
-        "async-unused-promise" => Some(
+        "E3005" => Some(
             "await the promise, return it from the async function, or store it for an explicit later await"
                 .to_string(),
         ),
-        "async-await-non-promise" => {
+        "E3001" => {
             Some("remove `await` or change the expression to return `Promise<T>`".to_string())
         }
-        "async-external-thenable" => Some(
+        "E3008" => Some(
             "return a native `Promise<T>` from an async tyrus function instead of exposing a thenable object"
                 .to_string(),
         ),
-        "http-invalid-error-code" => {
-            let suggested = subject.and_then(http_error_code_suggestion);
-            Some(match suggested {
-                Some(code) => format!("use `{code}` as the HTTP error code"),
-                None => "use snake_case ASCII, for example `invalid_user_data`".to_string(),
-            })
-        }
         _ => None,
     }
-}
-
-fn http_error_code_suggestion(subject: &str) -> Option<&str> {
-    subject
-        .strip_prefix("http-error-code:")
-        .and_then(|tail| tail.split_once(':'))
-        .map(|(_, suggestion)| suggestion)
 }
 
 fn display_symbol_type(symbol: &Symbol, ty: &Type) -> String {
@@ -2837,6 +2971,84 @@ fn locate_loop_guard_before_await(
     None
 }
 
+/// The first `owner.field` in the token stream.
+///
+/// A move out of a field is anchored here rather than by looking the owner's
+/// name up among its references: the owner is usually mentioned again after the
+/// offending line (that is the whole point of refusing the move), and both the
+/// first and the last mention are the wrong place to point. Matching the pair
+/// finds the access itself.
+/// Finds the source range of `<owner>.<field>`, where `owner` may itself be a
+/// dotted path such as `request.query`.
+///
+/// Matching the whole path matters for the range as much as for the message: a
+/// two-token match on the last segment would highlight `query.tag` inside
+/// `request.query.tag`, pointing at a fragment rather than at the access.
+fn locate_field_access(tokens: &[SpannedToken], owner: &str, field: &str) -> Option<Range<usize>> {
+    let mut wanted: Vec<&str> = owner.split('.').collect();
+    wanted.push(field);
+    if wanted.iter().any(|segment| segment.is_empty()) {
+        return None;
+    }
+    // Each segment is a name, and every pair of them is separated by a dot, so
+    // the run is one token per segment plus the dots between them.
+    let span = wanted.len() * 2 - 1;
+    let mut first = None;
+    for (start, window) in tokens.windows(span).enumerate() {
+        let mut matched = true;
+        for (index, expected) in wanted.iter().enumerate() {
+            let Token::Ident(found) = &window[index * 2].token else {
+                matched = false;
+                break;
+            };
+            if found != expected
+                || (index + 1 < wanted.len() && window[index * 2 + 1].token != Token::Dot)
+            {
+                matched = false;
+                break;
+            }
+        }
+        if !matched {
+            continue;
+        }
+        let range = window[0].range.start..window[span - 1].range.end;
+        // The rule this serves fires only on `let x = <path>.<field>`, so the
+        // access that caused it is the one an `=` introduces. Preferring that
+        // occurrence is what keeps the range off an earlier mention of the same
+        // path: a program that tests `request.query.tag` and then binds it
+        // would otherwise be pointed at the test, which is not the move.
+        if start > 0 && tokens[start - 1].token == Token::Eq {
+            return Some(range);
+        }
+        first.get_or_insert(range);
+    }
+    first
+}
+
+/// The last `owner.field` access in the token stream.
+fn locate_last_field_access(
+    tokens: &[SpannedToken],
+    owner: &str,
+    field: &str,
+) -> Option<Range<usize>> {
+    let mut wanted: Vec<&str> = owner.split('.').collect();
+    wanted.push(field);
+    if wanted.iter().any(|segment| segment.is_empty()) {
+        return None;
+    }
+    let span = wanted.len() * 2 - 1;
+    tokens
+        .windows(span)
+        .filter(|window| {
+            wanted.iter().enumerate().all(|(index, expected)| {
+                matches!(&window[index * 2].token, Token::Ident(found) if found == expected)
+                    && (index + 1 == wanted.len() || window[index * 2 + 1].token == Token::Dot)
+            })
+        })
+        .last()
+        .map(|window| window[0].range.start..window[span - 1].range.end)
+}
+
 fn locate_token_after(
     needle: Token,
     tokens: &[SpannedToken],
@@ -2866,18 +3078,6 @@ fn matching_token(
         }
     }
     None
-}
-
-fn locate_string_literal(subject: Option<&str>, tokens: &[SpannedToken]) -> Option<Range<usize>> {
-    let subject = subject?;
-    let subject = subject
-        .strip_prefix("http-error-code:")
-        .and_then(|tail| tail.split_once(':').map(|(value, _)| value))
-        .unwrap_or(subject);
-    tokens.iter().find_map(|token| match &token.token {
-        Token::StringLit(value) if value == subject => Some(token.range.clone()),
-        _ => None,
-    })
 }
 
 fn moved_value_fix_example(
@@ -3191,9 +3391,9 @@ fn token_text(token: &SpannedToken, text: &str) -> bool {
 }
 
 /// Find the precise span of a `process.env` diagnostic in the token stream.
-/// `env-undeclared-variable` anchors on the accessed variable token of
-/// `process.env.<subject>`; `env-not-configured` anchors on `process.env`;
-/// `env-invalid-process-use` anchors on `process.<subject>` (or on a bare
+/// `E3141` anchors on the accessed variable token of
+/// `process.env.<subject>`; `E3140` anchors on `process.env`;
+/// `E3145` anchors on `process.<subject>` (or on a bare
 /// `process` when there is no subject). Sites already in `used` are skipped,
 /// so the N-th diagnostic claims the N-th matching access in source order.
 fn locate_process_env(
@@ -3217,17 +3417,16 @@ fn locate_process_env(
             continue;
         }
         let candidate = match code {
-            "env-undeclared-variable" => subject.and_then(|name| {
+            "E3141" => subject.and_then(|name| {
                 (is_dot(index + 1)
                     && is_ident(index + 2, "env")
                     && is_dot(index + 3)
                     && is_ident(index + 4, name))
                 .then(|| tokens[index + 4].range.clone())
             }),
-            "env-not-configured" | "env-index-access" => (is_dot(index + 1)
-                && is_ident(index + 2, "env"))
-            .then(|| token.range.start..tokens[index + 2].range.end),
-            "env-invalid-process-use" => match subject {
+            "E3140" | "E3144" => (is_dot(index + 1) && is_ident(index + 2, "env"))
+                .then(|| token.range.start..tokens[index + 2].range.end),
+            "E3145" => match subject {
                 Some(field) => (is_dot(index + 1) && is_ident(index + 2, field))
                     .then(|| token.range.start..tokens[index + 2].range.end),
                 None => (!is_dot(index + 1)).then(|| token.range.clone()),
@@ -3519,16 +3718,14 @@ impl StyleTextShape {
     fn matches(&self, code: &str) -> bool {
         match code {
             // Uninvoked `styleText` / chain that is not piped into either.
-            "styletext-incomplete" => !self.called && !self.piped,
+            "E3271" => !self.called && !self.piped,
             // Wrong number of arguments for the recognized form.
-            "styletext-arity" => {
+            "E3270" => {
                 let expected = if self.is_chain { 1 } else { 2 };
                 (self.called || self.piped) && self.semantic_args() != expected
             }
             // A Node-form call whose format argument is not a string/array literal.
-            "styletext-non-literal-style" => {
-                !self.is_chain && self.semantic_args() == 2 && !self.first_arg_is_literal
-            }
+            "E3272" => !self.is_chain && self.semantic_args() == 2 && !self.first_arg_is_literal,
             _ => false,
         }
     }
@@ -3651,7 +3848,7 @@ fn locate_style_text(
     None
 }
 
-/// Anchors a `figlet` diagnostic. For `figlet-unknown-font` it points at the
+/// Anchors a `figlet` diagnostic. For `E3277` it points at the
 /// offending font string literal; otherwise it spans the whole `figlet(...)`
 /// call (which naturally skips the import specifier, since only calls are
 /// followed by `(`).
@@ -3666,7 +3863,7 @@ fn locate_figlet(
         if !matches!(&token.token, Token::Ident(name) if name == "figlet") {
             continue;
         }
-        if code == "figlet-incomplete" {
+        if code == "E3275" {
             let range = token.range.clone();
             if used.contains(&range) {
                 continue;
@@ -3698,7 +3895,7 @@ fn locate_figlet(
                 }
                 Token::Comma if depth == 1 => top_level_arg += 1,
                 Token::StringLit(value)
-                    if code == "figlet-unknown-font"
+                    if code == "E3277"
                         && top_level_arg == 1
                         && value == subject
                         && font.is_none() =>
@@ -3706,7 +3903,7 @@ fn locate_figlet(
                     font = Some(token.range.clone());
                 }
                 Token::Ident(value)
-                    if code == "figlet-non-literal-font"
+                    if code == "E3276"
                         && top_level_arg == 1
                         && value == subject
                         && non_literal_font.is_none() =>
@@ -3717,11 +3914,11 @@ fn locate_figlet(
             }
         }
         let range = match code {
-            "figlet-unknown-font" => match font {
+            "E3277" => match font {
                 Some(range) => range,
                 None => continue,
             },
-            "figlet-non-literal-font" => match non_literal_font {
+            "E3276" => match non_literal_font {
                 Some(range) => range,
                 None => token.range.start..close.unwrap_or(token.range.end),
             },
@@ -4209,7 +4406,7 @@ fn collect_type_declaration_symbols(
             } => {
                 // Only handle `function name(...)` keyword declarations here.
                 // Arrow functions (`const name = (...) => ...`) also produce Item::FnDecl
-                // but their name token follows `const`/`let` — the main scan loop picks them up.
+                // but their name token follows `const`/`let`, the main scan loop picks them up.
                 // Detect by checking that Token::Ident(name) immediately follows Token::Function.
                 let cursor_before = cursor;
                 cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Function));
@@ -4406,7 +4603,7 @@ fn collect_params(
                 push_prototype(prototypes, name, param.ty.clone(), SymbolKind::Parameter);
             }
             // Each destructured binding gets its own field's type, not the
-            // whole parameter's type — otherwise every binding (`name` in
+            // whole parameter's type, otherwise every binding (`name` in
             // `{name, aliases}: AsyncUser`) would show the container type
             // (`AsyncUser`) instead of its own (`string`).
             ParamPattern::Array(names) => {

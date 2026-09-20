@@ -13,8 +13,8 @@
 //!
 //! `*const TyrusArray` inputs are an array of rows: each row describes a slice
 //! of the element representation (`usize` for unweighted rows, packed
-//! `(usize, i32)` tuple slots for weighted rows — the compiler passes the
-//! `tuple_stride`, but the field offsets are fixed at 0 and 8 — and nullable
+//! `(usize, i32)` tuple slots for weighted rows, the compiler passes the
+//! `tuple_stride`, but the field offsets are fixed at 0 and 8, and nullable
 //! `*const i32` pointers for the `(i32?)[][]` matrix form). `Graph` handles
 //! must be live `TyrusGraph` allocations. Output `TyrusArray`s are freshly
 //! allocated and owned by the caller, which frees the buffer with `free`.
@@ -1532,7 +1532,7 @@ unsafe fn fill_floyd_warshall_info(
     };
 }
 
-/// A `[usize[], i32]` result — the shortest path and its total weight — as a
+/// A `[usize[], i32]` result (the shortest path and its total weight) as a
 /// heap allocation the caller owns (null pointer stands for absence).
 #[repr(C)]
 pub struct PathResult {

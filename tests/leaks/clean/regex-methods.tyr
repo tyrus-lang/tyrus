@@ -2,7 +2,7 @@
 // `.exec()`/`.match()` box a fresh `string[]?`, `.execAll()`/`.matchAll()`
 // build a fresh `string[][]`, `.toString()`/`.source`/`.flags` on a runtime
 // (non-literal) pattern build a fresh `string`, and dynamic construction built
-// its own fresh `/pattern/flags` string — none of these were registered
+// its own fresh `/pattern/flags` string, none of these were registered
 // anywhere, in either the `Regex` method dispatch or the parallel
 // `String.prototype` one (`.match()`/`.matchAll()` share the same runtime
 // calls through a second, independent codegen path).

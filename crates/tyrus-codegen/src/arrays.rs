@@ -25,8 +25,8 @@ impl<'ctx> Codegen<'ctx> {
         values: &[(String, Expr)],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         // Declared order, not storage order: the field initializers are emitted
-        // in the order this list gives, and their side effects — and the order
-        // their validation issues come out — follow the source.
+        // in the order this list gives, and their side effects, and the order
+        // their validation issues come out, follow the source.
         let fields = self
             .declared_fields(&Type::Named(name.to_string()))
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
@@ -45,7 +45,7 @@ impl<'ctx> Codegen<'ctx> {
         // has to open before the fields are evaluated: a nested object literal
         // is emitted *while* they are, and its issues belong to this operation.
         // They used to belong to an operation of their own, which threw as soon
-        // as the nested object failed — so an outer field that also failed was
+        // as the nested object failed, so an outer field that also failed was
         // never even checked, and the promise that one operation reports every
         // rule it broke held only until the first nesting.
         let owns_collection = self.validation_depth == 0 && self.type_has_validators(ty);
@@ -83,6 +83,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap_or(declared_index as u32) as usize;
             let storage_type = field_storage_type(field);
             let mut boxed_here = false;
+            let mut cloned_here = false;
             let value = if let Some((_, expression)) = values
                 .iter()
                 .find(|(candidate, _)| candidate == &field.name)
@@ -90,18 +91,18 @@ impl<'ctx> Codegen<'ctx> {
                 self.validation_target_path.push(field.name.clone());
                 let emitted = self.emit_expr_as(expression, &storage_type);
                 self.validation_target_path.pop();
-                let emitted = emitted?;
-                // A `T?` field coerced from a bare value — a literal, a
+                let mut emitted = emitted?;
+                // A `T?` field coerced from a bare value, a literal, a
                 // numeric cast, anything whose own type is not already
-                // `Optional` — passes through `emit_optional_box`, which
+                // `Optional`, passes through `emit_optional_box`, which
                 // never registers its own release (see `VarDecl`'s identical
                 // gate for the full reasoning: some of its callers use the
                 // box inside a branch a caller later merges into a phi, so
                 // registering *inside* the boxing helper broke IR snapshot
                 // tests twice). Registering here, right after `emit_expr_as`
                 // returns, is sound regardless of what branching happened
-                // inside it — `emitted` is what it returned, and a callee's
-                // return value always dominates its own call site — and
+                // inside it, `emitted` is what it returned, and a callee's
+                // return value always dominates its own call site, and
                 // this is the one shape the object-literal path never
                 // reached: every other field claim below starts from a
                 // value some *other* call already registered.
@@ -114,26 +115,72 @@ impl<'ctx> Codegen<'ctx> {
                             matches!(transparent_codegen_type(&hint), Type::Optional(_))
                         })
                     && self.pending_owned_native_results.is_empty();
+                // A field reading a place (`{ options: options }`) copies the
+                // value, and the copy is shallow: it carries the very pointers
+                // the binding allocated and still releases at its own scope
+                // exit. Whoever later frees this object walks its type and
+                // frees them a second time, a double free rather than a leak,
+                // and `const a: T = { ... }` with an optional field stored into
+                // another literal is enough to reach it.
+                //
+                // The language settles which of copy and move this is: the
+                // borrow checker refuses `const b: T = a;` as a move and asks
+                // for `&a`, yet accepts `a` inside a literal and leaves the
+                // binding usable afterwards. So it is a copy, and a copy of an
+                // owned value has to be a deep one. This is the clone `return`
+                // already takes when it hands an owned value to a caller, for
+                // exactly the same reason.
+                if self.object_field_copies_a_borrowed_place(expression, &storage_type) {
+                    if let Some(cloned) =
+                        self.emit_owned_object_field_clone(emitted, &storage_type)?
+                    {
+                        if boxed_here {
+                            // `emit_expr_as` boxed the shallow copy on the way
+                            // in and the clone allocated a box of its own, so
+                            // this one is redundant. Freeing the pointer alone
+                            // is the whole job: what it points at was never
+                            // this object's to release.
+                            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                            self.builder
+                                .build_call(
+                                    free,
+                                    &[emitted.into_pointer_value().into()],
+                                    "object.field.shallow.box",
+                                )
+                                .map_err(|error| error.to_string())?;
+                        }
+                        cloned_here = true;
+                        emitted = cloned;
+                    }
+                }
                 emitted
             } else {
                 self.emit_zero(&storage_type)?
             };
-            if boxed_here {
+            if boxed_here || cloned_here {
                 self.record_owned_native_result_with(
                     value,
                     storage_type.clone(),
-                    crate::ReleasePlan::Value,
+                    if cloned_here {
+                        // The clone owns everything its type describes, unlike
+                        // the box around a borrowed copy, which owned only
+                        // itself.
+                        crate::ReleasePlan::Deep
+                    } else {
+                        crate::ReleasePlan::Value
+                    },
                 );
             }
             // Each field is checked as soon as it is built, so the issues come
             // out in the order the fields are written. Checking them all at the
-            // end instead put a nested object's issues — raised while its field
-            // was being built — ahead of the fields declared before it.
+            // end instead put a nested object's issues, raised while its field
+            // was being built, ahead of the fields declared before it.
             if !field.decorators.is_empty() {
                 self.emit_validator_checks(value, &storage_type, &field.decorators, &field.name)?;
             }
             // The field now owns the value, so the enclosing scope must not
-            // release it as a loose result as well — but the object has to
+            // release it as a loose result as well, but the object has to
             // release it later, under the plan the value was recorded with.
             //
             // Taking the plan rather than discarding it is what reaches a field
@@ -142,7 +189,7 @@ impl<'ctx> Codegen<'ctx> {
             if let Some(plan) = self.take_owned_native_result(value) {
                 // A string field is freed directly. Releasing it as `Deep`
                 // instead routes it through the drop glue, which frees it a
-                // second time — the object's own release already covers it.
+                // second time, the object's own release already covers it.
                 let plan = if matches!(
                     transparent_codegen_type(&self.resolve_type(&storage_type)),
                     Type::Str
@@ -167,6 +214,75 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
         Ok(result.into())
+    }
+
+    /// Whether this field takes its value by reading a place that a binding
+    /// owns, which makes the store a shallow copy of allocations that stay the
+    /// binding's.
+    ///
+    /// Only a place expression aliases storage this way. A literal, a call or
+    /// any other expression produces a fresh value the field can simply keep,
+    /// and cloning one would allocate a second copy and leak the first.
+    fn object_field_copies_a_borrowed_place(&mut self, expression: &Expr, storage: &Type) -> bool {
+        if !matches!(
+            expression.kind(),
+            ExprKind::Ident(_) | ExprKind::FieldAccess { .. } | ExprKind::IndexAccess { .. }
+        ) {
+            return false;
+        }
+        let resolved = self.resolve_type(storage);
+        // A `Copy` field stores bytes and owns no allocation, so there is
+        // nothing for two owners to disagree about. A string carries its own
+        // ownership bit and is reference counted, so the copy and the binding
+        // already release exactly what each holds.
+        if resolved.is_copy() || matches!(transparent_codegen_type(&resolved), Type::Str) {
+            return false;
+        }
+        // Synchronous code only. An async function accounts for the same
+        // object by a different mechanism that assumes the field copy is
+        // shallow: the cleanup after an async `return` releases an optional
+        // field by freeing its box alone, deliberately, because the box held
+        // a value borrowed from a parameter or local that the frame still
+        // owns. A clone here puts a counted reference in that box, and the
+        // box free drops it on the floor. Measured: without this guard
+        // `tests/leaks/clean/async-owned-payload-transfer.tyr` leaked the
+        // shared string of its `note: label` field, 30 bytes per iteration.
+        //
+        // Nothing is left unfixed by stopping here. The corrupting shape put
+        // inside an `async` function reports zero bytes and no invalid free,
+        // because the frame's drop glue, not the plan recorded here, is what
+        // releases an async local. An optional chain is excluded for the
+        // plainer reason that `record_owned_native_result_with` discards a
+        // registration made inside one, so the clone would own nothing.
+        if !self.async_results.is_empty() || self.optional_chain_depth > 0 {
+            return false;
+        }
+        self.async_owned_value_supported(&resolved)
+    }
+
+    /// A deep copy of an object field read from a binding, so the object owns
+    /// everything its type says it does. `None` for a type the clone walker
+    /// does not cover, where the caller keeps the shallow copy rather than
+    /// inventing ownership it cannot honour.
+    fn emit_owned_object_field_clone(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        storage: &Type,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if !self.async_owned_value_supported(storage) {
+            return Ok(None);
+        }
+        let storage_type = self.llvm_type(storage);
+        let slot = self
+            .builder
+            .build_alloca(storage_type, "object.field.owned")
+            .map_err(|error| error.to_string())?;
+        self.emit_async_clone_value_into(slot, value, storage)?;
+        let cloned = self
+            .builder
+            .build_load(storage_type, slot, "object.field.owned.value")
+            .map_err(|error| error.to_string())?;
+        Ok(Some(cloned))
     }
 
     /// Whether building a value of this type can raise a validation issue,
@@ -269,7 +385,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// An empty literal asks for zero bytes, and `malloc(0)` is not a harmless
     /// way to get a pointer nobody will read. What it returns is
-    /// implementation-defined, and mimalloc hands back a shared sentinel — so
+    /// implementation-defined, and mimalloc hands back a shared sentinel, so
     /// `[]` inside a loop produced the *same* pointer every iteration, and the
     /// first `push` reallocated it. The second iteration then reallocated a
     /// block that no longer belonged to it. The program survived that for a
@@ -287,7 +403,7 @@ impl<'ctx> Codegen<'ctx> {
         let usize_type = self.usize_type();
         let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
         // `size_of` answers in 64 bits whatever the target, while `usize` is 32
-        // bits on wasm32 — so the element size is narrowed to the target's
+        // bits on wasm32, so the element size is narrowed to the target's
         // width before it multiplies a length that already has it.
         let element_size = self.truncate_to_usize(element_size);
         let allocation_size = self
@@ -322,7 +438,7 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
 
         // A branch rather than a select, because the point is not to *ignore*
-        // the pointer for an empty array — it is not to ask for one. Selecting
+        // the pointer for an empty array, it is not to ask for one. Selecting
         // over the result still calls `malloc(0)`, which allocates something
         // (one byte, under AddressSanitizer) that nothing then frees.
         self.builder.position_at_end(allocate_block);
@@ -416,7 +532,7 @@ impl<'ctx> Codegen<'ctx> {
 
         // A contained array of known length needs no heap at all: the slot is
         // reserved once at the top of the function, and the scope that ends
-        // takes it back by returning. This is the whole optimization — the
+        // takes it back by returning. This is the whole optimization, the
         // analysis behind it is deliberately narrow, because a value wrongly
         // put here outlives its frame and nothing on the heap side would ever
         // notice.
@@ -444,14 +560,14 @@ impl<'ctx> Codegen<'ctx> {
         // a loose result the scope would release on its own.
         //
         // How the array is released depends on what was allocated, which is
-        // known here and nowhere later — the declared type cannot tell a
+        // known here and nowhere later, the declared type cannot tell a
         // literal of allocated strings from one of static strings.
         //
         // Every element owned  → release buffer and elements (`Deep`).
         // No element owned     → release the buffer alone (`Buffer`).
         // Some elements owned  → each owned segment's buffer offset is known
         //                        here (no spread present, so segment index is
-        //                        the final offset) — `ReleasePlan::ArrayElements`
+        //                        the final offset), `ReleasePlan::ArrayElements`
         //                        names them, the same idea `Fields` gave a
         //                        mixed object, applied to buffer offsets.
         //                        A spread's runtime-only length makes offsets
@@ -478,7 +594,7 @@ impl<'ctx> Codegen<'ctx> {
                 // can claim: the binding's own cleanup still releases it. Storing
                 // the value as-is gave the buffer a second owner of one
                 // allocation, and the two disagreed the moment the array
-                // outlived the binding — `return [v]` had the callee release `v`
+                // outlived the binding, `return [v]` had the callee release `v`
                 // at scope end and the caller release the same element when it
                 // dropped the array it received.
                 //
@@ -503,23 +619,23 @@ impl<'ctx> Codegen<'ctx> {
             !has_spread && owned_elements > 0 && owned_elements < value_elements;
         // A `Copy` element is not an allocation, but the buffer holding the
         // elements is one. Only a literal bound to a name was being released,
-        // so a literal used as a temporary — `[1, 2, 3].map(...)` — leaked its
+        // so a literal used as a temporary, `[1, 2, 3].map(...)`, leaked its
         // buffer.
         //
-        // A literal of *static strings* also allocates a buffer nobody frees —
+        // A literal of *static strings* also allocates a buffer nobody frees,
         // no element is an allocation, but the buffer holding them is one, same
         // as the `Copy` case above. Two earlier attempts at claiming it each
         // aborted every example in `../hello-tyrus` with a double free, both
         // blamed on the buffer escaping into a native callee that frees it
         // (`Promise.all([...])` by name). Re-examined later: `Promise.all`'s
-        // own runtime never frees the caller's buffer at all — it borrows it
-        // and makes its own copy — and reconstructing both original crash
+        // own runtime never frees the caller's buffer at all, it borrows it
+        // and makes its own copy, and reconstructing both original crash
         // shapes measures zero leaks and zero invalid frees today. See
         // `tests/leaks/clean/array-of-static-strings.tyr`.
         //
         // An *empty* literal allocates a buffer too, and claiming it is what
-        // distinguishes `let parts: string[] = []` — which owns a fresh, if
-        // empty, allocation — from `const alias: string[] = other`, which owns
+        // distinguishes `let parts: string[] = []`, which owns a fresh, if
+        // empty, allocation, from `const alias: string[] = other`, which owns
         // nothing and must never release anything. Both reach a binding with no
         // elements to inspect, and only the literal records a plan here, so the
         // binding can tell them apart by whether a plan arrived at all. Without
@@ -583,7 +699,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         // A contained array's buffer lives on the stack, so nothing releases
-        // it — but only when no *element* needs releasing. An owned element
+        // it, but only when no *element* needs releasing. An owned element
         // still has to be freed, and the plan that frees it also frees the
         // buffer, so those arrays stay on the heap where that plan works.
         //
@@ -591,7 +707,7 @@ impl<'ctx> Codegen<'ctx> {
         // the stack allocation up, and it is the one that crashed it: a `Copy`
         // element makes `claims_buffer` true, so an `i32[]` registered a
         // `Buffer` plan and the scope handed the stack slot to `free`. It is in
-        // this same function, a hundred lines below the allocation — not in the
+        // this same function, a hundred lines below the allocation, not in the
         // binding, which was the first guess and was wrong.
         if !on_stack && (claims_elements || claims_buffer || claims_mixed_elements) {
             // A `string[]` is released deeply whatever its elements looked like
@@ -599,14 +715,14 @@ impl<'ctx> Codegen<'ctx> {
             // `TyrusString::release` returns immediately for a value over
             // `.rodata`, so a deep release of a literal of static strings frees
             // the buffer and touches nothing else. The static distinction this
-            // plan exists to make — which elements are allocations — stopped
+            // plan exists to make (which elements are allocations) stopped
             // being answerable here once `push` could add one *later*, and
             // stopped being necessary at the same time, for the same reason.
             //
             // A plain local does not depend on this: mutating one promotes its
             // own runtime ownership mode (`string_array_ownership`), which
             // supersedes the plan. An array held by an object field has no such
-            // slot, so the plan recorded here is the only answer it ever gets —
+            // slot, so the plan recorded here is the only answer it ever gets,
             // and `Buffer` left every element it was given by a later `push` to
             // leak.
             let element_is_string = matches!(transparent_codegen_type(element), Type::Str);
@@ -948,7 +1064,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(self.llvm_type(&element), slot, "array_value")
             .map_err(|error| error.to_string())?;
 
-        // `object` is not always a bound variable — `process.argv[2]` indexes
+        // `object` is not always a bound variable, `process.argv[2]` indexes
         // straight into a freshly computed native array with no binding to
         // ever claim it. Left alone, its `record_owned_native_result` entry
         // dangles in `pending_owned_native_results` past this expression: the
@@ -965,15 +1081,15 @@ impl<'ctx> Codegen<'ctx> {
             } else if matches!(transparent_codegen_type(&element), Type::Str) {
                 let duplicated: BasicValueEnum<'ctx> =
                     self.emit_string_clone(element_value.into_struct_value(), "array_index.owned")?;
-                // This is a fresh allocation the caller now owns — the same
-                // as any other native call result — so it needs the same
+                // This is a fresh allocation the caller now owns, the same
+                // as any other native call result, so it needs the same
                 // registration, or nothing downstream ever claims or frees
                 // it.
                 self.record_owned_native_result(duplicated, element.clone());
                 duplicated
             } else {
                 // No general deep-clone for an arbitrary non-copy, non-`string`
-                // element (e.g. a struct with its own owned fields) yet — no
+                // element (e.g. a struct with its own owned fields) yet, no
                 // native array of one exists today (`cpus(): CpuInfo[]` is the
                 // only case, always used through a binding). Put the array's
                 // pending entry back rather than release something we cannot
@@ -1154,7 +1270,52 @@ impl<'ctx> Codegen<'ctx> {
             .into_int_value())
     }
 
+    /// Array methods that change how many items the array holds.
+    ///
+    /// Only these can break a `@minItems`/`@maxItems` declared on the field the
+    /// array lives in. `reverse`, `fill` and `copyWithin` rearrange or overwrite
+    /// in place and leave the count alone, so re-checking after them would cost
+    /// something and prove nothing.
+    fn array_method_changes_length(method: &str) -> bool {
+        matches!(method, "push" | "unshift" | "pop" | "shift" | "splice")
+    }
+
     pub(super) fn emit_array_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let result = self.emit_array_method_inner(object, method, args)?;
+        // A decoration on the field is a rule about the array, not about the
+        // moment the object was built, so a mutation through the field has to
+        // answer to it. Only the count is re-checked, and only when the method
+        // could have changed it: the elements were each validated as they were
+        // built, and re-walking them here would make a loop of pushes quadratic
+        // for a guarantee that already holds.
+        if Self::array_method_changes_length(method) {
+            if let ExprKind::FieldAccess {
+                object: owner,
+                field,
+            } = object.kind()
+            {
+                if let Some((decorators, ty)) = self.field_decorators(owner, field) {
+                    let mutated = self.emit_expr(object)?;
+                    let owns_collection = self.validation_depth == 0;
+                    if owns_collection {
+                        self.emit_validation_issues_begin();
+                    }
+                    self.emit_validator_checks(mutated, &ty, &decorators, field)?;
+                    if owns_collection {
+                        self.emit_validation_issues_finish();
+                    }
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    fn emit_array_method_inner(
         &mut self,
         object: &Expr,
         method: &str,
@@ -1243,15 +1404,15 @@ impl<'ctx> Codegen<'ctx> {
         // The synchronous counterpart of `async_owned_string_array`: a
         // `string[]` local whose ownership mode is tracked at run time by
         // `string_array_ownership`. Mutating one promotes it to mode `2` first,
-        // so every element it holds afterwards is an allocation the array owns
-        // — which is what lets the mutation run in its owned-string form and
+        // so every element it holds afterwards is an allocation the array owns,
+        // which is what lets the mutation run in its owned-string form and
         // what lets scope exit release the whole array.
         //
         // Before this, a mutation outside an async frame copied the argument's
         // 8 raw pointer bytes into the array and left ownership untouched, so a
         // freshly computed element (`parts.push("item-" + i.toString())`) was
         // released as an ordinary statement temporary right after the call and
-        // the array kept a dangling pointer — a use-after-free that read
+        // the array kept a dangling pointer, a use-after-free that read
         // recycled heap bytes and segfaulted in `strlen` once anything walked
         // the element later.
         // `pop`/`shift` normalize for a different reason than the others: they
@@ -1294,11 +1455,11 @@ impl<'ctx> Codegen<'ctx> {
             || owned_object_string_array
             || sync_tracked_string_array.is_some();
         // `push`/`unshift` specifically may widen further, to a receiver this
-        // function cannot prove anything about at all — an object field
+        // function cannot prove anything about at all, an object field
         // (`bucket.labels.push(...)`, whose `object` is a `FieldAccess`, not an
         // `Ident`, so none of the three checks above ever match it) chief among
         // them. Appending is always safe to store as a clone regardless of
-        // proof, because it can only ever add a new slot — never free an
+        // proof, because it can only ever add a new slot, never free an
         // element already in the array, which is the one thing an unproven
         // receiver could make unsafe (freeing a `.rodata` pointer). `fill`,
         // `splice`, `copyWithin`, `pop` and `shift` all free or hand out an
@@ -1491,7 +1652,7 @@ impl<'ctx> Codegen<'ctx> {
                 // here. Releasing it is the generic pending-owned-native-result
                 // cleanup's job: one call on the header releases every element
                 // and frees the buffer. This branch used to do its own version of
-                // the same work, and both ran — the generic one then walked a
+                // the same work, and both ran, the generic one then walked a
                 // buffer this one had already freed.
                 self.builder
                     .build_load(llvm_array_type, output, "array_splice_result")
@@ -1942,7 +2103,7 @@ impl<'ctx> Codegen<'ctx> {
             "slice" | "concat" | "toReversed" | "with" | "values" => {
                 let output = self.entry_alloca(llvm_array_type, "array_output").unwrap();
                 // A raw byte copy only duplicates each `string` pointer, never
-                // the string it points to — the destination array still frees
+                // the string it points to, the destination array still frees
                 // its own elements at scope exit, so an aliased pointer (or,
                 // for a literal source, a `.rodata` constant) gets freed
                 // wrongly. Every element must be `strdup`ed instead; see
@@ -2097,7 +2258,7 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_abort_if_negative(result, method, "array.method")?;
                 // The helpers above copy bytes. For an element that owns memory
-                // — an inner array, a struct holding a `string` — that copies
+                // (an inner array, a struct holding a `string`) that copies
                 // the pointer and leaves both arrays sharing one allocation,
                 // which each of them frees at scope exit. `string` elements have
                 // their own duplicating helpers (`owned_string` above); every

@@ -1,6 +1,6 @@
 ```tyrus
 import { NetError, resolve } from "tyrus:net";
-import { spawn } from "tyrus:tasks";
+import { spawn } from "tyrus:task";
 
 async function lookup(host: string): Promise<string[]> {
     try {

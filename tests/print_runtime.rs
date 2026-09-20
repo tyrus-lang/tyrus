@@ -2,11 +2,25 @@ use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Tells this binary's scratch projects apart. A name built only from a
+/// timestamp collided whenever two tests reached it inside the same tick, and
+/// since `Drop` removes the whole directory, the loser's binary was gone by the
+/// time it tried to run: `NotFound` from a build that had just succeeded. The
+/// process id and this counter make the name unique by construction, and the
+/// timestamp stays to keep a directory left behind by a crashed run, under a
+/// process id the system later reused, from being adopted as if it were ours.
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn project_root(name: &str) -> std::path::PathBuf {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let suffix = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
     let root = std::env::temp_dir().join(format!("tyrus-{name}-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -98,7 +112,7 @@ fn print_raw_never_appends_a_newline() {
 }
 
 /// `console.warn`/`console.error` still target stderr; `print`/`printRaw`
-/// never do — only `console.log`/`print`/`printRaw` write to stdout.
+/// never do, only `console.log`/`print`/`printRaw` write to stdout.
 #[test]
 fn print_targets_stdout_and_console_warn_error_target_stderr() {
     let root = project_root("print-stream-routing");
@@ -247,8 +261,8 @@ fn print_cr_writes_plain_text_when_stdout_is_not_a_terminal() {
 /// it does not swallow what follows.
 ///
 /// Three regressions in one program. The dispatch used to be reachable only for
-/// a bare variable that had a stack slot, so a union arriving any other way —
-/// an interface field, a call result — fell through to a match arm that emitted
+/// a bare variable that had a stack slot, so a union arriving any other way,
+/// an interface field, a call result, fell through to a match arm that emitted
 /// *nothing at all* and printed an empty value with no diagnostic. And the
 /// branch that did fire `return`ed instead of continuing the argument loop,
 /// dropping every later argument and the trailing newline with them.
@@ -359,7 +373,7 @@ function main(): void {
 /// erased type, and every string-literal variant erases to `string`, so
 /// `"pending"` in `"active" | "inactive" | "pending"` was tagged 0. Nothing
 /// showed it while the payload carried the text and the tag only chose a
-/// renderer — all three renderers being the one for `string`.
+/// renderer, all three renderers being the one for `string`.
 #[test]
 fn a_literal_union_keeps_its_variant_through_every_hop() {
     let root = project_root("print-union-tag");
@@ -539,7 +553,7 @@ const main = (): void => { printWarn("hello"); };
 }
 
 /// A literal union is a value you can compare, branch on, hold in an array, and
-/// call string methods on — five separate refusals from the type checker until
+/// call string methods on, five separate refusals from the type checker until
 /// now, each of which made the type close to unusable.
 ///
 /// Comparing it was `E0308: cannot compare ... with string`; an exhaustive

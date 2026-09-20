@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "Native runtime services for Tyrus programs."
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
 [lib]
 crate-type = ["rlib", "staticlib"]
 
@@ -30,11 +33,21 @@ tyrus-encoding = { path = "../tyrus-encoding" }
 age.workspace = true
 arboard.workspace = true
 axum.workspace = true
+tokio-tungstenite.workspace = true
+rustls-platform-verifier.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tower.workspace = true
+http-body-util.workspace = true
+http-body.workspace = true
+multer.workspace = true
+brotli.workspace = true
 crossterm.workspace = true
 jiff.workspace = true
 dark-light.workspace = true
 directories.workspace = true
 figlet-rs.workspace = true
+flate2.workspace = true
 fontdb.workspace = true
 hostname.workspace = true
 if-addrs.workspace = true
@@ -47,11 +60,12 @@ regex.workspace = true
 unicode-normalization.workspace = true
 unicode-segmentation.workspace = true
 percent-encoding.workspace = true
+httpdate.workspace = true
 tyrus-string = { path = "../tyrus-string" }
 tyrus-validators = { path = "../tyrus-validators" }
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["net", "sync", "time"] }
+tokio = { workspace = true, features = ["net", "signal", "sync", "time"] }
 tower-http.workspace = true
 zeroize.workspace = true
 argon2.workspace = true
@@ -66,6 +80,9 @@ getrandom.workspace = true
 aes-gcm.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
+rcgen.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
 starship-battery.workspace = true
 sys-locale.workspace = true
 sysinfo.workspace = true

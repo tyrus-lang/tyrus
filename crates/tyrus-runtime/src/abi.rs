@@ -3,7 +3,7 @@
 //! These live apart from the rest of `types` because the WASM runtime shares
 //! this file verbatim. Generated code loads and stores at fixed offsets, so a
 //! second declaration of `TyrusArray` in the other crate is a silent ABI break
-//! waiting to happen — there is only one now.
+//! waiting to happen, there is only one now.
 
 use std::ffi::{c_char, c_void};
 use tyrus_string::TyrusString;
@@ -11,7 +11,7 @@ use tyrus_string::TyrusString;
 /// A `string[]` as it crosses the ABI: a borrowed array of `string` values plus
 /// its bounds.
 ///
-/// The elements are the sixteen-byte values themselves, not pointers to them —
+/// The elements are the sixteen-byte values themselves, not pointers to them,
 /// a `string` carries its buffer pointer and its lengths inline, so there is no
 /// separate object to point at.
 #[repr(C)]
@@ -36,8 +36,8 @@ pub struct TyrusArray {
 //
 // A stub that reports "unavailable" still has to accept exactly what generated
 // code passes and return exactly what it expects. These layouts used to be
-// declared only in the native modules that implement them — modules that pull in
-// axum, tokio, sysinfo and friends and so cannot build for wasm — which left the
+// declared only in the native modules that implement them, modules that pull in
+// axum, tokio, sysinfo and friends and so cannot build for wasm, which left the
 // wasm side inventing its own signatures. They live here so both targets read
 // one definition, and the implementation stays where it was.
 
@@ -56,9 +56,23 @@ pub struct OsErrorTaken {
     pub message: TyrusString,
 }
 
+/// A pending `tyrus:http` error, moved out by `tyrus_http_take_error`.
+#[repr(C)]
+pub struct HttpErrorTaken {
+    pub code: TyrusString,
+    pub message: TyrusString,
+}
+
 /// A pending `tyrus:fs` error, moved out by `tyrus_fs_take_error`.
 #[repr(C)]
 pub struct FsErrorTaken {
+    pub code: TyrusString,
+    pub message: TyrusString,
+}
+
+/// A pending `tyrus:process` error, moved out by `tyrus_process_take_error`.
+#[repr(C)]
+pub struct ProcessErrorTaken {
     pub code: TyrusString,
     pub message: TyrusString,
 }
@@ -99,6 +113,12 @@ pub struct CpuUsage {
 
 /// Destructor for a value a promise owns; null when the value needs none.
 pub type TyrusPromiseDrop = Option<unsafe extern "C" fn(*mut c_void)>;
+
+/// A hook asking whoever is producing a promise's value to stop.
+///
+/// Lives here rather than beside the promise because both runtimes have to
+/// spell it the same way, and this module is the one they share.
+pub type TyrusPromiseCancelHook = unsafe extern "C" fn(*mut c_void);
 
 /// Resumes one generated async frame.
 // Reached through the crate root so the alias resolves against whichever

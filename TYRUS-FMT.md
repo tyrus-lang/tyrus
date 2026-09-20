@@ -30,8 +30,8 @@ Controls when an array literal is expanded to multi-line.
 |------------|-------------------------------------|
 | `"simple"` | `"simple"`, `"expand-all"`, `"off"` |
 
-- `"simple"` — expand only when at least one element is a complex expression (function call, method call, nested literal, operator, etc.) Example: `["a", "b", "c"]` stays inline; `[foo(1), bar(2)]` expands.
-- `"expand-all"` — always expand if there are multiple elements.
+- `"simple"`, expand only when at least one element is a complex expression (function call, method call, nested literal, operator, etc.) Example: `["a", "b", "c"]` stays inline; `[foo(1), bar(2)]` expands.
+- `"expand-all"`, always expand if there are multiple elements.
 - `"off"`: never expand an array, even when it exceeds `line_width`.
 
 ---
@@ -44,8 +44,8 @@ Controls blank lines between top-level items (imports, declarations, statements)
 |--------------|--------------------------|
 | `"collapse"` | `"collapse"`, `"off"`    |
 
-- `"collapse"` — add blank lines between imports and items sections and around control flow blocks (if, while, for) inside function bodies. Original blank lines between other statements are preserved.
-- `"off"` — the formatter does not add blank lines. Existing single blank lines are preserved, while repeated blank lines are collapsed.
+- `"collapse"`, add blank lines between imports and items sections and around control flow blocks (if, while, for) inside function bodies. Original blank lines between other statements are preserved.
+- `"off"`, the formatter does not add blank lines. Existing single blank lines are preserved, while repeated blank lines are collapsed.
 
 ---
 
@@ -57,8 +57,8 @@ When enabled, adds a blank line before and after block statements (if, for, for.
 |---------|-----------------|
 | `true`  | `true`, `false` |
 
-- `true` — insert blank lines around block statements and functions.
-- `false` — no extra blank lines; blocks are adjacent to surrounding statements.
+- `true`, insert blank lines around block statements and functions.
+- `false`, no extra blank lines; blocks are adjacent to surrounding statements.
 
 ---
 
@@ -103,8 +103,8 @@ Whether to print a space between curly braces and their content.
 |---------|-----------------|
 | `true`  | `true`, `false` |
 
-- `true` — `{ x: 1 }`
-- `false` — `{x: 1}`
+- `true`, `{ x: 1 }`
+- `false`, `{x: 1}`
 
 ---
 
@@ -116,7 +116,7 @@ Controls placement of the opening brace of code blocks: function bodies and cont
 |----------------|----------------------------------------|
 | `"same-line"`  | `"same-line"`, `"next-line"`, `"off"` |
 
-- `"same-line"` — opening brace stays on the header line:
+- `"same-line"`, opening brace stays on the header line:
 
   ```typescript
   if (cond) {
@@ -124,7 +124,7 @@ Controls placement of the opening brace of code blocks: function bodies and cont
   }
   ```
 
-- `"next-line"` — opening brace drops to its own line, and continuation keywords (`else`, `catch`, `finally`, `while`) start a new line too:
+- `"next-line"`, opening brace drops to its own line, and continuation keywords (`else`, `catch`, `finally`, `while`) start a new line too:
 
   ```typescript
   if (cond)
@@ -149,8 +149,8 @@ Controls whether a trailing newline is added at the end of the file.
 |---------|-----------------|
 | `true`  | `true`, `false` |
 
-- `true` — ensure the file ends with a newline character.
-- `false` — omit the trailing newline.
+- `true`, ensure the file ends with a newline character.
+- `false`, omit the trailing newline.
 
 ---
 
@@ -180,8 +180,8 @@ Controls whether import declarations are sorted alphabetically and grouped by so
 |---------|-----------------|
 | `true`  | `true`, `false` |
 
-- `true` — sort imports alphabetically by module path, ignoring `./`, `../`, `../../` prefixes. Language module imports (`tyrus:…`) are always placed at the top, followed by a blank line, then code imports.
-- `false` — preserve the original import order from the source file.
+- `true`, sort imports alphabetically by module path, ignoring `./`, `../`, `../../` prefixes. Language module imports (`tyrus:…`) are always placed at the top, followed by a blank line, then code imports.
+- `false`, preserve the original import order from the source file.
 
 ---
 
@@ -203,8 +203,8 @@ Controls when an object literal is expanded to multi-line.
 |------------|-------------------------------------|
 | `"simple"` | `"simple"`, `"expand-all"`, `"off"` |
 
-- `"simple"` — expand only when at least one value is a complex expression. Example: `{ x: 1, y: 2 }` stays inline; `{ x: foo(1) }` expands.
-- `"expand-all"` — always expand if there are multiple fields.
+- `"simple"`, expand only when at least one value is a complex expression. Example: `{ x: 1, y: 2 }` stays inline; `{ x: foo(1) }` expands.
+- `"expand-all"`, always expand if there are multiple fields.
 - `"off"`: never expand an object, even when it exceeds `line_width`.
 
 ---
@@ -217,7 +217,7 @@ Controls how pipeline chains with more than one `|>` are printed.
 |------------------|---------------------------------------|
 | `"line-by-line"` | `"line-by-line"`, `"inline"`, `"off"` |
 
-- `"line-by-line"` — print each pipeline step on its own line:
+- `"line-by-line"`, print each pipeline step on its own line:
 
   ```typescript
   const result = value
@@ -225,7 +225,7 @@ Controls how pipeline chains with more than one `|>` are printed.
       |> second(%);
   ```
 
-- `"inline"` — keep the pipeline chain on one line:
+- `"inline"`, keep the pipeline chain on one line:
 
   ```typescript
   const result = value |> first |> second(%);
@@ -243,7 +243,7 @@ Controls whether a top-level function declaration is forced to a `const` bound t
 |---------|-----------------|
 | `false` | `true`, `false` |
 
-- `false` — leave each declaration in whichever form it was written, so a file can freely mix `function` declarations and arrow-bound `const`s:
+- `false`, leave each declaration in whichever form it was written, so a file can freely mix `function` declarations and arrow-bound `const`s:
 
   ```typescript
   function main(): void {
@@ -255,7 +255,7 @@ Controls whether a top-level function declaration is forced to a `const` bound t
   };
   ```
 
-- `true` — force every declaration to the arrow form, regardless of how it was written:
+- `true`, force every declaration to the arrow form, regardless of how it was written:
 
   ```typescript
   const main = (): void => {
@@ -289,8 +289,8 @@ Removes unused import specifiers when enabled. If all specifiers in an import de
 |---------|-----------------|
 | `true`  | `true`, `false` |
 
-- `true` — remove imported names that are not used in values or type positions.
-- `false` — keep imports exactly as parsed, only formatting their layout.
+- `true`, remove imported names that are not used in values or type positions.
+- `false`, keep imports exactly as parsed, only formatting their layout.
 
 ---
 

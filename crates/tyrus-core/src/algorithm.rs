@@ -1698,7 +1698,7 @@ pub fn hld_interface_fields() -> Vec<Field> {
 // `Centroid` is built by `centroidDecomposition(adj)` over an undirected tree
 // given as an adjacency list (`adj[v]` holds the neighbors of vertex `v`) and
 // turns it into a centroid tree. `parentOf(v)` returns the centroid-tree parent
-// of `v` (`T?` — the global centroid root has none); `depth(v)` returns its
+// of `v` (`T?`, the global centroid root has none); `depth(v)` returns its
 // depth in the centroid tree (root depth 0).
 
 pub fn centroid_interface_fields() -> Vec<Field> {
@@ -1766,12 +1766,12 @@ pub fn algorithm_error_fields() -> Vec<Field> {
 // union so both call shapes type-check. Returns stay index-based (`usize`) and
 // distances are `i32` for both forms.
 
-/// `usize[][]` — adjacency list: `adj[v]` holds the neighbors of vertex `v`.
+/// `usize[][]`, adjacency list: `adj[v]` holds the neighbors of vertex `v`.
 fn unweighted_adjacency() -> Type {
     Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))
 }
 
-/// `(usize, i32)[][]` — weighted adjacency: `adj[v]` holds `(neighbor, weight)`.
+/// `(usize, i32)[][]`, weighted adjacency: `adj[v]` holds `(neighbor, weight)`.
 fn weighted_adjacency() -> Type {
     Type::Array(Box::new(Type::Array(Box::new(Type::Tuple(vec![
         Type::Usize,
@@ -1779,7 +1779,7 @@ fn weighted_adjacency() -> Type {
     ])))))
 }
 
-/// `(i32?)[][]` — weight matrix: `m[u][v]` is the edge weight or absent.
+/// `(i32?)[][]`, weight matrix: `m[u][v]` is the edge weight or absent.
 fn weight_matrix() -> Type {
     Type::Array(Box::new(Type::Array(Box::new(Type::Optional(Box::new(
         Type::I32,
@@ -1790,7 +1790,7 @@ fn capacity_matrix() -> Type {
     Type::Array(Box::new(Type::Array(Box::new(Type::I32))))
 }
 
-/// Any `Graph<N, i32>` handle — accepted alongside the plain array forms.
+/// Any `Graph<N, i32>` handle, accepted alongside the plain array forms.
 fn any_weighted_graph() -> Type {
     Type::Graph(Box::new(Type::Infer), Box::new(Type::I32))
 }
@@ -1844,13 +1844,13 @@ fn optional_usize_array() -> Type {
     Type::Optional(Box::new(usize_array()))
 }
 
-/// `[path, distance]` — the shortest path and its total weight, absent when the
+/// `[path, distance]`, the shortest path and its total weight, absent when the
 /// destination is unreachable.
 fn path_with_distance() -> Type {
     Type::Optional(Box::new(Type::Tuple(vec![usize_array(), Type::I32])))
 }
 
-/// `[distances, previous]` — distance from `start` per vertex and the previous
+/// `[distances, previous]`, distance from `start` per vertex and the previous
 /// vertex on a shortest path (absent for `start` itself).
 fn distances_with_previous() -> Type {
     Type::Tuple(vec![
@@ -1891,7 +1891,7 @@ fn path_algorithm_export(target: &str, params: Vec<Type>, ret: Type, throws: boo
 /// Codegen holds the *target* (`__tyrus_algorithm_dijkstra`), not the exported
 /// name, so it cannot ask `native_export_info`. Without this, a call whose
 /// declared return is already `T?` reads as having no type at all, and the
-/// binding boxes it a second time — a pointer stored where the payload should
+/// binding boxes it a second time, a pointer stored where the payload should
 /// be, which reads back as an empty array and a zero.
 pub fn algorithm_target_return_type(target: &str) -> Option<Type> {
     algorithm_builtins().into_values().find_map(|info| {
@@ -1905,13 +1905,13 @@ pub fn algorithm_target_return_type(target: &str) -> Option<Type> {
     })
 }
 
-/// Whether `target` is the runtime symbol of a native collection constructor —
+/// Whether `target` is the runtime symbol of a native collection constructor,
 /// a call that always hands back a freshly allocated handle the caller owns.
 ///
 /// Derived from [`algorithm_builtins`] rather than listed by hand: a
 /// constructor is exactly the entry whose declared return type is the
 /// builtin's own name (`SortedSet(): SortedSet`), which is true of every
-/// collection in this module and of nothing else in it — the free functions
+/// collection in this module and of nothing else in it, the free functions
 /// return arrays, numbers or booleans. A collection added later is recognized
 /// the day it is registered, with nothing here to update.
 pub fn is_collection_constructor_target(target: &str) -> bool {

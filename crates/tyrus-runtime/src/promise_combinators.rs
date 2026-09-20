@@ -66,6 +66,7 @@ struct TypedAllSettledContext {
     payload_offset: usize,
     fulfilled_value_offset: usize,
     rejected_reason_offset: usize,
+    rejected_code_offset: usize,
     drop_array: TyrusPromiseDrop,
 }
 
@@ -100,6 +101,20 @@ unsafe extern "C" fn materialize_typed_all(
     }
     for index in 0..list.len {
         let item = &mut *list.items.add(index);
+        if context.element_size == 0 {
+            // A `void` promise fulfils with no payload. Nothing is moved into
+            // the result, so anything an item does hold is still its own and
+            // is released here rather than leaked with the list.
+            if !item.value.is_null() {
+                match item.drop_value {
+                    Some(drop_value) => drop_value(item.value),
+                    None => free(item.value),
+                }
+            }
+            item.value = ptr::null_mut();
+            item.drop_value = None;
+            continue;
+        }
         if item.value.is_null() {
             free(data);
             return crate::tyrus_promise_reject(TyrusString::literal(
@@ -168,11 +183,16 @@ unsafe extern "C" fn materialize_typed_all_settled(
             *target = 1;
             *target.add(context.payload_offset).cast::<TyrusString>() =
                 TyrusString::literal("rejected");
-            // The reason moves into the struct, so the payload stops owning it
-            // — one owner at a time is what keeps this from double freeing.
+            // The reason moves into the struct, so the payload stops owning it,
+            // one owner at a time is what keeps this from double freeing.
             *target
                 .add(context.rejected_reason_offset)
                 .cast::<TyrusString>() = std::mem::replace(&mut item.error, TyrusString::null());
+            // `Error` carries a `code`; a settled list keeps only the text, so
+            // the reason gets the code a rejection without one has.
+            *target
+                .add(context.rejected_code_offset)
+                .cast::<TyrusString>() = TyrusString::literal("ERR_RUNTIME");
         }
     }
     let array = Box::new(TyrusArray {
@@ -502,11 +522,9 @@ pub unsafe extern "C" fn tyrus_promise_all_typed(
     element_size: usize,
     drop_array: TyrusPromiseDrop,
 ) -> *mut TyrusPromise {
-    if element_size == 0 {
-        return crate::tyrus_promise_reject(TyrusString::literal(
-            "Promise.all requires a sized payload",
-        ));
-    }
+    // An `element_size` of zero is a `Promise<void>[]`: the result is a
+    // `void[]` whose length is the input count and whose buffer is null.
+    // Code generation only emits zero for a `void` payload.
     let raw = tyrus_promise_all(inputs, len);
     let context = Box::new(TypedAllContext {
         element_size,
@@ -531,6 +549,7 @@ pub unsafe extern "C" fn tyrus_promise_all_settled_typed(
     payload_offset: usize,
     fulfilled_value_offset: usize,
     rejected_reason_offset: usize,
+    rejected_code_offset: usize,
     drop_array: TyrusPromiseDrop,
 ) -> *mut TyrusPromise {
     if element_size == 0 || result_size == 0 {
@@ -545,6 +564,7 @@ pub unsafe extern "C" fn tyrus_promise_all_settled_typed(
         payload_offset,
         fulfilled_value_offset,
         rejected_reason_offset,
+        rejected_code_offset,
         drop_array,
     });
     let output = crate::promise_chains::tyrus_promise_then(
@@ -609,13 +629,17 @@ mod tests {
             // The layout the codegen computes for `Settled<i32>`, spelled out:
             // a one-byte tag, the `"fulfilled"`/`"rejected"` status string at
             // the first eight-byte boundary after it, and the variant payload
-            // after that status. The status is a whole `string` value — sixteen
-            // bytes, not a pointer's eight — so every offset past it moved when
+            // after that status. The status is a whole `string` value, sixteen
+            // bytes, not a pointer's eight, so every offset past it moved when
             // the representation changed, and this test overflowed its own slot
             // until it did too.
-            const RESULT_SIZE: usize = 40;
+            //
+            // The rejected payload is an `Error`, `message` then `code`, so the
+            // widest variant ends at 24 + 16 + 16.
+            const RESULT_SIZE: usize = 56;
             const STATUS_OFFSET: usize = 8;
             const PAYLOAD_OFFSET: usize = 24;
+            const REASON_CODE_OFFSET: usize = 40;
             let settled = tyrus_promise_all_settled_typed(
                 settled_inputs.as_ptr(),
                 settled_inputs.len(),
@@ -624,6 +648,7 @@ mod tests {
                 STATUS_OFFSET,
                 PAYLOAD_OFFSET,
                 PAYLOAD_OFFSET,
+                REASON_CODE_OFFSET,
                 Some(drop_test_array),
             );
             assert_eq!(crate::tyrus_async_block_on(settled), 0);
@@ -637,9 +662,37 @@ mod tests {
             let reason = &*second.add(PAYLOAD_OFFSET).cast::<TyrusString>();
             assert_eq!(reason.as_str(), "expected");
             std::ptr::read(reason as *const TyrusString).release();
+            let code = &*second.add(REASON_CODE_OFFSET).cast::<TyrusString>();
+            assert_eq!(code.as_str(), "ERR_RUNTIME");
             free(array.data);
             tyrus_promise_free(settled);
             for input in settled_inputs {
+                tyrus_promise_free(input);
+            }
+        }
+    }
+
+    /// `Promise.all` over `Promise<void>` values: each input fulfils with no
+    /// payload, so the typed result is a `void[]` with the input count as its
+    /// length and no buffer. Waiting on several `pipeTo()` calls is this shape.
+    #[test]
+    fn typed_all_over_void_payloads_counts_inputs_without_a_buffer() {
+        unsafe {
+            let inputs = [
+                crate::tyrus_promise_resolve_void(),
+                crate::tyrus_promise_resolve_void(),
+            ];
+            let output =
+                tyrus_promise_all_typed(inputs.as_ptr(), inputs.len(), 0, Some(drop_test_array));
+            assert_eq!(crate::tyrus_async_block_on(output), 0);
+            assert_ne!(tyrus_promise_state(output), TYRUS_PROMISE_REJECTED);
+            let (payload, drop_payload) = tyrus_promise_take_payload(output);
+            let array = &*payload.cast::<TyrusArray>();
+            assert_eq!(array.len, 2);
+            assert!(array.data.is_null());
+            drop_payload.unwrap()(payload);
+            tyrus_promise_free(output);
+            for input in inputs {
                 tyrus_promise_free(input);
             }
         }

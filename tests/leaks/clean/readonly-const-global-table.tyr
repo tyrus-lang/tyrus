@@ -3,7 +3,7 @@
 //
 // It is a separate case because the qualifier used to disqualify the
 // declaration: `is_constant_array_literal` matched `Type::Array` only, so a
-// readonly array — the best candidate there is for read-only memory — was the
+// readonly array (the best candidate there is for read-only memory) was the
 // one shape that never reached it, and fell back to a heap buffer. This case
 // fails the day that regresses, because the count it produces depends on the
 // table being read correctly on every iteration.

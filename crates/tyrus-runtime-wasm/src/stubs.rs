@@ -13,7 +13,7 @@ pub(crate) type BoxedPayload = *mut std::ffi::c_void;
 fn box_value_string(value: &str) -> BoxedPayload {
     // Declared rather than reached through `libc`, which has no `malloc` for
     // `wasm32-unknown-unknown`: on wasm this resolves to this crate's own
-    // export over `dlmalloc`, and on the host — where these tests run — to the
+    // export over `dlmalloc`, and on the host (where these tests run) to the
     // system's. The box is freed with `free`, so it has to come from the
     // matching allocator, which is exactly what the C symbols guarantee.
     extern "C" {
@@ -31,7 +31,7 @@ use std::ptr;
 
 // ── format string processor ─────────────────────────────────────────────────
 
-/// Trait for writing formatted bytes — implemented by stdout/stderr targets and
+/// Trait for writing formatted bytes, implemented by stdout/stderr targets and
 /// by a memory buffer for `snprintf`/`sprintf`.
 ///
 /// Only the libc shims use these, and those exist solely on `wasm32`: defining
@@ -246,7 +246,7 @@ unsafe fn format_into(
 
 /// Minimal printf implementation for WASM sandbox.
 /// Accepts 2 args because LLVM lowers `printf(ptr, ...)` to `(ptr, ptr) -> i32`
-/// on wasm32 — second ptr is the hidden variadic args pointer.
+/// on wasm32, second ptr is the hidden variadic args pointer.
 ///
 /// # Safety
 /// `format` must be a valid NUL-terminated C string.
@@ -316,7 +316,7 @@ pub unsafe extern "C" fn sprintf(
 }
 
 /// Minimal snprintf for WASM sandbox.
-/// LLVM declares `snprintf(ptr, i64, ptr, ...)` — size is i64 on wasm32.
+/// LLVM declares `snprintf(ptr, i64, ptr, ...)`, size is i64 on wasm32.
 /// When buf is null or size is 0, returns the number of bytes that would
 /// have been written (measurement mode used by template strings).
 ///
@@ -395,7 +395,7 @@ pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
     alloc(layout).cast()
 }
 
-/// Minimal free for WASM sandbox — no-op.
+/// Minimal free for WASM sandbox, no-op.
 ///
 /// The WASM sandbox is ephemeral (one program execution per instance) and the
 /// browser reclaims all memory when the `WebAssembly.Instance` is destroyed.
@@ -431,7 +431,7 @@ pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
 }
 
 /// Minimal calloc for WASM sandbox.
-/// Codegen declares `calloc(usize, usize) -> ptr` — must match `usize` width.
+/// Codegen declares `calloc(usize, usize) -> ptr`, must match `usize` width.
 ///
 /// # Safety
 /// `nmemb` and `size` must be valid.
@@ -696,7 +696,7 @@ pub extern "C" fn labs(x: i64) -> i64 {
     x.abs()
 }
 
-/// fflush stub — no-op in WASM sandbox (output is captured immediately).
+/// fflush stub, no-op in WASM sandbox (output is captured immediately).
 ///
 /// # Safety
 /// `stream` is ignored.
@@ -706,7 +706,7 @@ pub unsafe extern "C" fn fflush(_stream: *mut c_void) -> i32 {
     0
 }
 
-/// perror stub — writes to stderr in WASM sandbox.
+/// perror stub, writes to stderr in WASM sandbox.
 ///
 /// # Safety
 /// `msg` must be a valid NUL-terminated C string or null.
@@ -725,10 +725,10 @@ pub unsafe extern "C" fn perror(msg: *const c_char) {
     }
 }
 
-/// exit stub — triggers a WASM trap in the sandbox.
+/// exit stub, triggers a WASM trap in the sandbox.
 ///
 /// # Safety
-/// `code` is the exit code (ignored — trap is unconditional).
+/// `code` is the exit code (ignored, trap is unconditional).
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn exit(_code: i32) -> ! {
@@ -926,7 +926,7 @@ pub unsafe extern "C" fn tyrus_crypto_rand_ulid() -> TyrusString {
 /// The native side writes through libc's `FILE*` so its bytes interleave
 /// correctly with the generated code's own `printf` calls. There is no `FILE*`
 /// here: the sandbox collects both streams in its own buffers, which the host
-/// reads out after the run. What has to match is the *length* rule — write the
+/// reads out after the run. What has to match is the *length* rule, write the
 /// recorded byte count, not up to a terminator, since the buffer has none.
 ///
 /// # Safety
@@ -964,7 +964,7 @@ pub unsafe extern "C" fn tyrus_stderr_lock_end() {}
 
 // ── Figlet stub ─────────────────────────────────────────────────────────────
 
-// ── Promise stubs (minimal — needed for linking) ────────────────────────────
+// ── Promise stubs (minimal, needed for linking) ────────────────────────────
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_new() -> *mut c_void {
@@ -991,7 +991,7 @@ pub unsafe extern "C" fn tyrus_drop_async_string_array(_: *mut c_void) {}
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_drop_promise_closure_context(_: *mut c_void) {}
 
-// ── Regex stubs (basic — real regex needs a WASM-compatible crate) ───────────
+// ── Regex stubs (basic, real regex needs a WASM-compatible crate) ───────────
 
 // ── Net stubs ───────────────────────────────────────────────────────────────
 

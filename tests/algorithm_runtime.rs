@@ -5,6 +5,15 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Tells this binary's scratch projects apart. A name built only from a
+/// timestamp collided whenever two tests reached it inside the same tick, and
+/// since `Drop` removes the whole directory, the loser's binary was gone by the
+/// time it tried to run: `NotFound` from a build that had just succeeded. The
+/// process id and this counter make the name unique by construction, and the
+/// timestamp stays to keep a directory left behind by a crashed run, under a
+/// process id the system later reused, from being adopted as if it were ours.
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct AlgorithmProject {
     root: PathBuf,
     name: String,
@@ -12,10 +21,15 @@ struct AlgorithmProject {
 
 impl AlgorithmProject {
     fn new(source: &str) -> Self {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let suffix = format!(
+            "{}-{}-{}",
+            std::process::id(),
+            PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
         let name = format!("algorithm-runtime-{suffix}");
         let root = std::env::temp_dir().join(&name);
         fs::create_dir_all(root.join("src")).unwrap();
@@ -246,8 +260,11 @@ fn bubble_sort_info_exposes_independent_snapshots_and_metrics() {
 const main = (): void => {
     const input: i32[] = [4, 1, 3, 2];
     const info: BubbleSortInfo = bubbleSortInfo(input);
-    let original: i32[] = info.originalValues;
-    const sorted: i32[] = info.sortedValues;
+    // Copied, not aliased: reading the field into a binding would hand a second
+    // owner the same buffer, and writing through either would be visible in the
+    // other. The spread is what makes the snapshot the name promises.
+    let original: i32[] = [...info.originalValues];
+    const sorted: i32[] = [...info.sortedValues];
     original[0] = 8;
     console.log(input[0], input[1], input[2], input[3]);
     console.log(original[0], original[1], original[2], original[3]);
@@ -3498,7 +3515,7 @@ function runChecks(): void {
     console.log(bh.len());
     console.log("assert:", 0);
 
-    // pop and peek on empty heap — result is uninitialized but should not crash
+    // pop and peek on empty heap, result is uninitialized but should not crash
     bh.pop();
     bh.peek();
 
@@ -4523,7 +4540,7 @@ fn deque_pop_front_back_empty() {
 function runChecks(): void {
     const dq = Deque<i32>();
 
-    // pop and peek on empty deque — result is uninitialized but should not crash
+    // pop and peek on empty deque, result is uninitialized but should not crash
     dq.popFront();
     dq.popBack();
     dq.peekFront();
@@ -7025,7 +7042,7 @@ fn a_collection_returned_from_a_function_is_released_by_its_caller() {
     //
     // The risk in fixing it is the opposite failure, which is worse than the
     // leak: a caller that claims a handle it does not own frees memory the
-    // callee's caller still holds. `passthrough` is here for exactly that —
+    // callee's caller still holds. `passthrough` is here for exactly that,
     // it returns its own parameter, so the handle it hands back is borrowed,
     // and a claim on it would be a double free of `made` at scope exit. The
     // program using both afterwards is what proves the two are told apart.
@@ -7094,7 +7111,7 @@ const main = (): void => {
 #[test]
 fn returning_out_of_a_for_of_over_a_native_iterable_keeps_the_element_alive() {
     // The array behind `g.nodes()` is released when the loop ends, and a
-    // `return` inside the loop never reaches that block — it leaked
+    // `return` inside the loop never reaches that block, it leaked
     // (`tests/leaks/clean/for-of-return-native-iterable.tyr`). Releasing it on
     // the return path instead raises the opposite question, which is what this
     // asserts: the value being returned lives *inside* the array about to be
@@ -7168,7 +7185,7 @@ fn a_closure_inside_a_for_of_does_not_release_its_callers_iterable() {
     // the other ownership stacks already guard against: a closure body is
     // emitted while the enclosing function's loop is still on the stack, so a
     // `return` inside the closure would emit that release into a *different*
-    // LLVM function — a cross-function reference. Confirmed by building a
+    // LLVM function, a cross-function reference. Confirmed by building a
     // compiler without the swap: `invalid LLVM IR: "Instruction does not
     // dominate all uses"` on exactly this program.
     let project = AlgorithmProject::new(
@@ -7223,7 +7240,7 @@ const main = (): void => {
 #[test]
 fn a_throw_caught_in_the_same_function_leaves_outer_bindings_alone() {
     // `emit_throw` released every owned binding in the function, including
-    // those declared outside the `try` that catches it — and the code after
+    // those declared outside the `try` that catches it, and the code after
     // the `catch` released them again. Two `free` calls on one buffer, with a
     // read of that buffer in between. The assertion that matters is the one
     // after the `catch`: reading `items.length` there was a use-after-free,
@@ -7284,4 +7301,41 @@ const main = (): void => {
         "caught\nassert: caught\n2\nassert: 2\nleft\nassert: left\n"
     );
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn path_algorithms_read_a_graph_literal_written_in_the_call_with_the_declared_layout() {
+    // The literal once took the type its own numbers suggested: an empty `[]`
+    // left it without one and did not compile, and a negative weight made it
+    // nested integer arrays that the runtime read as `[usize, i32]` pairs, out
+    // of bounds.
+    let project = AlgorithmProject::new(
+        r#"import { AlgorithmError, bellmanFord, floydWarshall } from "tyrus:algorithm";
+
+const main = (): void => {
+    try {
+        const shortest = bellmanFord([[[1, 2]], [[2, -1]], []], 0);
+        console.log(shortest[0]);
+        const cycle = bellmanFord([[[1, 1]], [[0, -3]]], 0);
+        console.log(cycle[0]);
+    } catch (error: AlgorithmError) {
+        console.log(error.code);
+    }
+    const distances = floydWarshall([[0, 4], [1, 0]]);
+    console.log(distances[0][1] ?? -1);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[0, 2, 1]\nERR_ALGORITHM_NEGATIVE_CYCLE\n4\n"
+    );
 }

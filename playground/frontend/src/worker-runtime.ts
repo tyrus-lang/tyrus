@@ -28,8 +28,8 @@ function postResponse(response: WorkerResponse): void {
 
 function describeTrap(err: unknown, stderrText: string): string {
     // Only the *last* stderr line describes what stopped the program. Earlier
-    // lines are ordinary diagnostics the program emitted while still running —
-    // an unavailable-API notice, for instance — and reporting one of those as
+    // lines are ordinary diagnostics the program emitted while still running,
+    // an unavailable-API notice, for instance, and reporting one of those as
     // the cause blamed the wrong thing entirely.
     const lastLine = stderrText.split('\n').filter((line) => line.trim()).pop() ?? '';
 

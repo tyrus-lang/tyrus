@@ -534,7 +534,7 @@ fn accepts_borrow_that_ends_before_await_without_a_nested_block() {
     // compile end to end, because a separate rule in the type checker
     // (`async-owned-local-unsupported`) rejects any non-Copy local declared
     // before the last lowerable `await` on the grounds that the async frame has
-    // nowhere to store it — a positional rule that shares a contract with code
+    // nowhere to store it, a positional rule that shares a contract with code
     // generation and knows nothing about liveness. Relaxing it the same way is
     // a change to that contract, not to this file.
     let errors = errors_for(
@@ -1022,7 +1022,7 @@ fn call_returning_a_non_function_is_still_not_callable() {
 #[test]
 fn native_promise_static_methods_are_not_treated_as_undeclared_variables() {
     let errors = errors_for(
-        "async function main(): Promise<void> { const failure: Error = { message: \"boom\" }; await Promise.reject(failure); }",
+        "async function main(): Promise<void> { const failure: Error = { message: \"boom\", code: \"ERR_BOOM\" }; await Promise.reject(failure); }",
     );
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
 }
@@ -1041,6 +1041,146 @@ fn chained_comparison_reads_a_non_copy_middle_term_only_once() {
             console.log(a === b === c); \
             console.log(b); \
         };",
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+const BASKET: &str = "interface Basket { items: string[]; label: string; }";
+
+#[test]
+fn a_field_moved_out_leaves_the_other_fields_usable() {
+    let errors = errors_for(&format!(
+        "{BASKET} const main = (): void => {{ const basket: Basket = {{ items: [\"a\"], label: \"x\" }}; const taken: string[] = basket.items; console.log(taken.length); console.log(basket.label); }};"
+    ));
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn a_moved_field_cannot_be_read_again() {
+    let errors = errors_for(&format!(
+        "{BASKET} const main = (): void => {{ const basket: Basket = {{ items: [\"a\"], label: \"x\" }}; const taken: string[] = basket.items; console.log(basket.items.length); }};"
+    ));
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value: `basket.items`")),
+        "errors: {errors:?}"
+    );
+}
+
+#[test]
+fn a_value_with_a_moved_field_cannot_be_used_whole() {
+    let errors = errors_for(&format!(
+        "{BASKET} const keep = (basket: Basket): void => {{}}; const main = (): void => {{ const basket: Basket = {{ items: [\"a\"], label: \"x\" }}; const taken: string[] = basket.items; keep(basket); }};"
+    ));
+    assert!(
+        errors.iter().any(|error| error
+            .contains("use of moved value: `basket` (its field `items` was moved out)")),
+        "errors: {errors:?}"
+    );
+}
+
+#[test]
+fn assigning_a_moved_field_gives_it_back() {
+    let errors = errors_for(&format!(
+        "{BASKET} const main = (): void => {{ let basket: Basket = {{ items: [\"a\"], label: \"x\" }}; const taken: string[] = basket.items; basket.items = []; console.log(basket.items.length); console.log(taken.length); }};"
+    ));
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn a_field_without_an_annotation_is_moved_too() {
+    let errors = errors_for(&format!(
+        "{BASKET} const main = (): void => {{ const basket: Basket = {{ items: [\"a\"], label: \"x\" }}; const taken = basket.items; console.log(basket.items.length); }};"
+    ));
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value: `basket.items`")),
+        "errors: {errors:?}"
+    );
+}
+
+#[test]
+fn a_field_of_a_validated_value_is_not_moved_out() {
+    let errors = errors_for(
+        "interface Account { @minLength(1) name: string; tags: string[]; } const main = (): void => { const account: Account = { name: \"ada\", tags: [] }; const tags: string[] = account.tags; };",
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("cannot move out of `account`")
+                && error.contains("validation rules")),
+        "errors: {errors:?}"
+    );
+}
+
+#[test]
+fn a_binding_declared_with_another_type_than_its_field_is_not_moved() {
+    let errors = errors_for(
+        "interface Profile { nickname?: string; } const main = (): void => { const profile: Profile = { nickname: \"ada\" }; if (profile.nickname) { const nickname: string = profile.nickname; } };",
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("cannot move out of `profile`")
+                && error.contains("change shape")),
+        "errors: {errors:?}"
+    );
+}
+
+#[test]
+fn a_move_on_one_branch_counts_after_the_branch() {
+    let errors = errors_for(&format!(
+        "{BASKET} const main = (flag: boolean): void => {{ const basket: Basket = {{ items: [\"a\"], label: \"x\" }}; if (flag) {{ const taken: string[] = basket.items; }} console.log(basket.items.length); }};"
+    ));
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("use of moved value: `basket.items`")),
+        "errors: {errors:?}"
+    );
+}
+
+#[test]
+fn moving_a_binding_from_outside_a_loop_is_refused() {
+    // The body runs again with the value already moved: both passes released
+    // the same buffer, and the program hung without printing anything.
+    let errors = errors_for(
+        "const main = (): void => { const names: string[] = [\"a\"]; let round: i32 = 0; while (round < 2) { const taken: string[] = names; round += 1; } };",
+    );
+    assert!(
+        errors.iter().any(|error| error
+            .contains("use of moved value: `names` (moved in the previous iteration of the loop)")),
+        "errors: {errors:?}"
+    );
+}
+
+#[test]
+fn moving_a_field_from_outside_a_loop_is_refused() {
+    let errors = errors_for(&format!(
+        "{BASKET} const main = (): void => {{ const basket: Basket = {{ items: [\"a\"], label: \"x\" }}; for (const round of [1, 2]) {{ const taken: string[] = basket.items; }} }};"
+    ));
+    assert!(
+        errors.iter().any(|error| error.contains(
+            "use of moved value: `basket.items` (moved in the previous iteration of the loop)"
+        )),
+        "errors: {errors:?}"
+    );
+}
+
+#[test]
+fn a_loop_that_gives_the_field_back_each_pass_may_move_it() {
+    let errors = errors_for(&format!(
+        "{BASKET} const main = (): void => {{ let basket: Basket = {{ items: [\"a\"], label: \"x\" }}; for (const round of [1, 2]) {{ const taken: string[] = basket.items; basket.items = []; }} }};"
+    ));
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn a_loop_that_leaves_right_after_the_move_may_move() {
+    let errors = errors_for(
+        "const main = (): void => { const names: string[] = [\"a\"]; while (true) { const taken: string[] = names; break; } };",
     );
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
 }

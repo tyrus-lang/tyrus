@@ -5,7 +5,7 @@ use tyrus_core::ast::ExprKind;
 use tyrus_core::ast::FloatLiteral;
 use tyrus_core::ast::StmtKind;
 
-/// Whether `text` is a plain finite decimal literal — optional sign, digits, an
+/// Whether `text` is a plain finite decimal literal, optional sign, digits, an
 /// optional fraction, and an optional decimal exponent. This is the only shape
 /// [`const_float_literal`] will hand to LLVM's string parser, which has no
 /// error path of its own.
@@ -31,7 +31,7 @@ fn is_plain_decimal_literal(text: &str) -> bool {
 ///
 /// Going through the `f64` value instead would round twice: once into `f64` at
 /// parse time and again into `ty`. For `f128` that is not a rounding nicety but
-/// real data loss — the extra ~60 mantissa bits arrive as zeros, so the wider
+/// real data loss, the extra ~60 mantissa bits arrive as zeros, so the wider
 /// type silently delivered `f64` precision.
 pub(super) fn const_float_literal<'ctx>(
     ty: FloatType<'ctx>,
@@ -80,6 +80,9 @@ pub(super) fn transparent_codegen_type(ty: &Type) -> &Type {
         Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => {
             transparent_codegen_type(inner)
         }
+        // What a function type throws is checked, not represented: the value
+        // is the function itself.
+        Type::Throws { function, .. } => transparent_codegen_type(function),
         _ => ty,
     }
 }
@@ -171,6 +174,13 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
         Type::Ref(inner) => Type::Ref(Box::new(substitute_type(inner, substitutions))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute_type(inner, substitutions))),
         Type::Optional(inner) => Type::Optional(Box::new(substitute_type(inner, substitutions))),
+        Type::Throws { function, effects } => Type::Throws {
+            function: Box::new(substitute_type(function, substitutions)),
+            effects: effects
+                .iter()
+                .map(|effect| substitute_type(effect, substitutions))
+                .collect(),
+        },
         Type::Function { params, ret } => Type::Function {
             params: params
                 .iter()
@@ -244,6 +254,7 @@ pub(super) fn infer_codegen_generics(
 pub(super) fn mangle_type(ty: &Type) -> String {
     match ty {
         Type::Infer => "inferred".to_string(),
+        Type::Throws { function, .. } => mangle_type(function),
         Type::I8 => "i8".to_string(),
         Type::I16 => "i16".to_string(),
         Type::I32 => "i32".to_string(),
@@ -431,13 +442,13 @@ pub(super) fn is_functional_array_method(method: &str) -> bool {
     tyrus_core::type_checker::is_functional_array_method_surface(method) || method == "count"
 }
 
-/// Whether `ty` is an opaque native collection handle — a pointer the runtime
+/// Whether `ty` is an opaque native collection handle, a pointer the runtime
 /// allocated and only the runtime can free.
 ///
 /// The companion of `emit_owned_native_value_free`'s collection
 /// arms: this answers *whether* one of them applies, that match answers *which*
 /// one. The two lists have to agree, and a type present there but missing here
-/// is a leak rather than a crash — a handle nobody claims is a handle nobody
+/// is a leak rather than a crash, a handle nobody claims is a handle nobody
 /// releases, which is exactly how a `SortedSet` returned out of a function
 /// leaked (`tests/leaks/`). The match has no wildcard arm for that reason: a
 /// `Type` variant added later stops compiling here until someone says which
@@ -450,6 +461,7 @@ pub(super) fn is_functional_array_method(method: &str) -> bool {
 /// separate answer.
 pub(super) fn native_collection_handle(ty: &Type) -> bool {
     match ty {
+        Type::Throws { function, .. } => native_collection_handle(function),
         Type::Map(_, _)
         | Type::Set(_)
         | Type::BinaryHeap(_)

@@ -9,7 +9,7 @@
 #      and verifies they are in sync (xtask --check);
 #   2. regenerates the tree-sitter parser from grammar.js;
 #   3. builds and installs the VS Code extension (scripts/code);
-#   4. the other editors load their files directly from this repo — just reload.
+#   4. the other editors load their files directly from this repo, just reload.
 
 set -euo pipefail
 

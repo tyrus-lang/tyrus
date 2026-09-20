@@ -39,12 +39,18 @@ Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. 
 | `tyrus pgo-merge` | Fusiona los perfiles que una ejecución instrumentada escribió en un archivo. |
 | `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila y ejecuta `src/main.tyr`, o el archivo especificado como entrada independiente; los argumentos después de `--` se pasan al programa. |
 | `tyrus test [<path>]` | Ejecuta todos los archivos `*.test.tyr` e informa los resultados. |
+| `tyrus watch [--run\|--test\|--command <cmd>] [--debounce <ms>] [--clear]` | Compila de nuevo cada vez que cambia un archivo `.tyr` o el `tyrus.json`; `--run` inicia el programa tras cada build exitoso, `--test` ejecuta las pruebas y `--command` ejecuta un comando de shell en su lugar. |
+| `tyrus dev [--debounce <ms>] [--clear]` | Vuelve a compilar y reinicia el proyecto después de cada cambio de fuente usando el mismo watcher y la misma sustitución ordenada de proceso que `tyrus watch --run`. |
 
 Pasa una ruta de fuente a `tyrus run` para ejecutar un archivo separado sin cambiar `src/main.tyr`. Esto es útil para experimentos rápidos y ejemplos que contienen statements de nivel superior:
 
 <!-- @include: ../../.fragments/tooling/cli/project-commands.md -->
 
 Sin una ruta, `tyrus run` sigue compilando y ejecutando `src/main.tyr`.
+
+`tyrus watch` observa `src/` (y `tests/` con `--test`) y espera `--debounce` milisegundos, 300 por defecto, para que un guardado que toca varios archivos inicie un solo ciclo. Un build que falla imprime sus diagnósticos y sigue observando. Con `--run`, el programa del ciclo anterior se detiene antes del siguiente build, así que un servidor libera su puerto. `target/` y `.git` siempre se ignoran; lista otras rutas en un archivo `.tyrusignore` en la raíz del proyecto, una por línea, donde `src/generated` ignora ese directorio y un nombre suelto como `fixtures` ignora cualquier directorio con ese nombre. Las líneas de estado van a stderr, así que la salida del programa o del comando permanece en stdout.
+
+`tyrus dev` es el atajo enfocado en desarrollo para `tyrus watch --run`: acepta solo `--debounce` y `--clear`, recompila después de cambios en `src/` o en `tyrus.json`, detiene el programa anterior antes de iniciar el reemplazo y mantiene el estado del watcher en stderr.
 
 ## Comandos de tooling
 

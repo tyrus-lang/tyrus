@@ -13,8 +13,8 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Byte size of `ty`'s native representation, as a `usize`.
     ///
-    /// `size_of` always yields an `i64`, but the runtime takes these as `usize`
-    /// — 32-bit on `wasm32`. Narrowing here rather than at each call site is
+    /// `size_of` always yields an `i64`, but the runtime takes these as `usize`,
+    /// 32-bit on `wasm32`. Narrowing here rather than at each call site is
     /// what keeps `Map` and `Set` from emitting a call whose argument is wider
     /// than the parameter, which LLVM rejects outright: `Set` did not compile
     /// for wasm at all.
@@ -112,7 +112,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         // Unlike `Map()`, whose own dispatch site already claims it, a
         // `Record<string, T>` literal (`{ apples: 3 }`) built through this
-        // function was never registered as owned anywhere — it owns a native
+        // function was never registered as owned anywhere, it owns a native
         // hash table exactly the same way, released the same way at scope
         // exit once claimed, but nothing here ever claimed it.
         self.record_owned_native_result(
@@ -376,8 +376,8 @@ impl<'ctx> Codegen<'ctx> {
         // that is itself an allocation (a `string` key, say) now has two
         // pointers to the same one: the slot inside `keys`/`values`, and the
         // one just copied into a tuple. Only the buffer that held those
-        // pointers belongs to this function — the pointers themselves moved
-        // into the tuples — so this frees the buffers alone, never an
+        // pointers belongs to this function, the pointers themselves moved
+        // into the tuples, so this frees the buffers alone, never an
         // element, which would double-free what a tuple now aliases.
         self.emit_owned_native_buffer_free(keys.into());
         self.emit_owned_native_buffer_free(values.into());

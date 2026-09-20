@@ -1,10 +1,10 @@
 // Regression for a real memory corruption, not just a leak: a `throws`
 // function's own scope-exit cleanup used to walk all the way down to scope 0
 // (the module-global scope) and free a top-level `const` array it never
-// referenced — `allowedRoles` here — which `main` then freed a second time
+// referenced (`allowedRoles` here) which `main` then freed a second time
 // on its own exit. `free(): double free detected in tcache 2` when run
 // directly, not just flagged by valgrind. The bug fired on `setup`'s own
-// normal (non-throwing) return path — `"Ada"` satisfies `@minLength(3)`, so
+// normal (non-throwing) return path, `"Ada"` satisfies `@minLength(3)`, so
 // the `catch` below never actually runs; it stays in the repro because it
 // was part of the original shape that reproduced the bug, and a second,
 // separate scope-cleanup path (the throw path) is worth exercising too even

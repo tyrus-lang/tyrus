@@ -2,8 +2,8 @@
 //!
 //! # FFI safety contract
 //!
-//! Generated callers must pass live `TyrusString` values — whose buffers are not NUL-terminated
-//! and must not be read as C strings — along with valid builder/document handles created by this
+//! Generated callers must pass live `TyrusString` values, whose buffers are not NUL-terminated
+//! and must not be read as C strings, along with valid builder/document handles created by this
 //! module and correctly aligned writable output pointers. Handles have unique ownership and must be
 //! freed exactly once. A returned string owns its buffer, and that ownership transfers to generated
 //! code, which releases it through the value's ownership bit.
@@ -56,11 +56,24 @@ fn field_value(body: TyrusString, key: TyrusString) -> Result<Option<Value>, i32
 #[repr(C)]
 pub struct TyrusJsonDocument {
     object: serde_json::Map<String, Value>,
+    /// Whether every value in this document arrived as text.
+    ///
+    /// A request body is JSON: `{"limit": 25}` carries a number because the
+    /// sender wrote one. Path params, query, headers and cookies are not:
+    /// `?limit=25` is the two characters `2` and `5`, and `/users/123` says
+    /// nothing about whether `123` is an identifier or a count. Guessing a type
+    /// from the characters is what made `id: string` reject `/users/123`, so
+    /// the channel records that its values are text and each getter reads them
+    /// as the type the schema declares.
+    text_sourced: bool,
 }
 
 #[repr(C)]
 pub struct TyrusJsonArray {
     values: Vec<Value>,
+    /// See [`TyrusJsonDocument::text_sourced`]: a repeated query key such as
+    /// `?tag=1&tag=2` is an array of text, not an array of numbers.
+    text_sourced: bool,
 }
 
 #[no_mangle]
@@ -68,12 +81,33 @@ pub unsafe extern "C" fn tyrus_json_document_parse(
     body: TyrusString,
     status: *mut i32,
 ) -> *mut TyrusJsonDocument {
+    parse_document(body, status, false)
+}
+
+/// Parses a document whose values all came from a text channel: path params,
+/// query string, headers or cookies. See [`TyrusJsonDocument::text_sourced`].
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_json_document_parse_text(
+    body: TyrusString,
+    status: *mut i32,
+) -> *mut TyrusJsonDocument {
+    parse_document(body, status, true)
+}
+
+unsafe fn parse_document(
+    body: TyrusString,
+    status: *mut i32,
+    text_sourced: bool,
+) -> *mut TyrusJsonDocument {
     match parse_object(body) {
         Ok(object) => {
             if !status.is_null() {
                 *status = JSON_OK;
             }
-            Box::into_raw(Box::new(TyrusJsonDocument { object }))
+            Box::into_raw(Box::new(TyrusJsonDocument {
+                object,
+                text_sourced,
+            }))
         }
         Err(code) => {
             if !status.is_null() {
@@ -98,12 +132,13 @@ pub unsafe extern "C" fn tyrus_json_document_get_array(
     status: *mut i32,
 ) -> *mut TyrusJsonArray {
     let result = match document_field_value(document, key) {
-        Ok(Some(Value::Array(values))) if values.len() <= MAX_JSON_ARRAY_LENGTH => {
+        Ok(Some((text_sourced, Value::Array(values)))) if values.len() <= MAX_JSON_ARRAY_LENGTH => {
             Ok(TyrusJsonArray {
                 values: values.clone(),
+                text_sourced,
             })
         }
-        Ok(Some(Value::Array(_))) => Err(JSON_LIMIT_EXCEEDED),
+        Ok(Some((_, Value::Array(_)))) => Err(JSON_LIMIT_EXCEEDED),
         Ok(Some(_)) => Err(JSON_TYPE_ERROR),
         Ok(None) => Err(JSON_MISSING),
         Err(code) => Err(code),
@@ -132,11 +167,45 @@ pub unsafe extern "C" fn tyrus_json_document_get_raw(
     match document_field_value(document, key)
         .ok()
         .flatten()
-        .and_then(|value| serde_json::to_string(value).ok())
+        .and_then(|(_, value)| serde_json::to_string(value).ok())
     {
         Some(value) => crate::strings::alloc_string(&value),
         None => TyrusString::null(),
     }
+}
+
+/// The discriminant of a JSON object, as text.
+///
+/// A discriminated union is told apart by one field holding a distinct literal
+/// in each variant, and the reader has to know which variant it got before it
+/// can decode the rest. Rendering the value as text, `"done"` for a string,
+/// `2` for a number, `true` for a boolean, lets the generated code compare it
+/// against each variant's literal with one comparison, whatever the literal's
+/// type is.
+///
+/// Returns a null string when the text is not an object, when the field is
+/// absent, or when it holds something a literal type cannot be.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_json_variant_tag(
+    body: TyrusString,
+    key: TyrusString,
+) -> TyrusString {
+    let Ok(key) = text(&key) else {
+        return TyrusString::null();
+    };
+    let Ok(object) = parse_object(body) else {
+        return TyrusString::null();
+    };
+    let Some(value) = object.get(&key) else {
+        return TyrusString::null();
+    };
+    let rendered = match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        _ => return TyrusString::null(),
+    };
+    crate::strings::alloc_string(&rendered)
 }
 
 #[no_mangle]
@@ -158,7 +227,10 @@ pub unsafe extern "C" fn tyrus_json_array_parse(
             }
             match value {
                 Value::Array(values) if values.len() <= MAX_JSON_ARRAY_LENGTH => {
-                    Ok(TyrusJsonArray { values })
+                    Ok(TyrusJsonArray {
+                        values,
+                        text_sourced: false,
+                    })
                 }
                 Value::Array(_) => Err(JSON_LIMIT_EXCEEDED),
                 _ => Err(JSON_TYPE_ERROR),
@@ -192,11 +264,20 @@ pub unsafe extern "C" fn tyrus_json_array_len(array: *const TyrusJsonArray) -> u
     array.as_ref().map_or(0, |array| array.values.len())
 }
 
-unsafe fn array_value<'a>(array: *const TyrusJsonArray, index: usize) -> Result<&'a Value, i32> {
+/// Reads one element, reporting whether the array's values came from a text
+/// channel. See [`TyrusJsonDocument::text_sourced`].
+unsafe fn array_value<'a>(
+    array: *const TyrusJsonArray,
+    index: usize,
+) -> Result<(bool, &'a Value), i32> {
     let Some(array) = array.as_ref() else {
         return Err(JSON_INVALID);
     };
-    array.values.get(index).ok_or(JSON_MISSING)
+    array
+        .values
+        .get(index)
+        .map(|value| (array.text_sourced, value))
+        .ok_or(JSON_MISSING)
 }
 
 macro_rules! array_scalar_getter {
@@ -208,9 +289,8 @@ macro_rules! array_scalar_getter {
             out: *mut $ty,
         ) -> i32 {
             match array_value(array, index) {
-                Ok(value) => {
-                    ($convert)(value).map_or_else(|code| code, |value| write_out(out, value))
-                }
+                Ok((text_sourced, value)) => ($convert)(text_sourced, value)
+                    .map_or_else(|code| code, |value| write_out(out, value)),
                 Err(code) => code,
             }
         }
@@ -224,7 +304,7 @@ pub unsafe extern "C" fn tyrus_json_array_get_string(
     out: *mut TyrusString,
 ) -> i32 {
     match array_value(array, index) {
-        Ok(Value::String(value)) => {
+        Ok((_, Value::String(value))) => {
             let allocated = crate::strings::alloc_string(value);
             if allocated.is_null() {
                 JSON_TYPE_ERROR
@@ -237,44 +317,59 @@ pub unsafe extern "C" fn tyrus_json_array_get_string(
     }
 }
 
-array_scalar_getter!(tyrus_json_array_get_bool, bool, |value: &Value| value
-    .as_bool()
-    .ok_or(JSON_TYPE_ERROR));
-array_scalar_getter!(tyrus_json_array_get_i64, i64, |value: &Value| value
-    .as_i64()
-    .ok_or(JSON_TYPE_ERROR));
-array_scalar_getter!(tyrus_json_array_get_i32, i32, |value: &Value| match value {
-    Value::Number(number) => number
+array_scalar_getter!(
+    tyrus_json_array_get_bool,
+    bool,
+    |text_sourced, value: &Value| field_bool(text_sourced, value)
+);
+array_scalar_getter!(
+    tyrus_json_array_get_i64,
+    i64,
+    |text_sourced, value: &Value| field_number(text_sourced, value)
+        .and_then(|number| number.as_i64().ok_or(JSON_NUMBER_OUT_OF_RANGE))
+);
+array_scalar_getter!(
+    tyrus_json_array_get_i32,
+    i32,
+    |text_sourced, value: &Value| field_number(text_sourced, value).and_then(|number| number
         .as_i64()
-        .ok_or(JSON_TYPE_ERROR)
-        .and_then(|value| i32::try_from(value).map_err(|_| JSON_NUMBER_OUT_OF_RANGE)),
-    _ => Err(JSON_TYPE_ERROR),
-});
-array_scalar_getter!(tyrus_json_array_get_u64, u64, |value: &Value| value
-    .as_u64()
-    .ok_or(JSON_TYPE_ERROR));
-array_scalar_getter!(tyrus_json_array_get_u32, u32, |value: &Value| match value {
-    Value::Number(number) => number
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or(JSON_NUMBER_OUT_OF_RANGE))
+);
+array_scalar_getter!(
+    tyrus_json_array_get_u64,
+    u64,
+    |text_sourced, value: &Value| field_number(text_sourced, value)
+        .and_then(|number| number.as_u64().ok_or(JSON_NUMBER_OUT_OF_RANGE))
+);
+array_scalar_getter!(
+    tyrus_json_array_get_u32,
+    u32,
+    |text_sourced, value: &Value| field_number(text_sourced, value).and_then(|number| number
         .as_u64()
-        .ok_or(JSON_TYPE_ERROR)
-        .and_then(|value| u32::try_from(value).map_err(|_| JSON_NUMBER_OUT_OF_RANGE)),
-    _ => Err(JSON_TYPE_ERROR),
-});
-array_scalar_getter!(tyrus_json_array_get_f64, f64, |value: &Value| value
-    .as_f64()
-    .filter(|value| value.is_finite())
-    .ok_or(JSON_TYPE_ERROR));
-array_scalar_getter!(tyrus_json_array_get_f32, f32, |value: &Value| value
-    .as_f64()
-    .filter(|value| value.is_finite())
-    .ok_or(JSON_TYPE_ERROR)
-    .and_then(|value| {
-        let value = value as f32;
-        value
-            .is_finite()
-            .then_some(value)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or(JSON_NUMBER_OUT_OF_RANGE))
+);
+array_scalar_getter!(
+    tyrus_json_array_get_f64,
+    f64,
+    |text_sourced, value: &Value| field_number(text_sourced, value).and_then(|number| number
+        .as_f64()
+        .filter(|value| value.is_finite())
+        .ok_or(JSON_NUMBER_OUT_OF_RANGE))
+);
+array_scalar_getter!(
+    tyrus_json_array_get_f32,
+    f32,
+    |text_sourced, value: &Value| field_number(text_sourced, value).and_then(|number| {
+        number
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
             .ok_or(JSON_NUMBER_OUT_OF_RANGE)
-    }));
+    })
+);
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_array_get_decimal(
@@ -283,9 +378,8 @@ pub unsafe extern "C" fn tyrus_json_array_get_decimal(
     out: *mut TyrusDecimal,
 ) -> i32 {
     match array_value(array, index) {
-        Ok(value) => decimal_value(value)
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_TYPE_ERROR),
+        Ok((text_sourced, value)) => field_decimal(text_sourced, value)
+            .map_or_else(|code| code, |value| write_out(out, value)),
         Err(code) => code,
     }
 }
@@ -297,7 +391,7 @@ pub unsafe extern "C" fn tyrus_json_array_get_raw(
 ) -> TyrusString {
     match array_value(array, index)
         .ok()
-        .and_then(|value| serde_json::to_string(value).ok())
+        .and_then(|(_, value)| serde_json::to_string(value).ok())
     {
         Some(value) => crate::strings::alloc_string(&value),
         None => TyrusString::null(),
@@ -328,10 +422,37 @@ pub unsafe extern "C" fn tyrus_json_document_unknown_field(
         .unwrap_or_else(TyrusString::null)
 }
 
+/// Checks a parsed JSON object against the comma-separated field names emitted
+/// by the compiler without allocating an unexpected field name.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_json_document_has_only_fields(
+    document: *const TyrusJsonDocument,
+    known_fields: TyrusString,
+) -> bool {
+    let Some(document) = document.as_ref() else {
+        return false;
+    };
+    let Ok(known_fields) = text(&known_fields) else {
+        return false;
+    };
+    let known = known_fields
+        .split(',')
+        .filter(|field| !field.is_empty())
+        .collect::<std::collections::HashSet<_>>();
+    document
+        .object
+        .keys()
+        .all(|field| known.contains(field.as_str()))
+}
+
+/// Looks a field up, reporting alongside it whether the document's values came
+/// from a text channel. The flag travels with the value because only the getter
+/// knows the declared type, and the declared type is what decides how text is
+/// read: `"123"` stays text for `string` and becomes a number for `i32`.
 unsafe fn document_field_value<'a>(
     document: *const TyrusJsonDocument,
     key: TyrusString,
-) -> Result<Option<&'a Value>, i32> {
+) -> Result<Option<(bool, &'a Value)>, i32> {
     // SAFETY: the generated caller keeps the document and key alive for this lookup; the returned
     // reference is consumed before the document can be freed.
     let Some(document) = document.as_ref() else {
@@ -340,11 +461,80 @@ unsafe fn document_field_value<'a>(
     let Ok(key) = text(&key) else {
         return Err(JSON_INVALID);
     };
-    Ok(document.object.get(&key))
+    Ok(document
+        .object
+        .get(&key)
+        .map(|value| (document.text_sourced, value)))
+}
+
+/// Reads a text-channel value as a number, mirroring the range rules the JSON
+/// path applies. Returns `None` when the value is not text from a text channel,
+/// which leaves the caller's own type error in place.
+fn text_number(text_sourced: bool, value: &Value) -> Option<Result<Number, i32>> {
+    if !text_sourced {
+        return None;
+    }
+    let Value::String(value) = value else {
+        return None;
+    };
+    let value = value.trim();
+    if let Ok(number) = value.parse::<i64>() {
+        return Some(Ok(number.into()));
+    }
+    if let Ok(number) = value.parse::<u64>() {
+        return Some(Ok(number.into()));
+    }
+    if let Ok(number) = value.parse::<f64>() {
+        return Some(
+            Number::from_f64(number)
+                .filter(|_| number.is_finite())
+                .ok_or(JSON_NUMBER_OUT_OF_RANGE),
+        );
+    }
+    Some(Err(JSON_TYPE_ERROR))
+}
+
+/// Reads a text-channel value as a boolean. Only the two JSON spellings are
+/// accepted; `?active=1` is a number, not a boolean, and must be declared as one.
+fn text_bool(text_sourced: bool, value: &Value) -> Option<Result<bool, i32>> {
+    if !text_sourced {
+        return None;
+    }
+    let Value::String(value) = value else {
+        return None;
+    };
+    Some(match value.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(JSON_TYPE_ERROR),
+    })
 }
 
 fn decimal_value(value: &Value) -> Option<TyrusDecimal> {
     TyrusDecimal::parse(&value.as_number()?.to_string())
+}
+
+/// Resolves a field to the number a numeric getter converts, accepting the text
+/// spelling when the value came from a text channel.
+fn field_number(text_sourced: bool, value: &Value) -> Result<Number, i32> {
+    match value {
+        Value::Number(number) => Ok(number.clone()),
+        _ => text_number(text_sourced, value).unwrap_or(Err(JSON_TYPE_ERROR)),
+    }
+}
+
+fn field_bool(text_sourced: bool, value: &Value) -> Result<bool, i32> {
+    match value {
+        Value::Bool(value) => Ok(*value),
+        _ => text_bool(text_sourced, value).unwrap_or(Err(JSON_TYPE_ERROR)),
+    }
+}
+
+fn field_decimal(text_sourced: bool, value: &Value) -> Result<TyrusDecimal, i32> {
+    if let (true, Value::String(value)) = (text_sourced, value) {
+        return TyrusDecimal::parse(value.trim()).ok_or(JSON_TYPE_ERROR);
+    }
+    decimal_value(value).ok_or(JSON_TYPE_ERROR)
 }
 
 #[no_mangle]
@@ -354,7 +544,10 @@ pub unsafe extern "C" fn tyrus_json_document_get_string(
     out: *mut TyrusString,
 ) -> i32 {
     match document_field_value(document, key) {
-        Ok(Some(Value::String(value))) => {
+        // A `string` field keeps the characters it was given, whichever channel
+        // they came from. This is the arm that lets `/users/123` reach a handler
+        // declaring `id: string`.
+        Ok(Some((_, Value::String(value)))) => {
             // A null here means the text held an interior NUL, which the caller
             // distinguishes from an absent field by the error code.
             let allocated = crate::strings::alloc_string(value.as_str());
@@ -377,8 +570,9 @@ pub unsafe extern "C" fn tyrus_json_document_get_bool(
     out: *mut bool,
 ) -> i32 {
     match document_field_value(document, key) {
-        Ok(Some(Value::Bool(value))) => write_out(out, *value),
-        Ok(Some(_)) => JSON_TYPE_ERROR,
+        Ok(Some((text_sourced, value))) => {
+            field_bool(text_sourced, value).map_or_else(|code| code, |value| write_out(out, value))
+        }
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -391,11 +585,15 @@ pub unsafe extern "C" fn tyrus_json_document_get_i64(
     out: *mut i64,
 ) -> i32 {
     match document_field_value(document, key) {
-        Ok(Some(Value::Number(value))) => value
-            .as_i64()
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_NUMBER_OUT_OF_RANGE),
-        Ok(Some(_)) => JSON_TYPE_ERROR,
+        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+            |code| code,
+            |number| {
+                number
+                    .as_i64()
+                    .map(|value| write_out(out, value))
+                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+            },
+        ),
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -408,12 +606,16 @@ pub unsafe extern "C" fn tyrus_json_document_get_i32(
     out: *mut i32,
 ) -> i32 {
     match document_field_value(document, key) {
-        Ok(Some(Value::Number(value))) => value
-            .as_i64()
-            .and_then(|value| i32::try_from(value).ok())
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_NUMBER_OUT_OF_RANGE),
-        Ok(Some(_)) => JSON_TYPE_ERROR,
+        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+            |code| code,
+            |number| {
+                number
+                    .as_i64()
+                    .and_then(|value| i32::try_from(value).ok())
+                    .map(|value| write_out(out, value))
+                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+            },
+        ),
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -426,11 +628,15 @@ pub unsafe extern "C" fn tyrus_json_document_get_u64(
     out: *mut u64,
 ) -> i32 {
     match document_field_value(document, key) {
-        Ok(Some(Value::Number(value))) => value
-            .as_u64()
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_NUMBER_OUT_OF_RANGE),
-        Ok(Some(_)) => JSON_TYPE_ERROR,
+        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+            |code| code,
+            |number| {
+                number
+                    .as_u64()
+                    .map(|value| write_out(out, value))
+                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+            },
+        ),
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -443,12 +649,16 @@ pub unsafe extern "C" fn tyrus_json_document_get_u32(
     out: *mut u32,
 ) -> i32 {
     match document_field_value(document, key) {
-        Ok(Some(Value::Number(value))) => value
-            .as_u64()
-            .and_then(|value| u32::try_from(value).ok())
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_NUMBER_OUT_OF_RANGE),
-        Ok(Some(_)) => JSON_TYPE_ERROR,
+        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+            |code| code,
+            |number| {
+                number
+                    .as_u64()
+                    .and_then(|value| u32::try_from(value).ok())
+                    .map(|value| write_out(out, value))
+                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+            },
+        ),
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -461,12 +671,16 @@ pub unsafe extern "C" fn tyrus_json_document_get_f64(
     out: *mut f64,
 ) -> i32 {
     match document_field_value(document, key) {
-        Ok(Some(Value::Number(value))) => value
-            .as_f64()
-            .filter(|value| value.is_finite())
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_NUMBER_OUT_OF_RANGE),
-        Ok(Some(_)) => JSON_TYPE_ERROR,
+        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+            |code| code,
+            |number| {
+                number
+                    .as_f64()
+                    .filter(|value| value.is_finite())
+                    .map(|value| write_out(out, value))
+                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+            },
+        ),
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -479,14 +693,18 @@ pub unsafe extern "C" fn tyrus_json_document_get_f32(
     out: *mut f32,
 ) -> i32 {
     match document_field_value(document, key) {
-        Ok(Some(Value::Number(value))) => value
-            .as_f64()
-            .filter(|value| value.is_finite())
-            .map(|value| value as f32)
-            .filter(|value| value.is_finite())
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_NUMBER_OUT_OF_RANGE),
-        Ok(Some(_)) => JSON_TYPE_ERROR,
+        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+            |code| code,
+            |number| {
+                number
+                    .as_f64()
+                    .filter(|value| value.is_finite())
+                    .map(|value| value as f32)
+                    .filter(|value| value.is_finite())
+                    .map(|value| write_out(out, value))
+                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+            },
+        ),
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -499,9 +717,8 @@ pub unsafe extern "C" fn tyrus_json_document_get_decimal(
     out: *mut TyrusDecimal,
 ) -> i32 {
     match document_field_value(document, key) {
-        Ok(Some(value)) => decimal_value(value)
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_TYPE_ERROR),
+        Ok(Some((text_sourced, value))) => field_decimal(text_sourced, value)
+            .map_or_else(|code| code, |value| write_out(out, value)),
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -515,8 +732,8 @@ unsafe fn write_out<T: Copy>(out: *mut T, value: T) -> i32 {
     JSON_OK
 }
 
-/// The string sibling of [`write_out`]. A `string` is not `Copy` — two values
-/// believing they own one buffer is a double free — so it moves into the slot
+/// The string sibling of [`write_out`]. A `string` is not `Copy`, two values
+/// believing they own one buffer is a double free, so it moves into the slot
 /// instead of being bit-copied, and `write` rather than assignment because the
 /// slot is uninitialized.
 unsafe fn write_out_string(out: *mut TyrusString, value: TyrusString) -> i32 {
@@ -976,6 +1193,184 @@ mod tests {
         }
     }
 
+    /// A text channel carries characters, and the declared type is what reads
+    /// them. The same `"123"` is an identifier for `string` and a count for
+    /// `i32`, which is why a document records the channel it came from instead
+    /// of guessing a JSON type per value.
+    #[test]
+    fn a_text_channel_reads_each_value_as_the_declared_type() {
+        let body = TyrusString::literal(
+            r#"{"id": "123", "flag": "true", "limit": "25", "ratio": "1.5", "amount": "9.99"}"#,
+        );
+        let mut status = 0;
+        unsafe {
+            let document = tyrus_json_document_parse_text(body.borrow(), &mut status);
+            assert_eq!(status, JSON_OK);
+
+            let mut id = TyrusString::null();
+            assert_eq!(
+                tyrus_json_document_get_string(
+                    document,
+                    TyrusString::literal("id").borrow(),
+                    &mut id
+                ),
+                JSON_OK
+            );
+            assert_eq!(text(&id).unwrap(), "123");
+            id.release();
+
+            let mut flag = false;
+            assert_eq!(
+                tyrus_json_document_get_bool(
+                    document,
+                    TyrusString::literal("flag").borrow(),
+                    &mut flag
+                ),
+                JSON_OK
+            );
+            assert!(flag);
+
+            let mut limit = 0;
+            assert_eq!(
+                tyrus_json_document_get_i32(
+                    document,
+                    TyrusString::literal("limit").borrow(),
+                    &mut limit
+                ),
+                JSON_OK
+            );
+            assert_eq!(limit, 25);
+
+            let mut ratio = 0.0;
+            assert_eq!(
+                tyrus_json_document_get_f64(
+                    document,
+                    TyrusString::literal("ratio").borrow(),
+                    &mut ratio
+                ),
+                JSON_OK
+            );
+            assert_eq!(ratio, 1.5);
+
+            let mut amount = TyrusDecimal::parse("0").unwrap();
+            assert_eq!(
+                tyrus_json_document_get_decimal(
+                    document,
+                    TyrusString::literal("amount").borrow(),
+                    &mut amount
+                ),
+                JSON_OK
+            );
+            assert_eq!(amount, TyrusDecimal::parse("9.99").unwrap());
+
+            tyrus_json_document_free(document);
+        }
+    }
+
+    /// Coercion belongs to the channel, not to JSON. A request body is written
+    /// by the sender, so `"25"` there is text the sender chose and stays a type
+    /// error for `i32`.
+    #[test]
+    fn a_json_body_never_reads_text_as_a_number() {
+        let body = TyrusString::literal(r#"{"limit": "25", "flag": "true"}"#);
+        let mut status = 0;
+        unsafe {
+            let document = tyrus_json_document_parse(body.borrow(), &mut status);
+            assert_eq!(status, JSON_OK);
+
+            let mut limit = 0;
+            assert_eq!(
+                tyrus_json_document_get_i32(
+                    document,
+                    TyrusString::literal("limit").borrow(),
+                    &mut limit
+                ),
+                JSON_TYPE_ERROR
+            );
+            let mut flag = false;
+            assert_eq!(
+                tyrus_json_document_get_bool(
+                    document,
+                    TyrusString::literal("flag").borrow(),
+                    &mut flag
+                ),
+                JSON_TYPE_ERROR
+            );
+            tyrus_json_document_free(document);
+        }
+    }
+
+    /// Malformed text is a type error and out-of-range text keeps the range
+    /// code, so a rejected value reports the same reason it would in a body.
+    #[test]
+    fn text_that_is_not_the_declared_type_is_rejected() {
+        let body = TyrusString::literal(r#"{"limit": "abc", "wide": "99999999999", "flag": "1"}"#);
+        let mut status = 0;
+        unsafe {
+            let document = tyrus_json_document_parse_text(body.borrow(), &mut status);
+            assert_eq!(status, JSON_OK);
+
+            let mut limit = 0;
+            assert_eq!(
+                tyrus_json_document_get_i32(
+                    document,
+                    TyrusString::literal("limit").borrow(),
+                    &mut limit
+                ),
+                JSON_TYPE_ERROR
+            );
+            let mut wide = 0;
+            assert_eq!(
+                tyrus_json_document_get_i32(
+                    document,
+                    TyrusString::literal("wide").borrow(),
+                    &mut wide
+                ),
+                JSON_NUMBER_OUT_OF_RANGE
+            );
+            let mut flag = false;
+            assert_eq!(
+                tyrus_json_document_get_bool(
+                    document,
+                    TyrusString::literal("flag").borrow(),
+                    &mut flag
+                ),
+                JSON_TYPE_ERROR
+            );
+            tyrus_json_document_free(document);
+        }
+    }
+
+    /// A repeated query key such as `?tag=1&tag=2` is an array of text, and its
+    /// elements follow the same rule as a scalar field.
+    #[test]
+    fn a_text_channel_array_reads_its_elements_as_the_declared_type() {
+        let body = TyrusString::literal(r#"{"tags": ["1", "2"]}"#);
+        let mut status = 0;
+        unsafe {
+            let document = tyrus_json_document_parse_text(body.borrow(), &mut status);
+            assert_eq!(status, JSON_OK);
+            let array = tyrus_json_document_get_array(
+                document,
+                TyrusString::literal("tags").borrow(),
+                &mut status,
+            );
+            assert_eq!(status, JSON_OK);
+
+            let mut first = TyrusString::null();
+            assert_eq!(tyrus_json_array_get_string(array, 0, &mut first), JSON_OK);
+            assert_eq!(text(&first).unwrap(), "1");
+            first.release();
+
+            let mut second = 0;
+            assert_eq!(tyrus_json_array_get_i32(array, 1, &mut second), JSON_OK);
+            assert_eq!(second, 2);
+
+            tyrus_json_array_free(array);
+            tyrus_json_document_free(document);
+        }
+    }
+
     #[test]
     fn builds_flat_json_objects() {
         let id_key = TyrusString::literal("id");
@@ -996,6 +1391,17 @@ mod tests {
             let output_text = text(&output).unwrap();
             assert!(output_text.contains("\"id\": \"user-1\""));
             assert!(output_text.contains("\"active\": true"));
+            output.release();
+            tyrus_json_builder_free(builder);
+        }
+    }
+
+    #[test]
+    fn finishes_an_empty_json_object_as_an_empty_object() {
+        let builder = tyrus_json_builder_new();
+        unsafe {
+            let output = tyrus_json_builder_finish(builder);
+            assert_eq!(text(&output).unwrap(), "{}");
             output.release();
             tyrus_json_builder_free(builder);
         }
@@ -1054,9 +1460,11 @@ mod tests {
                 JSON_OK
             );
             let output = tyrus_json_builder_finish(builder);
+            // The number goes back out as the text it came in as: plain
+            // notation, all 34 digits, no `f64` in the middle.
             assert_eq!(
                 text(&output).unwrap(),
-                r#"{"amount": 1000000000000000000000000000000001e-34}"#
+                r#"{"amount": 0.1000000000000000000000000000000001}"#
             );
             output.release();
             tyrus_json_builder_free(builder);
@@ -1152,6 +1560,39 @@ mod tests {
             assert_eq!(unexpected.as_str(), "extra");
             unexpected.release();
             tyrus_json_document_free(document);
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_fields_at_the_json_object_boundary() {
+        let mut status = -1;
+        unsafe {
+            let valid =
+                tyrus_json_document_parse(TyrusString::literal(r#"{"name":"Ada"}"#), &mut status);
+            assert_eq!(status, JSON_OK);
+            assert!(tyrus_json_document_has_only_fields(
+                valid,
+                TyrusString::literal("name")
+            ));
+            tyrus_json_document_free(valid);
+
+            let unexpected = tyrus_json_document_parse(
+                TyrusString::literal(r#"{"name":"Ada","admin":true}"#),
+                &mut status,
+            );
+            assert_eq!(status, JSON_OK);
+            assert!(!tyrus_json_document_has_only_fields(
+                unexpected,
+                TyrusString::literal("name")
+            ));
+            tyrus_json_document_free(unexpected);
+
+            let invalid = tyrus_json_document_parse(TyrusString::literal("[]"), &mut status);
+            assert!(invalid.is_null());
+            assert!(!tyrus_json_document_has_only_fields(
+                invalid,
+                TyrusString::literal("name")
+            ));
         }
     }
 

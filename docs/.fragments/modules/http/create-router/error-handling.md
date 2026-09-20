@@ -1,23 +1,27 @@
 ```tyrus
-import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
+import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 
-interface NotFoundResponse {
-    error: string;
+interface ApiError {
+    message: string;
 }
 
 const app: HttpRouter = createRouter();
 
 app.get("/items/:id", {
-    response: { 200: NotFoundResponse, 404: NotFoundResponse },
+    response: { 404: ApiError },
     handler: (request, reply) => {
         const itemId: i64 = request.params.id;
 
         if (itemId > 100) {
-            reply.status(HttpStatus.NotFound).send({ error: "Item not found" });
+            reply.status(HttpStatus.NotFound).send({ message: "Item not found" });
             return;
         }
-
-        reply.status(HttpStatus.Ok).send({ error: "" });
     },
 });
+
+try {
+    app.listen(3000);
+} catch (error: HttpError) {
+    printError(`${error.code}: ${error.message}`);
+}
 ```

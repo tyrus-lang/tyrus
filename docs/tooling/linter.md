@@ -65,7 +65,7 @@ The file is a flat JSON object that maps rule names to severities. There is no `
 | `prefer-borrow` | `info` | performance | no | Suggests passing references when ownership is unnecessary. |
 | `prefer-const` | `warn` | style | yes | Suggests `const` for bindings that are never reassigned. |
 | `prefer-nullish-coalescing` | `info` | style | no | Suggests `??` for nullable fallback patterns. |
-| `repository-no-http-error` | `warn` | safety | no | Warns when repositories throw HTTP-layer errors. |
+| `repository-no-http-error` | `warn` | safety | no | Warns when repositories depend on `HttpReply`. |
 | `repository-only-db-access` | `error` | safety | no | Restricts direct database access to repository modules. |
 | `route-no-business-logic` | `warn` | complexity | no | Warns when route modules contain business logic. |
 | `service-no-reply` | `error` | safety | no | Forbids services from depending on `HttpReply`. |

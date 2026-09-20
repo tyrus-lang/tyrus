@@ -82,8 +82,8 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// `test`/`it`/`beforeAll`/`afterAll`/`beforeEach`/`afterEach` with `kind`
-    /// in the runtime's 0..4 convention: `test`/`it` take `(name, callback)` —
-    /// `expects` a name string — while the hooks take a bare `(callback)`.
+    /// in the runtime's 0..4 convention: `test`/`it` take `(name, callback)`,
+    /// `expects` a name string, while the hooks take a bare `(callback)`.
     fn emit_test_register(
         &mut self,
         kind: Option<i32>,

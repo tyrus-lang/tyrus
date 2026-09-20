@@ -1,5 +1,5 @@
-// A `T?` field coerced from a bare value — a literal, a numeric cast,
-// anything whose own type is not already `Optional` — passes through
+// A `T?` field coerced from a bare value, a literal, a numeric cast,
+// anything whose own type is not already `Optional`, passes through
 // `emit_optional_box`, which never registers its own release (the same
 // gate `VarDecl` already needed for `let x: T? = value;`: some callers use
 // the box *inside* a branch a caller later merges into a phi, so
@@ -9,7 +9,7 @@
 //
 // - `emit_object_literal_fields` (a plain `{ ... }` literal) never claimed
 //   the box, so every literal providing a value for an optional field
-//   leaked it — one pointer-sized allocation per field, per construction,
+//   leaked it, one pointer-sized allocation per field, per construction,
 //   whether the field name reached it directly, through shorthand, or the
 //   object's other fields were borrowed or owned. Closed by registering the
 //   box (`ReleasePlan::Value`) right after `emit_expr_as` returns, the same
@@ -17,9 +17,9 @@
 //   `take_owned_native_result` call just below fold it into the object's
 //   own `Fields` release plan exactly like any other claimed field.
 // - `emit_object_update` (`{ ...base, field: value }`) has no `Fields` plan
-//   of its own to fold into — the base's own un-overridden fields are
+//   of its own to fold into, the base's own un-overridden fields are
 //   aliased from it, not owned by the result, so walking all of them here
-//   would double-free whatever the base itself already owns — but it
+//   would double-free whatever the base itself already owns, but it
 //   *does* need the same registration, because nothing else ever performs
 //   it for an update either. Registering the box as pending is enough on
 //   its own: the general "does this value have a nested pending result"
@@ -57,7 +57,7 @@ const main = (): void => {
         const bare: Widget = { name: "Ada" };
         total += (bare.priority ?? 0) as usize;
 
-        // An optional field boxing an already-allocating expression — the
+        // An optional field boxing an already-allocating expression, the
         // shape the "nothing else pending" gate declines, deferring to the
         // mechanism that already claims the inner allocation correctly.
         const computed: Widget = { name: "Grace", label: "value".toUpperCase() };

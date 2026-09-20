@@ -1,15 +1,15 @@
 ```tyrus
-import { sleep } from "tyrus:tasks";
+import { sleepAsync } from "tyrus:task";
 
-async function fetchWithTimeout(url: string, timeoutMs: i64): Promise<string> {
+async function fetchWithTimeout(url: string, timeoutMs: u64): Promise<string> {
     const fetchOp = async (): Promise<string> => {
         // Simulated fetch
         return `data from ${url}`;
     };
 
     const timeoutOp = async (): Promise<string> => {
-        await sleep(timeoutMs);
-        throw { message: `timeout after ${timeoutMs}ms` };
+        await sleepAsync(timeoutMs);
+        throw { message: `timeout after ${timeoutMs}ms`, code: "ERR_TIMEOUT" };
     };
 
     return await Promise.race<string>([fetchOp(), timeoutOp()]);

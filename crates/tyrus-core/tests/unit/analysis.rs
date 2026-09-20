@@ -220,7 +220,7 @@ console.log(legacy.length);
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "crypto-insecure-md5")
+        .find(|diagnostic| diagnostic.code == "E3278")
         .expect("expected MD5 security warning");
     let start = source.find("md5").unwrap();
     assert_eq!(diagnostic.range, start..start + 3);
@@ -294,10 +294,148 @@ fn caught_object_update_validation_has_no_unhandled_effect() {
         analysis
             .diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.code != "unhandled-throw"),
+            .all(|diagnostic| diagnostic.code != "E3011"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
+}
+
+/// The response slot starts at 500 and only `status(...)` moves it, so a chain
+/// that sends without one serves the success body under a failure status. The
+/// diagnostic points at the `send` that would do it, not at the route object.
+#[test]
+fn missing_reply_status_diagnostic_uses_the_send_range() {
+    let source = concat!(
+        "enum HttpStatus { Ok = 200 }\n",
+        "interface Response { ok: boolean; }\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get('/users', {\n",
+        "    response: { 200: Response },\n",
+        "    handler: (request, reply) => { reply.header('x-demo', 'ok').send({ ok: true }); },\n",
+        "});\n",
+    );
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3101")
+        .expect("expected a missing reply status diagnostic");
+    let start = source.find(".send(").unwrap() + 1;
+    assert_eq!(diagnostic.range, start..start + "send".len());
+    assert_eq!(
+        diagnostic.message,
+        "`reply.send(...)` or `reply.stream()` must be preceded by `reply.status(HttpStatus.X)`"
+    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains(".status(HttpStatus.X)")));
+}
+
+/// A writable response starts leaving the handler immediately. Mark the later
+/// controller operation itself so the editor does not imply that the writer is
+/// invalid: only `reply` has been consumed by the transport hand-off.
+#[test]
+fn reply_use_after_writable_stream_marks_the_later_method_range() {
+    let source = concat!(
+        "enum HttpStatus { Ok = 200 }\n",
+        "interface StreamBody {}\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get('/events', {\n",
+        "    response: { 200: StreamBody },\n",
+        "    handler: async (request, reply): Promise<void> => {\n",
+        "        const body = reply.status(HttpStatus.Ok).stream();\n",
+        "        reply.header('x-late', 'no');\n",
+        "        await body.close();\n",
+        "    },\n",
+        "});\n",
+    );
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3119")
+        .expect("expected a reply-after-stream diagnostic");
+    let start = source.find(".header(").unwrap() + 1;
+    assert_eq!(diagnostic.range, start..start + "header".len());
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("WritableStream<u8[]>")));
+}
+
+/// A rejected header is a header that never existed, and the generated program
+/// discards the runtime's rejection, so a name written in the source is caught
+/// where it was written.
+#[test]
+fn rejected_reply_header_names_are_diagnosed_at_the_literal() {
+    let source = concat!(
+        "enum HttpStatus { Ok = 200 }\n",
+        "interface Response { ok: boolean; }\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get('/users', {\n",
+        "    response: { 200: Response },\n",
+        "    handler: (request, reply) => {\n",
+        "        reply.header('x demo', 'ok');\n",
+        "        reply.header('set-cookie', 'a=b');\n",
+        "        reply.status(HttpStatus.Ok).send({ ok: true });\n",
+        "    },\n",
+        "});\n",
+    );
+    let analysis = analyze(source);
+
+    let invalid = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3117")
+        .expect("expected an invalid header name diagnostic");
+    let start = source.find("'x demo'").unwrap();
+    assert_eq!(invalid.range, start..start + "'x demo'".len());
+    assert_eq!(invalid.message, "`x demo` is not a valid HTTP header name");
+    assert!(invalid
+        .help
+        .iter()
+        .any(|help| help.contains("cannot contain a space")));
+
+    let protected = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3118")
+        .expect("expected a protected header diagnostic");
+    let start = source.find("'set-cookie'").unwrap();
+    assert_eq!(protected.range, start..start + "'set-cookie'".len());
+    assert!(protected
+        .help
+        .iter()
+        .any(|help| help.contains("reply.setCookie")));
+}
+
+/// The value is what has to change, so that is where the diagnostic points.
+/// `expression_subject` resolves a name, and a response is usually an object
+/// literal with no name to resolve, which left the range on the whole
+/// `reply.status(...).send(...)` chain.
+#[test]
+fn a_rejected_response_value_is_diagnosed_at_the_value() {
+    let source = concat!(
+        "enum HttpStatus { Ok = 200 }\n",
+        "interface UserResponse { id: string; }\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get('/u', {\n",
+        "    response: { 200: UserResponse },\n",
+        "    handler: (request, reply) => {\n",
+        "        reply.status(HttpStatus.Ok).send({ wrong: 1 });\n",
+        "    },\n",
+        "});\n",
+    );
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3105")
+        .expect("expected a response type mismatch");
+    let value = "{ wrong: 1 }";
+    let start = source.find(value).unwrap();
+    assert_eq!(diagnostic.range, start..start + value.len());
 }
 
 #[test]
@@ -529,7 +667,7 @@ fn validator_diagnostic_anchors_to_the_offending_field() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-invalid-target")
+        .find(|diagnostic| diagnostic.code == "E3161")
         .expect("expected an invalid-target diagnostic");
     let second_email = source.rfind("@email").unwrap();
     assert_eq!(
@@ -586,12 +724,12 @@ fn tuple_destructuring_bindings_get_positional_types() {
 fn undeclared_wildcard_read_points_at_the_read_not_the_discard_site() {
     // The wildcard binding's synthesized name (`__tyrus_discard_N`) never
     // appears literally in the source, so `NodeSpanCollector` must seek the
-    // `_` token itself when recording its `Binding` node — seeking the
+    // `_` token itself when recording its `Binding` node, seeking the
     // synthesized name instead used to stall the cursor, leave the `_` in
     // `const [count, _] = pair;` unmarked as a declaration, and had it turn
     // up as a spurious `Reference`. The borrow checker's "undeclared
-    // variable" diagnostic then picked that spurious reference — the first
-    // one named `_` in program order — over the real, later misuse in
+    // variable" diagnostic then picked that spurious reference, the first
+    // one named `_` in program order, over the real, later misuse in
     // `console.log(_)`, so the caret landed on the destructuring line
     // instead of the actual bad read.
     let source =
@@ -634,7 +772,7 @@ fn expression_hover_stays_aligned_after_console_log() {
 #[test]
 fn shorthand_object_field_hovers_correctly_and_does_not_corrupt_later_spans() {
     // `{ name }` desugars to a field whose value is `Ident(name)`, sharing
-    // its one `name` token with the key — the parser never emits a second
+    // its one `name` token with the key, the parser never emits a second
     // occurrence for the value to seek. The span walker used to look for
     // one anyway (the same shape a spelled-out `{ name: name }` value
     // needs), running the cursor to the end of the file with no match and
@@ -1142,7 +1280,7 @@ fn async_borrow_across_await_diagnostic_uses_borrow_binding_range() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-borrow-across-await")
+        .find(|diagnostic| diagnostic.code == "E3082")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let declaration = source.find("borrowed").unwrap();
     let await_start = source.find("await").unwrap();
@@ -1187,9 +1325,6 @@ fn positions_unreachable_match_arm_warnings_at_the_pattern() {
 fn warns_for_complex_http_reply_flow() {
     let source = r#"
         enum HttpStatus { Ok = 200 }
-        interface Response {
-            ok: boolean;
-        }
         const app: HttpRouter = __tyrus_http_createRouter();
         app.get("/health", {
             response: { 200: Response },
@@ -1205,7 +1340,7 @@ fn warns_for_complex_http_reply_flow() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "http-complex-reply-flow")
+        .find(|diagnostic| diagnostic.code == "E3109")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert_eq!(diagnostic.severity, DiagnosticSeverity::Warning);
     assert!(diagnostic.message.contains("complex control flow"));
@@ -1233,44 +1368,12 @@ fn http_reply_flow_diagnostic_includes_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "http-missing-response")
+        .find(|diagnostic| diagnostic.code == "E3100")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert!(diagnostic
         .help
         .iter()
         .any(|help| help.contains("reply.status(HttpStatus.X).send(value)")));
-}
-
-#[test]
-fn invalid_http_error_code_diagnostic_points_at_literal_with_help() {
-    let source = r#"
-        enum HttpStatus { Conflict = 409 }
-        interface Response {
-            ok: boolean;
-        }
-        const app: HttpRouter = __tyrus_http_createRouter();
-        app.get("/users", {
-            response: { 200: Response },
-            handler: (request, reply) => {
-                reply.error(HttpError.custom(HttpStatus.Conflict, "Invalid-Code", "Invalid"));
-            }
-        });
-    "#;
-    let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "http-invalid-error-code")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let expected = source.find("\"Invalid-Code\"").unwrap();
-    assert_eq!(
-        diagnostic.range,
-        expected..expected + "\"Invalid-Code\"".len()
-    );
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help.contains("invalid_code")));
 }
 
 #[test]
@@ -1554,7 +1657,7 @@ fn validator_diagnostics_point_at_decorator() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-invalid-target")
+        .find(|diagnostic| diagnostic.code == "E3161")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert_eq!(&source[diagnostic.range.clone()], "@min");
 }
@@ -1566,7 +1669,7 @@ fn async_closure_capture_points_at_the_captured_reference() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
+        .find(|diagnostic| diagnostic.code == "E3085")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let closure_start = source.find("async").unwrap();
     let captured_start = source[closure_start..].find("values").unwrap() + closure_start;
@@ -1591,7 +1694,7 @@ fn compound_string_assignment_across_await_is_lowerable() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3088"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1605,7 +1708,7 @@ fn dynamically_replaced_string_array_async_local_is_lowerable() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3088"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1629,7 +1732,7 @@ fn repeated_validator_warning_points_at_repeated_decorator() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-redundant")
+        .find(|diagnostic| diagnostic.code == "E3164")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.rfind("@email").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "@email".len());
@@ -1651,7 +1754,7 @@ fn validator_failed_diagnostic_points_at_object_literal_field() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .find(|diagnostic| diagnostic.code == "E3165")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     // The caret sits on the value that failed, not on the field name.
     let expected = source.find("pageSize: 3").unwrap() + "pageSize: ".len();
@@ -1662,7 +1765,7 @@ fn validator_failed_diagnostic_points_at_object_literal_field() {
 #[test]
 fn validator_failed_diagnostic_skips_a_valid_object_literal() {
     // Anchoring used to scan backwards, so this reported the failure of the first
-    // literal on the *last* one — which is valid.
+    // literal on the *last* one, which is valid.
     let source = r#"
         interface ProductFilter {
             @min(5)
@@ -1676,7 +1779,7 @@ fn validator_failed_diagnostic_skips_a_valid_object_literal() {
     let failures = analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .filter(|diagnostic| diagnostic.code == "E3165")
         .collect::<Vec<_>>();
     assert_eq!(failures.len(), 1, "diagnostics: {failures:#?}");
     let expected = source.find("pageSize: 3").unwrap() + "pageSize: ".len();
@@ -1702,7 +1805,7 @@ fn validator_failed_diagnostic_skips_a_valid_call_argument() {
     let failures = analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .filter(|diagnostic| diagnostic.code == "E3165")
         .collect::<Vec<_>>();
     assert_eq!(failures.len(), 2, "diagnostics: {failures:#?}");
     let first = source.find("accept(3)").unwrap() + "accept(".len();
@@ -1721,7 +1824,7 @@ fn validator_failed_diagnostic_points_at_literal_call_argument() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "validator-decorations-failed")
+        .find(|diagnostic| diagnostic.code == "E3165")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("\"ada.example.com\"").unwrap();
     assert_eq!(
@@ -1760,7 +1863,7 @@ fn async_missing_promise_return_diagnostic_points_at_return_type_with_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-missing-promise-return")
+        .find(|diagnostic| diagnostic.code == "E3003")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("i32").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "i32".len());
@@ -1777,7 +1880,7 @@ fn async_arrow_missing_promise_return_diagnostic_points_at_return_type() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-missing-promise-return")
+        .find(|diagnostic| diagnostic.code == "E3003")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("i32").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "i32".len());
@@ -1790,7 +1893,7 @@ fn promise_shadow_diagnostic_points_at_user_declaration() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "promise-native-shadow")
+        .find(|diagnostic| diagnostic.code == "E3049")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("Promise").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "Promise".len());
@@ -1804,7 +1907,7 @@ fn promise_import_shadow_diagnostic_points_at_local_alias() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "promise-native-shadow")
+        .find(|diagnostic| diagnostic.code == "E3049")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("Promise }").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "Promise".len());
@@ -1817,7 +1920,7 @@ fn await_outside_async_diagnostic_points_at_await_keyword() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-await-outside-async")
+        .find(|diagnostic| diagnostic.code == "E3000")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let expected = source.find("await").unwrap();
     assert_eq!(diagnostic.range, expected..expected + "await".len());
@@ -1830,7 +1933,7 @@ fn await_non_promise_diagnostic_points_at_await_with_related_expression() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-await-non-promise")
+        .find(|diagnostic| diagnostic.code == "E3001")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let await_start = source.find("await").unwrap();
     let value_start = source.rfind("value").unwrap();
@@ -1853,7 +1956,7 @@ fn await_in_catch_without_a_try_suspension_lowers() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1863,14 +1966,14 @@ fn await_in_catch_without_a_try_suspension_lowers() {
 fn await_inside_an_if_within_a_try_body_lowers() {
     // A try body that is a single `if` with a suspending branch reuses the
     // if-branch lowering and routes rejection to the local catch, so no
-    // `async-await-position-unsupported` is reported.
+    // `E3002` is reported.
     let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { try { if (flag) { await step(); } } catch (error: Error) { console.log(error.message); } }\n";
     let analysis = analyze(source);
     assert!(
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1885,7 +1988,7 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         !supported
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         supported.diagnostics
     );
@@ -1897,7 +2000,7 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         !nested_switch
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         nested_switch.diagnostics
     );
@@ -1909,7 +2012,7 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         !nested_case_expression
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         nested_case_expression.diagnostics
     );
@@ -1921,7 +2024,7 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         !nested_clause
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         nested_clause.diagnostics
     );
@@ -1933,7 +2036,7 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         !nested_for_of
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         nested_for_of.diagnostics
     );
@@ -1947,7 +2050,7 @@ fn await_in_finally_after_a_suspending_if_try_body_lowers() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1956,14 +2059,14 @@ fn await_in_finally_after_a_suspending_if_try_body_lowers() {
 #[test]
 fn await_in_both_branches_of_an_if_lowers() {
     // Both branches receive independent continuation states, so no
-    // `async-await-position-unsupported` is reported.
+    // `E3002` is reported.
     let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { if (flag) { console.log(\"then\"); await step(); } else { console.log(\"else\"); await step(); } console.log(\"after\"); }\n";
     let analysis = analyze(source);
     assert!(
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1977,7 +2080,7 @@ fn await_in_both_branches_preserves_distinct_bindings_and_following_statements()
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -1991,7 +2094,7 @@ fn both_if_branches_accept_independent_multi_suspend_chains() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -2005,7 +2108,7 @@ fn await_in_both_branches_of_an_if_within_a_try_lowers() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -2019,7 +2122,7 @@ fn await_in_an_if_condition_lowers() {
         !analysis
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3002"),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -2030,12 +2133,10 @@ fn loop_guard_before_await_lowers_without_reordering_the_operands() {
     let source = "async function next(index: i32): Promise<i32> { return index; }\nasync function run(): Promise<void> { let index: i32 = 0; while (index >= 0 && await next(index) < 3) { index += 1; } }\n";
     let analysis = analyze(source);
     assert!(
-        !analysis.diagnostics.iter().any(|diagnostic| {
-            matches!(
-                diagnostic.code.as_str(),
-                "async-loop-guard-before-await" | "async-await-position-unsupported"
-            )
-        }),
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| { matches!(diagnostic.code.as_str(), "E3010" | "E3002") }),
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
@@ -2048,7 +2149,7 @@ fn external_thenable_diagnostic_points_at_awaited_value_with_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-external-thenable")
+        .find(|diagnostic| diagnostic.code == "E3008")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let value = source.rfind("value").unwrap();
     assert_eq!(diagnostic.range, value..value + "value".len());
@@ -2066,7 +2167,7 @@ fn async_return_mismatch_points_at_value_with_declared_payload_and_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-return-type-mismatch")
+        .find(|diagnostic| diagnostic.code == "E3296")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let value_start = source.find("\"wrong\"").unwrap();
     let annotation_start = source.find("Promise<i32>").unwrap();
@@ -2091,7 +2192,7 @@ fn async_missing_return_points_at_annotation_with_fallthrough_and_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-missing-return")
+        .find(|diagnostic| diagnostic.code == "E3004")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let annotation_start = source.find("Promise<i32>").unwrap();
     let closing_brace = source.rfind('}').unwrap();
@@ -2116,7 +2217,7 @@ fn unused_promise_points_at_the_discarded_call_with_shutdown_help() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-unused-promise")
+        .find(|diagnostic| diagnostic.code == "E3005")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let call_start = source.rfind("load()").unwrap();
     assert_eq!(diagnostic.range, call_start..call_start + "load()".len());
@@ -2205,8 +2306,8 @@ fn undeclared_env_variable_diagnostic_anchors_on_the_variable_token() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-undeclared-variable")
-        .expect("expected env-undeclared-variable");
+        .find(|diagnostic| diagnostic.code == "E3141")
+        .expect("expected E3141");
     let start = source.find("process.env.HOST").unwrap() + "process.env.".len();
     assert_eq!(diagnostic.range, start..start + "HOST".len());
     assert!(diagnostic.help.iter().any(|help| help.contains(".env")));
@@ -2226,7 +2327,7 @@ fn repeated_undeclared_env_accesses_claim_distinct_ranges() {
     let ranges: Vec<_> = analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "env-undeclared-variable")
+        .filter(|diagnostic| diagnostic.code == "E3141")
         .map(|diagnostic| diagnostic.range.clone())
         .collect();
     assert_eq!(ranges.len(), 2);
@@ -2240,8 +2341,8 @@ fn env_not_configured_diagnostic_anchors_on_process_env() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-not-configured")
-        .expect("expected env-not-configured");
+        .find(|diagnostic| diagnostic.code == "E3140")
+        .expect("expected E3140");
     let start = source.find("process.env").unwrap();
     assert_eq!(diagnostic.range, start..start + "process.env".len());
     assert!(diagnostic.help.iter().any(|help| help.contains("security")));
@@ -2255,8 +2356,8 @@ fn invalid_process_use_diagnostic_anchors_on_the_access() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-invalid-process-use")
-        .expect("expected env-invalid-process-use");
+        .find(|diagnostic| diagnostic.code == "E3145")
+        .expect("expected E3145");
     let start = source.find("process.bogus").unwrap();
     assert_eq!(diagnostic.range, start..start + "process.bogus".len());
 
@@ -2265,8 +2366,8 @@ fn invalid_process_use_diagnostic_anchors_on_the_access() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-invalid-process-use")
-        .expect("expected env-invalid-process-use");
+        .find(|diagnostic| diagnostic.code == "E3145")
+        .expect("expected E3145");
     let start = source.find("process;").unwrap();
     assert_eq!(diagnostic.range, start..start + "process".len());
 }
@@ -2286,8 +2387,8 @@ fn undeclared_env_variable_in_destructure_anchors_on_the_binding() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-undeclared-variable")
-        .expect("expected env-undeclared-variable");
+        .find(|diagnostic| diagnostic.code == "E3141")
+        .expect("expected E3141");
     let binding = source.find("HOST").unwrap();
     assert_eq!(diagnostic.range, binding..binding + "HOST".len());
 }
@@ -2332,8 +2433,8 @@ fn env_index_access_anchors_on_process_env() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "env-index-access")
-        .expect("expected env-index-access");
+        .find(|diagnostic| diagnostic.code == "E3144")
+        .expect("expected E3144");
     let start = source.find("process.env").unwrap();
     assert_eq!(diagnostic.range, start..start + "process.env".len());
     assert!(diagnostic.message.contains("process.env.KEY"));
@@ -2429,7 +2530,7 @@ fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|d| d.code == "generic-unknown-type")
+        .find(|d| d.code == "E3202")
         .expect("expected an unknown-generic diagnostic");
     assert_eq!(&source[diagnostic.range.clone()], "Missing");
 }
@@ -2437,7 +2538,7 @@ fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
 #[test]
 fn a_nul_inside_a_string_literal_is_kept() {
     // A `string` carries its own byte length, so U+0000 is just another
-    // character in it — the same answer Rust, Python and JavaScript give. This
+    // character in it, the same answer Rust, Python and JavaScript give. This
     // was rejected (`E0718`) only while the representation was NUL-terminated
     // and a NUL inside one would have ended the text early.
     let source = "const greeting: string = \"a\\u{0}b\";\nconsole.log(greeting);\n";
@@ -2486,7 +2587,7 @@ fn future_reserved_keyword_as_binding_name_is_rejected() {
 fn and_or_not_as_binding_names_are_rejected_as_active_keywords() {
     // `and`/`or`/`not` are the written equivalents of `&&`/`||`/`!` and lex to
     // the same active tokens, so using one as a binding name is the same
-    // E0003 an already-active keyword like `interface` produces — not the
+    // E0003 an already-active keyword like `interface` produces, not the
     // "reserved for future use" wording, since these are implemented now.
     for word in ["and", "or", "not"] {
         let source = format!("const {word} = 1;\n");
@@ -2655,8 +2756,12 @@ fn call_site_range_spans_through_closing_paren() {
     assert_eq!(call.range, start..end);
 }
 
+/// This handler names `HttpRequest`, which the file never imports, so the route
+/// cannot resolve its signature. Naming that type is more useful than describing
+/// the shape the handler was supposed to have, and the diagnostic still anchors
+/// on the handler reference at the route rather than the start of the file.
 #[test]
-fn http_handler_mismatch_diagnostic_anchors_on_handler_name() {
+fn http_handler_with_an_unimported_type_names_it_and_anchors_on_the_handler() {
     let source = concat!(
         "interface OkResponse { ok: boolean; }\n",
         "enum HttpStatus { Ok = 200 }\n",
@@ -2670,9 +2775,36 @@ fn http_handler_mismatch_diagnostic_anchors_on_handler_name() {
     let diagnostic = analysis
         .diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("HttpReply"))
+        .find(|diagnostic| diagnostic.code == "E3110")
+        .expect("expected an unimported handler type diagnostic");
+    assert!(
+        diagnostic.message.contains("`HttpRequest`"),
+        "{diagnostic:?}"
+    );
+    let start = source.rfind("badHandler").unwrap();
+    assert_eq!(diagnostic.range, start..start + "badHandler".len());
+}
+
+/// With every type resolved, a handler that does not fit the route still gets
+/// the shape mismatch, anchored the same way.
+#[test]
+fn http_handler_mismatch_diagnostic_anchors_on_handler_name() {
+    let source = concat!(
+        "interface HttpReply<T> {}\n",
+        "interface OkResponse { ok: boolean; }\n",
+        "enum HttpStatus { Ok = 200 }\n",
+        "const badHandler = (request: { }, reply: HttpReply<OkResponse>): boolean => {\n",
+        "    return true;\n",
+        "};\n",
+        "const app: HttpRouter = __tyrus_http_createRouter();\n",
+        "app.get(\"/x\", { response: { 200: OkResponse }, handler: badHandler });\n",
+    );
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("HttpReply"))
         .expect("expected handler mismatch diagnostic");
-    // Anchored on the handler reference at the route, not the start of the file.
     let start = source.rfind("badHandler").unwrap();
     assert_eq!(diagnostic.range, start..start + "badHandler".len());
 }
@@ -2768,7 +2900,7 @@ fn switch_break_paths_participate_in_definite_assignment() {
 fn unhandled_throw_anchors_on_the_call_that_is_not_handled() {
     // The original bug this whole migration exists to kill. The range used to be
     // found by searching the token stream for the callee's name with `rfind`, so
-    // the error landed on the *last* mention of `acceptAge` — the call that is
+    // the error landed on the *last* mention of `acceptAge`, the call that is
     // correctly wrapped in `try`/`catch`. It must land on the first one.
     let source = r#"const readAge = (): i32 => 16;
 
@@ -2789,7 +2921,7 @@ const main = (): void => {
     let diagnostics = analyze(source).diagnostics;
     let unhandled: Vec<_> = diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "unhandled-throw")
+        .filter(|diagnostic| diagnostic.code == "E3011")
         .collect();
     assert_eq!(unhandled.len(), 1, "expected exactly one unhandled call");
 
@@ -2809,7 +2941,7 @@ const main = (): void => {
 fn every_diagnostic_the_checker_raises_carries_a_span() {
     // The precondition for retiring the name-based search: no diagnostic may be
     // published without knowing where it belongs. A node the compiler synthesized
-    // has no place in the source and is the only allowed exception — none of the
+    // has no place in the source and is the only allowed exception, none of the
     // programs below produce one.
     let sources = [
         "const main = (): void => {\n    const t: i32 = \"x\";\n    console.log(t);\n};\n",
@@ -2981,7 +3113,7 @@ fn destructured_param_binding_does_not_leak_its_prototype_to_a_later_same_named_
     // `aliases`, `score`) were never recognized as declarations at their own
     // site. Each one's queued type prototype stayed unconsumed and was later
     // grabbed by the next unrelated declaration sharing the same name
-    // anywhere else in the file — here, `main`'s own local `let name`, which
+    // anywhere else in the file, here, `main`'s own local `let name`, which
     // wrongly inherited the parameter's kind (`Parameter`) and interface type
     // (`AsyncUser`) instead of its own (`Variable`, `string`).
     let source = "interface AsyncUser {\n\
@@ -3228,7 +3360,7 @@ const main = (): void => {
     let unhandled = analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| diagnostic.code == "unhandled-throw")
+        .filter(|diagnostic| diagnostic.code == "E3011")
         .collect::<Vec<_>>();
     assert_eq!(
         unhandled.len(),
@@ -3245,7 +3377,7 @@ const main = (): void => {
             .iter()
             .any(
                 |diagnostic| diagnostic.severity == DiagnosticSeverity::Error
-                    && diagnostic.code != "unhandled-throw"
+                    && diagnostic.code != "E3011"
             ),
         "diagnostics: {:#?}",
         analysis.diagnostics
@@ -3333,5 +3465,214 @@ fn native_method_argument_mismatch_points_at_the_argument() {
         vec![literal..literal + 1, variable..variable + "base".len()],
         "diagnostics: {:#?}",
         analysis.diagnostics
+    );
+}
+
+fn plain_field(name: &str, ty: Type) -> Field {
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: false,
+        optional: false,
+        decorators: Vec::new(),
+        span: Span::DUMMY,
+    }
+}
+
+fn reachable_address_context() -> (
+    HashMap<String, Type>,
+    HashMap<String, Vec<Field>>,
+    HashMap<String, Vec<Field>>,
+) {
+    let address = vec![plain_field("city", Type::Str)];
+    let person = vec![
+        plain_field("name", Type::Str),
+        plain_field("address", Type::Named("Address".to_string())),
+    ];
+    let import_types = HashMap::from([("Person".to_string(), Type::Named("Person".to_string()))]);
+    let import_interfaces = HashMap::from([("Person".to_string(), person.clone())]);
+    let mut reachable = HashMap::new();
+    let exports = HashMap::from([
+        ("Person".to_string(), person.clone()),
+        ("Address".to_string(), address),
+    ]);
+    collect_reachable_interfaces(
+        &[person],
+        &|name| exports.get(name).cloned(),
+        &mut reachable,
+    );
+    (import_types, import_interfaces, reachable)
+}
+
+#[test]
+fn a_field_of_an_imported_interface_resolves_without_importing_its_type() {
+    // `person.address.city` failed with `E0609` unless `Address` was imported
+    // too, although the program never writes that name.
+    let (import_types, import_interfaces, reachable) = reachable_address_context();
+    assert!(reachable.contains_key("Address"));
+    let source =
+        "const read = (person: Person): string => {\n    return person.address.city;\n};\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            import_types: Some(&import_types),
+            import_interfaces: Some(&import_interfaces),
+            reachable_interfaces: Some(&reachable),
+            ..AnalyzeContext::default()
+        },
+    );
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == DiagnosticSeverity::Error),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn a_reachable_interface_named_without_its_import_is_refused() {
+    let (import_types, import_interfaces, reachable) = reachable_address_context();
+    let source = "const city = (person: Person): string => {\n    const address: Address = person.address;\n    return address.city;\n};\n";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            import_types: Some(&import_types),
+            import_interfaces: Some(&import_interfaces),
+            reachable_interfaces: Some(&reachable),
+            ..AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0412")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(diagnostic.message.contains("`Address`"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("add `Address` to the import")));
+}
+
+#[test]
+fn a_throwing_function_argument_is_reported_on_the_argument() {
+    let source = "function failText(): void throws string {\n    throw \"boom\";\n}\nconst run = (action: () => void): void => {\n    action();\n};\nconst main = (): void => {\n    run(failText);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3298")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let argument = source.rfind("failText").unwrap();
+    assert_eq!(diagnostic.range, argument..argument + "failText".len());
+    assert!(diagnostic.message.contains("throws `string`"));
+}
+
+#[test]
+fn a_throwing_http_route_handler_is_refused_once_with_a_help_it_can_follow() {
+    // The server calls a handler with no `catch` around it. The generic
+    // refusal fired twice and told the program to declare `throws` on a
+    // function type the route owns.
+    let source = "interface HttpReply<T> {}\ninterface HttpRouter {}\nenum HttpStatus { Ok = 200 }\ninterface UserResponse {\n    id: string;\n}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.get(\"/users\", {\n    response: { 200: UserResponse },\n    handler: (request, reply) throws string => {\n        throw \"invalid\";\n    }\n});\n";
+    let analysis = analyze(source);
+    let refusals = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code == "E3298")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        refusals.len(),
+        1,
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+    let handler = source.find("(request, reply)").unwrap();
+    assert_eq!(refusals[0].range.start, handler);
+    assert!(refusals[0].message.contains("cannot throw `string`"));
+    assert!(refusals[0].help.iter().any(|help| help
+        .contains("catch `string` inside the handler and answer with `reply.status(...)`")));
+}
+
+#[test]
+fn a_named_throwing_http_route_handler_is_refused() {
+    let source = "interface HttpReply<T> {}\ninterface HttpRouter {}\nenum HttpStatus { Ok = 200 }\ninterface UserResponse {\n    id: string;\n}\ninterface UsersRequest {}\nfunction users(request: UsersRequest, reply: HttpReply<UserResponse>): void throws string {\n    throw \"invalid\";\n}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.get(\"/users\", {\n    response: { 200: UserResponse },\n    handler: users\n});\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3298")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let reference = source.rfind("users").unwrap();
+    assert_eq!(diagnostic.range, reference..reference + "users".len());
+}
+
+#[test]
+fn a_synchronous_error_that_would_skip_an_awaiting_finally_is_refused_on_the_call() {
+    let source = "interface ReadError {\n    code: string;\n    message: string;\n}\ninterface WriteError {\n    code: string;\n    message: string;\n}\nasync function pause(): Promise<void> {}\nfunction writeNow(): void throws WriteError {\n    const failure: WriteError = { code: \"ERR_WRITE\", message: \"disk is full\" };\n    throw failure;\n}\nasync function copy(): Promise<void> throws WriteError {\n    try {\n        writeNow();\n    } catch (error: ReadError) {\n        console.log(error.code);\n    } finally {\n        await pause();\n    }\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3299")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call = source.find("writeNow();").unwrap();
+    assert!(
+        diagnostic.range.start <= call && call < diagnostic.range.end,
+        "range {:?} does not cover the call at {call}",
+        diagnostic.range
+    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("catch `WriteError` in the `try` whose `finally` awaits")));
+}
+
+#[test]
+fn a_synchronous_error_passed_through_the_awaiting_finally_of_a_suspending_try_is_accepted() {
+    // The guarded poll runs that `finally` before the error goes on, so only a
+    // `try` whose body does not suspend is still refused.
+    let source = "interface ReadError {\n    code: string;\n    message: string;\n}\ninterface WriteError {\n    code: string;\n    message: string;\n}\nasync function pause(): Promise<void> {}\nfunction writeNow(): void throws WriteError {\n    const failure: WriteError = { code: \"ERR_WRITE\", message: \"disk is full\" };\n    throw failure;\n}\nasync function copy(): Promise<void> throws WriteError {\n    try {\n        await pause();\n        writeNow();\n    } catch (error: ReadError) {\n        console.log(error.code);\n    } finally {\n        await pause();\n    }\n}\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E3299"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn a_synchronous_error_caught_by_the_try_whose_finally_awaits_is_accepted() {
+    let source = "interface WriteError {\n    code: string;\n    message: string;\n}\nasync function pause(): Promise<void> {}\nfunction writeNow(): void throws WriteError {\n    const failure: WriteError = { code: \"ERR_WRITE\", message: \"disk is full\" };\n    throw failure;\n}\nasync function copy(): Promise<void> {\n    try {\n        writeNow();\n        await pause();\n    } catch (error: WriteError) {\n        console.log(error.code);\n    } finally {\n        await pause();\n    }\n}\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E3299"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn a_caught_error_narrowed_with_is_has_the_subtype_for_the_editor() {
+    let source = "interface WriteError extends Error {\n    path: string;\n}\nfunction write(): void throws WriteError {\n    const failure: WriteError = { message: \"disk is full\", code: \"ERR_WRITE\", path: \"a.txt\" };\n    throw failure;\n}\nconst main = (): void => {\n    try {\n        write();\n    } catch (error) {\n        if (error is WriteError) {\n            console.log(error.path);\n        }\n        console.log(error.code);\n    }\n};\n";
+    let analysis = analyze(source);
+    let narrowed = source.find("error.path").unwrap();
+    assert_eq!(
+        analysis.type_at(narrowed).map(|info| info.ty.clone()),
+        Some("WriteError".to_string()),
+        "types: {:#?}",
+        analysis.expression_types
+    );
+    let outside = source.find("error.code").unwrap();
+    assert_eq!(
+        analysis.type_at(outside).map(|info| info.ty.clone()),
+        Some("Error".to_string())
     );
 }

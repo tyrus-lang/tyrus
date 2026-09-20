@@ -46,7 +46,7 @@ static PTY_SPAWN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Not the child's own pty: `PtyProcess::new` closes the master in the forked
 /// child before it execs. What it inherited was every *other* session's master,
 /// which is why the count tracked the parallelism rather than staying at one.
-/// With the sweep in place a sampled child holds none — measured at 22 before
+/// With the sweep in place a sampled child holds none, measured at 22 before
 /// and 0 after, over nine sampled children.
 ///
 fn close_on_exec_every_pty_master() {
@@ -151,7 +151,7 @@ impl ReplSession {
     }
 
     /// Waits until both `first` and `second` appear in the output (in any
-    /// order), then asserts `first` appears before `second` — so tests can
+    /// order), then asserts `first` appears before `second`, so tests can
     /// verify interleaved output like an echoed line followed by its result.
     fn exp_before(&mut self, first: &str, second: &str) -> Result<(), String> {
         let deadline = Instant::now() + PROMPT_TIMEOUT;
@@ -182,7 +182,7 @@ impl ReplSession {
     /// Waits until `needle` appears after the LAST occurrence of `marker` in
     /// the accumulated output. A marker can appear many times (a `:restore`
     /// replay echoes the same code that was typed earlier), so tests use this
-    /// to wait for output produced only after the last occurrence — e.g. the
+    /// to wait for output produced only after the last occurrence, e.g. the
     /// idle prompt that follows a command's replay.
     fn exp_after_last(&mut self, marker: &str, needle: &str) -> Result<(), String> {
         let deadline = Instant::now() + PROMPT_TIMEOUT;
@@ -218,7 +218,7 @@ impl ReplSession {
     /// inside `read_byte`. A test that writes the next line without reading
     /// first leaves the REPL blocked on a report nobody is sending, and the
     /// bytes it finally reads are consumed as part of that reply rather than as
-    /// input — the line vanishes with no error anywhere.
+    /// input, the line vanishes with no error anywhere.
     ///
     /// The symptom was `repl_clear_then_undefined_error` and `repl_bench_basic`
     /// timing out at `exp_eof` in roughly one run out of three, with a
@@ -361,7 +361,7 @@ fn spawn_repl() -> ReplSession {
     let mut cmd = Command::new(tyrus_binary());
     cmd.arg("repl").env("HOME", home.path());
     // Creating the pty and marking it close-on-exec have to be one step with
-    // respect to other spawns — see `close_on_exec`. A poisoned lock says
+    // respect to other spawns, see `close_on_exec`. A poisoned lock says
     // nothing about the descriptors, so it is recovered rather than propagated.
     let (mut process, master) = {
         let _serialized = PTY_SPAWN_LOCK

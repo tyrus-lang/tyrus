@@ -1,7 +1,7 @@
 //! The string operations tested as functions, without an ABI in the way.
 //!
 //! These used to be reachable only through `*const c_char`, which meant a test
-//! had to build a `CString`, hand over a raw pointer and free what came back —
+//! had to build a `CString`, hand over a raw pointer and free what came back,
 //! so the cheap cases mostly went untested and the awkward ones (an index
 //! landing inside a multi-byte character, a reversed pair, a negative bound)
 //! were checked end to end or not at all. The point of the split is that the
@@ -81,7 +81,7 @@ fn finds_indices_in_characters() {
     assert_eq!(index_of(ACCENTED, "", 99), 5);
 }
 
-/// A negative `from_index` means position zero, as in JavaScript — not "search
+/// A negative `from_index` means position zero, as in JavaScript, not "search
 /// the whole string". The two used to share a branch, and `"abcabc"
 /// .lastIndexOf("a", -1)` answered `3` instead of `0`.
 #[test]
@@ -93,8 +93,8 @@ fn last_index_of_treats_a_negative_start_as_zero() {
 }
 
 /// Indexing counts characters, and a negative index counts from the end the way
-/// `slice` does. That is not what JavaScript's `charAt` does — it returns the
-/// empty string for a negative index — and the difference is recorded here
+/// `slice` does. That is not what JavaScript's `charAt` does, it returns the
+/// empty string for a negative index, and the difference is recorded here
 /// rather than silently preserved, since it is the language's existing
 /// behaviour and separating the core from the ABI is not the place to change it.
 #[test]

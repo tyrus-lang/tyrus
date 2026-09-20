@@ -2,11 +2,25 @@ use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Tells this binary's scratch projects apart. A name built only from a
+/// timestamp collided whenever two tests reached it inside the same tick, and
+/// since `Drop` removes the whole directory, the loser's binary was gone by the
+/// time it tried to run: `NotFound` from a build that had just succeeded. The
+/// process id and this counter make the name unique by construction, and the
+/// timestamp stays to keep a directory left behind by a crashed run, under a
+/// process id the system later reused, from being adopted as if it were ours.
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn project_root(name: &str) -> std::path::PathBuf {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let suffix = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
     let root = std::env::temp_dir().join(format!("tyrus-{name}-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -49,7 +63,7 @@ fn build_and_run(root: &std::path::Path, binary_name: &str) -> std::process::Out
 /// field and compiles to the same fixed offset the dot form uses.
 ///
 /// The dynamic form stays refused (`obj[key]` is `E0608`) and `Record<string, T>`
-/// keeps its run-time lookup, which is why both appear here — the rule has to
+/// keeps its run-time lookup, which is why both appear here, the rule has to
 /// tell a struct apart from a hash map, and getting that wrong in either
 /// direction is silent.
 #[test]
@@ -169,5 +183,55 @@ function main(): void {
         String::from_utf8_lossy(&output.stdout),
         "true\nfalse\n{ owner: \"Ada\", nickname: None, balance: 12.5 }\n"
     );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Member access on an optional field a narrowing has already unwrapped.
+///
+/// Inside `if (inner.items)` the value is a `string[]`, so `.length` is the
+/// array's. The emitter read the declared type instead, asked for a field of an
+/// optional, and refused with "field access requires an object value": the
+/// expression did not compile at all, at any nesting depth.
+#[test]
+fn a_narrowed_optional_field_exposes_its_payload_members() {
+    let root = project_root("narrowed-field-members");
+    fs::write(
+        root.join("src").join("main.tyr"),
+        r#"
+interface Inner {
+    tag?: string;
+    items?: string[];
+}
+
+interface Outer {
+    inner: Inner;
+}
+
+const main = (): void => {
+    const outer: Outer = { inner: { tag: "ada", items: ["a", "b"] } };
+
+    if (outer.inner.items) {
+        console.log(outer.inner.items.length);
+    }
+    if (outer.inner.tag) {
+        console.log(outer.inner.tag.length);
+        console.log(outer.inner.tag.toUpperCase());
+    }
+
+    const inner: Inner = { tag: "bob", items: ["x"] };
+    if (inner.items) {
+        console.log(inner.items.length);
+    }
+};
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "narrowed-field-members");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "2\n3\nADA\n1\n");
     fs::remove_dir_all(root).unwrap();
 }

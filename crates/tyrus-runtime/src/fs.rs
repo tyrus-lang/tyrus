@@ -6,11 +6,14 @@ use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
 use std::ffi::{CStr, CString};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::ptr;
 use std::sync::OnceLock;
 use tyrus_string::TyrusString;
+
+const FILE_STREAM_CHUNK_BYTES: usize = 64 * 1024;
+const FILE_STREAM_CAPACITY_BYTES: usize = 256 * 1024;
 
 thread_local! {
     static LAST_FS_ERROR: std::cell::Cell<Option<(&'static CStr, &'static CStr)>> =
@@ -163,7 +166,7 @@ pub unsafe extern "C" fn tyrus_fs_read_file(path: TyrusString) -> *mut TyrusProm
         executor().spawn(async move {
             let p = addr as *mut TyrusPromise;
             unsafe {
-                reject_promise(p, "ERR_FS_INVALID_PATH".to_string());
+                reject_promise(p, "ERR_FS_INVALID_PATH");
                 crate::tyrus_promise_free(p);
             }
         });
@@ -182,7 +185,7 @@ pub unsafe extern "C" fn tyrus_fs_read_file(path: TyrusString) -> *mut TyrusProm
                 crate::tyrus_promise_free(p);
             },
             _ => unsafe {
-                reject_promise(p, "ERR_FS_READ_FAILED".to_string());
+                reject_promise(p, "ERR_FS_READ_FAILED");
                 crate::tyrus_promise_free(p);
             },
         }
@@ -202,7 +205,7 @@ pub unsafe extern "C" fn tyrus_fs_write_file(
         executor().spawn(async move {
             let p = addr as *mut TyrusPromise;
             unsafe {
-                reject_promise(p, "ERR_FS_INVALID_PATH".to_string());
+                reject_promise(p, "ERR_FS_INVALID_PATH");
                 crate::tyrus_promise_free(p);
             }
         });
@@ -215,7 +218,7 @@ pub unsafe extern "C" fn tyrus_fs_write_file(
         executor().spawn(async move {
             let p = addr as *mut TyrusPromise;
             unsafe {
-                reject_promise(p, "ERR_FS_INVALID_DATA".to_string());
+                reject_promise(p, "ERR_FS_INVALID_DATA");
                 crate::tyrus_promise_free(p);
             }
         });
@@ -235,12 +238,122 @@ pub unsafe extern "C" fn tyrus_fs_write_file(
                 crate::tyrus_promise_free(p);
             },
             _ => unsafe {
-                reject_promise(p, "ERR_FS_WRITE_FAILED".to_string());
+                reject_promise(p, "ERR_FS_WRITE_FAILED");
                 crate::tyrus_promise_free(p);
             },
         }
     });
     promise
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_fs_read_file_stream(
+    path: TyrusString,
+) -> *const crate::stream::TyrusReadableStream {
+    let Ok(path_str) = path_text(&path) else {
+        fs_error!(
+            c"ERR_FS_INVALID_PATH",
+            c"path must be a valid string",
+            ptr::null()
+        );
+    };
+    let resolved = resolve_path(&path_str);
+    let Ok(file) = fs::File::open(resolved) else {
+        fs_error!(
+            c"ERR_FS_READ_FAILED",
+            c"failed to open file for streaming",
+            ptr::null()
+        );
+    };
+    let (readable, producer) = crate::stream::byte_readable_stream(FILE_STREAM_CAPACITY_BYTES);
+    executor().spawn(async move {
+        let mut file = file;
+        loop {
+            let read = tokio::task::spawn_blocking(move || {
+                let mut chunk = vec![0_u8; FILE_STREAM_CHUNK_BYTES];
+                let result = file.read(&mut chunk);
+                (file, chunk, result)
+            })
+            .await;
+            let Ok((returned_file, mut chunk, result)) = read else {
+                producer.fail();
+                return;
+            };
+            file = returned_file;
+            match result {
+                Ok(0) => {
+                    producer.close();
+                    return;
+                }
+                Ok(length) => {
+                    chunk.truncate(length);
+                    if producer.write(chunk).await.is_err() {
+                        return;
+                    }
+                }
+                Err(_) => {
+                    producer.fail();
+                    return;
+                }
+            }
+        }
+    });
+    readable
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_fs_write_file_stream(
+    path: TyrusString,
+) -> *const crate::stream::TyrusWritableStream {
+    let Ok(path_str) = path_text(&path) else {
+        fs_error!(
+            c"ERR_FS_INVALID_PATH",
+            c"path must be a valid string",
+            ptr::null()
+        );
+    };
+    let resolved = resolve_path(&path_str);
+    let Ok(file) = fs::File::create(resolved) else {
+        fs_error!(
+            c"ERR_FS_WRITE_FAILED",
+            c"failed to open file for streaming",
+            ptr::null()
+        );
+    };
+    let (writable, consumer) = crate::stream::byte_writable_stream(FILE_STREAM_CAPACITY_BYTES);
+    executor().spawn(async move {
+        let mut writer = std::io::BufWriter::new(file);
+        loop {
+            match consumer.read().await {
+                Ok(Some(chunk)) => {
+                    let write = tokio::task::spawn_blocking(move || {
+                        let result = writer.write_all(&chunk);
+                        (writer, result)
+                    })
+                    .await;
+                    let Ok((returned_writer, result)) = write else {
+                        consumer.fail();
+                        return;
+                    };
+                    writer = returned_writer;
+                    if result.is_err() {
+                        consumer.fail();
+                        return;
+                    }
+                }
+                Ok(None) => {
+                    let flushed = tokio::task::spawn_blocking(move || writer.flush()).await;
+                    if !matches!(flushed, Ok(Ok(()))) {
+                        consumer.fail();
+                    }
+                    consumer.close();
+                    return;
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    writable
 }
 
 #[no_mangle]
@@ -255,7 +368,7 @@ pub unsafe extern "C" fn tyrus_fs_append_file(
         executor().spawn(async move {
             let p = addr as *mut TyrusPromise;
             unsafe {
-                reject_promise(p, "ERR_FS_INVALID_PATH".to_string());
+                reject_promise(p, "ERR_FS_INVALID_PATH");
                 crate::tyrus_promise_free(p);
             }
         });
@@ -268,7 +381,7 @@ pub unsafe extern "C" fn tyrus_fs_append_file(
         executor().spawn(async move {
             let p = addr as *mut TyrusPromise;
             unsafe {
-                reject_promise(p, "ERR_FS_INVALID_DATA".to_string());
+                reject_promise(p, "ERR_FS_INVALID_DATA");
                 crate::tyrus_promise_free(p);
             }
         });
@@ -296,7 +409,7 @@ pub unsafe extern "C" fn tyrus_fs_append_file(
                 crate::tyrus_promise_free(p);
             },
             _ => unsafe {
-                reject_promise(p, "ERR_FS_APPEND_FAILED".to_string());
+                reject_promise(p, "ERR_FS_APPEND_FAILED");
                 crate::tyrus_promise_free(p);
             },
         }
@@ -731,7 +844,7 @@ pub unsafe extern "C" fn tyrus_fs_disk_usage(path: TyrusString, out: *mut FsDisk
 /// Boxes a present `string?` payload the way every other native `Optional<Str>`
 /// result does (`box_optional_pointer` in `os.rs`): the codegen-wide
 /// `Optional<T>` contract is a pointer to a box holding the payload, with
-/// absence itself being a null pointer — never the raw payload pointer
+/// absence itself being a null pointer, never the raw payload pointer
 /// standing in for the box. Passing the raw pointer straight through, as
 /// `mime` once did, let a present value's own bytes be misread as a nested
 /// pointer by drop glue that unconditionally dereferences the box,
@@ -836,7 +949,7 @@ pub struct FsTempDir {
 /// Owns the platform watcher (`inotify`/`kqueue`/`ReadDirectoryChanges`,
 /// picked by `notify::recommended_watcher` per-target) for the lifetime of a
 /// tyrus-level `FSWatcher`. There is no event-delivery API on the tyrus side
-/// yet — the handler discards every event — but the watch itself is real:
+/// yet (the handler discards every event) but the watch itself is real:
 /// unlike the earlier stub (a thread that only blocked on a channel and never
 /// registered with the OS at all), `close()` here actually tears down the
 /// platform watch, matching `docs/modules/fs/watch.md`'s "stops watching and
@@ -844,7 +957,7 @@ pub struct FsTempDir {
 pub struct FsFSWatcher {
     // Never read: kept alive only so its `Drop` runs on `close()`, tearing
     // down the platform watch. `#[allow]` because the field genuinely has no
-    // reader — it is not dead code, its destructor is the whole point.
+    // reader, it is not dead code, its destructor is the whole point.
     #[allow(dead_code)]
     watcher: notify::RecommendedWatcher,
 }
@@ -1075,8 +1188,8 @@ fn glob_pattern_segments(pattern: &str) -> (std::path::PathBuf, Vec<&str>) {
 /// Recursively matches `segments` against the tree rooted at `dir`, appending
 /// every match (as a `/`-joined path relative to the walk's starting
 /// directory) to `results`. A `**` segment matches zero or more directory
-/// levels — zero by trying `rest` against `dir` itself, more by recursing
-/// into every subdirectory of `dir` with `**` still pending — which is what
+/// levels, zero by trying `rest` against `dir` itself, more by recursing
+/// into every subdirectory of `dir` with `**` still pending, which is what
 /// lets `glob("./src/**/*.ts")` cross directory boundaries; every other
 /// segment matches exactly one level via `glob_pattern_match`.
 fn walk_glob_segments(dir: &Path, prefix: &str, segments: &[&str], results: &mut Vec<String>) {
@@ -1369,7 +1482,7 @@ pub unsafe extern "C" fn tyrus_fs_diff(
         } else {
             p2.to_path_buf()
         };
-        // A directory entry is never read as file content — `diff` does not
+        // A directory entry is never read as file content, `diff` does not
         // recurse, so two matching directory names are unchanged by
         // definition; reading either as a file would always fail and
         // misreport the pair as modified, even for two identical trees.
@@ -1454,13 +1567,13 @@ fn executor() -> &'static tokio::runtime::Runtime {
 unsafe fn fulfill_string(promise: *mut TyrusPromise, value: String) {
     let string = alloc_string(&value);
     if string.is_null() {
-        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED".to_string());
+        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED");
         return;
     }
     let slot = crypto_malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
     if slot.is_null() {
         string.release();
-        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED".to_string());
+        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED");
         return;
     }
     slot.write(string);
@@ -1474,7 +1587,7 @@ unsafe fn fulfill_string(promise: *mut TyrusPromise, value: String) {
 unsafe fn fulfill_void(promise: *mut TyrusPromise) {
     let slot = crypto_malloc(1).cast::<u8>();
     if slot.is_null() {
-        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED".to_string());
+        reject_promise(promise, "ERR_FS_ALLOCATION_FAILED");
         return;
     }
     slot.write(0);
@@ -1485,9 +1598,149 @@ unsafe fn fulfill_void(promise: *mut TyrusPromise) {
     );
 }
 
-unsafe fn reject_promise(promise: *mut TyrusPromise, message: String) {
-    let message = alloc_string(&message);
-    crate::tyrus_promise_reject_pending(promise, message);
+/// Rejects `promise` with an `FsError`: the stable `code`, and the same
+/// readable message the synchronous call reports for it.
+///
+/// This used to reject with the code as the message and no code at all, so an
+/// awaiting `catch (error: FsError)` read `ERR_RUNTIME` from `error.code` and
+/// found the code in `error.message`.
+unsafe fn reject_promise(promise: *mut TyrusPromise, code: &'static str) {
+    let message = match code {
+        "ERR_FS_INVALID_PATH" => "path must be a valid string",
+        "ERR_FS_INVALID_DATA" => "data must be a valid string",
+        "ERR_FS_READ_FAILED" => "failed to read file",
+        "ERR_FS_WRITE_FAILED" => "failed to write file",
+        "ERR_FS_APPEND_FAILED" => "failed to append to file",
+        "ERR_FS_ALLOCATION_FAILED" => "failed to allocate the result",
+        _ => "file operation failed",
+    };
+    crate::tyrus_promise_reject_pending_structured(
+        promise,
+        TyrusString::literal(code),
+        TyrusString::literal(message),
+    );
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn file_streams_copy_binary_data_and_wait_for_flush() {
+        let root = std::env::temp_dir().join(format!("tyrus-fs-stream-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source_path = root.join("source.bin");
+        let destination_path = root.join("destination.bin");
+        let input = (0..(1024 * 1024 + 137))
+            .map(|index| ((index * 31) % 256) as u8)
+            .collect::<Vec<_>>();
+        fs::write(&source_path, &input).unwrap();
+
+        let source_text = source_path.to_string_lossy();
+        let source = unsafe {
+            tyrus_fs_read_file_stream(TyrusString::lend(&source_text).expect("valid source path"))
+        };
+        assert!(!source.is_null());
+        let mut copied = Vec::new();
+        while let Some(chunk) = unsafe { crate::stream::read_byte_stream(source).await.unwrap() } {
+            copied.extend_from_slice(&chunk);
+        }
+        unsafe { crate::stream::tyrus_readable_stream_free(source) };
+        assert_eq!(copied, input);
+
+        let destination_text = destination_path.to_string_lossy();
+        let destination = unsafe {
+            tyrus_fs_write_file_stream(
+                TyrusString::lend(&destination_text).expect("valid destination path"),
+            )
+        };
+        assert!(!destination.is_null());
+        for chunk in input.chunks(17_003) {
+            unsafe {
+                crate::stream::write_byte_stream(destination, chunk.to_vec())
+                    .await
+                    .unwrap()
+            };
+        }
+        unsafe {
+            crate::stream::close_byte_writable_stream(destination)
+                .await
+                .unwrap()
+        };
+        unsafe { crate::stream::tyrus_writable_stream_free(destination) };
+        assert_eq!(fs::read(&destination_path).unwrap(), input);
+
+        let piped_path = root.join("piped.bin");
+        let piped_text = piped_path.to_string_lossy();
+        let source = unsafe {
+            tyrus_fs_read_file_stream(TyrusString::lend(&source_text).expect("valid source path"))
+        };
+        let destination = unsafe {
+            tyrus_fs_write_file_stream(TyrusString::lend(&piped_text).expect("valid piped path"))
+        };
+        let pipe = unsafe { crate::stream::tyrus_readable_stream_pipe_to(source, destination) };
+        unsafe {
+            assert_eq!(crate::promise::wait_until_settled(pipe), 1);
+            crate::tyrus_promise_free(pipe);
+            crate::stream::tyrus_readable_stream_free(source);
+            crate::stream::tyrus_writable_stream_free(destination);
+        }
+        assert_eq!(fs::read(piped_path).unwrap(), input);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropping_a_file_writable_stream_closes_and_flushes_it() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-fs-stream-drop-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let destination_path = root.join("dropped.bin");
+        let expected = vec![0, 255, 17, 42, 0, 99];
+        let destination_text = destination_path.to_string_lossy();
+        let destination = unsafe {
+            tyrus_fs_write_file_stream(
+                TyrusString::lend(&destination_text).expect("valid destination path"),
+            )
+        };
+        assert!(!destination.is_null());
+        unsafe {
+            crate::stream::write_byte_stream(destination, expected.clone())
+                .await
+                .unwrap();
+            crate::stream::tyrus_writable_stream_free(destination);
+        }
+
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            loop {
+                if fs::read(&destination_path).ok().as_deref() == Some(expected.as_slice()) {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("dropping the writable stream must flush its accepted bytes");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_full_device_preserves_the_stream_failure_through_close() {
+        let path =
+            unsafe { TyrusString::lend("/dev/full") }.expect("the Unix full device path is valid");
+        let destination = unsafe { tyrus_fs_write_file_stream(path) };
+        assert!(!destination.is_null());
+
+        unsafe {
+            crate::stream::write_byte_stream(destination, vec![7; 4096])
+                .await
+                .unwrap();
+        }
+        let error = unsafe { crate::stream::close_byte_writable_stream(destination).await }
+            .expect_err("closing /dev/full must preserve the failed write or flush");
+        assert_eq!(error.code, "ERR_STREAM_DESTINATION_FAILED");
+        unsafe { crate::stream::tyrus_writable_stream_free(destination) };
+    }
 }
 
 fn crypto_malloc(size: usize) -> *mut u8 {

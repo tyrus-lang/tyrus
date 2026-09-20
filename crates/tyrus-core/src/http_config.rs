@@ -18,6 +18,14 @@ pub enum BodyLimit {
     Off,
 }
 
+/// The smallest `maxHeaderSize` the HTTP/1 parser accepts.
+///
+/// Not a preference: the parser refuses to run below it, so a smaller value
+/// would take the server down on its first connection rather than tighten
+/// anything. Reported here, where the literal is still visible, instead of at
+/// startup.
+pub const MIN_MAX_HEADER_BYTES: u64 = 8 * 1024;
+
 /// Parses a `bodyLimit` string such as `"5mb"`, `"512kib"`, or `"off"`.
 ///
 /// Sizes follow the `bytesize` convention: decimal units (`kb`, `mb`, `gb`) are

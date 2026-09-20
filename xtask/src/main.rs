@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn editors_dir() -> PathBuf {
@@ -47,6 +47,113 @@ fn public_error_code_literals(source: &str) -> BTreeSet<String> {
         }
     }
     codes
+}
+
+/// The kebab-case code literals a diagnostic is emitted with.
+///
+/// Matched at the call site rather than anywhere in the file, because a
+/// kebab-case string is ordinary text everywhere else: a header name, a lint
+/// rule name, a CLI flag. Only the first argument of a diagnostic constructor
+/// is a code.
+fn kebab_diagnostic_code_literals(source: &str) -> BTreeSet<String> {
+    const EMITTERS: &[&str] = &[
+        "self.error(",
+        "self.warning(",
+        "self.error_at(",
+        "self.warning_at(",
+        "self.error_at_with_help(",
+        "self.warning_at_with_help(",
+        "self.error_on_declaration(",
+        // The emitter this guard was missing. `async-owned-local-unsupported`
+        // reached users through it, in kebab, long after the migration that was
+        // supposed to have removed every one of them: a guard is only as wide
+        // as its list of ways to emit.
+        "self.error_at_with_subject(",
+        "self.error_with_help(",
+        "code: ",
+        // A code compared by name elsewhere is a code that was emitted.
+        "diagnostic.code == ",
+    ];
+    let mut codes = BTreeSet::new();
+    for emitter in EMITTERS {
+        let mut rest = source;
+        while let Some(index) = rest.find(emitter) {
+            rest = &rest[index + emitter.len()..];
+            let argument = rest.trim_start();
+            let Some(literal) = argument.strip_prefix('"') else {
+                continue;
+            };
+            let Some(end) = literal.find('"') else {
+                continue;
+            };
+            let literal = &literal[..end];
+            if is_kebab_code(literal) {
+                codes.insert(literal.to_string());
+            }
+        }
+    }
+    // A code chosen before it is emitted: `let code = if async { "a-b" } else {
+    // "E0308" };` and then `self.error(code, ...)`. The literal is not next to
+    // any emitter, which is how `async-return-type-mismatch` outlived the
+    // migration, so every literal in the binding's initializer counts.
+    let mut rest = source;
+    while let Some(index) = rest.find("let code = ") {
+        rest = &rest[index + "let code = ".len()..];
+        let initializer = &rest[..rest.find(';').unwrap_or(rest.len())];
+        for literal in initializer.split('"').skip(1).step_by(2) {
+            if is_kebab_code(literal) {
+                codes.insert(literal.to_string());
+            }
+        }
+    }
+    codes
+}
+
+fn is_kebab_code(literal: &str) -> bool {
+    literal.contains('-')
+        && literal
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// Rejects a diagnostic emitted with a kebab-case code.
+///
+/// Every public compiler diagnostic is an `E####` registered in
+/// `tyrus_core::diagnostics`, which is what makes `tyrus explain <code>` work
+/// and what keeps the documented table complete. Kebab-case codes were the old
+/// shape and are gone; this is what stops one from coming back, since a new
+/// diagnostic written in the old style would otherwise pass every other check.
+///
+/// `crates/tyrus-lint` is excluded on purpose: a lint rule is named, not
+/// numbered, and its kebab name is the identity a user writes in the lint
+/// configuration.
+fn verify_no_kebab_diagnostic_codes() -> Result<(), String> {
+    let root = workspace_dir();
+    let source_roots = [
+        root.join("src"),
+        root.join("crates/tyrus-core/src"),
+        root.join("crates/tyrus-lsp/src"),
+    ];
+    let mut files = Vec::new();
+    for source_root in source_roots {
+        collect_rust_files(&source_root, &mut files)?;
+    }
+    let mut offenders = BTreeSet::new();
+    for path in files {
+        let source = fs::read_to_string(&path)
+            .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+        for code in kebab_diagnostic_code_literals(&source) {
+            offenders.insert(format!("{} ({})", code, path.display()));
+        }
+    }
+    if offenders.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "diagnostics must use a registered E#### code, not a kebab-case name: {}",
+            offenders.into_iter().collect::<Vec<_>>().join(", ")
+        ))
+    }
 }
 
 /// Rejects a new public-looking compiler code unless it is first registered in
@@ -151,7 +258,7 @@ fn render_grammar(content: &str) -> Result<String, String> {
                 })
                 .copied()
                 .collect(),
-            comment: "GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.",
+            comment: "GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask`, catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.",
         },
     )?;
     render_fallback_pattern(
@@ -160,7 +267,7 @@ fn render_grammar(content: &str) -> Result<String, String> {
             generated_name: "storage.type.tyr",
             insert_after_anchor: r#""name": "support.type.tyr", "match": ""#,
             words: PRIMITIVE_TYPES.to_vec(),
-            comment: "GENERATED from PRIMITIVE_TYPES in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any primitive type not already given a specific scope above, so a newly added narrow type (e.g. i16/u8) is never left unstyled.",
+            comment: "GENERATED from PRIMITIVE_TYPES in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask`, catches any primitive type not already given a specific scope above, so a newly added narrow type (e.g. i16/u8) is never left unstyled.",
         },
     )
 }
@@ -559,6 +666,7 @@ fn render_kate_syntax() -> String {
 /// Every generated artifact as `(path, desired content)`.
 fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
     verify_public_diagnostic_codes()?;
+    verify_no_kebab_diagnostic_codes()?;
     let grammar_path = editors_dir().join("vscode/syntaxes/tyrus.tmLanguage.json");
     let grammar = fs::read_to_string(&grammar_path)
         .map_err(|error| format!("could not read {}: {error}", grammar_path.display()))?;
@@ -582,6 +690,69 @@ fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
             render_error_codes(),
         ),
     ])
+}
+
+/// Directories the scan leaves out: build output, installed dependencies, the
+/// knowledge graph, git itself, and third-party agent tooling that is not
+/// Tyrus content.
+const EM_DASH_SKIPPED_DIRECTORIES: &[&str] = &[
+    "target",
+    "node_modules",
+    "graphify-out",
+    // The rendered documentation site. VitePress runs the markdown-it
+    // typographer, which turns `--` in a clean source page into U+2014 in the
+    // HTML and the JS chunk beside it. The directory is generated and ignored
+    // by Git, so scanning it reports the renderer's punctuation as if it were
+    // repository content and fails this check on every machine that has run
+    // `npm run docs:build`.
+    "dist",
+    ".git",
+    ".claude",
+    ".codex",
+];
+
+fn repository_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Every text file line under `root` that contains U+2014.
+fn em_dash_occurrences(root: &Path) -> Vec<(PathBuf, usize)> {
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if path.is_dir() {
+                if !EM_DASH_SKIPPED_DIRECTORIES.contains(&name.to_string_lossy().as_ref()) {
+                    pending.push(path);
+                }
+                continue;
+            }
+            let Ok(bytes) = fs::read(&path) else {
+                continue;
+            };
+            if bytes.iter().take(8192).any(|byte| *byte == 0) {
+                continue;
+            }
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                continue;
+            };
+            for (index, line) in text.lines().enumerate() {
+                if line.contains('\u{2014}') {
+                    found.push((path.clone(), index + 1));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
 }
 
 fn main() -> ExitCode {
@@ -618,6 +789,19 @@ fn main() -> ExitCode {
         println!("updated {}", path.display());
     }
 
+    // The repository never carries U+2014; see `AGENTS.md`. Checked on every
+    // run so the character cannot come back unnoticed.
+    let em_dashes = em_dash_occurrences(&repository_root());
+    for (path, line) in &em_dashes {
+        eprintln!("U+2014 found: {}:{line}", path.display());
+    }
+    if !em_dashes.is_empty() {
+        eprintln!(
+            "replace U+2014 with ordinary punctuation, a colon, parentheses or a separate sentence"
+        );
+        return ExitCode::FAILURE;
+    }
+
     if check && drifted {
         eprintln!("run `cargo run -p xtask` to regenerate");
         return ExitCode::FAILURE;
@@ -631,6 +815,37 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_a_kebab_code_chosen_before_it_is_emitted_or_compared_by_name() {
+        let source = r#"
+            let code = if is_async { "async-return-type-mismatch" } else { "E0308" };
+            self.error(code, message, None);
+            if diagnostic.code == "old-style-code" {}
+            let code = if is_async { "E3296" } else { "E0308" };
+        "#;
+        let codes = kebab_diagnostic_code_literals(source);
+        assert_eq!(
+            codes.into_iter().collect::<Vec<_>>(),
+            vec!["async-return-type-mismatch", "old-style-code"]
+        );
+    }
+
+    #[test]
+    fn the_em_dash_scan_reports_the_line_and_skips_dependency_folders() {
+        let root = std::env::temp_dir().join(format!("xtask-em-dash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::create_dir_all(root.join("dist")).unwrap();
+        fs::write(root.join("clean.rs"), "// plain comment\n").unwrap();
+        fs::write(root.join("dirty.md"), "first\nsecond \u{2014} third\n").unwrap();
+        fs::write(root.join("node_modules/vendor.js"), "\u{2014}\n").unwrap();
+        // Rendered documentation: the typographer wrote this, not an author.
+        fs::write(root.join("dist/page.html"), "\u{2014}\n").unwrap();
+        let found = em_dash_occurrences(&root);
+        assert_eq!(found, vec![(root.join("dirty.md"), 2)]);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn all_artifacts_are_in_sync_with_the_lexicon() {

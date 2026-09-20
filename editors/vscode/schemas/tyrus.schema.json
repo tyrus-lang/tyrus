@@ -48,6 +48,18 @@
         }
       }
     },
+    "development": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional settings that apply only while the program runs with TYRUS_ENV=development.",
+      "properties": {
+        "https": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true and TYRUS_ENV=development, a server started without `tls` serves HTTPS with a `localhost` certificate signed by a local development certificate authority, created once in the user configuration directory. Ignored in every other environment."
+        }
+      }
+    },
     "runtime": {
       "type": "object",
       "additionalProperties": false,

@@ -48,6 +48,76 @@ pub(super) struct CatchBindingRelease<'ctx> {
     catch_type: Type,
 }
 
+/// Where a `catch (error)` kept what the projection to `Error` drops: the type
+/// tag of the value that arrived and, for each `Error` subtype, a slot the
+/// whole value is written to when it is that subtype.
+#[derive(Clone)]
+pub(crate) struct ErrorSubtypeStorage<'ctx> {
+    pub(crate) binding: String,
+    pub(crate) tag_slot: PointerValue<'ctx>,
+    pub(crate) slots: Vec<(String, PointerValue<'ctx>)>,
+    /// The scope depth the storage was made at; `pop_scope` drops it when
+    /// that scope closes, so a later `catch` never reads another's slots.
+    pub(crate) scope_depth: usize,
+    /// The function whose entry block holds the slots.
+    pub(crate) function: FunctionValue<'ctx>,
+}
+
+/// What a `throw` needs to know about the function it is in.
+pub(crate) struct ThrowFrame {
+    /// The types the function declares with `throws`.
+    pub(crate) throws: Vec<Type>,
+    /// The `catch` type of each `try` open around the current position,
+    /// innermost last.
+    pub(crate) catches: Vec<Type>,
+}
+
+/// The identity of a thrown value's type, compared by a `catch` to decide
+/// whether it handles what reached it.
+///
+/// FNV-1a over the resolved type's spelling: computed during compilation, so
+/// the error path does no allocation and no string comparison, and the throw
+/// and the catch agree because both resolve the type the same way.
+pub(crate) fn thrown_type_tag_of(spelling: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in spelling.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// The first two spellings in `spellings` whose tags are equal. Two types of one
+/// program with the same tag would be taken for each other by a `catch`, so a
+/// collision stops the build instead.
+pub(crate) fn first_thrown_tag_collision<'a>(
+    spellings: impl IntoIterator<Item = &'a str>,
+    tag: impl Fn(&str) -> u64,
+) -> Option<(String, String)> {
+    let mut seen = std::collections::HashMap::new();
+    for spelling in spellings {
+        if let Some(previous) = seen.insert(tag(spelling), spelling) {
+            if previous != spelling {
+                return Some((previous.to_string(), spelling.to_string()));
+            }
+        }
+    }
+    None
+}
+
+/// How an uncaught throw inside an `async` function rejects its Promise.
+///
+/// `Message` carries only text, which is all a thrown `string` or `Error`
+/// has. `Structured` names where the thrown value keeps its `code` and
+/// `message`, so the rejection carries both: a caller awaiting the Promise
+/// then binds a `code`/`message` error to its `catch` as that type, instead of
+/// finding a rejection with no code and treating the throw as uncaught.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum AsyncRejection<'ctx> {
+    Message(BasicValueEnum<'ctx>),
+    Structured { code_index: u32, message_index: u32 },
+}
+
 #[derive(Debug, Clone)]
 struct DiscriminantNarrowing {
     name: String,
@@ -64,8 +134,8 @@ impl<'ctx> Codegen<'ctx> {
     /// pending-result bookkeeping is switched off, because a value moved into
     /// the heap frame must not also be freed at its source. That rule is only
     /// needed for a statement whose emission is split across state-machine
-    /// blocks by an `await`. A statement with no `await` anywhere in it — its
-    /// own expressions and every nested block — becomes straight-line code in
+    /// blocks by an `await`. A statement with no `await` anywhere in it, its
+    /// own expressions and every nested block, becomes straight-line code in
     /// one block, so the statement-end sweep dominates whatever the statement
     /// allocated, and the synchronous rules are both sound and necessary: they
     /// are the only thing that releases a temporary which never becomes a
@@ -83,6 +153,9 @@ impl<'ctx> Codegen<'ctx> {
             && crate::core::first_await_in_block(std::slice::from_ref(stmt)).is_none();
         if tracked {
             self.async_temporaries_tracked += 1;
+        }
+        if matches!(stmt.kind(), StmtKind::Throw(_)) {
+            self.emit_async_throw_region_marker(stmt.span, fn_val);
         }
         let result = self.emit_stmt_kind(stmt, fn_val);
         if tracked {
@@ -310,7 +383,10 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(success_block);
-        let success = self.emit_expr_as(value, &binding_ty)?;
+        self.push_throw_catch_target(&exception);
+        let success = self.emit_expr_as(value, &binding_ty);
+        self.pop_throw_catch_target();
+        let success = success?;
         self.builder.build_store(catch_top, previous).unwrap();
         self.builder.build_store(binding_slot, success).unwrap();
         self.builder
@@ -319,6 +395,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(error_block);
         self.builder.build_store(catch_top, previous).unwrap();
+        self.emit_receive_thrown_cell(ctx_slot, &exception, error_slot, &[], fn_val, None)?;
         self.push_scope();
         let error = self.builder.build_load(error_ty, error_slot, name).unwrap();
         let handler_slot = self.entry_alloca(error_ty, name)?;
@@ -457,7 +534,7 @@ impl<'ctx> Codegen<'ctx> {
                         // annotation already says everything the empty value
                         // needs. `let scores: Map<string, i32>;` names the key
                         // and the value, so `= Map<string, i32>()` after it only
-                        // repeats the annotation — and repeating it is the kind
+                        // repeats the annotation, and repeating it is the kind
                         // of ceremony that reads as required rather than chosen.
                         //
                         // The collection owns a native hash table, so it is
@@ -538,10 +615,11 @@ impl<'ctx> Codegen<'ctx> {
                         .map_or_else(|| self.entry_alloca(llvm_ty, name), Ok)?;
                     self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
+                    self.take_field_moved_by_declaration(name, value, val, &ty)?;
                     // A `let`-declared `string` may be reassigned later, and a
                     // reassignment inside a loop needs the ownership question
                     // ("does the *current* value need freeing before this
-                    // overwrites it?") answered at run time — see
+                    // overwrites it?") answered at run time, see
                     // `mutable_string_ownership` for why a static plan cannot
                     // do this. Async locals already have their own bit
                     // (`async_frame_string_ownership`); this is the plain,
@@ -563,7 +641,7 @@ impl<'ctx> Codegen<'ctx> {
                         // A value whose ownership is only known at runtime
                         // (`reduce` with a string accumulator, for one) is
                         // tracked in a separate pending list under its own
-                        // `i1` rather than a plan — reusing that bit directly
+                        // `i1` rather than a plan, reusing that bit directly
                         // instead of collapsing it to the constant `is_owned`
                         // above is what makes this correct: the constant
                         // would either free a borrowed value or leak an owned
@@ -599,7 +677,7 @@ impl<'ctx> Codegen<'ctx> {
                     // sometimes runs, so whether the elements are still the
                     // literal's static `.rodata` pointers or clones the array
                     // owns is a fact about the execution. Getting it wrong here
-                    // is worse than a leak — `free` on `.rodata` — so the mode
+                    // is worse than a leak, `free` on `.rodata`, so the mode
                     // is stored and read back rather than assumed. See
                     // `string_array_ownership`.
                     //
@@ -650,30 +728,30 @@ impl<'ctx> Codegen<'ctx> {
                             return Ok(());
                         }
                     }
-                    // A `T?` coerced from a bare value — a literal, a numeric
-                    // cast, anything whose own type is not already `Optional`
-                    // — passed through `emit_optional_box`, which never
+                    // A `T?` coerced from a bare value, a literal, a numeric
+                    // cast, anything whose own type is not already `Optional`,
+                    // passed through `emit_optional_box`, which never
                     // registers its own release: some of its callers use the
                     // box *inside* a branch a caller later merges into a phi,
                     // and registering there could reach past that merge and
-                    // read a value that does not dominate the reference — two
+                    // read a value that does not dominate the reference, two
                     // attempts each broke a different IR snapshot test with
                     // "does not dominate all uses". Registering here instead is
                     // sound regardless of what branching happened *inside*
                     // `emit_expr_as`: `val` is what it returned, and a callee's
                     // return value always dominates its own call site.
                     //
-                    // Gated to values whose own type is not already `Optional`
-                    // — an `OptionalMethodCall` or `OptionalFieldAccess` result
+                    // Gated to values whose own type is not already `Optional`,
+                    // an `OptionalMethodCall` or `OptionalFieldAccess` result
                     // registers its own release already, and a plain `Ident`
                     // read of an existing optional binding is a borrow this
                     // scope must not also claim.
                     //
                     // Also gated to nothing *else* pending: boxing an
                     // expression that itself allocates and separately
-                    // registers — `"a".toUpperCase()` coerced into `string?`
+                    // registers, `"a".toUpperCase()` coerced into `string?`
                     // registers the *string*, distinct from the box wrapping
-                    // it — left both entries live, and the existing
+                    // it, left both entries live, and the existing
                     // nested-owned handling below (built for a different
                     // shape, an aggregate holding an already-owned part) does
                     // not know how to reconcile a `Value`-plan box with a
@@ -717,6 +795,22 @@ impl<'ctx> Codegen<'ctx> {
                             self.emit_async_cleanup_source_expression(val, &ty, value)?;
                         }
                         self.mark_async_frame_value_initialized(name, true);
+                        // A bare identifier initializer of a move-only handle
+                        // is a move, and the borrow checker has already refused
+                        // every later use of the source: naming `app` after
+                        // `const alias: HttpRouter = app;` does not compile.
+                        // A counted handle gets a reference of its own on the
+                        // way into the slot, which is what lets the source keep
+                        // a release of its own; this one gets none, so the two
+                        // slots name a single allocation. Leaving the source's
+                        // bit set had the frame drop release it through both
+                        // names, reported as a use-after-free the moment
+                        // `HttpRouter` gained drop glue at all.
+                        if let ExprKind::Ident(source) = value.kind() {
+                            if crate::core::async_move_only_native_handle(&ty) {
+                                self.mark_async_frame_value_initialized(source, false);
+                            }
+                        }
                     } else if nested_owned {
                         self.emit_async_clone_value_into(alloca, val, &ty)?;
                         self.emit_async_cleanup_source_expression(val, &ty, value)?;
@@ -748,7 +842,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.transfer_conditionally_owned_result(name, val);
                     }
                     // A literal of `Copy` elements owns its buffer by
-                    // construction, whatever plan the literal itself recorded —
+                    // construction, whatever plan the literal itself recorded,
                     // unless the buffer is not an allocation at all. This claim
                     // is what freed a stack slot and crashed the first attempt
                     // at the contained-array optimization: the literal declined
@@ -784,8 +878,8 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_var(name, alloca, ty);
                     if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
                         // A fresh closure: its environment is created with a
-                        // reference count of one, so this scope owns it outright
-                        // — unless the environment is on the stack, which has no
+                        // reference count of one, so this scope owns it outright,
+                        // unless the environment is on the stack, which has no
                         // count to own and is reclaimed with the frame.
                         if !self.closure_env_on_stack {
                             self.mark_owned_closure(name);
@@ -799,8 +893,8 @@ impl<'ctx> Codegen<'ctx> {
                     {
                         // Any other closure-typed binding owns a reference this
                         // scope must release. A call hands back a reference the
-                        // callee already accounted for; anything else — an alias,
-                        // a field, a ternary — copies an existing closure, so a
+                        // callee already accounted for; anything else, an alias,
+                        // a field, a ternary, copies an existing closure, so a
                         // reference is added for this new owner.
                         if !matches!(
                             value.kind(),
@@ -955,9 +1049,9 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 };
                 if matches!(op, AssignOp::Assign) {
-                    // A `T?` reassigned from a bare value — a literal, a
+                    // A `T?` reassigned from a bare value, a literal, a
                     // numeric cast, anything whose own type is not already
-                    // `Optional` — passes through `emit_optional_box` inside
+                    // `Optional`, passes through `emit_optional_box` inside
                     // `emit_expr_as` above, which never registers its own
                     // release. `VarDecl` already guards this exact shape for
                     // an initializer; a later reassignment of the same
@@ -1279,6 +1373,7 @@ impl<'ctx> Codegen<'ctx> {
                             "owned.field.replacement.value",
                         )
                         .unwrap();
+                    self.emit_assigned_field_validator_checks(object, field, replacement)?;
                     self.builder.build_store(field_ptr, replacement).unwrap();
                     // The aggregate may have been built entirely from static
                     // values and therefore needed no cleanup at declaration
@@ -1303,6 +1398,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_binop(&binop, &target, value)?
                     }
                 };
+                self.emit_assigned_field_validator_checks(object, field, stored)?;
                 self.builder.build_store(field_ptr, stored).unwrap();
                 Ok(())
             }
@@ -1580,7 +1676,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.emit_async_cleanup_source_expression(val, expected, e)?;
                             self.emit_owned_closure_cleanups(None)?;
                             // Like every other `return` path, release any owned
-                            // native temporaries still pending — most notably
+                            // native temporaries still pending, most notably
                             // the array of a `for...of` whose iterable is an
                             // owned native result and whose body returns before
                             // the loop's exit block (where that array would
@@ -1594,7 +1690,7 @@ impl<'ctx> Codegen<'ctx> {
                             // copy (a field, a ternary) hands the caller a new
                             // owner, so a reference is added for it. A fresh
                             // closure already carries one, and an owned local is
-                            // moved — `transferred_local` skips its release — so
+                            // moved (`transferred_local` skips its release) so
                             // neither of those is retained.
                             if expected.as_ref().is_some_and(|ty| {
                                 matches!(transparent_codegen_type(ty), Type::Function { .. })
@@ -1838,10 +1934,10 @@ impl<'ctx> Codegen<'ctx> {
                     // (`record_owned_native_result`) so *something* frees its
                     // owned elements; nothing here used to claim that
                     // registration, so it stayed pending past this statement.
-                    // Whatever next called `discard_owned_native_result` —
+                    // Whatever next called `discard_owned_native_result`,
                     // possibly, if this destructure was the last statement in
                     // an imported function, code emitted for an entirely
-                    // different function afterward — froze a stale LLVM value
+                    // different function afterward, froze a stale LLVM value
                     // reference into an unrelated free, an invalid
                     // cross-function reference the verifier rejects outright
                     // (a bound local read from a plain variable, never
@@ -1890,7 +1986,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.store_var(&binding.name, slot, resolved_ty.clone());
                         if self.async_frame_owns_value(&binding.name) {
                             // `Sender`/`Receiver`: no deep clone needed, this
-                            // extracted value is the only reference — just
+                            // extracted value is the only reference, just
                             // mark it live so the task's frame teardown frees
                             // it exactly once (see the `frame_locals` push in
                             // `core.rs`'s async-frame prescan).
@@ -2035,8 +2131,8 @@ impl<'ctx> Codegen<'ctx> {
                 }
 
                 let subject = self.emit_expr(expr)?;
-                // Any owned native result the subject expression produced — an
-                // unbound constructor or allocating call inside it — is a
+                // Any owned native result the subject expression produced, an
+                // unbound constructor or allocating call inside it, is a
                 // temporary: the subject's own value (an integer, enum or
                 // boolean) is compared by value, so nothing here needs the
                 // allocation after this point. `forget` guards the owned string
@@ -2061,7 +2157,7 @@ impl<'ctx> Codegen<'ctx> {
                 // constant, because that is what the LLVM `switch` instruction
                 // takes. When they all qualify, one instruction replaces the
                 // whole `icmp`/`br` chain and the backend lowers dense labels to
-                // an indirect jump — one bounds check and one load instead of N
+                // an indirect jump, one bounds check and one load instead of N
                 // comparisons, and the same code size no matter how many cases
                 // there are.
                 let jump_table = self.switch_jump_table_labels(&subject_type, cases)?;
@@ -2244,7 +2340,9 @@ impl<'ctx> Codegen<'ctx> {
                             })?;
                         let Type::Array(element_type) = transparent_codegen_type(&array_type)
                         else {
-                            return Err(format!("error: array match pattern requires an array subject, found `{array_type}`"));
+                            return Err(format!(
+                                "error: array match pattern requires an array subject, found `{array_type}`"
+                            ));
                         };
                         let element_type = element_type.as_ref().clone();
                         let has_rest = elements.last().is_some_and(MatchArrayElement::is_rest);
@@ -3038,7 +3136,7 @@ impl<'ctx> Codegen<'ctx> {
         // its type from the loop bound, so `for (let i = 0; i < xs.length; i++)`
         // allocates a `usize` here and not the `i32` the bare literal would
         // otherwise infer. The checker never writes that type back into the
-        // AST, so this side has to reach the same answer on its own — see
+        // AST, so this side has to reach the same answer on its own, see
         // `TypeChecker::for_index_hint`.
         self.for_index_hint = self.for_index_hint(init, cond);
         self.emit_stmt(init, fn_val)?;
@@ -3120,13 +3218,13 @@ impl<'ctx> Codegen<'ctx> {
         // are materialized into an array and iterated the same way.
         //
         // Either shape can hand back a fresh allocation nothing has claimed
-        // yet, and the loop body below runs arbitrary statements of its own —
+        // yet, and the loop body below runs arbitrary statements of its own,
         // each with the ordinary per-statement sweep that frees whatever
         // temporary is still pending once it finishes. Left registered (the
         // `.keys()`/`.values()` method-call case, claimed the moment
         // `emit_expr` returns) that sweep fired on the *first* iteration's own
         // statements, freeing the array data/length this loop had already
-        // captured as plain SSA values — a genuine use-after-free on every
+        // captured as plain SSA values, a genuine use-after-free on every
         // iteration after the first, reproduced by `for (const item of
         // stock.keys())`. Left unregistered (a `Set`/`Map` iterated directly,
         // materialized fresh by `emit_collection_array`/`emit_map_entries`
@@ -3167,7 +3265,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_int_value();
         // Parked for the duration of the body so a `return` inside it releases
-        // the array on its way out — the exit block below is unreachable from
+        // the array on its way out, the exit block below is unreachable from
         // there. See `for_of_iterable_cleanups`.
         if let Some(plan) = release_plan.clone() {
             self.for_of_iterable_cleanups
@@ -3220,7 +3318,7 @@ impl<'ctx> Codegen<'ctx> {
         // Must match `length`'s width, not be hardcoded to i64: on the wasm32
         // target `length` (extracted from the array struct above) is i32, and
         // an i64 index here would make `forof_has_next`'s ICmp compare operands
-        // of different widths — invalid LLVM IR, rejected at verification.
+        // of different widths, invalid LLVM IR, rejected at verification.
         let index_type = length.get_type();
         let index_slot = self
             .builder
@@ -3301,7 +3399,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// `for (const i of a..b)` / `for (const i of a..=b)`: a Copy counting
-    /// loop over a Range's own element type — no array, pointer or
+    /// loop over a Range's own element type, no array, pointer or
     /// allocation of any kind. The loop condition reuses `emit_range_contains`
     /// (the same bounds check `.contains()`/`in` use), so `inclusive` never
     /// needs handling here directly.
@@ -3434,7 +3532,7 @@ impl<'ctx> Codegen<'ctx> {
 
         let count = fields.len() as u64;
         if count == 0 {
-            // Empty object — emit nothing.
+            // Empty object, emit nothing.
             return Ok(());
         }
 
@@ -3551,9 +3649,12 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let typeof_narrowing = Self::detect_typeof_narrowing(cond);
+        let is_narrowing = Self::detect_is_narrowing(cond);
         let optional_narrowing = Self::detect_optional_presence_narrowing(cond);
+        let optional_path_narrowing =
+            codegen_expression_path(cond).filter(|path| path.contains('.'));
         let result_narrowing = Self::detect_result_narrowing(cond);
-        let discriminant_narrowing = Self::detect_discriminant_narrowing(cond);
+        let discriminant_narrowing = self.detect_discriminant_narrowing(cond);
         let cond_val = if let Some(narrowing) = &discriminant_narrowing {
             self.emit_discriminant_condition(narrowing)?
         } else {
@@ -3561,19 +3662,19 @@ impl<'ctx> Codegen<'ctx> {
         };
         // `pending_owned_native_results` is a single flat, compile-time list:
         // whichever statement's own end-of-statement discard happens to run
-        // *next* is the one that emits the `free` for anything still on it —
+        // *next* is the one that emits the `free` for anything still on it,
         // wherever that statement's own codegen lands. Left un-flushed here,
         // a temporary the condition alone produced (`(x ?? "z").length > 99`
         // clones the fallback/present branch into a fresh owned string) is
         // "freed" by the first statement inside `then`/`else` that happens to
         // discard, landing the `free` inside a block only one runtime branch
-        // ever reaches — every other branch leaks it every time it is taken,
+        // ever reaches, every other branch leaks it every time it is taken,
         // confirmed by dumping IR: the `free` existed only in the `then`
-        // block, and `else` (this project's `??`-in-`if` leak corpus entry —
-        // was `2` B/iter — always took that path in the reproduction) branched
+        // block, and `else` (this project's `??`-in-`if` leak corpus entry,
+        // was `2` B/iter, always took that path in the reproduction) branched
         // straight to `merge` with nothing releasing the phi result at all.
         // Flushing right here, before `then_bb`/`else_bb` exist, puts the
-        // `free` (if any) in the block both branches originate from — it runs
+        // `free` (if any) in the block both branches originate from, it runs
         // exactly once, regardless of which one is taken.
         self.discard_owned_native_result();
 
@@ -3593,9 +3694,24 @@ impl<'ctx> Codegen<'ctx> {
                 self.store_concrete_type(name, concrete);
             }
         }
+        if let Some((name, target, target_in_then)) = &is_narrowing {
+            if !self.apply_error_subtype_narrowing(name, target, *target_in_then) {
+                if let Some(concrete) = self.is_branch_type(name, target, *target_in_then) {
+                    self.store_concrete_type(name, concrete);
+                }
+            }
+        }
         if let Some(name) = &optional_narrowing {
             if let Some(concrete) = self.optional_present_type(name) {
                 self.store_concrete_type(name, concrete);
+            }
+        }
+        if let Some(path) = &optional_path_narrowing {
+            // Matches what the checker recorded for the same condition. Its
+            // guard on an immutable root is what makes this sound; here the
+            // path only has to be read back.
+            if let Some(scope) = self.narrowed_paths.last_mut() {
+                scope.insert(path.clone());
             }
         }
         if let Some((name, success_in_then)) = &result_narrowing {
@@ -3648,6 +3764,13 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_concrete_type(name, concrete);
                 }
             }
+            if let Some((name, target, target_in_then)) = &is_narrowing {
+                if !self.apply_error_subtype_narrowing(name, target, !*target_in_then) {
+                    if let Some(concrete) = self.is_branch_type(name, target, !*target_in_then) {
+                        self.store_concrete_type(name, concrete);
+                    }
+                }
+            }
             if let Some(narrowing) = &discriminant_narrowing {
                 if let Some(concrete) = self.discriminant_branch_type(
                     &narrowing.name,
@@ -3681,8 +3804,8 @@ impl<'ctx> Codegen<'ctx> {
     /// Shared by `if`/`while`/`for`, the ternary condition, `!`, and `&&`/`||`.
     pub(super) fn emit_condition_value(&mut self, cond: &Expr) -> Result<IntValue<'ctx>, String> {
         let value = self.emit_expr(cond)?;
-        // A condition is a boolean test: any owned native result it produced —
-        // an unbound constructor or method call inside the test — is a
+        // A condition is a boolean test: any owned native result it produced,
+        // an unbound constructor or method call inside the test, is a
         // temporary by construction, because expression position has no
         // bindings to hand it to. `if`/`while`/`for`/ternary/`&&`/`||`/`!` all
         // funnel through here and none of them released such a temporary, so a
@@ -3717,6 +3840,59 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value.into_int_value())
     }
 
+    /// Records, in the current scope, what a condition proves about the names
+    /// it tests.
+    ///
+    /// The synchronous `if` grew this inline, and the asynchronous one never
+    /// grew it at all: inside an `if` whose body awaits, `server.close()` on a
+    /// narrowed `HttpServer?` failed to resolve, because the dispatch still saw
+    /// the declared optional. Both call this now, so a condition proves the
+    /// same thing whichever lowering reads it.
+    pub(super) fn apply_condition_narrowing(&mut self, cond: &Expr, in_then: bool) {
+        if in_then {
+            if let Some(name) = Self::detect_optional_presence_narrowing(cond) {
+                if let Some(concrete) = self.optional_present_type(&name) {
+                    self.store_concrete_type(&name, concrete);
+                }
+            }
+        }
+        if let Some((name, success_in_then)) = Self::detect_result_narrowing(cond) {
+            if success_in_then == in_then {
+                if let Some(concrete) = self.result_success_type(&name) {
+                    self.store_concrete_type(&name, concrete);
+                }
+            } else if let Some(concrete) = self.result_error_type(&name) {
+                self.store_concrete_type(&name, concrete);
+            }
+        }
+        if let Some((name, type_name, type_in_then)) = Self::detect_typeof_narrowing(cond) {
+            if let Some(concrete) =
+                self.typeof_branch_type(&name, &type_name, type_in_then == in_then)
+            {
+                self.store_concrete_type(&name, concrete);
+            }
+        }
+        if let Some((name, target, target_in_then)) = Self::detect_is_narrowing(cond) {
+            if !self.apply_error_subtype_narrowing(&name, &target, target_in_then == in_then) {
+                if let Some(concrete) =
+                    self.is_branch_type(&name, &target, target_in_then == in_then)
+                {
+                    self.store_concrete_type(&name, concrete);
+                }
+            }
+        }
+        if let Some(narrowing) = self.detect_discriminant_narrowing(cond) {
+            if let Some(concrete) = self.discriminant_branch_type(
+                &narrowing.name,
+                &narrowing.field,
+                &narrowing.literal,
+                narrowing.matches_in_then == in_then,
+            ) {
+                self.store_concrete_type(&narrowing.name, concrete);
+            }
+        }
+    }
+
     pub(super) fn detect_optional_presence_narrowing(cond: &Expr) -> Option<String> {
         match cond.kind() {
             ExprKind::Ident(name) => Some(name.clone()),
@@ -3733,6 +3909,11 @@ impl<'ctx> Codegen<'ctx> {
             },
             _ => None,
         }
+    }
+
+    /// Whether a field path was proved present by an enclosing condition.
+    pub(super) fn path_is_narrowed(&self, path: &str) -> bool {
+        self.narrowed_paths.iter().any(|scope| scope.contains(path))
     }
 
     pub(super) fn optional_present_type(&self, name: &str) -> Option<Type> {
@@ -3808,7 +3989,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Detect `value.kind === "tag"` / `value.kind !== "tag"` and return the
     /// variable, discriminant field, literal, and whether matching belongs to
     /// the then branch.
-    fn detect_discriminant_narrowing(cond: &Expr) -> Option<DiscriminantNarrowing> {
+    fn detect_discriminant_narrowing(&self, cond: &Expr) -> Option<DiscriminantNarrowing> {
         let Expr {
             kind: ExprKind::BinOp {
                 op, left, right, ..
@@ -3839,6 +4020,12 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::Ident(name) => name.clone(),
             _ => return None,
         };
+        let is_union = self
+            .load_var(&name)
+            .is_some_and(|(_, ty)| matches!(transparent_codegen_type(&ty), Type::Union(_)));
+        if !is_union {
+            return None;
+        }
         match op {
             BinOp::Eq => Some(DiscriminantNarrowing {
                 name,
@@ -3953,6 +4140,327 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| format!("union tag or: {error}"))?;
         }
         Ok(condition)
+    }
+
+    /// The slots a `catch (error)` keeps its `Error` subtypes in, allocated in
+    /// the function's entry block; `None` for any other catch type.
+    pub(super) fn error_subtype_storage(
+        &mut self,
+        binding: &str,
+        catch_type: &Type,
+    ) -> Result<Option<ErrorSubtypeStorage<'ctx>>, String> {
+        if !matches!(self.resolve_type(catch_type), Type::Named(name) if name == "Error") {
+            return Ok(None);
+        }
+        let tag_slot = self.entry_alloca(self.context.i64_type(), "catch.error.tag")?;
+        let mut slots = Vec::new();
+        for name in self.kept_error_subtype_names() {
+            let subtype = Type::Named(name.clone());
+            let slot = self.entry_alloca(self.llvm_type(&subtype), "catch.error.subtype")?;
+            slots.push((name, slot));
+        }
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: catch storage outside a function")?;
+        Ok(Some(ErrorSubtypeStorage {
+            binding: binding.to_string(),
+            tag_slot,
+            slots,
+            scope_depth: self.vars.len(),
+            function,
+        }))
+    }
+
+    /// The `Error` subtypes a `catch (error)` keeps whole for `is`: every one
+    /// with both `message` and `code`, in a stable order.
+    pub(super) fn kept_error_subtype_names(&self) -> Vec<String> {
+        let mut names = self
+            .interfaces
+            .keys()
+            .filter(|name| self.interface_extends_error(name))
+            .cloned()
+            .collect::<Vec<_>>();
+        names.sort();
+        names.retain(|name| {
+            let subtype = Type::Named(name.clone());
+            self.struct_field_index(&subtype, "message").is_some()
+                && self.struct_field_index(&subtype, "code").is_some()
+        });
+        names
+    }
+
+    /// The async frame local holding the type tag a suspending `catch (error)`
+    /// keeps for `is`.
+    pub(super) fn kept_error_tag_local(storage_name: &str) -> String {
+        format!("{storage_name}.error.tag")
+    }
+
+    /// The async frame local holding one kept `Error` subtype.
+    pub(super) fn kept_error_subtype_local(storage_name: &str, subtype: &str) -> String {
+        format!("{storage_name}.error.{subtype}")
+    }
+
+    /// The storage a `catch (error)` that suspends keeps in the async frame,
+    /// where it outlives the poll call the handler started in. `None` when the
+    /// frame has no such locals, which is every other catch type.
+    pub(super) fn frame_error_subtype_storage(
+        &self,
+        storage_name: &str,
+        binding: &str,
+    ) -> Option<ErrorSubtypeStorage<'ctx>> {
+        let (tag_slot, _) = self.async_frame_slot(&Self::kept_error_tag_local(storage_name))?;
+        let slots = self
+            .kept_error_subtype_names()
+            .into_iter()
+            .filter_map(|name| {
+                let (slot, _) =
+                    self.async_frame_slot(&Self::kept_error_subtype_local(storage_name, &name))?;
+                Some((name, slot))
+            })
+            .collect();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())?;
+        Some(ErrorSubtypeStorage {
+            binding: binding.to_string(),
+            tag_slot,
+            slots,
+            scope_depth: self.vars.len(),
+            function,
+        })
+    }
+
+    /// The storage the innermost `catch (name)` of the current function keeps.
+    fn kept_error_subtypes(&self, name: &str) -> Option<ErrorSubtypeStorage<'ctx>> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())?;
+        self.catch_error_subtypes
+            .iter()
+            .rev()
+            .find(|storage| storage.binding == name)
+            .filter(|storage| storage.function == function)
+            .cloned()
+    }
+
+    /// Releases the fields of the kept `Error` subtype that arrived, chosen by
+    /// the kept tag. `owned_slot` is the ownership bit of a synchronous
+    /// `catch`, whose `Error` already releases `message` and `code`, so only
+    /// the other fields go; without it the kept value is a copy of its own and
+    /// every field goes.
+    pub(super) fn emit_error_subtype_storage_release(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        storage: &ErrorSubtypeStorage<'ctx>,
+        owned_slot: Option<PointerValue<'ctx>>,
+    ) -> Result<(), String> {
+        if storage.slots.is_empty() {
+            return Ok(());
+        }
+        let done = self
+            .context
+            .append_basic_block(fn_val, "catch.error.subtype.release.done");
+        if let Some(owned_slot) = owned_slot {
+            let owned = self
+                .builder
+                .build_load(
+                    self.context.bool_type(),
+                    owned_slot,
+                    "catch.error.subtype.owned",
+                )
+                .unwrap()
+                .into_int_value();
+            let release = self
+                .context
+                .append_basic_block(fn_val, "catch.error.subtype.release");
+            self.builder
+                .build_conditional_branch(owned, release, done)
+                .unwrap();
+            self.builder.position_at_end(release);
+        }
+        let tag = self
+            .builder
+            .build_load(
+                self.context.i64_type(),
+                storage.tag_slot,
+                "catch.error.subtype.kept",
+            )
+            .unwrap()
+            .into_int_value();
+        for (name, slot) in &storage.slots {
+            let subtype = Type::Named(name.clone());
+            let matched = self
+                .context
+                .append_basic_block(fn_val, "catch.error.subtype.drop");
+            let next = self
+                .context
+                .append_basic_block(fn_val, "catch.error.subtype.drop.next");
+            let is_subtype = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context
+                        .i64_type()
+                        .const_int(self.thrown_type_tag(&subtype), false),
+                    "catch.error.subtype.is",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_subtype, matched, next)
+                .unwrap();
+            self.builder.position_at_end(matched);
+            if owned_slot.is_some() {
+                self.emit_error_subtype_extra_fields_release(fn_val, &subtype, *slot)?;
+            } else {
+                self.emit_async_drop_value_in_place(fn_val, *slot, &subtype)?;
+            }
+            if !self.current_block_terminated() {
+                self.builder.build_unconditional_branch(next).unwrap();
+            }
+            self.builder.position_at_end(next);
+        }
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        Ok(())
+    }
+
+    /// Releases every field of an `Error` subtype value except `message` and
+    /// `code`, which the projection to `Error` took.
+    fn emit_error_subtype_extra_fields_release(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        subtype: &Type,
+        value: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        let Type::Named(name) = subtype else {
+            return Ok(());
+        };
+        let Some(fields) = self.interfaces.get(name).cloned() else {
+            return Ok(());
+        };
+        let struct_type = self.llvm_type(subtype).into_struct_type();
+        for field in fields {
+            if field.name == "message" || field.name == "code" || field.ty.is_copy() {
+                continue;
+            }
+            let Some(index) = self.struct_field_index(subtype, &field.name) else {
+                continue;
+            };
+            let pointer = self
+                .builder
+                .build_struct_gep(struct_type, value, index, "catch.error.subtype.field")
+                .unwrap();
+            self.emit_async_drop_value_in_place(fn_val, pointer, &field.ty)?;
+        }
+        Ok(())
+    }
+
+    /// `error is S` on a `catch (error)` binding: compares the kept type tag.
+    /// `None` when `name` is not such a binding, so the ordinary `is` runs.
+    pub(super) fn emit_error_subtype_is(
+        &mut self,
+        name: &str,
+        target: &Type,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let binds_error = matches!(
+            self.load_var(name).map(|(_, ty)| self.resolve_type(&ty)),
+            Some(Type::Named(bound)) if bound == "Error"
+        );
+        if !binds_error {
+            return Ok(None);
+        }
+        let resolved = self.resolve_type(target);
+        if matches!(&resolved, Type::Named(target) if target == "Error") {
+            return Ok(Some(self.context.bool_type().const_int(1, false).into()));
+        }
+        let Some(storage) = self.kept_error_subtypes(name) else {
+            return Err(format!(
+                "error: `{name} is {resolved}` needs the value `catch ({name})` keeps in this function; catch the union of the error types instead"
+            ));
+        };
+        let tag = self
+            .builder
+            .build_load(self.context.i64_type(), storage.tag_slot, "is.error.tag")
+            .unwrap()
+            .into_int_value();
+        let matches = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                tag,
+                self.context
+                    .i64_type()
+                    .const_int(self.thrown_type_tag(&resolved), false),
+                "is.error.subtype",
+            )
+            .unwrap();
+        Ok(Some(matches.into()))
+    }
+
+    /// Rebinds a `catch (error)` binding to the kept value of `target` in the
+    /// branch where `error is target` holds. Answers whether it did.
+    fn apply_error_subtype_narrowing(&mut self, name: &str, target: &Type, holds: bool) -> bool {
+        if !holds {
+            return false;
+        }
+        let binds_error = matches!(
+            self.load_var(name).map(|(_, ty)| self.resolve_type(&ty)),
+            Some(Type::Named(bound)) if bound == "Error"
+        );
+        if !binds_error {
+            return false;
+        }
+        let Some(storage) = self.kept_error_subtypes(name) else {
+            return false;
+        };
+        let resolved = self.resolve_type(target);
+        let Type::Named(target_name) = &resolved else {
+            return false;
+        };
+        let Some((_, slot)) = storage.slots.iter().find(|(kept, _)| kept == target_name) else {
+            return false;
+        };
+        self.store_var(name, *slot, resolved.clone());
+        true
+    }
+
+    /// `x is T` / `x not is T` on a local: the name, the type checked, and
+    /// whether the check holds in the `then` branch.
+    fn detect_is_narrowing(cond: &Expr) -> Option<(String, Type, bool)> {
+        let (inner, holds_in_then) = match cond.kind() {
+            ExprKind::Not(inner) => (inner.as_ref(), false),
+            _ => (cond, true),
+        };
+        let ExprKind::Is { expr, ty } = inner.kind() else {
+            return None;
+        };
+        let ExprKind::Ident(name) = expr.kind() else {
+            return None;
+        };
+        Some((name.clone(), ty.clone(), holds_in_then))
+    }
+
+    /// The type a union local has in a branch of `x is T`: the variants `T`
+    /// matches when the check holds, the others when it does not. Uses the
+    /// same match as `emit_is`, so the branch reads the variant the tag chose.
+    fn is_branch_type(&self, name: &str, target: &Type, holds_in_branch: bool) -> Option<Type> {
+        let current_ty = self.current_union_flow_type(name)?;
+        match transparent_codegen_type(&current_ty) {
+            Type::Union(variants) => {
+                let narrowed = variants
+                    .iter()
+                    .filter(|variant| self.types_assignable(variant, target) == holds_in_branch)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                Self::type_from_narrowed_variants(narrowed)
+            }
+            _ => None,
+        }
     }
 
     fn typeof_branch_type(
@@ -4099,6 +4607,17 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn union_variant_for_expr(&self, expr: &Expr, variants: &[Type]) -> Type {
+        if matches!(
+            expr.kind(),
+            ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat { .. }
+        ) {
+            let mut array_variants = variants
+                .iter()
+                .filter(|variant| matches!(transparent_codegen_type(variant), Type::Array(_)));
+            if let (Some(array), None) = (array_variants.next(), array_variants.next()) {
+                return array.clone();
+            }
+        }
         if let ExprKind::ObjectLit(fields) = expr.kind() {
             if let Some(discriminated) = variants.iter().find(|variant| {
                 fields.iter().any(|(field, value)| {
@@ -4111,7 +4630,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         // A literal names its variant exactly, and it has to be asked first.
         // Every string-literal variant erases to `Type::Str`, so the search by
-        // erased type below matches the *first* one whatever the value is — it
+        // erased type below matches the *first* one whatever the value is, it
         // tagged `"pending"` in `"active" | "inactive" | "pending"` as variant
         // 0. That was invisible while the payload carried the text and the tag
         // only chose which renderer to use, all three being `string`; it stops
@@ -4170,7 +4689,7 @@ impl<'ctx> Codegen<'ctx> {
     /// `cond_bb` looping straight back to the body. A value-producing `loop`
     /// allocates a slot (zeroed) that every `break value` stores into; the
     /// break's owned-value cleanup unwinds only the body scope, so the slot's
-    /// payload — owned independently of the body — survives to be loaded here
+    /// payload (owned independently of the body) survives to be loaded here
     /// after the loop.
     pub(super) fn emit_loop_expr(
         &mut self,
@@ -4239,7 +4758,7 @@ impl<'ctx> Codegen<'ctx> {
                 // so here is what keeps it from leaking. `break <value>` stores
                 // an independent *clone* into the slot and releases the source
                 // (see `StmtKind::Break`), precisely so the payload outlives the
-                // body scope — but the registration that would later free it
+                // body scope, but the registration that would later free it
                 // died with that scope. Whatever binding takes this value now
                 // claims it through the ordinary pending/transfer machinery.
                 //
@@ -4271,7 +4790,7 @@ impl<'ctx> Codegen<'ctx> {
     /// when every earlier one missed. A jump table has no such order: all the
     /// labels are operands of a single instruction, which means they are
     /// materialised together, before the branch. That is only sound for labels
-    /// that do no run-time work — hence the syntactic gate below, which admits
+    /// that do no run-time work, hence the syntactic gate below, which admits
     /// nothing that could allocate, call, trap or observe mutable state.
     fn switch_jump_table_labels(
         &mut self,
@@ -4304,7 +4823,7 @@ impl<'ctx> Codegen<'ctx> {
             };
             // The syntactic gate says the label does no work; this says the
             // emitted value really is a constant LLVM will accept as an operand.
-            // They can disagree — a constant the codegen chooses to compute —
+            // They can disagree, a constant the codegen chooses to compute,
             // and when they do, the chain is the answer.
             let Some(bits) = value.get_zero_extended_constant() else {
                 return Ok(None);
@@ -4360,8 +4879,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         let subject = self.emit_expr(expr)?;
         // See the numeric `switch` sibling for the rationale: temporaries the
-        // subject produced are released here, while the subject itself — a
-        // possibly-owned string compared across the whole case chain — is
+        // subject produced are released here, while the subject itself, a
+        // possibly-owned string compared across the whole case chain, is
         // forgotten, not freed, so it survives every comparison and never
         // lingers as a pending entry.
         self.forget_owned_native_result(subject);
@@ -4473,7 +4992,7 @@ impl<'ctx> Codegen<'ctx> {
                         });
                 // A union subject is neither an integer nor a string: it is a
                 // tag plus whatever the tag selects. Matching a literal against
-                // it is asking whether the tag is that variant's index — one
+                // it is asking whether the tag is that variant's index, one
                 // integer compare, and for a union of literals it replaces a
                 // string comparison outright, because the tag *is* the value.
                 //
@@ -4840,7 +5359,41 @@ impl<'ctx> Codegen<'ctx> {
 
                 // If there's a binding, extract payload fields.
                 if let Some(binding) = binding {
-                    match binding.as_ref() {
+                    // `Variant(x)` parses as a single pattern rather than a
+                    // one-element tuple, but a one-field payload still lives in
+                    // the tagged union like any other tuple payload. Normalize
+                    // it here: without this the plain-binding path below binds
+                    // the whole enum value under the payload's type, which reads
+                    // the tag byte as if it were the payload.
+                    let single_field_payload = if let Type::Named(type_name) =
+                        transparent_codegen_type(&resolved_subject_ty)
+                    {
+                        self.enums.get(type_name).is_some_and(|enum_info| {
+                            enum_info
+                                .members
+                                .iter()
+                                .position(|(name, _)| name == variant)
+                                .is_some_and(|index| {
+                                    matches!(
+                                        &enum_info.member_kinds[index],
+                                        EnumPayload::Tuple(types) if types.len() == 1
+                                    )
+                                })
+                        })
+                    } else {
+                        false
+                    };
+                    let normalized;
+                    let binding = match binding.as_ref() {
+                        pattern @ (MatchPattern::Binding(_) | MatchPattern::Wildcard)
+                            if single_field_payload =>
+                        {
+                            normalized = MatchPattern::Tuple(vec![pattern.clone()]);
+                            &normalized
+                        }
+                        pattern => pattern,
+                    };
+                    match binding {
                         MatchPattern::Tuple(elements) => {
                             // Extract individual fields from the tagged union payload.
                             if let Type::Named(type_name) =
@@ -5248,17 +5801,26 @@ impl<'ctx> Codegen<'ctx> {
     /// thrown message is printed to stderr and the process exits with code 1.
     /// Returns the `%TyrusCatchCtx` struct type: `{ [25 x i64], ptr, ptr, ptr }`.
     /// Field 0: jmp_buf (200 bytes, 8-byte aligned).
-    /// Field 1: err_ptr   — pointer to the catch clause's error value slot.
-    /// Field 2: prev      — pointer to the previous (outer) context, or null.
-    /// Field 3: owned_ptr — pointer to a byte the thrower sets to say whether
+    /// Field 1: err_ptr  , pointer to the catch clause's error value slot.
+    /// Field 2: prev     , pointer to the previous (outer) context, or null.
+    /// Field 3: owned_ptr, pointer to a byte the thrower sets to say whether
     ///          the value at `err_ptr` is an allocation the catch may free.
     ///          Set on every throw that reaches this context, string or not;
     ///          the catch only acts on it for a `string` binding.
     pub(super) fn catch_ctx_type(&self) -> StructType<'ctx> {
         let jbuf_ty = self.context.i64_type().array_type(25);
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        // `{ jbuf, err_ptr, prev, owned_ptr, tag, cell }`: a throw leaves the
+        // type tag of the value and the heap cell holding it.
         self.context.struct_type(
-            &[jbuf_ty.into(), ptr_ty.into(), ptr_ty.into(), ptr_ty.into()],
+            &[
+                jbuf_ty.into(),
+                ptr_ty.into(),
+                ptr_ty.into(),
+                ptr_ty.into(),
+                self.context.i64_type().into(),
+                ptr_ty.into(),
+            ],
             false,
         )
     }
@@ -5277,14 +5839,14 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Writes whether *this* `return`, in a function whose provenance is a
     /// genuine mix (`fn_conditionally_owned_returns`), hands back an
-    /// allocation — into the `tyrus.return.owned` TLS bit, read by the caller
+    /// allocation, into the `tyrus.return.owned` TLS bit, read by the caller
     /// right after the call returns.
     ///
     /// Mirrors `returns_owned_container_analysis`'s own per-return check
     /// (`NewMap`/`NewSet` directly, or an `Ident` this scope tracks as an
     /// owned local) rather than sharing it, since that one runs once, ahead of
     /// codegen, over the whole function, and this one runs per `return`
-    /// site, over exactly the scope live at that point — `owned_native_vars`
+    /// site, over exactly the scope live at that point, `owned_native_vars`
     /// and `conditionally_owned_vars`, which the earlier analysis cannot see
     /// and does not need to, since it works from the source tree alone.
     ///
@@ -5333,7 +5895,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Get or create the `@tyrus.return.owned` thread-local global (type:
     /// `i1`). A function in `fn_conditionally_owned_returns` writes this bit
-    /// at each `return` — see `emit_conditional_return_owned_bit` — and its
+    /// at each `return` (see `emit_conditional_return_owned_bit`) and its
     /// caller reads it immediately after the call, a straight-line load that
     /// dominates everything after, the same discipline the catch-context TLS
     /// above already relies on.
@@ -5367,32 +5929,30 @@ impl<'ctx> Codegen<'ctx> {
         expr: &Expr,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        let value = self.emit_expr(expr)?;
+        let thrown_ty = self.thrown_expr_type(expr);
+        // An object literal has no type of its own here; it is built as the
+        // type it will be caught as, so the catch reads it with its own layout.
+        let value =
+            if matches!(expr.kind(), ExprKind::ObjectLit(_)) && !matches!(thrown_ty, Type::Str) {
+                self.emit_expr_as(expr, &thrown_ty)?
+            } else {
+                self.emit_expr(expr)?
+            };
         // A fresh allocation thrown directly (`throw "a".toUpperCase();`,
         // never bound to a name) registers a pending native result the same
         // way any other allocating call does. Nothing here transfers it to a
-        // binding, so left alone it stays pending indefinitely — and gets
+        // binding, so left alone it stays pending indefinitely, and gets
         // discovered and freed later by an unrelated cleanup pass, at
         // whatever position the builder happens to be in by then (typically
         // inside the `catch` body this value never actually reached as an
         // SSA value, since the runtime crosses the `longjmp` boundary through
-        // memory, not registers) — an "Instruction does not dominate all
+        // memory, not registers), an "Instruction does not dominate all
         // uses" build failure, not a runtime bug. This value's lifetime is
         // handled by the throw/catch ownership bit below instead, so the
         // pending registration is forgotten here, the same way
         // `emit_null_coalesce` forgets a value it is about to handle itself.
         self.forget_owned_native_result(value);
-        let thrown = match self.expr_type_hint(expr).as_ref() {
-            Some(Type::Str) | None => ThrownValue::Str,
-            Some(Type::Named(name)) if name == "ValidationError" => ThrownValue::Validation,
-            Some(Type::Named(name)) if name == "Error" => ThrownValue::ErrorMessage,
-            // Rethrowing a caught native error keeps its code and message on the
-            // abort line, the same as the runtime throw that produced it.
-            Some(Type::Named(name)) => {
-                native_coded_error(name).map_or(ThrownValue::Other, ThrownValue::Coded)
-            }
-            Some(_) => ThrownValue::Other,
-        };
+        let thrown = Self::thrown_value_kind(&thrown_ty);
         if let Some(completion) = self
             .async_finally_completion_scopes
             .last()
@@ -5444,27 +6004,27 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.emit_pending_validation_cleanups_for_throw(expr);
         // A `throw` leaves the scope for good, so whatever it owns has to go
-        // first — the same duty a `return` has, and one this path did not
+        // first, the same duty a `return` has, and one this path did not
         // perform at all. The thrown value is excluded: it travels to the
         // `catch`, and releasing it here would hand the handler freed memory.
         //
         // Excluding it also means it is not released by anyone. Whether the
-        // handler may claim it depends on where it came from — `throw "oops"`
-        // hands over a static string — which is the provenance question the
+        // handler may claim it depends on where it came from, `throw "oops"`
+        // hands over a static string, which is the provenance question the
         // remaining open cases share.
         let thrown_local = match expr.kind() {
             ExprKind::Ident(name) => Some(name.as_str()),
             _ => None,
         };
         // Whether the *handler* may release the thrown value once it is done
-        // with it — see `emit_thrown_value_owned_bit`.
+        // with it, see `emit_thrown_value_owned_bit`.
         let owned = self.emit_thrown_value_owned_bit(thrown, expr);
         // Only the scopes this throw actually abandons. A throw caught by a
         // `try` in this same function does not leave the function: control
         // resumes in the `catch` and then continues past it, where every
         // binding declared *outside* that `try` is still live and still owned.
         // Unwinding to zero here released them anyway, and the code after the
-        // `catch` released them a second time — `let items: i32[] = [];
+        // `catch` released them a second time, `let items: i32[] = [];
         // items.push(1); try { throw "x"; } catch (e: string) {}` emitted two
         // `free` calls on one buffer, and read `items.length` in between.
         //
@@ -5472,7 +6032,21 @@ impl<'ctx> Codegen<'ctx> {
         // follows for a native recoverable error, from the same source of
         // truth; a `throw` statement simply never asked.
         self.emit_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth(), thrown_local)?;
-        let async_throw = self.async_throw_rejection(value, thrown)?;
+        // `throw error;` in a `catch (error)` hands on the subtype that arrived,
+        // whole, so the next `catch` still tells it apart with `is`. An async
+        // rejection already carries the module in its code.
+        if self.async_results.is_empty()
+            && matches!(self.resolve_type(&thrown_ty), Type::Named(ref name) if name == "Error")
+        {
+            if let Some(storage) = thrown_local.and_then(|name| self.kept_error_subtypes(name)) {
+                self.emit_rethrow_kept_error_subtype(&storage, fn_val, owned)?;
+            }
+        }
+        if let Type::Union(variants) = &thrown_ty {
+            if !Self::union_is_payload_free(variants) {
+                return self.emit_throw_union_variants(value, variants, fn_val, owned);
+            }
+        }
         // An `unknown` catch reads a tagged union. The value is wrapped only
         // now, after its pending registration was forgotten above: wrapping it
         // through `emit_expr_as` instead would register the inner value again,
@@ -5482,27 +6056,33 @@ impl<'ctx> Codegen<'ctx> {
                 let Type::Union(variants) = transparent_codegen_type(&catch_type).clone() else {
                     return Err("internal: an `unknown` catch type is not a union".to_string());
                 };
-                let source = self
-                    .expr_type_hint(expr)
-                    .map(|ty| self.resolve_type(&ty))
-                    .unwrap_or(Type::Str);
+                let source = self.resolve_type(&thrown_ty);
                 Some(self.emit_value_into_union(value, &source, &variants)?)
             }
             None => None,
         };
-        self.emit_throw_value_caught_as(value, caught_value, thrown, fn_val, async_throw, owned)
+        let async_throw = self.async_throw_rejection(&thrown_ty, value, thrown)?;
+        self.emit_throw_value_caught_as(
+            value,
+            caught_value,
+            thrown,
+            fn_val,
+            async_throw,
+            owned,
+            &thrown_ty,
+        )
     }
 
     /// Whether the catch handler may free the value about to be thrown,
     /// packaged as the `i1` stored into the ctx's ownership byte. Non-`string`
-    /// throws always answer false — the bit is only ever read for a `string`
-    /// catch — and a `string` throw answers one of two ways:
+    /// throws always answer false (the bit is only ever read for a `string`
+    /// catch) and a `string` throw answers one of two ways:
     ///
     /// Dynamic: `expr` is exactly a live `catch` binding being rethrown
     /// (`throw error;`). Whether that value is an allocation was decided by
     /// whichever `throw` up the call stack first produced it, not by anything
     /// visible here, so the bit is loaded from that catch's own slot instead of
-    /// recomputed — recomputing would always answer "not owned", since a catch
+    /// recomputed: recomputing would always answer "not owned", since a catch
     /// binding is never a registered scope-owned local.
     ///
     /// Static: everything else, via `thrown_value_is_owned`.
@@ -5648,6 +6228,303 @@ impl<'ctx> Codegen<'ctx> {
             .cloned()
     }
 
+    pub(super) fn thrown_value_kind(ty: &Type) -> ThrownValue {
+        match ty {
+            Type::Str => ThrownValue::Str,
+            Type::Named(name) if name == "ValidationError" => ThrownValue::Validation,
+            Type::Named(name) if name == "Error" => ThrownValue::ErrorMessage,
+            // Rethrowing a caught native error keeps its code and message on
+            // the abort line, the same as the runtime throw that produced it.
+            Type::Named(name) => {
+                native_coded_error(name).map_or(ThrownValue::Other, ThrownValue::Coded)
+            }
+            _ => ThrownValue::Other,
+        }
+    }
+
+    /// Whether a `catch (error)` takes a value of interface `name`: a native
+    /// module error, or an interface of this program that extends `Error`.
+    pub(super) fn interface_extends_error(&self, name: &str) -> bool {
+        name != "Error"
+            && (tyrus_core::builtin_interfaces::native_error_extends_error(name)
+                || self.error_subtypes.contains(name))
+    }
+
+    /// The prefix every code of a native module error starts with, `ERR_FS_`
+    /// for `FsError`. A rejection a native operation produced carries no value,
+    /// only its code, and this is what still names its type.
+    pub(super) fn native_error_code_prefix(name: &str) -> Option<String> {
+        if !tyrus_core::builtin_interfaces::native_error_extends_error(name) {
+            return None;
+        }
+        let module = name.strip_suffix("Error")?;
+        Some(format!("ERR_{}_", module.to_ascii_uppercase()))
+    }
+
+    /// Whether `code` names the module `prefix` stands for: it starts with
+    /// `prefix` (`ERR_NET_TIMEOUT` for `ERR_NET_`) or is the module's own
+    /// generic code (`ERR_NET`). `code` must not be absent.
+    pub(super) fn emit_code_has_prefix(
+        &mut self,
+        code: StructValue<'ctx>,
+        prefix: &str,
+    ) -> IntValue<'ctx> {
+        let string_type = self.string_abi_type();
+        let starts_with = self.declare_libc_fn(
+            "tyrus_string_starts_with",
+            &[string_type, string_type],
+            Some(self.context.i64_type().into()),
+        );
+        let prefix_value = self.const_string_abi(prefix, "error.code.prefix");
+        let answer = self
+            .builder
+            .build_call(
+                starts_with,
+                &[code.into(), prefix_value.into()],
+                "error.code.starts",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let has_prefix = self
+            .builder
+            .build_int_compare(
+                IntPredicate::NE,
+                answer,
+                self.context.i64_type().const_zero(),
+                "error.code.has_prefix",
+            )
+            .unwrap();
+        let generic = self
+            .const_string_abi(prefix.trim_end_matches('_'), "error.code.generic")
+            .into_struct_value();
+        let is_generic = self
+            .emit_string_equals(code, generic, "error.code.is_generic")
+            .expect("comparing two strings is always emittable");
+        self.builder
+            .build_or(has_prefix, is_generic, "error.code.names_module")
+            .unwrap()
+    }
+
+    pub(super) fn thrown_type_tag(&self, ty: &Type) -> u64 {
+        thrown_type_tag_of(&self.resolve_type(ty).to_string())
+    }
+
+    pub(super) fn push_throw_frame(&mut self, throws: Vec<Type>) {
+        self.throw_frames.push(ThrowFrame {
+            throws,
+            catches: Vec::new(),
+        });
+    }
+
+    pub(super) fn pop_throw_frame(&mut self) {
+        self.throw_frames.pop();
+    }
+
+    pub(super) fn push_throw_catch_target(&mut self, ty: &Type) {
+        if let Some(frame) = self.throw_frames.last_mut() {
+            frame.catches.push(ty.clone());
+        }
+    }
+
+    pub(super) fn pop_throw_catch_target(&mut self) {
+        if let Some(frame) = self.throw_frames.last_mut() {
+            frame.catches.pop();
+        }
+    }
+
+    /// The type a `throw` here is caught as: the innermost `catch` of this
+    /// function, or else what the function declares it throws.
+    fn throw_target(&self) -> Option<Type> {
+        let frame = self.throw_frames.last()?;
+        if let Some(target) = frame.catches.last() {
+            return Some(self.resolve_type(target));
+        }
+        match frame.throws.as_slice() {
+            [] => None,
+            [only] => Some(self.resolve_type(only)),
+            many => Some(Type::Union(
+                many.iter().map(|ty| self.resolve_type(ty)).collect(),
+            )),
+        }
+    }
+
+    /// The static type a thrown expression travels as, which is the type its
+    /// tag names.
+    fn thrown_expr_type(&self, expr: &Expr) -> Type {
+        let hint = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty));
+        let object_literal = matches!(expr.kind(), ExprKind::ObjectLit(_));
+        if hint.is_none() {
+            if let Some(target) = self.object_literal_throw_target(expr) {
+                return target;
+            }
+        }
+        match (hint, self.throw_target()) {
+            (Some(hint), _) => hint,
+            (None, Some(Type::Union(variants))) if object_literal => variants
+                .iter()
+                .find(|variant| matches!(variant, Type::Named(_) | Type::Object(_)))
+                .cloned()
+                .unwrap_or(Type::Str),
+            (None, Some(target)) if object_literal => target,
+            (None, _) => Type::Str,
+        }
+    }
+
+    /// The interface an object literal is thrown as: the first one, from the
+    /// innermost `catch` outwards and then the function's `throws`, whose
+    /// fields are exactly the literal's. An outer `catch` may be the one that
+    /// handles the value when the inner one names another type.
+    fn object_literal_throw_target(&self, expr: &Expr) -> Option<Type> {
+        let ExprKind::ObjectLit(fields) = expr.kind() else {
+            return None;
+        };
+        let mut names = fields
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        let frame = self.throw_frames.last()?;
+        for candidate in frame.catches.iter().rev().chain(frame.throws.iter()) {
+            let resolved = self.resolve_type(candidate);
+            let variants = match &resolved {
+                Type::Union(variants) => variants.clone(),
+                other => vec![other.clone()],
+            };
+            for variant in variants {
+                let Type::Named(name) = &variant else {
+                    continue;
+                };
+                let Some(declared) = self.interfaces.get(name) else {
+                    continue;
+                };
+                let mut declared = declared
+                    .iter()
+                    .map(|field| field.name.as_str())
+                    .collect::<Vec<_>>();
+                declared.sort_unstable();
+                if declared == names {
+                    return Some(variant);
+                }
+            }
+        }
+        None
+    }
+
+    /// Throws the live variant of a union, so a `catch` naming that variant
+    /// recognizes it.
+    /// Throws the kept subtype of a caught `Error` whole when one arrived, and
+    /// leaves the builder on the path where none did.
+    fn emit_rethrow_kept_error_subtype(
+        &mut self,
+        storage: &ErrorSubtypeStorage<'ctx>,
+        fn_val: FunctionValue<'ctx>,
+        owned: IntValue<'ctx>,
+    ) -> Result<(), String> {
+        let tag = self
+            .builder
+            .build_load(
+                self.context.i64_type(),
+                storage.tag_slot,
+                "rethrow.kept.tag",
+            )
+            .unwrap()
+            .into_int_value();
+        for (name, slot) in &storage.slots {
+            let subtype = Type::Named(name.clone());
+            let matched = self
+                .context
+                .append_basic_block(fn_val, "rethrow.kept.subtype");
+            let next = self
+                .context
+                .append_basic_block(fn_val, "rethrow.kept.subtype.next");
+            let is_subtype = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context
+                        .i64_type()
+                        .const_int(self.thrown_type_tag(&subtype), false),
+                    "rethrow.kept.is_subtype",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_subtype, matched, next)
+                .unwrap();
+            self.builder.position_at_end(matched);
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&subtype), *slot, "rethrow.kept.value")
+                .unwrap();
+            self.emit_throw_value_in_async(
+                value,
+                ThrownValue::Other,
+                fn_val,
+                None,
+                owned,
+                &subtype,
+            )?;
+            self.builder.position_at_end(next);
+        }
+        Ok(())
+    }
+
+    fn emit_throw_union_variants(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        variants: &[Type],
+        fn_val: FunctionValue<'ctx>,
+        owned: IntValue<'ctx>,
+    ) -> Result<(), String> {
+        let union_ty = self.union_llvm_type(variants);
+        let slot = self.builder.build_alloca(union_ty, "throw.union").unwrap();
+        self.builder.build_store(slot, value).unwrap();
+        let tag = self.load_union_tag(variants, slot)?;
+        for (index, variant) in variants.iter().enumerate() {
+            let matched = self
+                .context
+                .append_basic_block(fn_val, "throw.union.variant");
+            let next = self.context.append_basic_block(fn_val, "throw.union.next");
+            let is_variant = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context.i8_type().const_int(index as u64, false),
+                    "throw.union.is",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_variant, matched, next)
+                .unwrap();
+            self.builder.position_at_end(matched);
+            let payload =
+                self.load_union_payload(variants, slot, variant, "throw.union.payload")?;
+            let thrown = Self::thrown_value_kind(variant);
+            let async_throw = self.async_throw_rejection(variant, payload, thrown)?;
+            self.emit_throw_value_in_async(payload, thrown, fn_val, async_throw, owned, variant)?;
+            self.builder.position_at_end(next);
+        }
+        self.builder.build_unreachable().unwrap();
+        Ok(())
+    }
+
+    /// Whether the catch handler may free the value about to be thrown,
+    /// packaged as the `i1` stored into the ctx's ownership byte. Non-`string`
+    /// throws always answer false, the bit is only ever read for a `string`
+    /// catch, and a `string` throw answers one of two ways:
+    ///
+    /// Dynamic: `expr` is exactly a live `catch` binding being rethrown
+    /// (`throw error;`). Whether that value is an allocation was decided by
+    /// whichever `throw` up the call stack first produced it, not by anything
+    /// visible here, so the bit is loaded from that catch's own slot instead of
+    /// recomputed, recomputing would always answer "not owned", since a catch
+    /// binding is never a registered scope-owned local.
+    ///
+    /// Static: everything else, via `thrown_value_is_owned`.
     fn emit_thrown_value_owned_bit(&self, thrown: ThrownValue, expr: &Expr) -> IntValue<'ctx> {
         let bool_ty = self.context.bool_type();
         if let ExprKind::Ident(name) = expr.kind() {
@@ -5680,12 +6557,12 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Whether `expr`, thrown as a `string`, is provably an allocation the
-    /// catch handler may free — as opposed to a literal, a parameter, or
+    /// catch handler may free, as opposed to a literal, a parameter, or
     /// anything else this pass cannot vouch for.
     ///
     /// Two shapes qualify: a fresh allocation at the throw site itself
     /// (`throw "a".toUpperCase()`), and a local bound from one earlier in this
-    /// scope (`throw held`) — found by checking the same `owned_native_vars`
+    /// scope (`throw held`), found by checking the same `owned_native_vars`
     /// bookkeeping that decides whether this scope's own cleanup would have
     /// freed it. Anything else defaults to false, which only costs a leak.
     fn thrown_value_is_owned(&self, expr: &Expr) -> bool {
@@ -5706,32 +6583,225 @@ impl<'ctx> Codegen<'ctx> {
     /// emitted inside an async poll and the thrown value carries a message the
     /// rejection contract can transport. A rejection is textual, so a thrown
     /// `Error` contributes its `message` and a thrown `string` contributes itself.
-    fn async_throw_rejection(
+    pub(super) fn async_throw_rejection(
         &mut self,
+        travels_as: &Type,
         value: BasicValueEnum<'ctx>,
         thrown: ThrownValue,
-    ) -> Result<Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>, String> {
+    ) -> Result<Option<(PointerValue<'ctx>, AsyncRejection<'ctx>)>, String> {
         let Some(async_result) = self.async_results.last().copied() else {
             return Ok(None);
         };
-        let message: BasicValueEnum<'ctx> = match thrown {
-            ThrownValue::Str => value,
-            ThrownValue::ErrorMessage => self
-                .builder
-                .build_extract_value(value.into_struct_value(), 0, "async.throw.message")
-                .map_err(|error| {
-                    format!("error: failed to read the message of a thrown `Error`: {error}")
-                })?,
+        let thrown_type = Some(self.resolve_type(travels_as));
+        let rejection = match thrown {
+            ThrownValue::Str => AsyncRejection::Message(value),
+            // `Error` is `message` then `code`: both travel, so an awaiting
+            // `catch (error)` reads the code that was thrown.
+            ThrownValue::ErrorMessage => AsyncRejection::Structured {
+                code_index: 1,
+                message_index: 0,
+            },
+            // The same shape the awaiting `catch` materializes (see
+            // `is_structured_error_binding`), so the two sides agree on where
+            // `code` and `message` are.
+            ThrownValue::Other | ThrownValue::Coded(_)
+                if thrown_type
+                    .as_ref()
+                    .is_some_and(|ty| self.is_structured_error_binding(ty)) =>
+            {
+                AsyncRejection::Structured {
+                    code_index: 0,
+                    message_index: 1,
+                }
+            }
+            // Any other interface still fails the Promise: the rejection's text
+            // is its `message` when it has one, and the value itself travels
+            // in the thrown cell attached right after.
+            ThrownValue::Other | ThrownValue::Coded(_) if matches!(&thrown_type, Some(Type::Named(name)) if self.interfaces.contains_key(name)) =>
+            {
+                let thrown_type = thrown_type.clone().expect("matched a named type");
+                let message_index =
+                    self.struct_field_index(&thrown_type, "message")
+                        .filter(|index| {
+                            matches!(&thrown_type, Type::Named(name) if self
+                            .interfaces
+                            .get(name)
+                            .and_then(|fields| fields.get(*index as usize))
+                            .is_some_and(|field| matches!(field.ty, Type::Str)))
+                        });
+                let message = match message_index {
+                    Some(index) => self
+                        .builder
+                        .build_extract_value(
+                            value.into_struct_value(),
+                            index,
+                            "async.throw.message",
+                        )
+                        .map_err(|error| error.to_string())?,
+                    None => self.const_string_abi("a thrown value", "async.throw.message.default"),
+                };
+                AsyncRejection::Message(message)
+            }
             _ => return Ok(None),
         };
-        Ok(Some((async_result, message)))
+        Ok(Some((async_result, rejection)))
+    }
+
+    /// Settles the pending `promise` as rejected with `rejection`, read from the
+    /// thrown `value`. The runtime copies the strings, so `value` keeps owning
+    /// what it held.
+    pub(super) fn emit_async_reject_call(
+        &mut self,
+        promise: PointerValue<'ctx>,
+        rejection: AsyncRejection<'ctx>,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_ty = self.context.i32_type();
+        match rejection {
+            AsyncRejection::Message(message) => {
+                let reject = self.declare_libc_fn(
+                    "tyrus_promise_reject_pending",
+                    &[ptr_ty.into(), self.string_abi_type()],
+                    Some(i32_ty.into()),
+                );
+                self.builder
+                    .build_call(
+                        reject,
+                        &[promise.into(), message.into()],
+                        "async.throw.reject",
+                    )
+                    .unwrap();
+            }
+            AsyncRejection::Structured {
+                code_index,
+                message_index,
+            } => {
+                // The runtime copies both strings into the rejection, so the
+                // thrown value keeps owning what it held.
+                let error = value.into_struct_value();
+                let code = self
+                    .builder
+                    .build_extract_value(error, code_index, "async.throw.code")
+                    .map_err(|error| error.to_string())?;
+                let message = self
+                    .builder
+                    .build_extract_value(error, message_index, "async.throw.message")
+                    .map_err(|error| error.to_string())?;
+                let reject = self.declare_libc_fn(
+                    "tyrus_promise_reject_pending_structured",
+                    &[
+                        ptr_ty.into(),
+                        self.string_abi_type(),
+                        self.string_abi_type(),
+                    ],
+                    Some(i32_ty.into()),
+                );
+                self.builder
+                    .build_call(
+                        reject,
+                        &[promise.into(), code.into(), message.into()],
+                        "async.throw.reject.structured",
+                    )
+                    .unwrap();
+            }
+        }
+        Ok(())
+    }
+
+    /// `const taken = order.items;` moves the field out of `order`: the new
+    /// binding owns what the field owned, and the field is left zeroed so the
+    /// release of `order` passes over it. Every release tolerates a zeroed
+    /// value, which is what keeps a move on one branch correct when the other
+    /// branch leaves the field in place, and what makes writing the field
+    /// again release nothing twice. The borrow checker is what refuses a later
+    /// read of the moved path.
+    fn take_field_moved_by_declaration(
+        &mut self,
+        binding: &str,
+        value: &Expr,
+        val: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<(), String> {
+        let ExprKind::FieldAccess { object, field } = value.kind() else {
+            return Ok(());
+        };
+        let declared = self.resolve_type(ty);
+        if transparent_codegen_type(&declared).is_copy() {
+            return Ok(());
+        }
+        let Some(root) = field_move_root(value) else {
+            return Ok(());
+        };
+        if self.load_var(root).is_none() {
+            return Ok(());
+        }
+        // An async frame takes its own clone of the value, so the field keeps
+        // the original and the release of the whole value frees it.
+        if self.async_frame_owns_value(binding) {
+            return Ok(());
+        }
+        let Some(owner_type) = self.expr_type_hint(object).map(|ty| self.resolve_type(&ty)) else {
+            return Ok(());
+        };
+        // A handle's capability getter or a namespace constant has no field
+        // storage to take from.
+        let Some(storage) = self
+            .struct_field_type(&owner_type, field)
+            .map(|ty| self.resolve_type(&ty))
+        else {
+            return Ok(());
+        };
+        if transparent_codegen_type(&storage) != transparent_codegen_type(&declared) {
+            return Ok(());
+        }
+        if let Some(plan) = self.field_release_plan(value) {
+            self.record_owned_native_result_with(val, declared.clone(), plan);
+        }
+        let (slot, _) = self.emit_place_ptr(value)?;
+        let zero = self.llvm_type(&storage).const_zero();
+        self.builder
+            .build_store(slot, zero)
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// How the binding at the root of `place` releases what the field at the
+    /// end of it holds, or `None` when that binding does not own it.
+    fn field_release_plan(&self, place: &Expr) -> Option<ReleasePlan> {
+        match place.kind() {
+            ExprKind::Ident(name) => {
+                if self.async_frame_owns_value(name) {
+                    Some(ReleasePlan::Deep)
+                } else {
+                    self.owned_native_plan_for(name)
+                }
+            }
+            ExprKind::FieldAccess { object, field } => {
+                let parent = self.field_release_plan(object)?;
+                let owner_type = self
+                    .expr_type_hint(object)
+                    .map(|ty| self.resolve_type(&ty))?;
+                let index = self.struct_field_index(&owner_type, field)? as usize;
+                match parent {
+                    ReleasePlan::Deep => Some(ReleasePlan::Deep),
+                    ReleasePlan::Fields(plans) => plans
+                        .into_iter()
+                        .find(|(candidate, _)| *candidate == index)
+                        .map(|(_, plan)| plan),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn emit_throw_value(
-        &self,
+        &mut self,
         value: BasicValueEnum<'ctx>,
         thrown: ThrownValue,
         fn_val: FunctionValue<'ctx>,
+        thrown_type: &Type,
     ) -> Result<(), String> {
         self.emit_throw_value_in_async(
             value,
@@ -5739,27 +6809,37 @@ impl<'ctx> Codegen<'ctx> {
             fn_val,
             None,
             self.context.bool_type().const_zero(),
+            thrown_type,
         )
     }
 
     /// `async_throw` carries the Promise this poll settles and the message to
     /// reject it with, when the throw happens inside an async frame.
     ///
-    /// `owned` says whether the value is an allocation the catch may free — see
+    /// `owned` says whether the value is an allocation the catch may free, see
     /// `emit_thrown_value_owned_bit`. Every non-`string` throw passes a constant
     /// `false`: it is simply not acted on for those, so `false` is exactly "not
     /// applicable". A rethrow of a tracked catch binding passes a *loaded*
     /// value instead of a constant, which is the whole reason this is an
     /// `IntValue` rather than a plain `bool`.
     pub(super) fn emit_throw_value_in_async(
-        &self,
+        &mut self,
         value: BasicValueEnum<'ctx>,
         thrown: ThrownValue,
         fn_val: FunctionValue<'ctx>,
-        async_throw: Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>,
+        async_throw: Option<(PointerValue<'ctx>, AsyncRejection<'ctx>)>,
         owned: IntValue<'ctx>,
+        thrown_type: &Type,
     ) -> Result<(), String> {
-        self.emit_throw_value_caught_as(value, None, thrown, fn_val, async_throw, owned)
+        self.emit_throw_value_caught_as(
+            value,
+            None,
+            thrown,
+            fn_val,
+            async_throw,
+            owned,
+            thrown_type,
+        )
     }
 
     /// [`Self::emit_throw_value_in_async`] with the representation the catch
@@ -5767,17 +6847,17 @@ impl<'ctx> Codegen<'ctx> {
     /// reads a tagged union). Only the caught path stores `caught_value`: the
     /// uncaught paths report and release the value as the type it was thrown as.
     pub(super) fn emit_throw_value_caught_as(
-        &self,
+        &mut self,
         value: BasicValueEnum<'ctx>,
         caught_value: Option<BasicValueEnum<'ctx>>,
         thrown: ThrownValue,
         fn_val: FunctionValue<'ctx>,
-        async_throw: Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>,
+        async_throw: Option<(PointerValue<'ctx>, AsyncRejection<'ctx>)>,
         owned: IntValue<'ctx>,
+        thrown_type: &Type,
     ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_ty = self.context.i32_type();
-        let ctx_ty = self.catch_ctx_type();
         let catch_top_global = self.get_or_declare_catch_top();
 
         // Load the current catch context pointer from TLS.
@@ -5798,47 +6878,36 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(is_null, uncaught_bb, do_throw_bb)
             .unwrap();
 
-        // ── Caught: store value to ctx.err_ptr and longjmp ───────────────────
+        // ── Caught: move the value into a cell and jump to the catch ─────────
         self.builder.position_at_end(do_throw_bb);
-        // Load ctx.err_ptr (field 1) and store the thrown value there.
-        let err_ptr_field = self
+        // The thrower's stack is gone once the jump lands, so the value moves
+        // to the heap. The tag says which type it is, so the catch that takes
+        // it never reads it with another type's layout, and frees the cell.
+        //
+        // What travels is the representation the *catch* reads: an `unknown`
+        // catch holds a tagged union, so the cell is sized and written for the
+        // union, not for the scalar that was thrown. The uncaught paths below
+        // keep reading `value`, which is the type it was thrown as.
+        let stored = caught_value.unwrap_or(value);
+        let value_size = stored
+            .get_type()
+            .size_of()
+            .ok_or("internal: a thrown value has no size")?;
+        let (malloc, size) = self.declare_malloc(value_size);
+        let cell = self
             .builder
-            .build_struct_gep(ctx_ty, catch_top, 1, "throw.err_ptr_field")
-            .unwrap();
-        let err_ptr = self
-            .builder
-            .build_load(ptr_ty, err_ptr_field, "throw.err_ptr")
+            .build_call(malloc, &[size.into()], "throw.cell")
             .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: malloc returned no value")?
             .into_pointer_value();
-        self.builder
-            .build_store(err_ptr, caught_value.unwrap_or(value))
-            .unwrap();
-        // Load ctx.owned_ptr (field 3) and record whether the value just stored
-        // is one the catch may free.
-        let owned_ptr_field = self
-            .builder
-            .build_struct_gep(ctx_ty, catch_top, 3, "throw.owned_ptr_field")
-            .unwrap();
-        let owned_ptr = self
-            .builder
-            .build_load(ptr_ty, owned_ptr_field, "throw.owned_ptr")
-            .unwrap()
-            .into_pointer_value();
-        self.builder.build_store(owned_ptr, owned).unwrap();
-        // longjmp(ctx.jbuf, 1)
-        let jbuf = self
-            .builder
-            .build_struct_gep(ctx_ty, catch_top, 0, "throw.jbuf")
-            .unwrap();
-        let longjmp = self.declare_libc_fn("longjmp", &[ptr_ty.into(), i32_ty.into()], None);
-        self.builder
-            .build_call(
-                longjmp,
-                &[jbuf.into(), i32_ty.const_int(1, false).into()],
-                "",
-            )
-            .unwrap();
-        self.builder.build_unreachable().unwrap();
+        self.builder.build_store(cell, stored).unwrap();
+        let tag = self
+            .context
+            .i64_type()
+            .const_int(self.thrown_type_tag(thrown_type), false);
+        self.emit_jump_to_catch(catch_top, tag, cell, owned);
 
         // ── Uncaught here: inside an async function it rejects the Promise ───
         //
@@ -5847,19 +6916,20 @@ impl<'ctx> Codegen<'ctx> {
         // the caller observes it through `await`. Only a throw outside any async
         // frame reaches the abort below.
         self.builder.position_at_end(uncaught_bb);
-        if let Some((async_result, message)) = async_throw {
-            let reject = self.declare_libc_fn(
-                "tyrus_promise_reject_pending",
-                &[ptr_ty.into(), self.string_abi_type()],
-                Some(i32_ty.into()),
-            );
-            self.builder
-                .build_call(
-                    reject,
-                    &[async_result.into(), message.into()],
-                    "async.throw.reject",
-                )
-                .unwrap();
+        if let Some((async_result, rejection)) = async_throw {
+            // The rejection also carries the thrown value, so an awaiting
+            // `catch` that names its type reads every field and not only the
+            // text below.
+            //
+            // Handed over before the rejection, never after. `reject_pending`
+            // releases the lock and wakes the waiters as it returns, so a tag
+            // attached afterwards can be read as 0 by an awaiting task already
+            // running on another worker, and a union `catch` then read a thrown
+            // `string` as the module error with `ERR_RUNTIME` for a code. The
+            // runtime stages the cell on the pending promise and the rejection
+            // publishes both under one lock.
+            self.emit_attach_thrown_cell(async_result, value, thrown_type)?;
+            self.emit_async_reject_call(async_result, rejection, value)?;
             let release = self
                 .context
                 .append_basic_block(fn_val, "async.throw.release");
@@ -5870,24 +6940,26 @@ impl<'ctx> Codegen<'ctx> {
                 .build_conditional_branch(owned, release, completed)
                 .unwrap();
             self.builder.position_at_end(release);
-            let owned_value = match thrown {
-                ThrownValue::Str => value,
-                ThrownValue::Other | ThrownValue::Coded(_) | ThrownValue::ErrorMessage => self
-                    .builder
-                    .build_extract_value(value.into_struct_value(), 0, "async.throw.owned.message")
-                    .map_err(|error| error.to_string())?,
-                ThrownValue::Validation => value,
-            };
-            // The thrown message is a string value, released through its own
-            // ownership bit; a validation error carries a handle the runtime
-            // frees.
-            if self.is_string_value(owned_value) {
-                self.emit_string_release(owned_value.into_struct_value())?;
-            } else {
+            // The rejection copied the thrown value's public error fields, so
+            // an owned `Error` rethrow gives up both strings here. Releasing
+            // only `message` left the cloned `code` behind on every async
+            // rethrow; releasing the catch binding before this call instead
+            // handed freed strings to the runtime while it copied them.
+            if matches!(self.resolve_type(thrown_type), Type::Named(ref name) if name == "Error") {
+                let error = value.into_struct_value();
+                for (index, label) in [(0, "message"), (1, "code")] {
+                    let field = self
+                        .builder
+                        .build_extract_value(error, index, &format!("async.throw.owned.{label}"))
+                        .map_err(|error| error.to_string())?
+                        .into_struct_value();
+                    self.emit_string_release(field)?;
+                }
+            } else if matches!(thrown, ThrownValue::Str) {
+                self.emit_string_release(value.into_struct_value())?;
+            } else if matches!(thrown, ThrownValue::Validation) {
                 let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
-                self.builder
-                    .build_call(free, &[owned_value.into()], "")
-                    .unwrap();
+                self.builder.build_call(free, &[value.into()], "").unwrap();
             }
             self.builder.build_unconditional_branch(completed).unwrap();
             self.builder.position_at_end(completed);
@@ -6010,8 +7082,8 @@ impl<'ctx> Codegen<'ctx> {
     /// Must be called immediately after the loop body's `push_scope`, which
     /// every loop does. That scope is where a `break` or a `continue` unwinds
     /// to: releasing from it inwards frees what the iteration owns, and
-    /// releasing past it would free the loop's own bindings — a `for` counter
-    /// among them — while the loop is still running.
+    /// releasing past it would free the loop's own bindings, a `for` counter
+    /// among them, while the loop is still running.
     pub(super) fn push_loop_control(
         &mut self,
         continue_block: BasicBlock<'ctx>,
@@ -6323,6 +7395,515 @@ impl<'ctx> Codegen<'ctx> {
     /// boundaries. On the happy path no branching overhead is incurred; the
     /// setjmp frame is allocated on the stack and linked into the thread-local
     /// `tyrus.catch.top` linked list.
+    /// Attaches a deep copy of `value` to the rejected `promise`, with the tag
+    /// of `thrown_type`. A copy, because the value may borrow storage this poll
+    /// is about to leave, and the rejection outlives it.
+    pub(super) fn emit_attach_thrown_cell(
+        &mut self,
+        promise: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        thrown_type: &Type,
+    ) -> Result<(), String> {
+        let resolved = self.resolve_type(thrown_type);
+        // An `Error` is fully described by the text the rejection already holds.
+        // A `string` travels too: without its tag a union `catch` of a module
+        // error and text read it as the module error, and a `catch` naming
+        // only a module error took it.
+        let carries_shape = match &resolved {
+            Type::Str => true,
+            Type::Named(name) => name != "Error" && self.interfaces.contains_key(name),
+            Type::Union(variants) => !Self::union_is_payload_free(variants),
+            _ => false,
+        };
+        if !carries_shape {
+            return Ok(());
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let size = value
+            .get_type()
+            .size_of()
+            .ok_or("internal: a thrown value has no size")?;
+        let (malloc, size) = self.declare_malloc(size);
+        let cell = self
+            .builder
+            .build_call(malloc, &[size.into()], "async.throw.cell")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: malloc returned no value")?
+            .into_pointer_value();
+        self.emit_async_clone_value_into(cell, value, &resolved)?;
+        let drop = self.emit_async_object_payload_drop(&resolved)?;
+        let attach = self.declare_libc_fn(
+            "tyrus_promise_attach_thrown",
+            &[
+                pointer.into(),
+                self.context.i64_type().into(),
+                pointer.into(),
+                pointer.into(),
+            ],
+            None,
+        );
+        let tag = self
+            .context
+            .i64_type()
+            .const_int(self.thrown_type_tag(&resolved), false);
+        self.builder
+            .build_call(
+                attach,
+                &[
+                    promise.into(),
+                    tag.into(),
+                    cell.into(),
+                    drop.as_global_value().as_pointer_value().into(),
+                ],
+                "",
+            )
+            .unwrap();
+        Ok(())
+    }
+
+    /// Leaves `tag`, `cell` and the ownership bit in the catch context
+    /// `catch_top` and jumps to it.
+    fn emit_jump_to_catch(
+        &self,
+        catch_top: PointerValue<'ctx>,
+        tag: IntValue<'ctx>,
+        cell: PointerValue<'ctx>,
+        owned: IntValue<'ctx>,
+    ) {
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_ty = self.context.i32_type();
+        let ctx_ty = self.catch_ctx_type();
+        let tag_field = self
+            .builder
+            .build_struct_gep(ctx_ty, catch_top, 4, "throw.tag_field")
+            .unwrap();
+        self.builder.build_store(tag_field, tag).unwrap();
+        let cell_field = self
+            .builder
+            .build_struct_gep(ctx_ty, catch_top, 5, "throw.cell_field")
+            .unwrap();
+        self.builder.build_store(cell_field, cell).unwrap();
+        let owned_ptr_field = self
+            .builder
+            .build_struct_gep(ctx_ty, catch_top, 3, "throw.owned_ptr_field")
+            .unwrap();
+        let owned_ptr = self
+            .builder
+            .build_load(ptr_ty, owned_ptr_field, "throw.owned_ptr")
+            .unwrap()
+            .into_pointer_value();
+        self.builder.build_store(owned_ptr, owned).unwrap();
+        let jbuf = self
+            .builder
+            .build_struct_gep(ctx_ty, catch_top, 0, "throw.jbuf")
+            .unwrap();
+        let longjmp = self.declare_libc_fn("longjmp", &[ptr_ty.into(), i32_ty.into()], None);
+        self.builder
+            .build_call(
+                longjmp,
+                &[jbuf.into(), i32_ty.const_int(1, false).into()],
+                "",
+            )
+            .unwrap();
+        self.builder.build_unreachable().unwrap();
+    }
+
+    /// Takes what a `throw` left in `context_slot` into `error_slot` as
+    /// `catch_type`, or passes it on when it is not a type this `catch`
+    /// handles. `forward_finally` is the `finally` of this `try`, which runs
+    /// before the value leaves.
+    ///
+    /// Leaves the builder on the path where the value was accepted.
+    pub(super) fn emit_receive_thrown_cell(
+        &mut self,
+        context_slot: PointerValue<'ctx>,
+        catch_type: &Type,
+        error_slot: PointerValue<'ctx>,
+        forward_finally: &[Stmt],
+        fn_val: FunctionValue<'ctx>,
+        subtype_storage: Option<&ErrorSubtypeStorage<'ctx>>,
+    ) -> Result<(), String> {
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_ty = self.context.i64_type();
+        let ctx_ty = self.catch_ctx_type();
+        let tag_field = self
+            .builder
+            .build_struct_gep(ctx_ty, context_slot, 4, "catch.tag_field")
+            .unwrap();
+        let tag = self
+            .builder
+            .build_load(i64_ty, tag_field, "catch.tag")
+            .unwrap()
+            .into_int_value();
+        if let Some(storage) = subtype_storage {
+            self.builder.build_store(storage.tag_slot, tag).unwrap();
+        }
+        let cell_field = self
+            .builder
+            .build_struct_gep(ctx_ty, context_slot, 5, "catch.cell_field")
+            .unwrap();
+        let cell = self
+            .builder
+            .build_load(ptr_ty, cell_field, "catch.cell")
+            .unwrap()
+            .into_pointer_value();
+        let accepted = self.context.append_basic_block(fn_val, "catch.accepted");
+        let forward = self.context.append_basic_block(fn_val, "catch.forward");
+        let resolved = self.resolve_type(catch_type);
+        match &resolved {
+            Type::Union(variants) if !Self::union_is_payload_free(variants) => {
+                for (index, variant) in variants.iter().enumerate() {
+                    let matched = self.context.append_basic_block(fn_val, "catch.variant");
+                    let next = self
+                        .context
+                        .append_basic_block(fn_val, "catch.variant.next");
+                    let is_variant = self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            tag,
+                            i64_ty.const_int(self.thrown_type_tag(variant), false),
+                            "catch.is_variant",
+                        )
+                        .unwrap();
+                    self.builder
+                        .build_conditional_branch(is_variant, matched, next)
+                        .unwrap();
+                    self.builder.position_at_end(matched);
+                    let payload = self
+                        .builder
+                        .build_load(self.llvm_type(variant), cell, "catch.variant.value")
+                        .unwrap();
+                    self.store_union_variant(variants, error_slot, index as u8, payload)?;
+                    self.builder.build_unconditional_branch(accepted).unwrap();
+                    self.builder.position_at_end(next);
+                }
+                self.builder.build_unconditional_branch(forward).unwrap();
+            }
+            _ => {
+                // `catch (error)` also takes every `Error` subtype, projected to
+                // its `message` and `code` by field name, since a subtype lays
+                // them out in its own order.
+                if matches!(&resolved, Type::Named(name) if name == "Error") {
+                    let mut subtypes = self
+                        .interfaces
+                        .keys()
+                        .filter(|name| self.interface_extends_error(name))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    subtypes.sort();
+                    for subtype in subtypes {
+                        let subtype = Type::Named(subtype);
+                        let (Some(message_index), Some(code_index)) = (
+                            self.struct_field_index(&subtype, "message"),
+                            self.struct_field_index(&subtype, "code"),
+                        ) else {
+                            continue;
+                        };
+                        let projected = self
+                            .context
+                            .append_basic_block(fn_val, "catch.error.subtype");
+                        let next = self
+                            .context
+                            .append_basic_block(fn_val, "catch.error.subtype.next");
+                        let is_subtype = self
+                            .builder
+                            .build_int_compare(
+                                IntPredicate::EQ,
+                                tag,
+                                i64_ty.const_int(self.thrown_type_tag(&subtype), false),
+                                "catch.is_error_subtype",
+                            )
+                            .unwrap();
+                        self.builder
+                            .build_conditional_branch(is_subtype, projected, next)
+                            .unwrap();
+                        self.builder.position_at_end(projected);
+                        let value = self
+                            .builder
+                            .build_load(self.llvm_type(&subtype), cell, "catch.error.subtype.value")
+                            .unwrap()
+                            .into_struct_value();
+                        // Kept whole, so `error is S` can read what the
+                        // projection below drops.
+                        if let (Some(storage), Type::Named(subtype_name)) =
+                            (subtype_storage, &subtype)
+                        {
+                            if let Some((_, slot)) =
+                                storage.slots.iter().find(|(name, _)| name == subtype_name)
+                            {
+                                self.builder.build_store(*slot, value).unwrap();
+                            }
+                        }
+                        let message = self
+                            .builder
+                            .build_extract_value(
+                                value,
+                                message_index,
+                                "catch.error.subtype.message",
+                            )
+                            .unwrap();
+                        let code = self
+                            .builder
+                            .build_extract_value(value, code_index, "catch.error.subtype.code")
+                            .unwrap();
+                        let error = self
+                            .builder
+                            .build_insert_value(
+                                self.llvm_type(&resolved).into_struct_type().const_zero(),
+                                message,
+                                0,
+                                "catch.error.projected.message",
+                            )
+                            .unwrap();
+                        let error = self
+                            .builder
+                            .build_insert_value(error, code, 1, "catch.error.projected.code")
+                            .unwrap();
+                        self.builder.build_store(error_slot, error).unwrap();
+                        // Nothing keeps the whole value for `is` here, so the
+                        // fields the projection dropped go now, under the
+                        // same ownership bit that releases the `Error`.
+                        if subtype_storage.is_none() {
+                            let owned_ptr_field = self
+                                .builder
+                                .build_struct_gep(
+                                    ctx_ty,
+                                    context_slot,
+                                    3,
+                                    "catch.subtype.owned_ptr_field",
+                                )
+                                .unwrap();
+                            let owned_ptr = self
+                                .builder
+                                .build_load(ptr_ty, owned_ptr_field, "catch.subtype.owned_ptr")
+                                .unwrap()
+                                .into_pointer_value();
+                            let owned = self
+                                .builder
+                                .build_load(
+                                    self.context.bool_type(),
+                                    owned_ptr,
+                                    "catch.subtype.owned",
+                                )
+                                .unwrap()
+                                .into_int_value();
+                            let release = self
+                                .context
+                                .append_basic_block(fn_val, "catch.subtype.release");
+                            let released = self
+                                .context
+                                .append_basic_block(fn_val, "catch.subtype.released");
+                            self.builder
+                                .build_conditional_branch(owned, release, released)
+                                .unwrap();
+                            self.builder.position_at_end(release);
+                            let whole = self
+                                .builder
+                                .build_alloca(self.llvm_type(&subtype), "catch.subtype.whole")
+                                .unwrap();
+                            self.builder.build_store(whole, value).unwrap();
+                            self.emit_error_subtype_extra_fields_release(fn_val, &subtype, whole)?;
+                            self.builder.build_unconditional_branch(released).unwrap();
+                            self.builder.position_at_end(released);
+                        }
+                        self.builder.build_unconditional_branch(accepted).unwrap();
+                        self.builder.position_at_end(next);
+                    }
+                }
+                let matched = self.context.append_basic_block(fn_val, "catch.exact");
+                let is_type = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        tag,
+                        i64_ty.const_int(self.thrown_type_tag(&resolved), false),
+                        "catch.is_type",
+                    )
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(is_type, matched, forward)
+                    .unwrap();
+                self.builder.position_at_end(matched);
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(&resolved), cell, "catch.value")
+                    .unwrap();
+                self.builder.build_store(error_slot, value).unwrap();
+                self.builder.build_unconditional_branch(accepted).unwrap();
+            }
+        }
+
+        // ── Not this catch's type: run this try's `finally` and pass it on ────
+        self.builder.position_at_end(forward);
+        let owned_ptr_field = self
+            .builder
+            .build_struct_gep(ctx_ty, context_slot, 3, "catch.forward.owned_ptr_field")
+            .unwrap();
+        let owned_ptr = self
+            .builder
+            .build_load(ptr_ty, owned_ptr_field, "catch.forward.owned_ptr")
+            .unwrap()
+            .into_pointer_value();
+        let owned = self
+            .builder
+            .build_load(self.context.bool_type(), owned_ptr, "catch.forward.owned")
+            .unwrap()
+            .into_int_value();
+        self.push_scope();
+        for statement in forward_finally {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(statement, fn_val)?;
+        }
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.emit_forward_thrown_cell(tag, cell, owned, fn_val)?;
+        }
+
+        self.builder.position_at_end(accepted);
+        let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
+        self.builder.build_call(free, &[cell.into()], "").unwrap();
+        Ok(())
+    }
+
+    /// Passes a thrown cell to the next enclosing catch, the way a `throw`
+    /// would: pending `finally` blocks and owned locals first, then the jump, or
+    /// the uncaught path when no catch is left.
+    fn emit_forward_thrown_cell(
+        &mut self,
+        tag: IntValue<'ctx>,
+        cell: PointerValue<'ctx>,
+        owned: IntValue<'ctx>,
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        self.emit_pending_finally(fn_val, true, None)?;
+        if self.current_block_terminated() {
+            return Ok(());
+        }
+        self.emit_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth(), None)?;
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_ty = self.context.i32_type();
+        let catch_top = self
+            .builder
+            .build_load(
+                ptr_ty,
+                self.get_or_declare_catch_top().as_pointer_value(),
+                "forward.ctx",
+            )
+            .unwrap()
+            .into_pointer_value();
+        let is_null = self
+            .builder
+            .build_is_null(catch_top, "forward.is_null")
+            .unwrap();
+        let jump = self.context.append_basic_block(fn_val, "forward.longjmp");
+        let uncaught = self.context.append_basic_block(fn_val, "forward.uncaught");
+        self.builder
+            .build_conditional_branch(is_null, uncaught, jump)
+            .unwrap();
+        self.builder.position_at_end(jump);
+        self.emit_jump_to_catch(catch_top, tag, cell, owned);
+        self.builder.position_at_end(uncaught);
+        const MESSAGE: &str = "a thrown value reached no `catch` that handles its type";
+        if let Some(promise) = self.async_results.last().copied() {
+            // What may leave an async function is what it declares with
+            // `throws`: each of those rejects the way a direct `throw` does,
+            // with the value attached, so the awaiting `catch` reads it whole.
+            let declared = self
+                .throw_frames
+                .last()
+                .map(|frame| frame.throws.clone())
+                .unwrap_or_default();
+            for declared_type in declared {
+                let resolved = self.resolve_type(&declared_type);
+                let thrown_kind = match &resolved {
+                    Type::Str => ThrownValue::Str,
+                    Type::Named(name) if name == "ValidationError" => continue,
+                    _ => ThrownValue::Other,
+                };
+                let matched = self.context.append_basic_block(fn_val, "forward.declared");
+                let next = self
+                    .context
+                    .append_basic_block(fn_val, "forward.declared.next");
+                let is_declared = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        tag,
+                        self.context
+                            .i64_type()
+                            .const_int(self.thrown_type_tag(&resolved), false),
+                        "forward.is_declared",
+                    )
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(is_declared, matched, next)
+                    .unwrap();
+                self.builder.position_at_end(matched);
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(&resolved), cell, "forward.declared.value")
+                    .unwrap();
+                match self.async_throw_rejection(&resolved, value, thrown_kind)? {
+                    Some(rejection) => {
+                        let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
+                        self.builder.build_call(free, &[cell.into()], "").unwrap();
+                        self.emit_throw_value_in_async(
+                            value,
+                            thrown_kind,
+                            fn_val,
+                            Some(rejection),
+                            owned,
+                            &resolved,
+                        )?;
+                    }
+                    None => {
+                        self.builder.build_unconditional_branch(next).unwrap();
+                    }
+                }
+                self.builder.position_at_end(next);
+            }
+            let reject = self.declare_libc_fn(
+                "tyrus_promise_reject_pending",
+                &[ptr_ty.into(), self.string_abi_type()],
+                Some(i32_ty.into()),
+            );
+            let message = self.const_string_abi(MESSAGE, "forward.uncaught.message");
+            self.builder
+                .build_call(reject, &[promise.into(), message.into()], "forward.reject")
+                .unwrap();
+            self.builder
+                .build_return(Some(&i32_ty.const_int(1, false)))
+                .unwrap();
+        } else {
+            let dprintf = self.declare_dprintf();
+            let format = self
+                .builder
+                .build_global_string_ptr(&format!("uncaught exception: {MESSAGE}\n"), "forward.fmt")
+                .unwrap();
+            self.builder
+                .build_call(
+                    dprintf,
+                    &[
+                        i32_ty.const_int(2, false).into(),
+                        format.as_pointer_value().into(),
+                    ],
+                    "",
+                )
+                .unwrap();
+            let exit = self.declare_libc_fn("exit", &[i32_ty.into()], None);
+            self.builder
+                .build_call(exit, &[i32_ty.const_int(1, false).into()], "")
+                .unwrap();
+            self.builder.build_unreachable().unwrap();
+        }
+        Ok(())
+    }
+
     pub(super) fn emit_try_catch(
         &mut self,
         try_body: &[Stmt],
@@ -6434,6 +8015,7 @@ impl<'ctx> Codegen<'ctx> {
         });
         self.push_scope();
         let catch_scope_depth = self.owned_native_vars.len().saturating_sub(1);
+        self.push_throw_catch_target(catch_type);
         self.catch_context_restores.push((
             catch_top_ptr,
             prev.into_pointer_value(),
@@ -6448,6 +8030,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.catch_binding_types.pop();
         self.catch_context_restores.pop();
+        self.pop_throw_catch_target();
         self.pop_scope();
         self.finally_scopes.pop();
         if !self.current_block_terminated() {
@@ -6461,6 +8044,15 @@ impl<'ctx> Codegen<'ctx> {
         // Restore tyrus.catch.top first so that a throw inside catch targets
         // the outer frame rather than re-entering this one.
         self.builder.build_store(catch_top_ptr, prev).unwrap();
+        let subtype_storage = self.error_subtype_storage(catch_binding, catch_type)?;
+        self.emit_receive_thrown_cell(
+            ctx_slot,
+            catch_type,
+            err_slot,
+            finally_body.unwrap_or_default(),
+            fn_val,
+            subtype_storage.as_ref(),
+        )?;
         if let Some(body) = finally_body {
             self.finally_scopes.push(FinallyScope {
                 body: body.to_vec(),
@@ -6479,6 +8071,11 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         self.builder.build_store(e_slot, e_val).unwrap();
         self.store_var(catch_binding, e_slot, catch_type.clone());
+        let keeps_subtypes = subtype_storage.is_some();
+        let kept_subtypes = subtype_storage.clone();
+        if let Some(storage) = subtype_storage {
+            self.catch_error_subtypes.push(storage);
+        }
         let owns_validation_issues =
             matches!(catch_type, Type::Named(name) if name == "ValidationError");
         if owns_validation_issues {
@@ -6492,7 +8089,7 @@ impl<'ctx> Codegen<'ctx> {
             completion.intercept_throw = true;
         }
         // Lets a `throw catch_binding;` inside this body forward the runtime
-        // ownership bit this catch received, instead of a static recheck — a
+        // ownership bit this catch received, instead of a static recheck, a
         // catch binding is never a registered scope-owned local, so a static
         // check would always answer "not owned" and the string would leak
         // further up rather than continuing to be tracked. Only meaningful for
@@ -6541,11 +8138,32 @@ impl<'ctx> Codegen<'ctx> {
                     fn_val, owned_slot, e_slot, catch_type,
                 )?;
             }
+            // What the projection to `Error` dropped is not part of what a
+            // `return` hands on, so it goes on every exit but a rethrow of the
+            // binding, which throws the subtype whole.
+            let rethrows_subtype = transfers_binding
+                && matches!(stmt.kind(), StmtKind::Throw(_))
+                && self.async_results.is_empty();
+            if let Some(storage) = kept_subtypes.as_ref().filter(|_| {
+                !rethrows_subtype
+                    && matches!(
+                        stmt.kind(),
+                        StmtKind::Return(_)
+                            | StmtKind::Throw(_)
+                            | StmtKind::Break(_)
+                            | StmtKind::Continue
+                    )
+            }) {
+                self.emit_error_subtype_storage_release(fn_val, storage, Some(owned_slot))?;
+            }
             self.emit_stmt(stmt, fn_val)?;
         }
         if tracks_owned_rethrow {
             self.catch_binding_releases.pop();
             self.catch_error_owned_slots.pop();
+        }
+        if keeps_subtypes {
+            self.catch_error_subtypes.pop();
         }
         if let Some(completion) = self.async_finally_completion_scopes.last_mut() {
             completion.intercept_throw = false;
@@ -6567,6 +8185,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_conditional_catch_binding_release(
                     fn_val, owned_slot, e_slot, catch_type,
                 )?;
+            }
+            if let Some(storage) = kept_subtypes.as_ref() {
+                self.emit_error_subtype_storage_release(fn_val, storage, Some(owned_slot))?;
             }
             self.builder.build_unconditional_branch(after_bb).unwrap();
         }
@@ -6629,4 +8250,30 @@ fn assign_op_binop(op: &AssignOp) -> Option<BinOp> {
         | AssignOp::OrAssign
         | AssignOp::NullCoalesceAssign => return None,
     })
+}
+
+/// The dotted path an expression reads, when it is a chain of field reads over
+/// a binding. Mirrors the checker's own `expression_path`, which decides which
+/// reads it narrows.
+pub(super) fn codegen_expression_path(expr: &Expr) -> Option<String> {
+    match expr.kind() {
+        ExprKind::Ident(name) => Some(name.clone()),
+        ExprKind::FieldAccess { object, field } => {
+            Some(format!("{}.{field}", codegen_expression_path(object)?))
+        }
+        _ => None,
+    }
+}
+
+/// The binding at the root of a chain of field accesses, when the chain is
+/// only field accesses down to a name.
+fn field_move_root(expr: &Expr) -> Option<&str> {
+    match expr.kind() {
+        ExprKind::FieldAccess { object, .. } => match object.kind() {
+            ExprKind::Ident(name) => Some(name),
+            ExprKind::FieldAccess { .. } => field_move_root(object),
+            _ => None,
+        },
+        _ => None,
+    }
 }

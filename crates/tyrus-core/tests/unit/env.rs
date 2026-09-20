@@ -133,7 +133,7 @@ fn empty_value_is_an_error() {
     assert_eq!(vars[0].raw_value, "");
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-missing-value");
+    assert_eq!(diagnostics[0].code, "E3148");
     assert_eq!(&source[diagnostics[0].range.clone()], "TOKEN");
 }
 
@@ -144,7 +144,7 @@ fn requires_a_type_declaration() {
     assert!(parse_diagnostics.is_empty());
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-missing-type");
+    assert_eq!(diagnostics[0].code, "E3147");
     assert_eq!(&source[diagnostics[0].range.clone()], "SECRET");
     assert!(!diagnostics[0].help.is_empty());
 }
@@ -161,7 +161,7 @@ fn reports_unknown_type() {
     let source = "@type(u16)\nPORT=3000\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-unknown-type");
+    assert_eq!(diagnostics[0].code, "E3149");
     assert_eq!(&source[diagnostics[0].range.clone()], "u16");
     assert!(!diagnostics[0].help.is_empty());
 }
@@ -170,7 +170,7 @@ fn reports_unknown_type() {
 fn reports_duplicate_type_decorator() {
     let diagnostics = parse_errors("@type(u32)\n@type(i64)\nPORT=3000\n");
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-syntax");
+    assert_eq!(diagnostics[0].code, "E3146");
     assert!(diagnostics[0].message.contains("duplicate `@type`"));
 }
 
@@ -179,7 +179,7 @@ fn reports_duplicate_variable_with_related_first_declaration() {
     let source = "PORT=3000\nPORT=4000\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-duplicate-variable");
+    assert_eq!(diagnostics[0].code, "E3142");
     assert_eq!(&source[diagnostics[0].range.clone()], "PORT");
     assert_eq!(
         diagnostics[0].range.start,
@@ -194,17 +194,17 @@ fn reports_orphan_decorators_at_end_of_file() {
     let source = "PORT=3000\n@min(1)\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-syntax");
+    assert_eq!(diagnostics[0].code, "E3146");
     assert_eq!(&source[diagnostics[0].range.clone()], "@min(1)");
 }
 
 #[test]
 fn reports_invalid_lines_and_names() {
     let diagnostics = parse_errors("not a variable line\n");
-    assert_eq!(diagnostics[0].code, "env-syntax");
+    assert_eq!(diagnostics[0].code, "E3146");
 
     let diagnostics = parse_errors("MY-NAME=value\n");
-    assert_eq!(diagnostics[0].code, "env-syntax");
+    assert_eq!(diagnostics[0].code, "E3146");
     assert!(diagnostics[0].message.contains("MY-NAME"));
 }
 
@@ -215,7 +215,7 @@ fn checks_value_against_declared_type() {
     assert!(parse_diagnostics.is_empty());
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-value-invalid");
+    assert_eq!(diagnostics[0].code, "E3143");
     assert_eq!(&source[diagnostics[0].range.clone()], "not-a-number");
     assert_eq!(diagnostics[0].related.len(), 1);
     assert_eq!(
@@ -237,7 +237,7 @@ fn checks_value_against_validator_decorators() {
     let (vars, _) = parse_env_source(source);
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-value-invalid");
+    assert_eq!(diagnostics[0].code, "E3143");
     assert!(diagnostics[0].message.contains("use safe ports above 1024"));
     assert_eq!(&source[diagnostics[0].range.clone()], "80");
     assert_eq!(
@@ -251,7 +251,7 @@ fn string_validators_apply_to_string_variables() {
     let (vars, _) = parse_env_source("@type(string)\n@email\nCONTACT=not-an-email\n");
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-value-invalid");
+    assert_eq!(diagnostics[0].code, "E3143");
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn reports_validator_incompatible_with_declared_type() {
     let (vars, _) = parse_env_source(source);
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "validator-decorations-invalid-target");
+    assert_eq!(diagnostics[0].code, "E3161");
     assert_eq!(&source[diagnostics[0].range.clone()], "@minLength(3)");
 }
 
@@ -270,7 +270,7 @@ fn reports_unknown_validator() {
     let (vars, _) = parse_env_source(source);
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "validator-decorations-unknown");
+    assert_eq!(diagnostics[0].code, "E3160");
     assert_eq!(&source[diagnostics[0].range.clone()], "@bogus(1)");
 }
 
@@ -279,9 +279,7 @@ fn reports_contradictory_validator_set() {
     let source = "@type(u32)\n@min(2000)\n@max(1000)\nPORT=1500\n";
     let (vars, _) = parse_env_source(source);
     let diagnostics = check_env_schema(&vars);
-    assert!(diagnostics
-        .iter()
-        .any(|d| d.code == "validator-decorations-contradictory"));
+    assert!(diagnostics.iter().any(|d| d.code == "E3163"));
 }
 
 #[test]
@@ -351,7 +349,7 @@ fn bare_key_without_equals_requires_a_value() {
     assert_eq!(vars[0].raw_value, "");
     let diagnostics = check_env_schema(&vars);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-missing-value");
+    assert_eq!(diagnostics[0].code, "E3148");
     assert_eq!(&source[diagnostics[0].range.clone()], "GOOGLE_SECRET_KEY");
 }
 
@@ -401,7 +399,7 @@ fn reports_undefined_interpolation_reference() {
     let source = "@type(string)\nURL=${MISSING}/api\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 1);
-    assert_eq!(diagnostics[0].code, "env-undefined-reference");
+    assert_eq!(diagnostics[0].code, "E3150");
     assert_eq!(&source[diagnostics[0].range.clone()], "${MISSING}/api");
     assert!(diagnostics[0].message.contains("MISSING"));
 }
@@ -410,7 +408,7 @@ fn reports_undefined_interpolation_reference() {
 fn reports_cyclic_interpolation() {
     let source = "@type(string)\nA=${B}\n@type(string)\nB=${A}\n";
     let diagnostics = parse_errors(source);
-    assert!(diagnostics.iter().all(|d| d.code == "env-cyclic-reference"));
+    assert!(diagnostics.iter().all(|d| d.code == "E3151"));
     assert_eq!(diagnostics.len(), 2);
 }
 
@@ -420,7 +418,7 @@ fn interpolated_value_is_validated_against_the_type() {
     let source = "@type(string)\nA=abc\n@type(u32)\nPORT=${A}\n";
     let (vars, _) = parse_env_source(source);
     let diagnostics = check_env_schema(&vars);
-    assert!(diagnostics.iter().any(|d| d.code == "env-value-invalid"));
+    assert!(diagnostics.iter().any(|d| d.code == "E3143"));
 }
 
 #[test]
@@ -437,14 +435,14 @@ fn accepts_export_prefix_with_commented_decorators() {
 
 #[test]
 fn export_flags_every_raw_decorator_in_the_file() {
-    // `export` on PORT makes the file shell-sourced, so every raw decorator —
-    // including HOST's, which has no `export` of its own — is flagged.
+    // `export` on PORT makes the file shell-sourced, so every raw decorator,
+    // including HOST's, which has no `export` of its own, is flagged.
     let source = "@type(string)\nHOST=localhost\n\n@type(u32)\n@port()\nexport PORT=3000\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 3);
     assert!(diagnostics
         .iter()
-        .all(|diagnostic| diagnostic.code == "env-export-raw-decorator"));
+        .all(|diagnostic| diagnostic.code == "E3152"));
     // Each diagnostic anchors on its own decorator.
     assert_eq!(&source[diagnostics[0].range.clone()], "@type(string)");
     assert_eq!(&source[diagnostics[1].range.clone()], "@type(u32)");

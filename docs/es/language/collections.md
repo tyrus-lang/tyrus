@@ -5,13 +5,13 @@ description: Arrays, tuplas, Record, Set, Map, métodos funcionales, ordenación
 
 # Colecciones
 
-Colecciones en tyrus mantienen sintaxis familiar de TypeScript mientras usan layouts de memoria nativos y tipos estáticos.
+Colecciones en Tyrus mantienen sintaxis familiar de TypeScript mientras usan layouts de memoria nativos y tipos estáticos.
 
 ## Arrays
 
 <!-- @include: ../../.fragments/language/collections/arrays-overview.md -->
 
-Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
+Ambas formas `T[]` y `Array<T>` son válidas. Las lecturas y escrituras indexadas realizan chequeos de límite en tiempo de ejecución. Los métodos mutantes requieren un receiver `let`. `length` sigue la API de TypeScript, mientras que `capacity` es una extensión de tyrus de solo lectura que expone el almacenamiento nativo reservado.
 
 ### Arrays construidos por una secuencia de `push`
 
@@ -19,7 +19,7 @@ Un array local que empieza vacío y se llena con una secuencia directa de `push`
 
 <!-- @include: ../../.fragments/language/collections/push-run.md -->
 
-La reescritura es exacta — mismos elementos, mismo orden, mismo tamaño — y el array sigue creciendo después. Solo se aplica mientras nada haya podido observar el array en el medio: la secuencia se detiene en el primer statement que no es un `push` sobre ese array, un elemento que lee el array en construcción nunca se mueve delante de él, y un elemento con spread descalifica la secuencia porque aporta un número desconocido de elementos. Los tipos de elemento se limitan a los copiados por valor.
+La reescritura es exacta, mismos elementos, mismo orden, mismo tamaño, y el array sigue creciendo después. Solo se aplica mientras nada haya podido observar el array en el medio: la secuencia se detiene en el primer statement que no es un `push` sobre ese array, un elemento que lee el array en construcción nunca se mueve delante de él, y un elemento con spread descalifica la secuencia porque aporta un número desconocido de elementos. Los tipos de elemento se limitan a los copiados por valor.
 
 Nada de esto es visible en el comportamiento, solo en cuánto asigna el programa. Hacer crecer un array de otro modo asigna incluso en una build de release, ya que el crecimiento es una llamada dentro de la cual el optimizador no puede mirar.
 
@@ -622,15 +622,15 @@ Los métodos funcionales se encadenan en pipelines de datos legibles:
 
 <!-- @include: ../../.fragments/language/collections/functional-chaining.md -->
 
-## Tuples
+## Tuplas
 
 <!-- @include: ../../.fragments/language/collections/tuples.md -->
 
-Tuples lower to native structs, not JavaScript arrays. Tuple indexes must be integer literals, so out-of-range access is a compile error.
+Las tuplas se traducen a structs nativos, no a arrays de JavaScript. Los índices de tupla deben ser literales enteros, por lo que un acceso fuera de rango es un error de compilación.
 
 Un wildcard `_` en una posición de desestructuración descarta ese elemento: igual se extrae y se libera como cualquier otra variable local, pero no declara ningún nombre que el resto del ámbito pueda volver a leer, así que un `_` posterior en el mismo patrón nunca choca con uno anterior. Leer `_` después es un error común de identificador no declarado, igual que cualquier otro nombre nunca declarado.
 
-## Record, Set, and Map
+## Record, Set y Map
 
 ### Record
 

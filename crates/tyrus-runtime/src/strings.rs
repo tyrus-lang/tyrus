@@ -1,6 +1,6 @@
 //! Native string operations exposed across the ABI.
 //!
-//! Every function here takes and returns [`TyrusString`] — a pointer plus both
+//! Every function here takes and returns [`TyrusString`], a pointer plus both
 //! lengths, sixteen bytes travelling in two registers. What each operation
 //! computes lives in [`crate::strings_core`]; this module is only the boundary.
 //!
@@ -18,7 +18,7 @@ use tyrus_string::TyrusString;
 /// Borrows the text of a string, or fails when there is none.
 ///
 /// This is where the `strlen` used to be. The value already carries its byte
-/// length, so the borrow is two field reads and a slice — no scan, and no
+/// length, so the borrow is two field reads and a slice, no scan, and no
 /// validation pass either, since the constructors only accept UTF-8.
 ///
 /// # Safety
@@ -38,8 +38,8 @@ fn text<'a>(value: &TyrusString) -> Result<&'a str, ()> {
 
 /// The single allocation point for text this module produces.
 ///
-/// Unlike the `CString` it replaces, this cannot fail on an interior NUL —
-/// there is no terminator for a NUL to collide with — so a string holding
+/// Unlike the `CString` it replaces, this cannot fail on an interior NUL,
+/// there is no terminator for a NUL to collide with, so a string holding
 /// U+0000 now round-trips like any other.
 pub(crate) fn alloc_string(value: &str) -> TyrusString {
     TyrusString::from_str_owned(value).unwrap_or_else(TyrusString::null)
@@ -99,7 +99,7 @@ pub extern "C" fn tyrus_format_f32(value: f32) -> TyrusString {
 }
 
 /// Format an `f128` from its two raw halves. The value cannot cross the ABI as
-/// a number — Rust has no stable `f128` — so the generated code hands over the
+/// a number (Rust has no stable `f128`) so the generated code hands over the
 /// bit pattern and [`crate::binary128`] produces the shortest text that still
 /// round-trips, the same guarantee `f32`/`f64` printing gives.
 /// Returns a heap C string owned by the caller.
@@ -142,7 +142,7 @@ pub extern "C" fn tyrus_format_u128_padded(value: u128, width: u32) -> TyrusStri
     alloc_string(&format!("{value:0width$}", width = width as usize))
 }
 
-/// Render a `char` — a Unicode scalar value carried as a 32-bit code point — as
+/// Render a `char` (a Unicode scalar value carried as a 32-bit code point) as
 /// its UTF-8 text. The compiler only ever produces valid scalars (the literal is
 /// checked, and `u32 as char` is range-checked), so an invalid one would be a
 /// compiler bug; it renders as the replacement character rather than aborting.
@@ -225,7 +225,7 @@ fn leading_number(text: &str, allow_fraction: bool) -> Option<&str> {
     }
 }
 
-/// `parseInt(text)` — the leading base-10 integer, or null when absent.
+/// `parseInt(text)`, the leading base-10 integer, or null when absent.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_parse_i64(text: TyrusString) -> *mut i64 {
     let Ok(text) = self::text(&text) else {
@@ -268,7 +268,7 @@ parse_int_at_width!(tyrus_parse_u64, u64);
 parse_int_at_width!(tyrus_parse_u128, u128);
 parse_int_at_width!(tyrus_parse_usize, usize);
 
-/// `parseFloat(text)` at `f32` width — the leading floating-point number.
+/// `parseFloat(text)` at `f32` width, the leading floating-point number.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_parse_f32_leading(text: TyrusString) -> *mut f32 {
     let Ok(text) = self::text(&text) else {
@@ -280,7 +280,7 @@ pub unsafe extern "C" fn tyrus_parse_f32_leading(text: TyrusString) -> *mut f32 
     }
 }
 
-/// `Number(text)` at `f32` width — the whole trimmed string as a float.
+/// `Number(text)` at `f32` width, the whole trimmed string as a float.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_parse_f32_whole(text: TyrusString) -> *mut f32 {
     let Ok(text) = self::text(&text) else {
@@ -292,7 +292,7 @@ pub unsafe extern "C" fn tyrus_parse_f32_whole(text: TyrusString) -> *mut f32 {
     }
 }
 
-/// `parseFloat(text)` — the leading floating-point number, or null when absent.
+/// `parseFloat(text)`, the leading floating-point number, or null when absent.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_parse_f64_leading(text: TyrusString) -> *mut f64 {
     let Ok(text) = self::text(&text) else {
@@ -304,7 +304,7 @@ pub unsafe extern "C" fn tyrus_parse_f64_leading(text: TyrusString) -> *mut f64 
     }
 }
 
-/// `Number(text)` — the whole trimmed string as a float, or null when invalid.
+/// `Number(text)`, the whole trimmed string as a float, or null when invalid.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_parse_f64_whole(text: TyrusString) -> *mut f64 {
     let Ok(text) = self::text(&text) else {
@@ -357,7 +357,7 @@ pub unsafe extern "C" fn tyrus_string_ends_with(s: TyrusString, search: TyrusStr
 }
 
 /// `string.count(sub)`: the number of non-overlapping occurrences of `sub`
-/// (`"banana".count("an") == 2`, not 3 — matches advance past each hit rather
+/// (`"banana".count("an") == 2`, not 3, matches advance past each hit rather
 /// than sliding one byte at a time). An empty `sub` returns `0`: "how many
 /// occurrences of nothing" has no useful answer, and returning `0` avoids
 /// reproducing Python's `str.count("")` oddity (`len + 1`).
@@ -422,11 +422,11 @@ pub unsafe extern "C" fn tyrus_regex_exec(
         std::ptr::null_mut()
     };
     // `into_raw` transfers ownership of each string's own bytes to the raw
-    // pointer copied into `data` below, so `ptrs` — a plain `Vec<*mut
-    // c_char>`, which owns nothing `Drop` cares about — can be dropped
+    // pointer copied into `data` below, so `ptrs`, a plain `Vec<*mut
+    // c_char>`, which owns nothing `Drop` cares about, can be dropped
     // normally once its contents are copied out. An earlier version
     // collected `.borrow()` (a borrow) and `mem::forget`'d the whole
-    // `Vec<CString>` to keep those borrows valid — which also silently
+    // `Vec<CString>` to keep those borrows valid, which also silently
     // leaked the vec's own backing allocation (the `CString` handles
     // themselves, not the bytes they point to), since forgetting skips
     // freeing that spine along with skipping the (correctly avoided) double
@@ -482,7 +482,7 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
         };
         // `into_raw` transfers ownership of each string's bytes to the raw
         // pointer, so `ptrs` owns nothing `Drop` cares about and needs no
-        // `mem::forget` to stay valid — unlike collecting `.borrow()`
+        // `mem::forget` to stay valid, unlike collecting `.borrow()`
         // borrows, which forced forgetting the whole `Vec<CString>` and
         // silently leaked its own backing allocation along with it.
         let ptrs: Vec<TyrusString> = captures
@@ -519,7 +519,7 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
     std::ptr::copy_nonoverlapping(match_arrays.as_ptr(), outer_data.cast(), match_count);
     // `TyrusArray` is a plain `repr(C)` struct with no `Drop` of its own, so
     // `match_arrays` dropping normally here only deallocates its own spine
-    // — copied out just above — never touching what its elements' `data`
+    // (copied out just above) never touching what its elements' `data`
     // pointers point to. No `mem::forget` is needed, and the one that used
     // to sit here leaked that spine for no reason: nothing about this
     // vec's own elements required preserving.
@@ -695,8 +695,8 @@ pub unsafe extern "C" fn tyrus_string_len(s: TyrusString) -> i64 {
         return -1;
     }
     // **This is the point of the whole representation.** `length` used to walk
-    // the buffer twice — once to find the terminator, once to count characters
-    // that are not continuation bytes — and an earlier attempt to route it
+    // the buffer twice, once to find the terminator, once to count characters
+    // that are not continuation bytes, and an earlier attempt to route it
     // through the struct measured *worse*, because a signature carrying no
     // length forced the walk to happen anyway plus the work of building the
     // value.
@@ -1146,10 +1146,10 @@ pub extern "C" fn tyrus_char_is_whitespace(value: u32) -> bool {
     scalar(value).is_whitespace()
 }
 
-/// `string.graphemes()` — the string's user-perceived characters, in order.
+/// `string.graphemes()`, the string's user-perceived characters, in order.
 ///
 /// A grapheme cluster is what a reader calls "one character" and what a cursor
-/// moves over: `"👨‍🚀"` is a man, a zero-width joiner and a rocket — three
+/// moves over: `"👨‍🚀"` is a man, a zero-width joiner and a rocket, three
 /// scalar values that render and delete as one. `chars()` gives the three;
 /// this gives the one.
 ///
@@ -1198,7 +1198,7 @@ pub unsafe extern "C" fn tyrus_string_graphemes(s: TyrusString, out_array: *mut 
     }
 }
 
-/// `string.chars()` — the string's Unicode scalar values, in order. This is the
+/// `string.chars()`, the string's Unicode scalar values, in order. This is the
 /// unit of iteration a `char` is for: it counts characters, where indexing by
 /// byte would split one apart.
 ///
@@ -1230,7 +1230,7 @@ pub unsafe extern "C" fn tyrus_string_chars(s: TyrusString, out_array: *mut Tyru
 /// pointer.
 ///
 /// The generated code calls this instead of `malloc`, so the layout of an owned
-/// buffer — the count, then the text — has exactly one definition. The two
+/// buffer (the count, then the text) has exactly one definition. The two
 /// sides used to allocate independently, one through `std::alloc` and one
 /// through `malloc`, and agreeing on a header by convention across that gap is
 /// the kind of agreement that holds until it does not.
@@ -1258,8 +1258,8 @@ pub extern "C" fn tyrus_string_share(value: TyrusString) -> TyrusString {
 /// Drops one reference to the buffer behind a text pointer.
 ///
 /// The shape matters as much as the work. LLVM recognizes an allocator and its
-/// free by their *signatures* — a size in, a pointer out, and that same pointer
-/// back — and pairs them to delete both when nothing reads the buffer. Handing
+/// free by their *signatures*, a size in, a pointer out, and that same pointer
+/// back, and pairs them to delete both when nothing reads the buffer. Handing
 /// it the whole `string` instead hid the pointer inside a struct and the
 /// pairing stopped: a loop whose concatenation is never read went from 5,2 ms
 /// to 38,4 ms. Ownership is decided by the generated code before the call,
@@ -1293,7 +1293,7 @@ mod tests {
     use super::*;
 
     /// Lends test text to the runtime. The text lives in the caller's scope,
-    /// which is all the borrow needs — and unlike the `CString` this replaces,
+    /// which is all the borrow needs, and unlike the `CString` this replaces,
     /// it cannot fail on text holding a NUL.
     fn cstr(value: &str) -> TyrusString {
         unsafe { TyrusString::lend(value) }.expect("test text is within the limit")
@@ -1309,7 +1309,7 @@ mod tests {
     }
 
     /// Every index in the string API counts code points, so a multi-byte
-    /// character occupies exactly one position — the same one `length` and
+    /// character occupies exactly one position, the same one `length` and
     /// `chars()` see. Indexing by UTF-8 byte used to disagree with `length`
     /// here and, worse, panicked whenever an index landed inside a character.
     #[test]

@@ -27,9 +27,24 @@ fn compile_to_ir(source: &str, label: &str) -> String {
     ir
 }
 
+fn compile_module_to_ir(source: &str, label: &str) -> String {
+    let root = std::env::temp_dir().join(format!("tyrus-{label}-source-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-{label}-{}", std::process::id()));
+    compile(&program, label, output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(&output);
+    let _ = std::fs::remove_dir_all(root);
+    ir
+}
+
 #[test]
 fn emits_length_guard_before_array_match_element_accesses() {
-    let ir = compile_to_ir(
+    let ir = compile_module_to_ir(
         r#"
             function main(): void {
                 const values: i32[] = [1, 2, 3];
@@ -264,6 +279,55 @@ fn emits_automatic_json_for_arrays_and_nested_data_interfaces() {
     assert!(
         ir.contains("tyrus_json_array_builder_finish") && ir.contains("tyrus_json_builder_add_raw"),
         "toJson must serialize arrays and nested objects as JSON values:\n{ir}"
+    );
+}
+
+#[test]
+fn a_decimal_slot_carries_the_alignment_the_runtime_writes_through() {
+    // Without a data layout LLVM aligns `i128` to 8, while the runtime writes a
+    // 16-aligned `TyrusDecimal` through the same pointer. That is undefined
+    // behaviour: the debug runtime aborts on it, and a release build writes to
+    // an address the reader does not look at.
+    let ir = compile_to_ir(
+        r#"
+            interface Priced { amount: decimal; }
+            function main(): void {
+                const decoded = Priced.fromJson("{\"amount\": 1.5}");
+                console.log(1);
+            }
+        "#,
+        "decimal_slot_alignment",
+    );
+    assert!(
+        ir.contains("target datalayout"),
+        "the module must carry a data layout, or LLVM invents its own:\n{ir}"
+    );
+    assert!(
+        !ir.contains("alloca { i128, i32 }, align 8"),
+        "a decimal slot must not be 8-aligned:\n{ir}"
+    );
+}
+
+#[test]
+fn does_not_wrap_a_decoded_result_in_a_second_result() {
+    // `Type.fromJson(...)` already produces a `Result`. Without a type hint
+    // saying so, the caller wrapped it in another one: the outer tag then read
+    // as success whatever happened, and the payload was read as the success
+    // type while it actually held the inner union. The first string field of
+    // that misread payload crashed the program.
+    let ir = compile_to_ir(
+        r#"
+            interface UserSnapshot { name: string; count: i32; }
+            function main(): void {
+                const restored = UserSnapshot.fromJson("{}");
+                console.log(1);
+            }
+        "#,
+        "automatic_json_no_double_wrap",
+    );
+    assert!(
+        !ir.contains("%result.value = alloca"),
+        "the decoded result was wrapped in a second Result:\n{ir}"
     );
 }
 
@@ -758,8 +822,10 @@ fn materializes_structured_net_error_bindings_in_async_catches() {
     compile(&program, "net_error", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_promise_error_code"), "{ir}");
-    assert!(ir.contains("async.net.error.code"), "{ir}");
-    assert!(ir.contains("async.net.error.message"), "{ir}");
+    // The value names are no longer net-specific: the same materialization
+    // serves every module error shaped as `code` then `message`.
+    assert!(ir.contains("async.error.code"), "{ir}");
+    assert!(ir.contains("async.error.message"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
@@ -2189,7 +2255,7 @@ fn array_element_in_dispatches_to_the_same_helper_as_includes() {
 
 #[test]
 fn range_in_emits_a_bounds_check_with_no_allocation() {
-    // `n in a..b` is a stack-only bounds check (`Range<T>` is Copy) — the IR
+    // `n in a..b` is a stack-only bounds check (`Range<T>` is Copy), the IR
     // must not call any allocator for it.
     let source = r#"
         function main() {
@@ -2263,7 +2329,7 @@ fn not_in_negates_the_membership_check_like_a_plain_not() {
 #[test]
 fn structural_in_over_an_object_compares_field_names_by_length_and_bytes() {
     // The original "does this object have a field named `key`" behaviour must
-    // survive for `Named`/`Object` receivers — now decided by comparing the
+    // survive for `Named`/`Object` receivers, now decided by comparing the
     // lengths first and only then the bytes.
     let source = r#"
         interface Point {
@@ -2515,12 +2581,12 @@ fn for_of_over_a_range_emits_a_counting_loop_with_no_array_materialization() {
 
 #[test]
 fn slice_via_index_syntax_emits_the_same_slice_call_as_calling_slice_by_hand() {
-    // `arr[a..b]` desugars entirely in the parser to `arr.slice(a, b)` — the
+    // `arr[a..b]` desugars entirely in the parser to `arr.slice(a, b)`, the
     // same `tyrus_array_slice` call with the same arguments `.slice()` itself
     // emits. The two compiles are not byte-identical modules: cleanup order
     // for the scope's owned locals comes from a `HashMap` (`owned_native_vars`,
     // pre-existing and unrelated to slicing), whose iteration order varies
-    // between separate `Codegen` instances — harmless (each buffer is still
+    // between separate `Codegen` instances, harmless (each buffer is still
     // freed exactly once either way), but it rules out a whole-module
     // equality assertion.
     let via_index = r#"
@@ -2561,7 +2627,7 @@ fn slice_via_index_syntax_emits_the_same_slice_call_as_calling_slice_by_hand() {
 #[test]
 fn string_array_slice_concat_toreversed_with_and_values_clone_their_elements() {
     // A raw byte copy only duplicates each `string` pointer, never the string
-    // it points to — the destination array still frees its own elements at
+    // it points to, the destination array still frees its own elements at
     // scope exit, corrupting memory (confirmed under valgrind: an invalid
     // free pointing at a `.rodata` segment for a literal source). Each of
     // these five methods must instead call the owned-string runtime variant,
@@ -2612,7 +2678,7 @@ fn string_array_slice_concat_toreversed_with_and_values_clone_their_elements() {
 fn values_registers_its_result_as_owned_like_every_other_allocating_array_method() {
     // `values()` allocates a fresh array through the exact same codegen as
     // `slice`/`toReversed`, but was missing from `array_method_allocates`, so
-    // its result was never registered for cleanup at all — a leak for any
+    // its result was never registered for cleanup at all, a leak for any
     // element type, and (after the fix above) unreachable code for owned
     // strings specifically, since nothing ever released the cloned elements
     // either.
@@ -2736,7 +2802,7 @@ fn split_at_registers_its_tuple_result_as_owned() {
 fn binding_a_chained_allocating_method_call_frees_the_original_before_the_clone() {
     // `VarDecl`'s "nested owned" path (taken because the inner call's own
     // result is still separately pending) deep-clones the bound value into
-    // its slot, then must also free the pre-clone original — which requires
+    // its slot, then must also free the pre-clone original, which requires
     // recognizing a `MethodCall` as a provable allocation, not just a plain
     // user function call. Before the fix, neither `splitAt` chained through
     // a `Tuple` nor a plain `.slice().slice()` chain was recognized, so the
@@ -2785,8 +2851,8 @@ fn clones_the_string_element_of_a_returned_owned_tuple() {
     // the string element rather than copying its raw pointer. `Type::Tuple`
     // had no arm there (only the sibling drop function did, added for
     // `Map.entries()`), so it fell to the catch-all plain `store`: a tuple
-    // literal's string field — a pointer to a static constant, never
-    // allocated — was copied as-is, and the caller then freed it believing
+    // literal's string field, a pointer to a static constant, never
+    // allocated, was copied as-is, and the caller then freed it believing
     // it owned a fresh clone. `munmap_chunk(): invalid pointer` at runtime,
     // not a leak. This asserts the fix at the IR level: a `strdup` call
     // feeding the tuple's second field.
@@ -2828,9 +2894,9 @@ fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_re
     // `build_extract_value`; it never claimed, transferred, or discarded the
     // ownership `pair()`'s call site registered for its own return
     // (`record_owned_native_result`). The entry stayed pending past this
-    // statement until whatever *next* called `discard_owned_native_result`
-    // — here, `helper()` as a bare expression statement in a second,
-    // separately-compiled function — froze a stale LLVM value reference
+    // statement until whatever *next* called `discard_owned_native_result`,
+    // here, `helper()` as a bare expression statement in a second,
+    // separately-compiled function, froze a stale LLVM value reference
     // from the first function's already-finished IR into a `store` emitted
     // while compiling the second: "Instruction does not dominate all uses",
     // a build failure, not a runtime crash. `compile` returning `Ok` is
@@ -2878,14 +2944,14 @@ fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_re
 fn reassigning_a_mutable_string_in_a_loop_emits_a_runtime_release_check() {
     // `prepare_owned_native_assignment` decides whether to release a
     // binding's previous value exactly once, at the single point in the AST
-    // where an `Assign` statement compiles — correct for two separate
+    // where an `Assign` statement compiles, correct for two separate
     // statements in straight-line code, but a loop compiles the same
     // `Assign` once and executes it many times, so a static decision can
     // never see what a *prior runtime iteration* of that store produced.
     // Every reassignment leaked but the last. Closed by giving a
     // `let`-declared `string` its own runtime ownership bit
     // (`mutable_string_ownership`), read and rewritten on every
-    // reassignment: this asserts the fix at the IR level — a conditional
+    // reassignment: this asserts the fix at the IR level, a conditional
     // branch guarding the release, not a decision baked in once at compile
     // time.
     let source = r#"
@@ -2922,12 +2988,12 @@ fn reassigning_a_mutable_string_in_a_loop_emits_a_runtime_release_check() {
 #[test]
 fn string_concatenation_registers_its_own_fresh_buffer_as_owned() {
     // `a + b` built a fresh `calloc`'d buffer via `emit_string_concat` but
-    // never registered it as owned anywhere — `emit_binop`'s `BinOp::Add`
+    // never registered it as owned anywhere, `emit_binop`'s `BinOp::Add`
     // arm returned it unclaimed, so it leaked whether bound to a name,
     // discarded as a temporary, or reassigned in a loop. Closed by claiming
     // it at `emit_binop`'s own call site, the same way an allocating string
     // method already claims itself immediately after its own low-level
-    // call — this asserts the fix at the IR level: a `strdup` is not
+    // call, this asserts the fix at the IR level: a `strdup` is not
     // involved here, but the same `record_owned_native_result`-driven
     // release-at-scope-exit path a plain owned string binding already
     // takes must fire, which the string-concat leak test's valgrind result
@@ -2962,7 +3028,7 @@ fn string_concatenation_registers_its_own_fresh_buffer_as_owned() {
 #[test]
 fn object_literal_registers_a_boxed_optional_field_as_owned() {
     // A `T?` field coerced from a bare literal in an object literal passes
-    // through `emit_optional_box`, which never registers its own release —
+    // through `emit_optional_box`, which never registers its own release,
     // `emit_object_literal_fields` had no equivalent of `VarDecl`'s
     // registration at its own call site, so the box leaked: one
     // pointer-sized allocation per field, per construction. Closed by
@@ -2999,6 +3065,63 @@ fn object_literal_registers_a_boxed_optional_field_as_owned() {
     assert!(
         ir.contains("native.cleanup.field"),
         "expected the object's Fields release plan to extract and release the boxed field:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn an_object_field_read_from_a_binding_is_cloned_rather_than_aliased() {
+    // Storing a binding into an object field copies it, and the copy used to
+    // be shallow: it carried the very pointers the binding had allocated and
+    // still released at its own scope exit. Whoever freed the object walked
+    // its type and freed them a second time, a double free rather than a leak,
+    // reached by any `const a: T = { ... }` with an optional field stored into
+    // another literal.
+    //
+    // The language settles that this is a copy, not a move: the borrow checker
+    // refuses `const b: T = a;` and asks for `&a`, yet accepts `a` inside a
+    // literal and leaves the binding usable afterwards. A copy of an owned
+    // value has to be a deep one, so the field takes the same clone `return`
+    // takes when it hands an owned value to a caller.
+    let source = r#"
+        interface Options {
+            path?: string;
+            secure?: boolean;
+        }
+
+        interface Cookie {
+            name: string;
+            options?: Options;
+        }
+
+        function main() {
+            const options: Options = { path: "/", secure: true };
+            const cookies: Cookie[] = [{ name: "theme", options: options }];
+            console.log(cookies.length);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-object-field-borrowed-place-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "object_field_borrowed_place",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("object.field.owned"),
+        "expected the field read from a binding to be cloned:\n{ir}"
+    );
+    assert!(
+        ir.contains("tyrus_string_share"),
+        "expected the clone to reach the string nested in the optional field:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -3093,7 +3216,7 @@ fn object_update_registers_a_boxed_optional_field_as_owned() {
     // would double-free whatever the base itself already owns), so its own
     // boxed field never had anywhere to register. A first attempt
     // registered the box but left it for the caller's general "nested
-    // pending result" fallback to also pick up — which corrupted memory by
+    // pending result" fallback to also pick up, which corrupted memory by
     // freeing the same box twice, since this exact literal shape never
     // triggered that fallback before and nothing forgot the registration
     // once the fallback (also fixed, for the allocating-override shape
@@ -3143,20 +3266,20 @@ fn object_update_with_an_already_allocating_optional_override_leaves_the_general
     // registered) *before* it gets boxed into `label`'s `string?` storage.
     //
     // `ReleasePlan::Box` (introduced closing the `optionals/examples.tyr`
-    // dominance crash — an object literal with an owned optional field,
+    // dominance crash, an object literal with an owned optional field,
     // boxed for a `return` inside one arm of an `if` whose other arm bare-
     // returns, left an orphaned pending entry nothing downstream could ever
     // match by identity again) changed *how* this case gets claimed: the
     // generic `(_, Optional(inner))` boxing arm now takes the raw string's
     // own pending entry and re-registers it against the box itself before
-    // this update's own field processing ever sees it — so `boxed_here`'s
+    // this update's own field processing ever sees it, so `boxed_here`'s
     // gate (`pending_owned_native_results.is_empty()`) now finds the box's
     // *own* new entry already there and correctly folds it into this
     // update's `Fields` plan directly, the same way every other override
     // is claimed. The recursive, expression-shape-driven fallback this test
     // originally guarded (`emit_async_cleanup_source_expression`'s
     // `Type::Named`/`Type::Object` arm reaching an `ObjectUpdate` override)
-    // is no longer what frees this specific shape — confirmed clean with
+    // is no longer what frees this specific shape, confirmed clean with
     // valgrind reporting zero heap blocks in use at exit across 200
     // iterations before and after this change, so this now asserts the more
     // direct path fires instead: the field is released through `Fields`,
@@ -3431,8 +3554,8 @@ fn persists_copy_array_rest_and_destructured_async_parameters() {
     assert!(ir.contains("__tyrus_async_poll_fromRest"));
     // A rest parameter of Copy elements must clone into the frame like every
     // other array parameter. Adopting the caller's buffer by pointer gave it
-    // two owners — the caller releases the synthesized rest array right after
-    // the call, and the frame's drop glue released it again — and, because an
+    // two owners, the caller releases the synthesized rest array right after
+    // the call, and the frame's drop glue released it again, and, because an
     // async frame outlives the call, reading `values[i]` afterwards was a
     // use-after-free.
     let rest_poll = ir
@@ -3739,7 +3862,7 @@ fn emits_async_try_catch_finally_for_rejected_await() {
     let source = r#"
         async function main(): Promise<void> {
             try {
-                const failure: Error = { message: "boom" };
+                const failure: Error = { message: "boom", code: "ERR_BOOM" };
                 console.log("before");
                 await Promise.reject(failure);
                 console.log("unreachable");
@@ -3807,8 +3930,8 @@ fn emits_ordered_aggregate_error_binding_for_promise_any() {
     let source = r#"
         async function main(): Promise<void> {
             try {
-                const first: Error = { message: "first" };
-                const second: Error = { message: "second" };
+                const first: Error = { message: "first", code: "ERR_FIRST" };
+                const second: Error = { message: "second", code: "ERR_SECOND" };
                 await Promise.any([Promise.reject(first), Promise.reject(second)]);
             } catch (error: AggregateError) {
                 console.log(error.message);
@@ -4658,13 +4781,13 @@ fn emits_the_complete_native_promise_library_surface() {
                 console.log(values.length);
             });
             await Promise.race<i32>([Promise.resolve(42), Promise.resolve(7)]);
-            await Promise.any<i32>([Promise.reject<i32>({ message: "skip" }), Promise.resolve(42)]);
-            await Promise.allSettled<i32>([Promise.resolve(42), Promise.reject<i32>({ message: "expected" })]).then((results): void => {
+            await Promise.any<i32>([Promise.reject<i32>({ message: "skip", code: "ERR_SKIP" }), Promise.resolve(42)]);
+            await Promise.allSettled<i32>([Promise.resolve(42), Promise.reject<i32>({ message: "expected", code: "ERR_EXPECTED" })]).then((results): void => {
                 console.log(results.length);
             });
             await Promise.resolve(21).then((value: i32): i32 => value * 2);
             await Promise.resolve(42).then((value: i32): Promise<i32> => Promise.resolve(value));
-            await Promise.reject<i32>({ message: "boom" }).catch((error: Error): i32 => 42);
+            await Promise.reject<i32>({ message: "boom", code: "ERR_BOOM" }).catch((error: Error): i32 => 42);
             await Promise.resolve(42).finally((): void => {});
             await capabilityPromise();
         }
@@ -4966,7 +5089,7 @@ fn accepts_const_string_local_from_owned_function_return() {
 // instance method, so it fell through `async_owned_string_expression`'s
 // method check (which only recognizes calls like `"x".trim()`) and hit the
 // "async frame storage ... is not implemented yet" codegen error for any
-// const holding its result inside an `async function` — even unawaited,
+// const holding its result inside an `async function`, even unawaited,
 // since it is declared after the function's last suspension point but a
 // non-Copy type still runs the frame-storage classification.
 #[test]
@@ -5017,8 +5140,8 @@ fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() 
 // An aggregate is *cloned* into the async frame (`strdup` per string field),
 // not moved like a plain string local, so the source must be released right
 // after the clone. `jwt.verify` left no pending ownership registration to
-// identity-match — inside an async function `record_owned_native_result` is a
-// deliberate no-op — and no shape predicate recognized it, so both claim
+// identity-match, inside an async function `record_owned_native_result` is a
+// deliberate no-op, and no shape predicate recognized it, so both claim
 // strings from `tyrus_json_document_get_string` leaked (confirmed under
 // Valgrind: 22 bytes in 2 blocks, gone after the fix).
 #[test]
@@ -6442,7 +6565,7 @@ fn escaping_closure_clones_owned_captures_and_generates_a_destructor() {
 fn reference_counts_a_returned_closure_bound_to_a_name() {
     // Every closure-typed binding owns a reference it releases at scope exit,
     // so both programs release. What separates them is the alias: `const g = f`
-    // copies a closure that already exists, so it retains — adding an owner —
+    // copies a closure that already exists, so it retains, adding an owner,
     // while a binding straight from a call receives a reference the callee
     // already accounted for and does not.
     let owned = r#"
@@ -6655,6 +6778,43 @@ fn emits_tagged_union_discriminant_narrowing() {
 }
 
 #[test]
+fn emits_equality_for_a_non_union_object_field_without_narrowing() {
+    let source = r#"
+        interface RequestMetadata {
+            cookies: string;
+        }
+
+        const main = (): void => {
+            const request: RequestMetadata = { cookies: "{}" };
+            if (request.cookies === "{}") {
+                console.log("no cookies");
+            }
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-non-union-field-equality-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "non_union_field_equality",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("no cookies"));
+    assert!(!ir.contains("union.tag.matches"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_object_literal_return_as_tagged_union() {
     let source = r#"
         type Result =
@@ -6825,7 +6985,7 @@ fn emits_runtime_string_concatenation() {
     // Concatenation is two `memcpy`s into one buffer whose size is the sum of
     // two lengths the values already carry. What this replaced called `strlen`
     // on both operands to learn those sizes, then walked both buffers again
-    // through `strcpy` and `strcat` — four traversals to copy two strings.
+    // through `strcpy` and `strcat`, four traversals to copy two strings.
     assert!(
         ir.contains("@llvm.memcpy"),
         "expected the concatenation to copy by length:\n{ir}"
@@ -7201,7 +7361,7 @@ fn fs_read_file_sync_resolves_the_path_before_opening_and_frees_it_after() {
 #[test]
 fn fs_read_file_sync_return_value_is_registered_as_owned() {
     // `readFileSync`'s returned buffer is a fresh `calloc`, but nothing
-    // registered it for cleanup — a leak on every call. Asserted here at the
+    // registered it for cleanup, a leak on every call. Asserted here at the
     // IR level; the actual leak is guarded by `tests/leaks/clean/`.
     let source = r#"
         function main() {
@@ -8022,14 +8182,21 @@ fn emits_native_http_router_calls() {
         const app: HttpRouter = __tyrus_http_createRouter();
         app.cors({
             origin: ["http://localhost:5173"],
-            methods: ["GET", "OPTIONS"],
+            methods: ["GET", "OPTIONS", "QUERY"],
             allowedHeaders: ["Content-Type"],
             exposedHeaders: [],
             credentials: false,
             maxAge: 3600
         });
-        app.get("/health", { response: { 200: HealthResponse }, handler: handler });
+        app.trustedProxies(["10.0.0.0/8"], "x-client-ip");
+        app.rateLimit({ max: 100, globalMax: 250, ban: 3, banWindow: "15 minutes", timeWindow: "1 minute" });
+        app.get("/health", {
+            response: { 200: HealthResponse },
+            config: { rateLimit: { max: 20, globalMax: 50, ban: 2, banWindow: "10 minutes", timeWindow: "1 minute" } },
+            handler: handler
+        });
         app.options("/health", { response: { 200: HealthResponse }, handler: handler });
+        app.query("/health", { response: { 200: HealthResponse }, handler: handler });
         app.listen(3000);
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -8043,11 +8210,119 @@ fn emits_native_http_router_calls() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("@tyrus_http_router_new"));
     assert!(ir.contains("@tyrus_http_router_cors"));
+    assert!(ir.contains("@tyrus_http_router_trusted_proxies"));
+    assert!(ir.contains("@tyrus_http_router_rate_limit"));
     assert!(ir.contains("@tyrus_http_router_get"));
     assert!(ir.contains("@tyrus_http_router_options"));
+    assert!(ir.contains("@tyrus_http_router_query"));
     assert!(ir.contains("@tyrus_http_router_listen"));
     assert!(ir.contains("@__tyrus_http_callback_handler"));
+    assert!(ir.contains("i64 20"));
+    assert!(ir.contains("i64 50"));
+    assert!(ir.contains("i64 250"));
+    assert!(ir.contains("i64 3"));
+    assert!(ir.contains("i64 2"));
+    assert!(ir.contains("i64 900000"));
+    assert!(ir.contains("i64 600000"));
+    assert!(ir.contains("i64 60000"));
     std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn emits_http_pre_handler_callback_table() {
+    let ir = compile_to_ir(
+        r#"
+            interface HealthResponse { status: string; }
+            enum HttpStatus { Ok = 200, Unauthorized = 401 }
+            function requireApiKey(request: HttpRequest): HttpResponse | true {
+                if (request.headers.includes("x-api-key")) { return true; }
+                return { statusCode: HttpStatus.Unauthorized, body: "Unauthorized", cookies: "" };
+            }
+            const health = (request: {}, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
+            };
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.get("/health", {
+                response: { 200: HealthResponse },
+                preHandler: [requireApiKey],
+                handler: health
+            });
+        "#,
+        "http_pre_handler",
+    );
+    assert!(
+        ir.contains("@__tyrus_http_pre_handler_requireApiKey"),
+        "{ir}"
+    );
+    assert!(ir.contains("@__tyrus_http_pre_handlers_"), "{ir}");
+    assert!(ir.contains("pre_handler.has_response"), "{ir}");
+    assert!(ir.contains("pre_handler.response"), "{ir}");
+}
+
+#[test]
+fn emits_http_response_hook_callback() {
+    let ir = compile_to_ir(
+        r#"
+            enum HttpStatus { Ok = 200 }
+            function recordAccess(access: HttpAccessLog): void {
+                console.log(access.requestId, access.duration.milliseconds);
+            }
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.onResponse(recordAccess);
+        "#,
+        "http_response_hook",
+    );
+    assert!(ir.contains("@tyrus_http_router_on_response"), "{ir}");
+    assert!(
+        ir.contains("@__tyrus_http_response_hook_recordAccess"),
+        "{ir}"
+    );
+}
+
+#[test]
+fn emits_http_server_logger_option() {
+    let ir = compile_to_ir(
+        r#"
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.listen(3000, { logger: true });
+        "#,
+        "http_server_logger",
+    );
+    assert!(ir.contains("i64 -1, i64 1, { ptr, i64 }"), "{ir}");
+    assert!(ir.contains("@tyrus_http_router_listen"), "{ir}");
+}
+
+#[test]
+fn emits_http_csrf_policy() {
+    let ir = compile_to_ir(
+        r#"
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.csrf({ cookie: "__Host-csrf", header: "x-csrf-token" });
+        "#,
+        "http_csrf",
+    );
+    assert!(ir.contains("@tyrus_http_router_csrf"), "{ir}");
+    assert!(ir.contains("csrf_options"), "{ir}");
+}
+
+#[test]
+fn emits_http_no_content_void_response_contract() {
+    let ir = compile_to_ir(
+        r#"
+            enum HttpStatus { NoContent = 204 }
+            const remove = (request: {}, reply: HttpReply<void>): void => {
+                reply.status(HttpStatus.NoContent).send();
+            };
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.delete("/users/:id", {
+                response: { 204: void },
+                handler: remove
+            });
+        "#,
+        "http_no_content_void",
+    );
+    assert!(ir.contains("http.reply.empty.body"), "{ir}");
+    assert!(ir.contains("@tyrus_http_router_delete"), "{ir}");
 }
 
 #[test]
@@ -8059,20 +8334,23 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
             @min(18)
             age: i32;
             amount: decimal;
+            tags: string[];
         }
         interface UserResponse {
             @notEmpty()
             id: string;
             name: string;
+            nickname?: string;
             adult: boolean;
             amount: decimal;
+            tags: string[];
         }
         type CreateUserRouteRequest = {
             body: CreateUserRequest;
         };
         enum HttpStatus { Created = 201 }
         const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
-            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true, amount: request.body.amount });
+            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true, amount: request.body.amount, tags: request.body.tags });
         };
         const app: HttpRouter = __tyrus_http_createRouter();
         app.post("/users", {
@@ -8096,16 +8374,33 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("@__tyrus_http_callback_createUser"));
-    assert!(ir.contains("@tyrus_json_get_string"));
-    assert!(ir.contains("@tyrus_json_get_i64"));
-    assert!(ir.contains("@tyrus_json_get_decimal"));
+    assert!(ir.contains("@tyrus_json_document_parse"));
+    assert!(ir.contains("@tyrus_json_document_get_string"));
+    assert!(ir.contains("@tyrus_json_document_get_i32"));
+    assert!(ir.contains("@tyrus_json_document_get_decimal"));
+    assert!(ir.contains("@tyrus_json_document_get_array"));
+    assert!(ir.contains("@tyrus_json_array_get_string"));
+    assert!(ir.contains("@tyrus_json_array_free"));
+    assert!(ir.contains("@tyrus_json_array_builder_new"));
+    assert!(ir.contains("@tyrus_json_builder_add_raw"));
+    assert!(ir.contains("automatic.json.add_array"));
+    assert!(ir.contains("@tyrus_json_document_has_only_fields"));
+    assert!(ir.contains("@tyrus_json_document_free"));
+    assert!(ir.contains("http.json.known_fields.valid"));
     assert!(ir.contains("@tyrus_validate_CreateUserRequest_ok"));
     assert!(ir.contains("@tyrus_validate_UserResponse_ok"));
     assert!(ir.contains("@tyrus_json_builder_add_string"));
     assert!(ir.contains("@tyrus_json_builder_add_decimal"));
+    assert!(ir.contains("automatic.json.optional.has_value"));
+    assert!(ir.contains("automatic.json.optional.skip"));
+    assert!(ir.contains("automatic.json.finish"));
+    assert!(
+        !ir.contains("http.json.builder"),
+        "HTTP responses must use the same object writer as `toJson()`:\n{ir}"
+    );
     assert!(ir.contains("@tyrus_http_set_validation_error"));
     // The body needs no ownership hand-off any more: a `string` carries its own
-    // ownership bit, so `finalize_response` releases whatever it finds — a
+    // ownership bit, so `finalize_response` releases whatever it finds, a
     // literal releases as a no-op, an allocation is reclaimed. The side table
     // that used to answer "may I free this?" is gone with the pointer it
     // stood in for.
@@ -8134,6 +8429,17 @@ fn emits_http_inline_declarative_route_handlers() {
             id: string;
             name: string;
         }
+        interface ApiError {
+            message: string;
+        }
+        interface CookieOptions {
+            domain?: string;
+            path?: string;
+            maxAge?: i64;
+            secure?: boolean;
+            httpOnly?: boolean;
+            sameSite?: string;
+        }
         enum HttpStatus { Created = 201 }
         const app: HttpRouter = __tyrus_http_createRouter();
         app.post("/users/:id", {
@@ -8142,7 +8448,7 @@ fn emits_http_inline_declarative_route_handlers() {
             headers: AuthHeaders,
             cookies: UserCookies,
             body: CreateUserBody,
-            response: { 201: UserResponse },
+            response: { 201: UserResponse, 409: ApiError },
             handler: (request, reply) => {
                 const active: boolean = request.query.active;
                 const authorization: string = request.headers.authorization;
@@ -8174,8 +8480,8 @@ fn emits_http_inline_declarative_route_handlers() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
 
     assert!(ir.contains("@__tyrus_http_inline_handler_"));
-    assert!(ir.contains("@tyrus_json_get_string"));
-    assert!(ir.contains("@tyrus_json_get_bool"));
+    assert!(ir.contains("@tyrus_json_document_get_string"));
+    assert!(ir.contains("@tyrus_json_document_get_bool"));
     assert!(ir.contains("@tyrus_validate_UserParams_ok"));
     assert!(ir.contains("@tyrus_validate_UserQuery_ok"));
     assert!(ir.contains("@tyrus_validate_AuthHeaders_ok"));
@@ -8183,6 +8489,98 @@ fn emits_http_inline_declarative_route_handlers() {
     assert!(ir.contains("@tyrus_validate_CreateUserBody_ok"));
     assert!(ir.contains("@tyrus_validate_UserResponse_ok"));
     assert!(ir.contains("i32 201"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+/// Emitting a function leaves the builder inside it, so a route registered from
+/// within another function has to put the builder back. Without that, the
+/// `router.get` call, `listen` and the caller's own return were appended to the
+/// handler instead: IR that names values from a different function, which
+/// `compile`'s verify step rejects.
+#[test]
+fn registers_an_async_inline_handler_from_inside_a_function() {
+    let source = r#"
+        enum HttpStatus { Ok = 200 }
+        interface OkResponse {
+            ok: boolean;
+        }
+        const main = (): void => {
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.get("/ok", {
+                response: { 200: OkResponse },
+                handler: async (request, reply) => {
+                    reply.status(HttpStatus.Ok).send({ ok: true });
+                }
+            });
+            app.listen(3000);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-http-async-inline-test-{}",
+        std::process::id()
+    ));
+    // `compile` runs `module.verify()`, so misplaced instructions fail here.
+    compile(
+        &program,
+        "http_async_inline_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("@__tyrus_http_inline_handler_"));
+    assert!(ir.contains("@tyrus_http_router_listen"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+/// An absent optional field is an answer, not a failure. The read branches
+/// three ways so the runtime's "no such field" status becomes the empty value
+/// rather than a rejected request.
+#[test]
+fn emits_a_three_way_read_for_an_optional_request_field() {
+    let source = r#"
+        enum HttpStatus { Created = 201 }
+        interface CreateBody {
+            name: string;
+            nickname?: string;
+            age?: i32;
+        }
+        interface CreatedResponse {
+            name: string;
+        }
+        const main = (): void => {
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.post("/users", {
+                body: CreateBody,
+                response: { 201: CreatedResponse },
+                handler: (request, reply) => {
+                    reply.status(HttpStatus.Created).send({ name: request.body.name });
+                }
+            });
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-http-optional-field-test-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "http_optional_field_test",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("http.json.optional.present"));
+    assert!(ir.contains("http.json.optional.absent"));
+    assert!(ir.contains("http.json.optional.invalid"));
+    assert!(ir.contains("@tyrus_json_document_get_i32"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -8197,18 +8595,25 @@ fn emits_http_reply_status_send_handlers() {
             id: string;
             name: string;
         }
+        interface ApiError {
+            message: string;
+        }
         const app: HttpRouter = __tyrus_http_createRouter();
         app.post("/users", {
             body: CreateUserBody,
-            response: { 201: UserResponse },
+            response: { 201: UserResponse, 409: ApiError },
             handler: (request, reply) => {
-                const conflict: boolean = false;
+                const conflict: boolean = request.body.name === "conflict";
                 if (conflict) {
-                    return reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"));
+                    return reply.status(HttpStatus.Conflict).send({ message: "Email already exists" });
                 }
                 reply
-                    .setCookie("session", "abc")
+                    .setCookie("session", "abc", { path: "/", secure: true, httpOnly: true, sameSite: "lax" })
                     .clearCookie("preview")
+                    .header("x-request-id", "request-42")
+                    .appendHeader("link", "</users?page=2>; rel=next")
+                    .removeHeader("x-unused")
+                    .type("application/json; charset=utf-8")
                     .status(HttpStatus.Created)
                     .send({
                         id: "user-1",
@@ -8236,9 +8641,14 @@ fn emits_http_reply_status_send_handlers() {
     assert!(ir.contains("@__tyrus_http_inline_handler_"));
     assert!(ir.contains("@__tyrus_http_callback___tyrus_http_inline_handler_"));
     assert!(ir.contains("@tyrus_http_reply_set_cookie"));
+    assert!(ir.contains("@tyrus_http_reply_set_cookie_with_options"));
     assert!(ir.contains("@tyrus_http_reply_clear_cookie"));
-    assert!(ir.contains("@tyrus_http_reply_error"));
-    assert!(ir.contains("email_already_exists"));
+    assert!(ir.contains("@tyrus_http_reply_header"));
+    assert!(ir.contains("@tyrus_http_reply_append_header"));
+    assert!(ir.contains("@tyrus_http_reply_remove_header"));
+    assert!(ir.contains("@tyrus_http_reply_type"));
+    assert!(ir.contains("@tyrus_validate_ApiError_ok"));
+    assert!(ir.contains("Email already exists"));
     assert!(ir.contains("http.reply.status.ptr"));
     assert!(ir.contains("http.reply.body.ptr"));
     assert!(ir.contains("@tyrus_validate_CreateUserBody_ok"));
@@ -8246,7 +8656,7 @@ fn emits_http_reply_status_send_handlers() {
     assert!(ir.contains("i32 201"));
     let set_cookie = ir.find("call i32 @tyrus_http_reply_set_cookie").unwrap();
     let clear_cookie = ir.find("call i32 @tyrus_http_reply_clear_cookie").unwrap();
-    let status = ir.find("http.reply.status.ptr").unwrap();
+    let status = ir.rfind("http.reply.status.ptr").unwrap();
     let body = ir.find("http.reply.body.ptr").unwrap();
     assert!(set_cookie < clear_cookie && clear_cookie < status && status < body);
     std::fs::remove_file(ir_path).unwrap();
@@ -8539,7 +8949,7 @@ fn emits_contextual_synchronous_functional_array_methods() {
     ] {
         assert!(ir.contains(marker), "missing LLVM marker `{marker}`");
     }
-    // Synchronous callbacks use stack-allocated environments — no free is needed.
+    // Synchronous callbacks use stack-allocated environments, no free is needed.
     assert!(
         !ir.contains("closure_environment"),
         "synchronous callbacks must not use heap-allocated closure environments"
@@ -8797,7 +9207,7 @@ fn non_escaping_callback_uses_stack_environment_without_malloc() {
 #[test]
 fn a_confined_closure_captures_by_reference() {
     // A closure that only ever gets called stays inside the frame, so its
-    // environment is a stack struct of pointers into that frame — no `malloc`,
+    // environment is a stack struct of pointers into that frame, no `malloc`,
     // no reference count, and a write from inside reaches the binding outside.
     let source = r#"
         function main(): void {
@@ -8844,7 +9254,7 @@ fn a_confined_closure_environment_is_never_released() {
 fn escaping_closure_heap_allocates_non_copy_capture() {
     // `f` is returned, so it outlives the frame that built it: the capture has
     // to be cloned into a heap environment the closure owns. Merely binding a
-    // closure to a name is not what makes it escape — a closure that stays
+    // closure to a name is not what makes it escape, a closure that stays
     // inside its function points at the slots it captured instead, which is
     // what `a_confined_closure_captures_by_reference` covers.
     let source = r#"
@@ -9092,7 +9502,7 @@ fn emits_normalized_runtime_validator_checks() {
 /// blocks it leaves behind are where the body has to carry on from.
 ///
 /// Resuming at the *last* block appended to `main` is not the same thing: a
-/// validated declaration appends its failure block — which ends in a `throw` —
+/// validated declaration appends its failure block, which ends in a `throw`,
 /// after the block that carries on. `main` then resumed inside code that had
 /// already left the function, and a module-level `const` of a decorated
 /// interface failed to compile at all: `` `main` was terminated before its
@@ -10065,7 +10475,10 @@ fn emits_wide_numeric_union_payload_without_truncating_storage() {
     let output = std::env::temp_dir().join(format!("tyrus-union-u128-{}", std::process::id()));
     compile(&program, "union_u128", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("{ i8, [2 x i64] }"));
+    // Sixteen bytes of payload, in an element wide enough to carry `u128`'s
+    // own alignment: a bag of `i64` is only 8-aligned, and storing a 16-aligned
+    // value through it reads back as garbage rather than failing.
+    assert!(ir.contains("{ i8, [1 x i128] }"));
     assert!(ir.contains(r#"c"u128""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -10643,7 +11056,7 @@ fn switch_coerces_case_literals_to_the_subject_width() {
     // `icmp eq i64 ..., i32 ...`, which is invalid IR. The labels must be
     // widened to the subject type first. Constant labels now reach the jump
     // table instead of the comparison chain, so the widening shows up on the
-    // `switch` operands — the same requirement, checked where it now lives.
+    // `switch` operands, the same requirement, checked where it now lives.
     let source = r#"
         const value: i64 = 2;
         switch (value) {
@@ -10713,7 +11126,7 @@ fn a_switch_over_enum_members_becomes_a_jump_table() {
 #[test]
 fn a_switch_with_a_duplicate_label_stays_on_the_comparison_chain() {
     // LLVM rejects a `switch` carrying the same label twice. The chain gives a
-    // duplicate the reachable meaning — the first arm wins — so it is the
+    // duplicate the reachable meaning (the first arm wins) so it is the
     // correct fallback rather than an error.
     let source = r#"
         function classify(n: i32): i32 {
@@ -10768,7 +11181,7 @@ fn a_ternary_over_scalar_operands_becomes_a_select() {
 #[test]
 fn a_ternary_widens_a_bare_literal_arm_to_the_other_arms_width() {
     // An integer literal with nothing to pin it down is emitted as `i32`, so
-    // this used to build a `phi i32` fed by an `i64` — invalid IR, and a
+    // this used to build a `phi i32` fed by an `i64`, invalid IR, and a
     // compile error on a program that is perfectly well typed. The literal is
     // the arm with no width of its own, so it is the one that moves.
     let source = r#"
@@ -10788,7 +11201,7 @@ fn a_ternary_widens_a_bare_literal_arm_to_the_other_arms_width() {
 fn a_ternary_whose_arm_can_abort_keeps_its_branches() {
     // `select` evaluates both arms. The codegen guards `*` with an overflow
     // check that aborts the program, so speculating the multiply would abort on
-    // an overflow the branching form never reaches — the arm has to stay behind
+    // an overflow the branching form never reaches, the arm has to stay behind
     // its branch.
     let source = r#"
         function guarded(a: i32, b: i32): i32 {
@@ -11266,7 +11679,7 @@ fn lowers_await_inside_an_async_closure_stored_in_a_local() {
 #[test]
 fn async_closures_do_not_clean_up_locals_of_the_enclosing_frame() {
     // The closure body is emitted as its own poll function. With the caller's scopes
-    // still in place it emitted a cleanup for `one` — a slot in *main's* frame —
+    // still in place it emitted a cleanup for `one`, a slot in *main's* frame,
     // inside the poll of `two`, which is a cross-function reference and invalid IR.
     // `compile` verifies the module, so a regression fails right here.
     let source = r#"
@@ -11373,7 +11786,7 @@ fn joins_the_try_continuation_when_the_catch_returns() {
     let source = r#"
         async function verify(): Promise<void> {
             try {
-                const failure: Error = { message: "failure" };
+                const failure: Error = { message: "failure", code: "ERR_FAILURE" };
                 await Promise.reject(failure);
             } catch (error: Error) {
                 console.log(error.message);
@@ -11449,7 +11862,7 @@ fn lowers_multiple_awaits_inside_an_async_catch_with_owned_error_storage() {
     let source = r#"
         async function run(): Promise<void> {
             try {
-                await Promise.reject<void>({ message: "boom" });
+                await Promise.reject<void>({ message: "boom", code: "ERR_BOOM" });
             } catch (error: Error) {
                 const first: string = await Promise.resolve<string>("first");
                 const second: string = await Promise.resolve<string>(first);
@@ -11487,7 +11900,7 @@ fn lowers_multiple_awaits_inside_an_async_catch_with_owned_error_storage() {
 fn lowers_awaits_in_a_catch_when_the_try_does_not_suspend() {
     let source = r#"
         function fail(): void throws Error {
-            const error: Error = { message: "boom" };
+            const error: Error = { message: "boom", code: "ERR_BOOM" };
             throw error;
         }
 
@@ -11538,7 +11951,7 @@ fn lowers_awaits_in_catch_after_a_suspending_if_try_body() {
     let source = r#"
         async function step(shouldFail: boolean): Promise<void> throws Error {
             if (shouldFail) {
-                const error: Error = { message: "boom" };
+                const error: Error = { message: "boom", code: "ERR_BOOM" };
                 throw error;
             }
         }
@@ -11580,11 +11993,11 @@ fn lowers_awaits_in_catch_after_a_suspending_if_try_body() {
 fn lowers_multiple_awaits_inside_async_finally_with_pending_completion_state() {
     // The try body suspends on a direct await; a suspension nested inside an `if`
     // inside the try body has no continuation lowering yet and the analyzer rejects
-    // it with `async-await-position-unsupported`. The `finally` still suspends twice
+    // it with `E3002`. The `finally` still suspends twice
     // and runs on both the fulfilled and rejected completion of the try.
     let source = r#"
         function step(shouldFail: boolean): Promise<void> {
-            return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+            return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
         }
 
         async function run(shouldFail: boolean): Promise<void> {
@@ -11629,7 +12042,7 @@ fn lowers_multiple_awaits_inside_async_finally_with_pending_completion_state() {
 fn lowers_async_finally_after_a_suspending_if_try_body() {
     let source = r#"
         function step(shouldFail: boolean): Promise<void> {
-            return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+            return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
         }
 
         async function run(shouldFail: boolean): Promise<void> {
@@ -11680,7 +12093,7 @@ fn lowers_await_inside_both_if_branches_within_a_try_body() {
     // and the `finally` runs once where success and recovery converge.
     let source = r#"
         function step(shouldFail: boolean): Promise<void> {
-            return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+            return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
         }
 
         async function run(shouldFail: boolean): Promise<void> {
@@ -11954,7 +12367,7 @@ fn rejects_the_promise_when_an_async_function_throws() {
     // Promise the caller is awaiting.
     let source = r#"
         async function failing(): Promise<void> throws Error {
-            const boom: Error = { message: "boom" };
+            const boom: Error = { message: "boom", code: "ERR_BOOM" };
             throw boom;
         }
 
@@ -11985,6 +12398,38 @@ fn rejects_the_promise_when_an_async_function_throws() {
     assert!(
         !poll.contains("uncaught exception"),
         "the throw still aborts the process:\n{poll}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+/// A tyrus string carries a length, not a terminator, so the abort line has to
+/// bound what it prints. With `%s` it printed the message and then kept reading:
+/// for a literal, the bytes that followed were the format string itself, and
+/// the line came out as `uncaught exception: sync failureuncaught exception: %s`.
+#[test]
+fn an_uncaught_throw_prints_only_the_message_it_was_given() {
+    let source = r#"
+        function boom(): i32 throws string {
+            throw "sync failure";
+        }
+
+        function main(): void {
+            boom();
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-uncaught-{}", std::process::id()));
+    compile(&program, "uncaught_throw", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("uncaught exception: %.*s"),
+        "the abort line must bound the message by its recorded length"
+    );
+    assert!(
+        !ir.contains("uncaught exception: %s"),
+        "the unbounded format would read past the buffer"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -12029,7 +12474,7 @@ fn lowers_an_await_nested_in_a_loop_condition() {
 #[test]
 fn releases_allocated_strings_and_arrays_at_scope_exit() {
     // A method that builds a fresh string or array hands its allocation to the
-    // caller. Nothing released it, so every such call leaked — and inside a
+    // caller. Nothing released it, so every such call leaked, and inside a
     // loop the leak grew with the iteration count, which is memory exhaustion
     // for a long-running program rather than a tidy-up detail. Measured with
     // valgrind before the fix: 3 bytes per iteration, exactly proportional.
@@ -12063,7 +12508,7 @@ fn releases_allocated_strings_and_arrays_at_scope_exit() {
 
 #[test]
 fn array_count_with_no_argument_emits_no_runtime_call_at_all() {
-    // Same value already extracted for `.length` — zero allocation, zero loop.
+    // Same value already extracted for `.length`, zero allocation, zero loop.
     let source = r#"
         function main() {
             const numbers: i32[] = [1, 2, 3];
@@ -12123,7 +12568,7 @@ fn array_count_with_an_implicit_condition_emits_a_loop_that_never_exits_early() 
         "expected the dedicated `array.count` loop:\n{ir}"
     );
     // Unlike `.some()`/`.every()`, `.count()` never leaves the loop once a
-    // match is found — every element must still be visited to tally the
+    // match is found, every element must still be visited to tally the
     // rest, so there is no dedicated "terminal" early-exit block.
     assert!(
         !ir.contains("predicate.terminal"),
@@ -12147,7 +12592,7 @@ fn string_count_reads_the_length_field_or_calls_count_occurrences() {
     compile(&program, "string_count_ir", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // Argument-less `count()` counts code points, like `length` — and reads
+    // Argument-less `count()` counts code points, like `length`, and reads
     // the count off the value instead of calling anything, which is why the
     // runtime helper no longer appears.
     assert!(
@@ -12165,7 +12610,7 @@ fn string_count_reads_the_length_field_or_calls_count_occurrences() {
 fn string_count_with_an_explicit_type_annotation_does_not_take_the_array_only_path() {
     // Regression test: `emit_expr_as`'s functional-array-method fast path
     // matched on method name alone (`is_functional_array_method("count")`),
-    // with no check that the receiver was actually an array — so
+    // with no check that the receiver was actually an array, so
     // `const len: usize = text.count();` (an explicit-type binding, which is
     // exactly what routes through `emit_expr_as`) forced the array-only
     // `functional_array_view` onto a `string` receiver and failed with
@@ -12196,7 +12641,7 @@ fn string_count_with_an_explicit_type_annotation_does_not_take_the_array_only_pa
 #[test]
 fn string_char_at_registers_its_result_as_owned() {
     // `charAt` builds a fresh single-character string but was missing from
-    // `string_method_allocates`, so nothing ever claimed it — confirmed via
+    // `string_method_allocates`, so nothing ever claimed it, confirmed via
     // valgrind to leak 2 bytes per call. This asserts the fix reaches
     // codegen: the bound result must be released at scope exit.
     let source = r#"
@@ -12228,7 +12673,7 @@ fn string_char_at_registers_its_result_as_owned() {
 #[test]
 fn string_concat_with_three_arguments_frees_every_intermediate_result() {
     // With N variadic arguments, `concat` built N-1 intermediate buffers
-    // before the final result — only the last was ever claimed. Confirmed
+    // before the final result, only the last was ever claimed. Confirmed
     // via valgrind to leak exactly N-1 blocks, scaling with argument count.
     // This asserts the loop frees a superseded intermediate before
     // overwriting it: three `free` calls total (two intermediates plus the
@@ -12269,7 +12714,7 @@ fn string_concat_with_three_arguments_frees_every_intermediate_result() {
 fn array_join_keys_and_entries_register_their_result_as_owned() {
     // `join` builds a fresh `string` (excluded by the registration call
     // site's `Type::Array`-only filter until widened) and `keys`/`entries`
-    // build fresh arrays — all three were missing from
+    // build fresh arrays, all three were missing from
     // `array_method_allocates` and leaked unconditionally.
     let source = r#"
         function main() {
@@ -12364,14 +12809,14 @@ fn printing_an_async_owned_handle_keeps_its_frame_drop_armed() {
 #[test]
 fn array_entries_never_recurses_into_its_tuples_own_string_element() {
     // `entries()` copies each element's *value* into a fresh `[usize, T]`
-    // tuple — for a non-`Copy` `T` that value is a pointer, so the copy is
+    // tuple, for a non-`Copy` `T` that value is a pointer, so the copy is
     // an alias of the receiver's own element, never a clone. Registering
     // the result as `Deep` (the default every other method here uses)
     // recurses into that alias and frees it: a segfault freeing a
     // `.rodata` address for a static-string receiver (`["a", "b"]`), and a
     // double free for a receiver that already owns its own elements
     // (`["a".toUpperCase(), "b".toUpperCase()]`) once the receiver's own
-    // cleanup runs — confirmed with both under valgrind before this test
+    // cleanup runs, confirmed with both under valgrind before this test
     // existed. Closed with a plain `Buffer` release for `entries()`
     // specifically, regardless of the receiver's own plan, since `entries()`
     // never clones an element either way. This asserts the fix at the IR
@@ -12414,7 +12859,7 @@ fn array_entries_never_recurses_into_its_tuples_own_string_element() {
 fn array_pop_on_a_static_string_literal_frees_only_the_box_not_the_element() {
     // `pop`/`shift` box a fresh `T?`. A first attempt always freed the boxed
     // element too (`ReleasePlan::Deep`), reasoning that removal transfers
-    // ownership — correct for a dynamically-built array, but a pure
+    // ownership, correct for a dynamically-built array, but a pure
     // `string[]` literal never `strdup`s its elements at all, so this froze
     // a `.rodata` address: "Invalid free()" under valgrind, a genuine
     // double free rather than a leak. Closed by looking up the receiver's
@@ -12456,7 +12901,7 @@ fn array_pop_on_a_dynamically_built_array_still_frees_the_element_deeply() {
     // The dynamically-owned sibling of the test above: every element here
     // is a fresh `toUpperCase()` allocation, so the receiver's own plan is
     // `Deep`, and popping must still fully free the removed element, not
-    // just the box — this is the case the first, unconditional-`Deep`
+    // just the box, this is the case the first, unconditional-`Deep`
     // attempt got right, and the fix must not regress.
     let source = r#"
         function main() {
@@ -12493,7 +12938,7 @@ fn mixed_array_literal_releases_the_buffer_and_only_the_owned_elements() {
     // A `string[]` literal mixing static and freshly-allocated elements
     // (`["alpha", "beta".toUpperCase(), "gamma"]`) could previously only be
     // claimed all-or-nothing: every element owned (`Deep`) or none (`Buffer`).
-    // A mix was left entirely unclaimed — both the buffer and the owned
+    // A mix was left entirely unclaimed, both the buffer and the owned
     // element leaked, confirmed via valgrind even with zero method calls on
     // the array. Closed by `ReleasePlan::ArrayElements`, naming the buffer
     // offsets that are individually owned, mirroring what `Fields` already
@@ -12519,9 +12964,9 @@ fn mixed_array_literal_releases_the_buffer_and_only_the_owned_elements() {
     // What this asserts moved when a `string[]` began recording `Deep`
     // whatever its elements looked like at construction. The per-element
     // release the `ArrayElements` plan emitted inline now happens inside
-    // `tyrus_array_drop_string_contents`, which releases every element — each
-    // deciding by its own ownership bit, so the two static ones stay untouched
-    // — and frees the buffer. Counting inline `free` calls therefore
+    // `tyrus_array_drop_string_contents`, which releases every element, each
+    // deciding by its own ownership bit, so the two static ones stay untouched,
+    // and frees the buffer. Counting inline `free` calls therefore
     // undercounts by exactly the element this case is named after.
     //
     // The two calls below are the branches of the array's runtime ownership
@@ -12543,9 +12988,9 @@ fn mixed_array_literal_releases_the_buffer_and_only_the_owned_elements() {
 #[test]
 fn reduce_with_a_string_accumulator_frees_every_superseded_intermediate() {
     // `words.reduce((acc, w) => acc.concat(w), "")` built a fresh string on
-    // every call — even a bare `(acc, w) => acc` clones on return, since
+    // every call, even a bare `(acc, w) => acc` clones on return, since
     // every synchronous closure return already clones whenever the return
-    // type is owned-value-supported — but the loop discarded every
+    // type is owned-value-supported, but the loop discarded every
     // intermediate accumulator except by coincidence, and never claimed the
     // final result at all. Confirmed via valgrind to leak N allocations for
     // N array elements. Closed with a runtime ownership bit (the loop body
@@ -12588,12 +13033,12 @@ fn a_mutable_string_reassigned_from_a_closure_compiling_call_does_not_desync_sco
     // leak: `emit_arrow_fn`/`emit_async_arrow_fn` save and restore several
     // parallel scope-stack fields while compiling a closure's body in
     // isolation (`vars`, `owned_native_vars`, `pending_owned_native_results`,
-    // ...) but were missing three — `conditionally_owned_vars`,
+    // ...) but were missing three, `conditionally_owned_vars`,
     // `pending_conditionally_owned_results`, `mutable_string_ownership`.
     // Compiling a second closure in the same outer scope left those three
     // permanently one scope deeper than `vars`, and the next scope-exit
     // cleanup indexed into `vars` with that stale, too-large scope index.
-    // Reproduced with no `reduce` involved at all — any two calls compiling
+    // Reproduced with no `reduce` involved at all, any two calls compiling
     // a closure, assigned to a mutable `string` binding and reassigned,
     // triggered it.
     let source = r#"
@@ -12627,7 +13072,7 @@ fn returning_an_object_literal_with_an_owned_optional_field_from_one_if_arm_comp
     // Regression test for a compiler panic, not a leak: `return { id: 1,
     // nickname: "ada" };` inside one arm of an `if` whose other arm is a
     // bare `return;` (function returns `Account?`) failed with "invalid
-    // LLVM IR: Instruction does not dominate all uses" — the object
+    // LLVM IR: Instruction does not dominate all uses", the object
     // literal's own `Fields`-plan pending registration stayed on the
     // *pre-box* struct value, a different SSA register than the box pointer
     // everything downstream (including the *other* `if` arm's own
@@ -12682,12 +13127,12 @@ fn returning_an_object_literal_with_an_owned_optional_field_from_one_if_arm_comp
 fn optional_chaining_into_an_already_optional_field_does_not_double_box() {
     // `account?.nickname` where `nickname` is itself declared `string?`:
     // `expr_type_hint` already flattens this to `Optional<Str>` (a `T??`
-    // does not exist), but `emit_optional_field_access`'s codegen did not —
+    // does not exist), but `emit_optional_field_access`'s codegen did not,
     // it unconditionally malloc'd a *second* box and stored the field's own
     // (already-a-pointer) value inside it, so every read through the
     // flattened `Optional<Str>` type the caller expects saw one level of
-    // indirection too many. This produced no error and no crash — just
-    // garbage output where the field's string should have been — found
+    // indirection too many. This produced no error and no crash, just
+    // garbage output where the field's string should have been, found
     // stress-testing the fix above with a present nickname read through
     // `?.` rather than narrowing, which happened to avoid this path
     // entirely. Closed by returning the field's own value directly when its
@@ -12835,8 +13280,8 @@ fn materializes_f128_literals_from_their_source_text() {
 /// `"héllo".length` has nothing left to count at run time. Both are checked on
 /// text where they differ: five characters in six bytes.
 ///
-/// The constant is one word holding both — the byte length low, the character
-/// count high — because that is the form the C ABI passes a sixteen-byte struct
+/// The constant is one word holding both, the byte length low, the character
+/// count high, because that is the form the C ABI passes a sixteen-byte struct
 /// in. `(5 << 32) | 6` is `21474836486`.
 #[test]
 fn a_string_literal_carries_both_lengths_as_a_constant() {
@@ -12855,7 +13300,7 @@ fn a_string_literal_carries_both_lengths_as_a_constant() {
 
 /// The ownership bit is clear on a literal. A `.rodata` buffer that reported
 /// itself as freeable would be freed, and freeing a literal is a crash rather
-/// than a leak — which is the whole reason the bit exists.
+/// than a leak, which is the whole reason the bit exists.
 #[test]
 fn a_string_literal_is_never_owned() {
     let context = Context::create();
@@ -12883,7 +13328,7 @@ fn a_string_literal_is_never_owned() {
 /// The value the generated code describes has to be the one the runtime reads:
 /// two fields, a pointer and a single word. Written as three fields it still
 /// verifies and still links, and silently drops the character count on every
-/// call — so the shape is pinned here rather than trusted.
+/// call, so the shape is pinned here rather than trusted.
 #[test]
 fn a_string_is_two_fields_wide_as_the_c_abi_requires() {
     let context = Context::create();
@@ -12977,7 +13422,7 @@ fn a_two_operand_concatenation_is_unchanged() {
 /// No `alloca` is emitted inside a loop body.
 ///
 /// An `alloca` is a stack allocation *when it runs*, and the stack it takes is
-/// not given back until the function returns — so one inside a loop allocates
+/// not given back until the function returns, so one inside a loop allocates
 /// on every iteration. Two million iterations of a shape that spent thirty-two
 /// bytes each overflowed the eight megabytes a thread gets, and crashed inside
 /// the allocator with a backtrace that named neither the loop nor the cause.
@@ -13055,7 +13500,7 @@ fn concurrent_stdout_captures_do_not_steal_each_others_output() {
     // File descriptor 1 belongs to the process, not to the caller. Without
     // serialization inside `capture_stdout`, one thread's `dup2` restores the
     // descriptor while another is still capturing, and that other thread reads
-    // a pipe nothing ever wrote to — the REPL and JIT tests saw this as a step
+    // a pipe nothing ever wrote to, the REPL and JIT tests saw this as a step
     // that produced no output at all.
     let threads = (0..8)
         .map(|id| {
@@ -13102,7 +13547,7 @@ fn capture_excludes_what_another_thread_prints_through_rust_stdout() {
     // only *printing* also writes to file descriptor 1, and lands inside
     // whichever capture owns it at that instant. The concrete offender is the
     // test harness, which writes `test <name> ... ok` from its own thread as
-    // each test finishes — `jit_basic_expression` failed under `cargo test`
+    // each test finishes, `jit_basic_expression` failed under `cargo test`
     // with `test repl::tests::completer_skips_internal_symbols ... ok` glued to
     // the front of the `42` it expected, and passed when run alone.
     //
@@ -13375,7 +13820,7 @@ fn a_counting_loop_emits_no_bounds_check_for_its_own_indexing() {
 }
 
 /// A `readonly const` table has its element count written in the source, so a
-/// literal index below that count is settled before code generation starts —
+/// literal index below that count is settled before code generation starts,
 /// the type checker already rejects the ones above it with `E0606`.
 #[test]
 fn a_constant_index_into_a_readonly_const_table_emits_no_bounds_check() {
@@ -13543,7 +13988,7 @@ fn a_counting_loop_emits_no_bounds_check_when_it_writes_elements() {
 fn a_string_array_held_by_an_object_is_released_deeply() {
     // An array literal records its release plan at construction: `Deep` when
     // its elements are allocations, `Buffer` when they are `.rodata` pointers.
-    // `[]` has no elements, so it recorded `Buffer` — and a later `push` of a
+    // `[]` has no elements, so it recorded `Buffer`, and a later `push` of a
     // computed string made that answer wrong, leaving the element to leak. A
     // plain local escapes this because mutating one promotes its own runtime
     // ownership mode; an array inside an object has no such slot, so the plan
@@ -13579,8 +14024,8 @@ fn a_literal_of_static_strings_in_an_object_still_frees_only_once() {
     // The other half of the same change, and the one that would be corruption
     // rather than a leak if the reasoning were wrong: releasing a literal of
     // `.rodata` strings deeply must free the buffer and leave the elements
-    // alone. That is the runtime's job — each element reports that it owns
-    // nothing — so the IR is the same single deep release either way.
+    // alone. That is the runtime's job, each element reports that it owns
+    // nothing, so the IR is the same single deep release either way.
     let ir = compile_to_ir(
         r#"
         interface Bucket {
@@ -13669,7 +14114,7 @@ fn a_move_hands_the_release_to_the_destination_binding() {
 fn a_global_const_table_needs_no_run_time_construction() {
     // A global `const` array used to be built by the top of `main`: a `malloc`,
     // one store per element, and a `free` at the end. None of it is necessary
-    // for a value that is constant, deeply immutable and known now — the buffer
+    // for a value that is constant, deeply immutable and known now, the buffer
     // becomes a constant global the loader maps read-only, and the header a
     // constant pointing at it.
     //
@@ -13721,7 +14166,7 @@ fn no_scratch_slot_is_reserved_inside_a_loop() {
     // flat heap the whole way, and AddressSanitizer named it `stack-overflow`.
     //
     // The fix is `entry_alloca`, which already existed for exactly this; the
-    // sites had drifted back to `build_alloca`. Only the reservation moves — a
+    // sites had drifted back to `build_alloca`. Only the reservation moves, a
     // store that resets the slot stays where it was, so each iteration still
     // starts from a cleared value.
     //
@@ -13802,7 +14247,7 @@ fn no_scratch_slot_is_reserved_inside_a_loop() {
 }
 
 /// A runtime helper cannot be both pure-and-total and pure-but-aborting, and a
-/// name in neither table silently gets no attributes at all — so the tables
+/// name in neither table silently gets no attributes at all, so the tables
 /// overlapping would mean one of the two claims is wrong about the same body.
 #[test]
 fn the_described_runtime_tables_do_not_overlap() {
@@ -13907,7 +14352,7 @@ fn an_async_splice_cleans_its_inserted_temporary_exactly_once() {
 /// An array literal element named by a binding is not a temporary the literal
 /// can claim: the binding's own cleanup still releases it. Storing the value
 /// as-is gave one allocation two owners, and they disagreed the moment the
-/// array outlived the binding — `return [v]` had the callee release `v` at
+/// array outlived the binding, `return [v]` had the callee release `v` at
 /// scope end and the caller release the same element when it dropped the array
 /// it received, which valgrind reported as an invalid read inside
 /// `TyrusString::release`.
@@ -14063,7 +14508,7 @@ fn a_capture_larger_than_the_pipe_buffer_completes() {
 /// A panic inside the captured program must not leave stdout redirected.
 ///
 /// Without the restore guard, descriptor 1 kept pointing at a pipe nobody was
-/// reading for the rest of the process — every later `println!` vanished, and
+/// reading for the rest of the process, every later `println!` vanished, and
 /// the cause was nowhere near where the output stopped appearing.
 #[test]
 fn a_panic_inside_a_capture_still_restores_stdout() {
@@ -14165,7 +14610,7 @@ fn a_native_interface_keeps_the_field_order_the_runtime_agrees_on() {
     // `BatteryInfo` is `{ level: f32, charging: boolean, timeToFull: u32?,
     // timeToEmpty: u32? }`, and sorting it would put the two pointers first.
     // The `#[repr(C)]` struct the runtime writes through this pointer would
-    // then be read one field out of step — silently, because a struct read at
+    // then be read one field out of step, silently, because a struct read at
     // the wrong offset does not fail, it just answers with the neighbour.
     let native: Vec<String> = codegen.interfaces["BatteryInfo"]
         .iter()
@@ -14251,7 +14696,7 @@ fn emits_array_repeat_string_value_with_clone() {
         "#,
         "array_repeat_string",
     );
-    // String literals are static references (mode bit set) — no deep clone needed.
+    // String literals are static references (mode bit set), no deep clone needed.
     // The IR stores the same literal pointer into all slots.
     assert!(
         ir.contains("getelementptr") && ir.contains("store { ptr, i64 }"),
@@ -14514,5 +14959,237 @@ fn uncaught_native_errors_print_their_code_or_message() {
     assert!(
         !ir.contains("throw.generic"),
         "native errors must never fall back to `<error>`:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_stream_capability_methods_through_the_native_abi() {
+    let ir = compile_to_ir(
+        r#"
+        import { DuplexStream, ReadableStream, TransformStream, WritableStream } from "tyrus:stream";
+
+        function read(source: ReadableStream<u8[]>): Promise<u8[]?> {
+            return source.read();
+        }
+
+        function write(destination: WritableStream<u8[]>, chunk: u8[]): Promise<void> {
+            return destination.write(chunk);
+        }
+
+        function pipe(source: ReadableStream<u8[]>, destination: WritableStream<u8[]>): Promise<void> {
+            return source.pipeTo(destination);
+        }
+
+        function closeRead(source: ReadableStream<u8[]>): Promise<void> {
+            return source.close();
+        }
+
+        function closeWrite(destination: WritableStream<u8[]>): Promise<void> {
+            return destination.close();
+        }
+
+        function inspectDuplex(stream: DuplexStream<u8[], string>): Promise<void> {
+            const readable: ReadableStream<u8[]> = stream.readable;
+            const writable: WritableStream<string> = stream.writable;
+            return stream.close();
+        }
+
+        function inspectTransform(stream: TransformStream<string, u8[]>): Promise<void> {
+            const readable: ReadableStream<u8[]> = stream.readable;
+            const writable: WritableStream<string> = stream.writable;
+            return stream.close();
+        }
+
+
+        function main(): void {}
+        "#,
+        "stream_capability_methods",
+    );
+    for symbol in [
+        "tyrus_readable_stream_read",
+        "tyrus_writable_stream_write",
+        "tyrus_readable_stream_pipe_to",
+        "tyrus_readable_stream_close",
+        "tyrus_writable_stream_close",
+        "tyrus_duplex_stream_readable",
+        "tyrus_duplex_stream_writable",
+        "tyrus_duplex_stream_close",
+        "tyrus_transform_stream_readable",
+        "tyrus_transform_stream_writable",
+        "tyrus_transform_stream_close",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
+    }
+    assert!(
+        ir.contains("stream.write.bytes"),
+        "byte-array writes must account capacity from the array length:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_a_writable_http_reply_stream_through_the_native_abi() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { createRouter, HttpReply, HttpRouter, HttpStatus, StreamBody } from "tyrus:http";
+        import { WritableStream } from "tyrus:stream";
+
+        const app: HttpRouter = createRouter();
+
+        app.get("/bytes", {
+            response: { 200: StreamBody },
+            handler: async (request, reply): Promise<void> => {
+                const body: WritableStream<u8[]> = reply.status(HttpStatus.Ok).stream();
+                await body.write([0, 255]);
+                await body.close();
+            },
+        });
+
+        function main(): void {}
+        "#,
+        "http_reply_writable_stream",
+    );
+    assert!(
+        ir.contains("tyrus_http_reply_writable_stream"),
+        "reply.stream must open its writable HTTP body through the native ABI:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_stream_adapters_and_methods_through_import_aliases() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { FsError, readFileStream as openInput, writeFileStream as openOutput } from "tyrus:fs";
+        import { ReadableStream as InputStream, WritableStream as OutputStream } from "tyrus:stream";
+
+        async function copy(sourcePath: string, destinationPath: string): Promise<void> throws FsError {
+            const source: InputStream<u8[]> = openInput(sourcePath);
+            const destination: OutputStream<u8[]> = openOutput(destinationPath);
+            await source.pipeTo(destination);
+        }
+
+        function main(): void {}
+        "#,
+        "stream_import_aliases",
+    );
+    for symbol in [
+        "tyrus_fs_read_file_stream",
+        "tyrus_fs_write_file_stream",
+        "tyrus_readable_stream_pipe_to",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
+    }
+}
+
+#[test]
+fn emits_child_process_streams_and_lifecycle_through_the_native_abi() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { ChildProcess, exec, ProcessError } from "tyrus:process";
+        import { ReadableStream, WritableStream } from "tyrus:stream";
+
+        async function run(): Promise<i32> throws ProcessError {
+            const child: ChildProcess = exec("tool", ["--version"]);
+            const input: WritableStream<u8[]> = child.stdin;
+            const output: ReadableStream<u8[]> = child.stdout;
+            const errors: ReadableStream<u8[]> = child.stderr;
+            await input.close();
+            const code: i32 = await child.wait();
+            return code;
+        }
+
+        function main(): void {}
+        "#,
+        "process_exec_streams",
+    );
+    for symbol in [
+        "tyrus_process_exec",
+        "tyrus_process_take_error",
+        "tyrus_child_process_stdin",
+        "tyrus_child_process_stdout",
+        "tyrus_child_process_stderr",
+        "tyrus_child_process_wait",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
+    }
+    assert!(
+        ir.contains("declare ptr @tyrus_process_exec({ ptr, i64 }, ptr)"),
+        "process arguments must cross the native ABI by pointer:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_an_empty_argument_array_for_an_absent_process_argument_list() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { ChildProcess, exec, ProcessError } from "tyrus:process";
+
+        async function run(args?: string[]): Promise<i32> throws ProcessError {
+            const child: ChildProcess = exec("tool", args);
+            return await child.wait();
+        }
+
+        function main(): void {}
+        "#,
+        "process_exec_optional_args",
+    );
+    for block in [
+        "process.args.absent",
+        "process.args.present",
+        "process.args.merge",
+    ] {
+        assert!(
+            ir.contains(block),
+            "missing `{block}` optional-argument branch:\n{ir}"
+        );
+    }
+    assert!(
+        ir.contains("tyrus_process_exec"),
+        "missing process ABI dispatch:\n{ir}"
+    );
+}
+
+#[test]
+fn emits_stream_adapters_through_a_native_module_namespace() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { FsError } from "tyrus:fs";
+        import * as fs from "tyrus:fs";
+        import { ReadableStream, WritableStream } from "tyrus:stream";
+
+        async function copy(sourcePath: string, destinationPath: string): Promise<void> throws FsError {
+            const source: ReadableStream<u8[]> = fs.readFileStream(sourcePath);
+            const destination: WritableStream<u8[]> = fs.writeFileStream(destinationPath);
+            await source.pipeTo(destination);
+        }
+
+        function main(): void {}
+        "#,
+        "stream_module_namespace",
+    );
+    for symbol in [
+        "tyrus_fs_read_file_stream",
+        "tyrus_fs_write_file_stream",
+        "tyrus_readable_stream_pipe_to",
+    ] {
+        assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
+    }
+}
+
+#[test]
+fn thrown_type_tags_that_collide_are_reported_by_name() {
+    let by_length = |spelling: &str| spelling.len() as u64;
+    assert_eq!(
+        crate::statements::first_thrown_tag_collision(
+            ["ReadError", "string", "FsError", "OsError"],
+            by_length
+        ),
+        Some(("FsError".to_string(), "OsError".to_string()))
+    );
+    assert_eq!(
+        crate::statements::first_thrown_tag_collision(
+            ["ReadError", "WriteError", "string", "FsError"],
+            crate::statements::thrown_type_tag_of
+        ),
+        None
     );
 }

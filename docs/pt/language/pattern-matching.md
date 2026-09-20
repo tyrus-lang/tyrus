@@ -67,6 +67,12 @@ Combine narrowing de tipo, guards e match de literal para lógica complexa.
 
 <!-- @include: ../../.fragments/language/pattern-matching/combined-patterns.md -->
 
+## Padrões de Variante de Enum
+
+Faça match de um enum algébrico por variante e ligue um nome para cada campo do payload. Uma variante com dois campos exige dois bindings: um único nome para um payload de vários campos é recusado, pois não há como ler os campos de volta a partir dele. Uma variante sem payload não aceita binding algum.
+
+<!-- @include: ../../.fragments/language/pattern-matching/enum-variant-pattern.md -->
+
 ## Exaustividade
 
 Para subjects fechados como enum, boolean, literal union e tagged union, `match` deve cobrir toda variante ou incluir `_`. Arms inalcançáveis são reportados como warnings.

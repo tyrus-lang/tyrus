@@ -585,7 +585,7 @@ fn no_unused_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .collect()
 }
 
-/// Whether `name` — an imported interface such as `tyrus:os`'s `CpuInfo` —
+/// Whether `name`, an imported interface such as `tyrus:os`'s `CpuInfo`,
 /// shows up in some *other* symbol's resolved type, even though `name`
 /// itself is never spelled out as a token anywhere: `import { CpuInfo,
 /// userInfo } from "tyrus:os"; const info = userInfo(); info.username`
@@ -593,15 +593,15 @@ fn no_unused_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 /// writing `UserInfo` in the source, so [`is_used`]'s lexical reference
 /// search never finds it. `Symbol.ty` already carries the checker's own
 /// resolved type as a display string, populated whether or not the binding
-/// has an explicit annotation, so a whole-word match there is enough — no
+/// has an explicit annotation, so a whole-word match there is enough, no
 /// need to walk `Type` structurally.
 ///
 /// Deliberately narrower than "any expression's type mentions `name`
-/// anywhere": a bare, unbound `cpus()` — never assigned to a name — already
+/// anywhere": a bare, unbound `cpus()` (never assigned to a name) already
 /// has `"CpuInfo[]"` as its own resolved expression type from `cpus`'s
 /// signature alone, with or without a field ever being read, and with or
 /// without `CpuInfo` imported at all (an `Array<T>`'s `.length` does not
-/// need `T`'s field list) — checking every expression's type would call
+/// need `T`'s field list), checking every expression's type would call
 /// `CpuInfo` used there too, silently hiding a genuinely unused import.
 /// Restricting the search to *named bindings* keeps that case correctly
 /// flagged, at the cost of a narrower blind spot symmetrical to the one
@@ -649,11 +649,11 @@ fn repository_no_http_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     for symbol in &ctx.analysis.symbols {
         if symbol.kind == SymbolKind::Import
             && symbol.import_source.as_deref() == Some("tyrus:http")
-            && symbol.imported_name.as_deref().unwrap_or(&symbol.name) == "HttpError"
+            && symbol.imported_name.as_deref().unwrap_or(&symbol.name) == "HttpReply"
         {
             diagnostics.push(RuleDiagnostic {
                 range: symbol.declaration.clone(),
-                message: "repository module should not depend on `HttpError`".to_string(),
+                message: "repository module should not depend on `HttpReply`".to_string(),
                 help: Some(
                     "throw a database/domain error or return null and let the service decide"
                         .to_string(),
@@ -664,10 +664,10 @@ fn repository_no_http_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         }
     }
     for reference in &ctx.analysis.references {
-        if reference.name == "HttpError" {
+        if reference.name == "HttpReply" {
             diagnostics.push(RuleDiagnostic {
                 range: reference.range.clone(),
-                message: "repository module should not throw `HttpError`".to_string(),
+                message: "repository module should not construct or use `HttpReply`".to_string(),
                 help: Some(
                     "throw a database/domain error or return null and let the service decide"
                         .to_string(),
@@ -847,7 +847,7 @@ fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 fn prefer_const(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let mutated = collect_mutated_names(ctx.program);
     // A deferred `let x: T;` cannot become `const`, which must be initialized at
-    // its declaration — never suggest it.
+    // its declaration, never suggest it.
     let deferred = deferred_var_names(ctx.program);
     let mut diagnostics = Vec::new();
     for symbol in ctx
@@ -916,7 +916,7 @@ const MUTATING_METHODS: &[&str] = &[
     "clear",
 ];
 
-/// Every identifier name that is mutated anywhere in the program — through a
+/// Every identifier name that is mutated anywhere in the program, through a
 /// reassignment, an in-place mutating method call, or a mutable borrow.
 fn collect_mutated_names(program: &Program) -> HashSet<String> {
     let mut names = HashSet::new();
@@ -1121,6 +1121,7 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
         ExprKind::Borrow {
             mutable: true,
             name,
+            ..
         } => {
             names.insert(name.clone());
         }
@@ -1608,7 +1609,7 @@ fn normalize(text: &str) -> String {
 fn prefer_nullish_coalescing(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
-    // Match `x !== null ? x : fallback` — the then-branch repeats the checked
+    // Match `x !== null ? x : fallback`, the then-branch repeats the checked
     // value, which is exactly what `x ?? fallback` expresses.
     for index in 0..tokens.len() {
         let Token::Ident(checked) = &tokens[index].token else {

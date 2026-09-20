@@ -27,8 +27,10 @@ pub struct TyrusUdpPacket {
     pub address: TyrusString,
 }
 
-fn reject(promise: *mut TyrusPromise, code: &'static str) {
-    let (code, message) = match code {
+/// The stable code and the message a rejection carries for `code`; a code
+/// without its own entry is the generic `ERR_NET`.
+fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
+    match code {
         "ERR_NET_CLOSED" => ("ERR_NET_CLOSED", "the UDP socket is closed"),
         "ERR_NET_PERMISSION" => (
             "ERR_NET_PERMISSION",
@@ -44,11 +46,16 @@ fn reject(promise: *mut TyrusPromise, code: &'static str) {
             "network memory allocation failed",
         ),
         "ERR_NET_BIND" => ("ERR_NET_BIND", "the UDP socket could not bind"),
+        "ERR_NET_RESOLVE" => ("ERR_NET_RESOLVE", "the host could not be resolved"),
         "ERR_NET_SEND" => ("ERR_NET_SEND", "the UDP datagram could not be sent"),
         "ERR_NET_RECEIVE" => ("ERR_NET_RECEIVE", "the UDP datagram could not be received"),
         "ERR_NET_UNSUPPORTED" => ("ERR_NET_UNSUPPORTED", "the network probe is unavailable"),
         _ => ("ERR_NET", "the network operation failed"),
-    };
+    }
+}
+
+fn reject(promise: *mut TyrusPromise, code: &'static str) {
+    let (code, message) = rejection_text(code);
     unsafe {
         crate::tyrus_promise_reject_pending_structured(
             promise,
@@ -297,6 +304,39 @@ pub unsafe extern "C" fn tyrus_net_udp_socket_free(handle: *mut c_void) {
 mod tests {
     use super::*;
     use tyrus_string::TyrusString;
+
+    #[test]
+    fn every_code_this_file_rejects_with_has_its_own_message() {
+        // A code missing from `rejection_text` rejects as the generic
+        // `ERR_NET`, and the program never learns what failed.
+        let source = include_str!("net_udp.rs");
+        let mut unmapped = Vec::new();
+        for (index, _) in source.match_indices("\"ERR_NET_") {
+            let rest = &source[index + 1..];
+            let Some(end) = rest.find('"') else {
+                continue;
+            };
+            let code = &rest[..end];
+            if code.ends_with('_')
+                || !code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+            {
+                continue;
+            }
+            // `include_str!` hands back a `&'static str`, and a slice of one is
+            // still `'static`, so the `&'static str` this asks for is already in
+            // hand. Boxing and leaking a copy to get it left one allocation per
+            // code behind, which LeakSanitizer reports as a leak because it is one.
+            if super::rejection_text(code).0 != code {
+                unmapped.push(code);
+            }
+        }
+        assert!(
+            unmapped.is_empty(),
+            "codes without their own message: {unmapped:?}"
+        );
+    }
 
     unsafe fn promise_handle(promise: *mut TyrusPromise) -> Option<*mut UdpSocketHandle> {
         crate::wait_until_settled(promise);

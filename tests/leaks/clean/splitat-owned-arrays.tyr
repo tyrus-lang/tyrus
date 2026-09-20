@@ -10,10 +10,10 @@
 // Covers: the loop case, an unbound temporary through every split shape
 // (middle, first-empty, last-empty) for both a `Copy` (`i32[]`) and an owned
 // (`string[]`) element type, a bound name, a rebind, and a chained call never
-// bound to a name (`words.splitAt(1)[1].splitAt(1)`) — mirroring the slice-of-
+// bound to a name (`words.splitAt(1)[1].splitAt(1)`), mirroring the slice-of-
 // a-slice idiom already proven clean. Binding a chained call's *result* to a
 // name instead (`const nested = words.splitAt(1)[1].splitAt(1);`) hits a
-// separate, pre-existing gap unrelated to `splitAt` — see
+// separate, pre-existing gap unrelated to `splitAt`, see
 // `chained-owning-method-call-bound-to-a-name` in `known/`.
 const main = (): void => {
     let total: usize = 0;

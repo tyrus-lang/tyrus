@@ -56,6 +56,22 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         }
 
+        // Set before user code, like the worker count: the first `listen` has to
+        // see it. The runtime still checks `TYRUS_ENV` when a server starts, so
+        // a binary built with this on serves plain HTTP in any other
+        // environment.
+        if std::mem::take(&mut self.development_https) {
+            let i32_type = self.context.i32_type();
+            let configure = self.declare_libc_fn(
+                "tyrus_runtime_configure_development_https",
+                &[i32_type.into()],
+                None,
+            );
+            self.builder
+                .build_call(configure, &[i32_type.const_int(1, false).into()], "")
+                .unwrap();
+        }
+
         let Some(startup) = self.env_startup.take() else {
             return Ok(());
         };

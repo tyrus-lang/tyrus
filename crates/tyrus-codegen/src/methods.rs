@@ -191,7 +191,7 @@ impl<'ctx> Codegen<'ctx> {
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
                 // A fresh box around a fresh array of freshly-`CString`'d
-                // captures — nothing here ever claimed either.
+                // captures, nothing here ever claimed either.
                 self.record_owned_native_result_with(
                     phi.as_basic_value(),
                     Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
@@ -298,7 +298,7 @@ impl<'ctx> Codegen<'ctx> {
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
                 // A fresh box around a fresh array of fresh arrays of
-                // freshly-`CString`'d captures — nothing claimed it either.
+                // freshly-`CString`'d captures, nothing claimed it either.
                 self.record_owned_native_result_with(
                     phi.as_basic_value(),
                     Type::Optional(Box::new(Type::Array(Box::new(Type::Array(Box::new(
@@ -340,7 +340,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `receiver?.field` — reads `field` when the receiver is present, and
+    /// `receiver?.field`, reads `field` when the receiver is present, and
     /// yields the absent optional otherwise. The present branch reuses the plain
     /// field-access emission through a temporary bound to the unwrapped value,
     /// exactly like `emit_optional_method_call` does for methods.
@@ -349,7 +349,9 @@ impl<'ctx> Codegen<'ctx> {
         object: &Expr,
         field: &str,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let Some(Type::Optional(receiver_type)) = self.expr_type_hint(object) else {
+        // The declared type on purpose: `a?.b` is a question about the optional
+        // itself, so a narrowing that unwrapped it would leave nothing to ask.
+        let Some(Type::Optional(receiver_type)) = self.declared_expr_type_hint(object) else {
             return Err("error: optional chaining requires an optional receiver".to_string());
         };
         let Some(result_type) = self.field_type_on(&receiver_type, field) else {
@@ -422,12 +424,12 @@ impl<'ctx> Codegen<'ctx> {
         // string`) is represented the same way this whole expression is: a raw,
         // possibly-null pointer. `field_type_on` returns that declared type
         // as-is (matching `expr_type_hint`'s own flattening for `receiver?.field`
-        // just above — a `T??` does not exist, so the type-hint never
+        // just above, a `T??` does not exist, so the type-hint never
         // double-wraps either), so `result` here already *is* the correct
         // value for the merge, needing no box of its own: it is an alias into
         // whatever the receiver's own field holds, not a fresh allocation this
-        // expression creates. Unconditionally re-boxing it regardless — as if
-        // every field were a bare, non-optional value — stored a pointer
+        // expression creates. Unconditionally re-boxing it regardless, as if
+        // every field were a bare, non-optional value, stored a pointer
         // *inside* a second, freshly malloc'd pointer-sized cell: every read
         // through the flattened `Optional<Str>` type the caller expects saw
         // one level of indirection too many, printing garbage instead of the
@@ -472,11 +474,11 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         phi.add_incoming(&[(&null_result, absent_block), (&storage, present_block)]);
         // Unlike `emit_optional_method_call`, this box's own release was never
-        // registered at all — found while closing `optional-chain`, as an
+        // registered at all, found while closing `optional-chain`, as an
         // 8-byte-per-iteration leak neither a bound local nor a `??` ever
         // claimed. `Value`, not `Deep`: the field may hold a static string a
         // struct literal was built with, so only the header may be freed
-        // unconditionally — freeing the payload here would risk exactly the
+        // unconditionally, freeing the payload here would risk exactly the
         // segfault that first narrowed the `??` fix to method calls only.
         self.record_owned_native_result_with(
             phi.as_basic_value(),
@@ -604,8 +606,8 @@ impl<'ctx> Codegen<'ctx> {
         // `Deep` rather than a flat plan: every string-returning method reached
         // through `?.` genuinely allocates (the same reasoning
         // `async_owned_string_expression` already relies on elsewhere), so a
-        // box this becomes the sole owner of — a `?.` result bound to a name
-        // with no further `??` — has to recurse into its payload when released,
+        // box this becomes the sole owner of, a `?.` result bound to a name
+        // with no further `??`, has to recurse into its payload when released,
         // or that payload leaks forever. `Deep` on a `Type::Optional` already
         // does exactly that: it is what `emit_async_drop_value_in_place`'s own
         // `Type::Optional` arm performs, null-checked, for a plain scope-owned
@@ -614,7 +616,7 @@ impl<'ctx> Codegen<'ctx> {
         // The one place that is wrong is `??`: it hands the payload out *by
         // value* (cloned, so the merged result is independently owned), and
         // recursing here too would free memory the coalesce result still needs.
-        // `emit_null_coalesce` accounts for this itself — it forgets this exact
+        // `emit_null_coalesce` accounts for this itself, it forgets this exact
         // registration and frees only the box's own header, bypassing this plan
         // entirely, once it has safely dealt with the payload on its own terms.
         self.record_owned_native_result_with(
@@ -685,6 +687,42 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_expr(&call);
         }
 
+        // `copy()` on anything that owns a buffer: array, string, tuple, and the
+        // composites built from them. The same deep clone the automatic object
+        // `copy()` uses below, so one implementation covers every type instead
+        // of a per-type duplicate that could disagree with it.
+        //
+        // Nothing about the source's declaration comes along. A decoration is a
+        // rule on the field a value was read from, not a property of the value,
+        // so the result is an ordinary value of its own type.
+        if method == "copy" && args.is_empty() {
+            // The narrowed type, not the declared one: inside
+            // `if (request.query.tag)` the value is already a `string`, and
+            // cloning it while believing it is a `string?` read the string's
+            // first word as a pointer, crashing the compiler on the very
+            // expression the `E3081` `help:` recommends.
+            if let Some(receiver) = self.expr_type_hint(object) {
+                let resolved = self.resolve_type(&receiver);
+                if !resolved.is_copy() && self.async_owned_value_supported(&resolved) {
+                    let value = self.emit_expr_as(object, &resolved)?;
+                    let slot = self
+                        .builder
+                        .build_alloca(self.llvm_type(&resolved), "value.copy.result")
+                        .map_err(|error| error.to_string())?;
+                    self.builder
+                        .build_store(slot, self.llvm_type(&resolved).const_zero())
+                        .map_err(|error| error.to_string())?;
+                    self.emit_async_clone_value_into(slot, value, &resolved)?;
+                    let copied = self
+                        .builder
+                        .build_load(self.llvm_type(&resolved), slot, "value.copy.value")
+                        .map_err(|error| error.to_string())?;
+                    self.record_owned_native_result(copied, resolved);
+                    return Ok(copied);
+                }
+            }
+        }
+
         if let Some((automatic, receiver)) = self.automatic_data_method_for(object, method) {
             match automatic {
                 tyrus_core::automatic_data_methods::AutomaticDataMethod::Copy => {
@@ -753,7 +791,7 @@ impl<'ctx> Codegen<'ctx> {
                     let result = self.emit_template_value_string(value, Some(&ty))?;
                     // A `string`/`boolean` source renders to an alias (its
                     // own pointer, or a static `"true"`/`"false"` constant),
-                    // never a fresh allocation — only an integer or a float
+                    // never a fresh allocation, only an integer or a float
                     // actually builds a new buffer here, and nothing ever
                     // claimed it.
                     //
@@ -818,6 +856,10 @@ impl<'ctx> Codegen<'ctx> {
             return result;
         }
 
+        if let Some(result) = self.emit_stream_instance_method(object, method, args) {
+            return result;
+        }
+
         if let Some(result) = self.emit_mutex_instance_method(object, method, args) {
             return result;
         }
@@ -832,8 +874,8 @@ impl<'ctx> Codegen<'ctx> {
 
         if let Some(Type::Map(key, value)) = self.expr_type_hint(object) {
             let result = self.emit_map_method(object, &key, &value, method, args)?;
-            // `get` hands back a freshly `malloc`ed `T?` box — `tyrus_map_get`
-            // always allocates one, hit or miss — that nothing else claims:
+            // `get` hands back a freshly `malloc`ed `T?` box, `tyrus_map_get`
+            // always allocates one, hit or miss, that nothing else claims:
             // the general owned-container check at a call site only reacts to
             // a `FnCall`, not a `MethodCall`, and `get`'s own type hint is
             // already `Optional`, which is exactly what excludes it from the
@@ -843,7 +885,7 @@ impl<'ctx> Codegen<'ctx> {
             // `keys`/`values` build their result array through the same
             // allocating path an array method like `.map()` uses, but an
             // array method is claimed right after `emit_array_method` returns
-            // (below, gated on `array_method_allocates`) — Map dispatches
+            // (below, gated on `array_method_allocates`), Map dispatches
             // here instead and returned directly, bypassing that check.
             // `entries` shared the same gap for three buffers, not one: its
             // own tuple array, plus the key and value arrays it builds and
@@ -889,7 +931,7 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         // `Range<T>` is a Copy stack struct, so `.contains(x)` needs no
-        // allocation bookkeeping — the same bounds check `x in a..b` lowers to.
+        // allocation bookkeeping, the same bounds check `x in a..b` lowers to.
         if method == "contains" {
             if let Some(Type::Range(element)) =
                 self.expr_type_hint(object).map(|ty| self.resolve_type(&ty))
@@ -915,9 +957,9 @@ impl<'ctx> Codegen<'ctx> {
             // string; or, for `at`/`pop`/`shift`/`find`/`findLast`, a fresh
             // `T?` box) owns that allocation, the same way an allocating
             // string method owns its characters.
-            if array_method_allocates(method) {
+            if tyrus_core::async_types::array_method_allocates(method) {
                 // `map` may change the element type, so the result's own type
-                // is what describes the allocation — not the receiver's.
+                // is what describes the allocation, not the receiver's.
                 let call = Expr::synthetic(ExprKind::MethodCall {
                     object: Box::new(object.clone()),
                     method: method.to_string(),
@@ -929,7 +971,7 @@ impl<'ctx> Codegen<'ctx> {
                     match transparent_codegen_type(&ty) {
                         Type::Array(_) | Type::Tuple(_) | Type::Str => {
                             // `entries()` copies each element's *value* into
-                            // a fresh `[usize, T]` tuple — for a non-`Copy`
+                            // a fresh `[usize, T]` tuple, for a non-`Copy`
                             // `T` that value is a pointer, so the copy is an
                             // alias of the receiver's own element, never a
                             // clone. `Deep` here recurses into that alias and
@@ -940,7 +982,7 @@ impl<'ctx> Codegen<'ctx> {
                             // the identical pointer again once this array
                             // goes out of scope (confirmed, a genuine double
                             // free). Neither depends on the receiver's own
-                            // plan — `entries()` never clones, so `Buffer`
+                            // plan, `entries()` never clones, so `Buffer`
                             // (claim only the fresh `entries()` array itself)
                             // is the only release that is ever correct for
                             // it, receiver plan notwithstanding.
@@ -953,7 +995,7 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         Type::Optional(_) => {
                             // `at`/`find`/`findLast` never remove the
-                            // element — the array still owns it afterward,
+                            // element, the array still owns it afterward,
                             // so a `string` inside the box is an alias the
                             // array will free later, and `Deep` here would
                             // double free it (confirmed: freed a `.rodata`
@@ -964,8 +1006,8 @@ impl<'ctx> Codegen<'ctx> {
                             //
                             // `pop`/`shift` genuinely remove the element, so
                             // ownership transfers into the box *when the
-                            // receiver's own elements are themselves owned*
-                            // — a `string[]` literal with no computed element
+                            // receiver's own elements are themselves owned*,
+                            // a `string[]` literal with no computed element
                             // (`["a", "b"]`) never `strdup`s its elements at
                             // all, so popping one and freeing it the same way
                             // would hit the identical double free. The
@@ -993,7 +1035,7 @@ impl<'ctx> Codegen<'ctx> {
                             // every `pop`/`shift` inside an `async` function fall
                             // to `Value`, which frees the box the element was
                             // moved into and leaves the element's own allocation
-                            // behind — one leaked string per call, measured at
+                            // behind, one leaked string per call, measured at
                             // 2400 bytes over 200 iterations.
                             let removal_root = matches!(method, "pop" | "shift")
                                 .then(|| tyrus_core::ast::place_root_ident(object))
@@ -1051,7 +1093,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(result, Type::Array(Box::new(Type::Str)));
             }
             // `chars` builds a fresh array of `char` (Copy, but the buffer
-            // itself is still a fresh allocation) — never optional, unlike
+            // itself is still a fresh allocation), never optional, unlike
             // `match`/`exec`, which register themselves inline where their
             // `Optional` box is built.
             if method == "chars" {
@@ -1059,7 +1101,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             // `matchAll` builds a fresh `string[][]` of freshly-`CString`'d
             // captures, sharing `tyrus_regex_exec_all` with `execAll`
-            // above — never optional (an empty array stands in for "no
+            // above, never optional (an empty array stands in for "no
             // matches").
             if method == "matchAll" {
                 self.record_owned_native_result(
@@ -1073,6 +1115,192 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpRouter")
         {
             return self.emit_http_router_method(object, method, args);
+        }
+
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpServer")
+        {
+            return self.emit_http_server_method(object, method);
+        }
+
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "WebSocket")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let socket = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "stream" if args.is_empty() => {
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_stream_duplex",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return self
+                        .builder
+                        .build_call(function, &[socket.into()], "websocket.stream")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| "internal: WebSocket.stream returned nothing".to_string());
+                }
+                "receive" if args.is_empty() => {
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_receive",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return self
+                        .builder
+                        .build_call(function, &[socket.into()], "websocket.receive")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| {
+                            "internal: WebSocket.receive did not return a value".to_string()
+                        });
+                }
+                "close" if args.len() <= 2 => {
+                    let i32_type = self.context.i32_type();
+                    // `-1` stands for an omitted code and a null string for an
+                    // omitted reason; the runtime reads them as `1000` and `""`.
+                    let code = match args.first() {
+                        Some(code) => self.emit_expr_as(code, &Type::I32)?.into_int_value(),
+                        None => i32_type.const_int((-1_i64) as u64, true),
+                    };
+                    let reason = match args.get(1) {
+                        Some(reason) => self.emit_expr_as(reason, &Type::Str)?.into_struct_value(),
+                        None => self.llvm_type(&Type::Str).into_struct_type().const_zero(),
+                    };
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_close",
+                        &[pointer.into(), i32_type.into(), self.string_abi_type()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(
+                            function,
+                            &[socket.into(), code.into(), reason.into()],
+                            "websocket.close",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: WebSocket.close did not return a promise")?;
+                    if let Some(argument) = args.get(1) {
+                        self.emit_native_string_argument_release(reason, argument)?;
+                    }
+                    return Ok(promise);
+                }
+                "sendText" if args.len() == 1 => {
+                    let text = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_send_text",
+                        &[pointer.into(), self.string_abi_type()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(
+                            function,
+                            &[socket.into(), text.into()],
+                            "websocket.sendText",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: WebSocket.sendText did not return a promise")?;
+                    // The runtime copied the text before returning.
+                    self.emit_native_string_argument_release(text, &args[0])?;
+                    return Ok(promise);
+                }
+                "sendBytes" if args.len() == 1 => {
+                    let array_type = Type::Array(Box::new(Type::U8));
+                    let slot = self
+                        .builder
+                        .build_alloca(self.llvm_type(&array_type), "websocket.sendBytes.data")
+                        .map_err(|error| error.to_string())?;
+                    let data = self.emit_expr_as(&args[0], &array_type)?;
+                    self.builder
+                        .build_store(slot, data)
+                        .map_err(|error| error.to_string())?;
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_send_bytes",
+                        &[pointer.into(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(
+                            function,
+                            &[socket.into(), slot.into()],
+                            "websocket.sendBytes",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: WebSocket.sendBytes did not return a promise")?;
+                    // The runtime copied the bytes before returning, so an array
+                    // built for this call has no reader left.
+                    self.emit_async_cleanup_source_expression(data, &array_type, &args[0])?;
+                    return Ok(promise);
+                }
+                "protocol" if args.is_empty() => {
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_protocol",
+                        &[pointer.into()],
+                        Some(self.string_abi_type()),
+                    );
+                    let protocol = self
+                        .builder
+                        .build_call(function, &[socket.into()], "websocket.protocol")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: WebSocket.protocol did not return a string")?;
+                    // The runtime allocates the answer, as it does for a TCP
+                    // address, so the caller owns it.
+                    self.record_owned_native_result(protocol, Type::Str);
+                    return Ok(protocol);
+                }
+                "closeCode" if args.is_empty() => {
+                    let function = self.declare_libc_fn(
+                        "tyrus_websocket_close_code",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let code = self
+                        .builder
+                        .build_call(function, &[socket.into()], "websocket.closeCode")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: WebSocket.closeCode did not return a value")?;
+                    self.record_owned_native_result(code, Type::Optional(Box::new(Type::I32)));
+                    return Ok(code);
+                }
+                _ => return Err(format!("error: unsupported WebSocket method `{method}`")),
+            }
+        }
+
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "ChildProcess")
+        {
+            if !args.is_empty() {
+                return Err(format!("error: ChildProcess.{method} expects 0 arguments"));
+            }
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let child = self.emit_expr(object)?.into_pointer_value();
+            let symbol = match method {
+                "wait" => "tyrus_child_process_wait",
+                "kill" => "tyrus_child_process_kill",
+                _ => return Err(format!("error: unsupported ChildProcess method `{method}`")),
+            };
+            let function = self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+            return self
+                .builder
+                .build_call(function, &[child.into()], &format!("process.{method}"))
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| format!("internal: ChildProcess.{method} did not return a value"));
         }
 
         if matches!(&self.expr_type_hint(object), Some(Type::Named(name)) if name == "FSWatcher")
@@ -1101,6 +1329,20 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     return Ok(self.context.bool_type().const_zero().into());
                 }
+                "stream" if args.is_empty() => {
+                    let duplex = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_duplex",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return self
+                        .builder
+                        .build_call(duplex, &[stream.into()], "net.tcpStream.stream")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or_else(|| "internal: TcpStream.stream returned nothing".to_string());
+                }
                 "read" if args.len() == 1 || args.len() == 2 => {
                     let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
                     let timeout = if args.len() == 2 {
@@ -1117,7 +1359,7 @@ impl<'ctx> Codegen<'ctx> {
                         ],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let result = self
                         .builder
                         .build_call(
                             read,
@@ -1127,7 +1369,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap());
+                        .unwrap();
+                    if args.len() == 2 {
+                        self.release_borrowed_optional_argument(&args[1], timeout);
+                    }
+                    return Ok(result);
                 }
                 "write" if args.len() == 1 || args.len() == 2 => {
                     let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U8)));
@@ -1147,7 +1393,7 @@ impl<'ctx> Codegen<'ctx> {
                         &[pointer.into(), pointer.into(), pointer.into()],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let result = self
                         .builder
                         .build_call(
                             write,
@@ -1157,7 +1403,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap());
+                        .unwrap();
+                    if args.len() == 2 {
+                        self.release_borrowed_optional_argument(&args[1], timeout);
+                    }
+                    return Ok(result);
                 }
                 "shutdown" if args.is_empty() => {
                     let shutdown = self.declare_libc_fn(
@@ -1200,6 +1450,333 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        // `fetch.get(url)`, `fetch.post(url, options)`. The verb decides the
+        // method and everything else is the same request, so this reaches the
+        // one entry point rather than a second one beside it.
+        if let ExprKind::Ident(name) = object.kind() {
+            // The import target, not the source spelling: by the time an
+            // expression reaches code generation the module loader has replaced
+            // `fetch` with the symbol it resolves to. A local shadowing the
+            // name never becomes this one.
+            if name == "__tyrus_http_fetch" {
+                if method == "stream" {
+                    if args.is_empty() || args.len() > 2 {
+                        return Err(format!(
+                            "error: `fetch.stream` expects 1 to 2 argument(s), found {}",
+                            args.len()
+                        ));
+                    }
+                    let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let options = match args.get(1) {
+                        Some(options) => self.emit_fetch_options(Some(options), None)?,
+                        None => pointer.const_null(),
+                    };
+                    let fetch = self.declare_libc_fn(
+                        "tyrus_http_fetch_stream",
+                        &[self.string_abi_type(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(fetch, &[url.into(), options.into()], "http.fetch.stream")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: `fetch.stream` did not return a promise")?;
+                    self.emit_native_string_argument_release(url, &args[0])?;
+                    return Ok(promise);
+                }
+                if let Some(verb_method) = tyrus_core::http_body::fetch_verb_method(method) {
+                    if args.is_empty() || args.len() > 2 {
+                        return Err(format!(
+                            "error: `fetch.{method}` expects 1 to 2 argument(s), found {}",
+                            args.len()
+                        ));
+                    }
+                    let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let options = self.emit_fetch_options(args.get(1), Some(verb_method))?;
+                    let fetch = self.declare_libc_fn(
+                        "tyrus_http_fetch",
+                        &[self.string_abi_type(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let promise = self
+                        .builder
+                        .build_call(fetch, &[url.into(), options.into()], "http.fetch.verb")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: `fetch` did not return a promise")?;
+                    self.emit_native_string_argument_release(url, &args[0])?;
+                    return Ok(promise);
+                }
+            }
+        }
+
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpClientResponse")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let response = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "status" if args.is_empty() => {
+                    let status = self.declare_libc_fn(
+                        "tyrus_http_client_response_status",
+                        &[pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(status, &[response.into()], "http.response.status")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: response status returned nothing")?);
+                }
+                "ok" if args.is_empty() => {
+                    let ok = self.declare_libc_fn(
+                        "tyrus_http_client_response_ok",
+                        &[pointer.into()],
+                        Some(self.context.bool_type().into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(ok, &[response.into()], "http.response.ok")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: response ok returned nothing")?);
+                }
+                "text" if args.is_empty() => {
+                    let text = self.declare_libc_fn(
+                        "tyrus_http_client_response_text",
+                        &[pointer.into()],
+                        Some(self.string_abi_type()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(text, &[response.into()], "http.response.text")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: response text returned nothing")?;
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
+                "header" if args.len() == 1 => {
+                    let name = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                    // The runtime hands back the `string?` already boxed: a
+                    // null pointer for a header the response did not carry, and
+                    // a box that owns its text otherwise. Building that here
+                    // meant branching on a null string and deciding who frees
+                    // it, and the two attempts got opposite halves of that
+                    // wrong, one reading freed memory and one freeing twice.
+                    let header = self.declare_libc_fn(
+                        "tyrus_http_client_response_header",
+                        &[pointer.into(), self.string_abi_type()],
+                        Some(pointer.into()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(
+                            header,
+                            &[response.into(), name.into()],
+                            "http.response.header",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: response header returned nothing")?;
+                    // The box and the text inside it are the caller's now.
+                    // Without this each header read leaked both, once per
+                    // request, which a server calling one is a program that
+                    // grows until it is killed.
+                    self.record_owned_native_result(result, Type::Optional(Box::new(Type::Str)));
+                    return Ok(result);
+                }
+                "bytes" if args.is_empty() => {
+                    let array_type = self
+                        .llvm_type(&Type::Array(Box::new(Type::U8)))
+                        .into_struct_type();
+                    let output = self.entry_alloca(array_type, "http.response.bytes")?;
+                    let bytes = self.declare_libc_fn(
+                        "tyrus_http_client_response_bytes",
+                        &[pointer.into(), pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(
+                            bytes,
+                            &[response.into(), output.into()],
+                            "http.response.bytes.copy",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    return self
+                        .builder
+                        .build_load(array_type, output, "http.response.bytes.value")
+                        .map_err(|error| error.to_string());
+                }
+                "json" => {
+                    let [Type::Named(type_name)] = type_args else {
+                        return Err(
+                            "internal: `json` reaches code generation with its interface named"
+                                .to_string(),
+                        );
+                    };
+                    // The body as text, then the same decoder a
+                    // `T.fromJson(text)` runs. One reader, so a response and a
+                    // string carrying the same document cannot disagree about
+                    // what it says, nor about which field is wrong when it is.
+                    let text = self.declare_libc_fn(
+                        "tyrus_http_client_response_text",
+                        &[pointer.into()],
+                        Some(self.string_abi_type()),
+                    );
+                    let body = self
+                        .builder
+                        .build_call(text, &[response.into()], "http.response.json.text")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: response text returned nothing")?
+                        .into_struct_value();
+                    let decoded = self.emit_automatic_json_decode_value(type_name, body)?;
+                    // The rendered text was built for this call and nothing
+                    // else holds it; what the program keeps is the decoded
+                    // value. Released as the `string` it is: freeing only the
+                    // buffer left the value's own bookkeeping behind, one
+                    // allocation per request.
+                    self.emit_string_release(body)?;
+                    self.record_owned_native_result(
+                        decoded,
+                        Type::Result {
+                            success: Box::new(Type::Named(type_name.clone())),
+                            error: Box::new(Type::Named("JsonError".to_string())),
+                        },
+                    );
+                    return Ok(decoded);
+                }
+                "close" if args.is_empty() => {
+                    let free = self.declare_libc_fn(
+                        "tyrus_http_client_response_free",
+                        &[pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(free, &[response.into()], "http.response.close")
+                        .map_err(|error| error.to_string())?;
+                    // Closing gives the response up, so the frame must stop
+                    // owning it: the drop glue releases whatever the slot still
+                    // holds, and leaving the handle there frees it a second
+                    // time. Writing the null back also makes a second `close()`
+                    // harmless, which is what a program that closes on more
+                    // than one path ends up doing.
+                    if let ExprKind::Ident(name) = object.kind() {
+                        if let Some((slot, _)) = self.async_frame_slot(name) {
+                            self.builder
+                                .build_store(slot, pointer.const_null())
+                                .map_err(|error| error.to_string())?;
+                            self.mark_async_frame_value_initialized(name, false);
+                        }
+                    }
+                    return Ok(self.context.i32_type().const_zero().into());
+                }
+                _ => {}
+            }
+        }
+
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpClientStreamResponse")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let response = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "status" if args.is_empty() => {
+                    let status = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_status",
+                        &[pointer.into()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(status, &[response.into()], "http.stream_response.status")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: streamed response status returned nothing")?);
+                }
+                "ok" if args.is_empty() => {
+                    let ok = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_ok",
+                        &[pointer.into()],
+                        Some(self.context.bool_type().into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(ok, &[response.into()], "http.stream_response.ok")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: streamed response ok returned nothing")?);
+                }
+                "header" if args.len() == 1 => {
+                    let name = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                    let header = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_header",
+                        &[pointer.into(), self.string_abi_type()],
+                        Some(pointer.into()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(
+                            header,
+                            &[response.into(), name.into()],
+                            "http.stream_response.header",
+                        )
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: streamed response header returned nothing")?;
+                    self.record_owned_native_result(result, Type::Optional(Box::new(Type::Str)));
+                    return Ok(result);
+                }
+                "stream" if args.is_empty() => {
+                    let stream = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_stream",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return self
+                        .builder
+                        .build_call(stream, &[response.into()], "http.stream_response.stream")
+                        .map_err(|error| error.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("internal: streamed response body returned nothing".to_string());
+                }
+                "close" if args.is_empty() => {
+                    let free = self.declare_libc_fn(
+                        "tyrus_http_client_stream_response_free",
+                        &[pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(free, &[response.into()], "http.stream_response.close")
+                        .map_err(|error| error.to_string())?;
+                    if let ExprKind::Ident(name) = object.kind() {
+                        if let Some((slot, _)) = self.async_frame_slot(name) {
+                            self.builder
+                                .build_store(slot, pointer.const_null())
+                                .map_err(|error| error.to_string())?;
+                            self.mark_async_frame_value_initialized(name, false);
+                        }
+                    }
+                    return Ok(self.context.i32_type().const_zero().into());
+                }
+                _ => {}
+            }
+        }
+
         if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpListener")
         {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -1216,7 +1793,7 @@ impl<'ctx> Codegen<'ctx> {
                         &[pointer.into(), pointer.into()],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let result = self
                         .builder
                         .build_call(
                             accept,
@@ -1226,7 +1803,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap());
+                        .unwrap();
+                    if args.len() == 1 {
+                        self.release_borrowed_optional_argument(&args[0], timeout);
+                    }
+                    return Ok(result);
                 }
                 "localAddress" if args.is_empty() => {
                     let address = self.declare_libc_fn(
@@ -1288,7 +1869,7 @@ impl<'ctx> Codegen<'ctx> {
                         ],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let result = self
                         .builder
                         .build_call(
                             send,
@@ -1298,7 +1879,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap());
+                        .unwrap();
+                    if args.len() == 3 {
+                        self.release_borrowed_optional_argument(&args[2], timeout);
+                    }
+                    return Ok(result);
                 }
                 "receiveFrom" if args.len() == 1 || args.len() == 2 => {
                     let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
@@ -1316,7 +1901,7 @@ impl<'ctx> Codegen<'ctx> {
                         ],
                         Some(pointer.into()),
                     );
-                    return Ok(self
+                    let result = self
                         .builder
                         .build_call(
                             receive,
@@ -1326,7 +1911,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
-                        .unwrap());
+                        .unwrap();
+                    if args.len() == 2 {
+                        self.release_borrowed_optional_argument(&args[1], timeout);
+                    }
+                    return Ok(result);
                 }
                 "setBroadcast" if args.len() == 1 => {
                     let enabled = self.emit_expr_as(&args[0], &Type::Bool)?;
@@ -1405,7 +1994,7 @@ impl<'ctx> Codegen<'ctx> {
 
         // A function-typed field is callable directly (`obj.onClick(x)`): load
         // the field's function value and call it indirectly.
-        // Algorithm module types — `uf.find(x)`, `bh.push(x)`, etc.
+        // Algorithm module types, `uf.find(x)`, `bh.push(x)`, etc.
         if let Some(ty) = self.expr_type_hint(object) {
             let is_algorithm = matches!(
                 transparent_codegen_type(&ty),
@@ -1544,7 +2133,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// The extension method `object.method(...)` dispatches to, resolved
-    /// read-only from static types — the same lookup `emit_method_call`
+    /// read-only from static types, the same lookup `emit_method_call`
     /// performs before synthesizing its `FnCall`.
     pub(super) fn extension_method_for(
         &self,
@@ -1637,18 +2226,17 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    fn emit_automatic_json_encode(
+    pub(super) fn emit_automatic_json_encode(
         &mut self,
         value: StructValue<'ctx>,
         ty: &Type,
         pretty: bool,
     ) -> Result<StructValue<'ctx>, String> {
-        let Type::Named(name) = ty else {
-            return Err("internal: automatic JSON encoding requires a named interface".to_string());
-        };
+        // A named interface and a union variant's object type are the same
+        // thing here: a list of fields read out of a struct value.
         let fields = self
             .declared_fields_with_index(ty)
-            .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
+            .ok_or_else(|| format!("error: `{ty}` has no fields to encode as a JSON object"))?;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let create = self.declare_libc_fn("tyrus_json_builder_new", &[], Some(pointer.into()));
         let builder = self
@@ -1727,13 +2315,21 @@ impl<'ctx> Codegen<'ctx> {
         Ok(text)
     }
 
-    fn emit_automatic_json_builder_add(
+    pub(super) fn emit_automatic_json_builder_add(
         &mut self,
         builder: PointerValue<'ctx>,
         field: &str,
         value: BasicValueEnum<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
+        // Enums are nominal but travel as their declared scalar value. Handle
+        // them before the general named-object arm, or an enum field is
+        // mistaken for an interface with fields.
+        if let Type::Named(name) = transparent_codegen_type(ty) {
+            if let Some(repr) = self.http_schema_enum_repr(name) {
+                return self.emit_automatic_json_builder_add(builder, field, value, &repr);
+            }
+        }
         match transparent_codegen_type(ty) {
             Type::Array(element) => {
                 let text =
@@ -1759,7 +2355,97 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_string_release(text)?;
                 Ok(())
             }
-            Type::Named(_) => {
+            // A literal type carries its value in the type, but the struct
+            // still stores it, so it renders as whatever primitive it is
+            // written as.
+            Type::Lit(literal) => {
+                let underlying = self.lit_underlying_type(literal);
+                return self.emit_automatic_json_builder_add(builder, field, value, &underlying);
+            }
+            // A discriminated union writes as the object its live variant
+            // already is. There is no envelope: the discriminant is a field
+            // like any other, and it is what tells a reader which variant the
+            // object is.
+            Type::Union(variants) => {
+                let variants = variants.clone();
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .ok_or("internal: automatic JSON encoding outside a function")?;
+                let union_ty = self.union_llvm_type(&variants);
+                let slot = self.entry_alloca(union_ty, "automatic.json.union")?;
+                self.builder
+                    .build_store(slot, value)
+                    .map_err(|error| error.to_string())?;
+                let tag = self.load_union_tag(&variants, slot)?;
+                let blocks = (0..variants.len())
+                    .map(|index| {
+                        self.context.append_basic_block(
+                            function,
+                            &format!("automatic.json.union.variant{index}"),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let done = self
+                    .context
+                    .append_basic_block(function, "automatic.json.union.done");
+                // Tag 0 is the default arm: every tag a union can hold names a
+                // variant, so no arm is left for an impossible value.
+                let cases = blocks
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .map(|(index, block)| {
+                        (
+                            self.context.i8_type().const_int(index as u64, false),
+                            *block,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                self.builder
+                    .build_switch(tag, blocks[0], &cases)
+                    .map_err(|error| error.to_string())?;
+                for (index, variant) in variants.iter().enumerate() {
+                    self.builder.position_at_end(blocks[index]);
+                    let payload = self.load_union_payload(
+                        &variants,
+                        slot,
+                        variant,
+                        "automatic.json.union.value",
+                    )?;
+                    let text = self.emit_automatic_json_encode(
+                        payload.into_struct_value(),
+                        variant,
+                        false,
+                    )?;
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let add = self.declare_libc_fn(
+                        "tyrus_json_builder_add_raw",
+                        &[
+                            pointer.into(),
+                            self.string_abi_type(),
+                            self.string_abi_type(),
+                        ],
+                        Some(self.context.i32_type().into()),
+                    );
+                    let key = self.const_string_abi(field, "automatic.json.union.key");
+                    self.builder
+                        .build_call(
+                            add,
+                            &[builder.into(), key.into(), text.into()],
+                            "automatic.json.add_union",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    self.emit_string_release(text)?;
+                    self.builder
+                        .build_unconditional_branch(done)
+                        .map_err(|error| error.to_string())?;
+                }
+                self.builder.position_at_end(done);
+                return Ok(());
+            }
+            Type::Named(_) | Type::Object(_) => {
                 let text = self.emit_automatic_json_encode(value.into_struct_value(), ty, false)?;
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                 let add = self.declare_libc_fn(
@@ -1786,7 +2472,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn emit_automatic_json_array_encode(
+    pub(super) fn emit_automatic_json_array_encode(
         &mut self,
         array: StructValue<'ctx>,
         element: &Type,
@@ -1944,7 +2630,7 @@ impl<'ctx> Codegen<'ctx> {
                     .into(),
                 self.context.i64_type().into(),
             ),
-            Type::I64 => (
+            Type::I64 | Type::Isize => (
                 "tyrus_json_array_builder_add_i64",
                 value.into_int_value().into(),
                 self.context.i64_type().into(),
@@ -1961,7 +2647,7 @@ impl<'ctx> Codegen<'ctx> {
                     .into(),
                 self.context.i64_type().into(),
             ),
-            Type::U64 => (
+            Type::U64 | Type::Usize => (
                 "tyrus_json_array_builder_add_u64",
                 value.into_int_value().into(),
                 self.context.i64_type().into(),
@@ -2000,7 +2686,91 @@ impl<'ctx> Codegen<'ctx> {
                     pointer.into(),
                 )
             }
-            Type::Named(_) => {
+            // A literal type carries its value in the type, but the struct
+            // still stores it, so it renders as whatever primitive it is
+            // written as.
+            Type::Lit(literal) => {
+                let underlying = self.lit_underlying_type(literal);
+                return self.emit_automatic_json_array_add(builder, value, &underlying);
+            }
+            // A discriminated union writes as the object its live variant
+            // already is. There is no envelope: the discriminant is a field
+            // like any other, and it is what tells a reader which variant the
+            // object is.
+            Type::Union(variants) => {
+                let variants = variants.clone();
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .ok_or("internal: automatic JSON encoding outside a function")?;
+                let union_ty = self.union_llvm_type(&variants);
+                let slot = self.entry_alloca(union_ty, "automatic.json.union")?;
+                self.builder
+                    .build_store(slot, value)
+                    .map_err(|error| error.to_string())?;
+                let tag = self.load_union_tag(&variants, slot)?;
+                let blocks = (0..variants.len())
+                    .map(|index| {
+                        self.context.append_basic_block(
+                            function,
+                            &format!("automatic.json.union.variant{index}"),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let done = self
+                    .context
+                    .append_basic_block(function, "automatic.json.union.done");
+                // Tag 0 is the default arm: every tag a union can hold names a
+                // variant, so no arm is left for an impossible value.
+                let cases = blocks
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .map(|(index, block)| {
+                        (
+                            self.context.i8_type().const_int(index as u64, false),
+                            *block,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                self.builder
+                    .build_switch(tag, blocks[0], &cases)
+                    .map_err(|error| error.to_string())?;
+                for (index, variant) in variants.iter().enumerate() {
+                    self.builder.position_at_end(blocks[index]);
+                    let payload = self.load_union_payload(
+                        &variants,
+                        slot,
+                        variant,
+                        "automatic.json.union.value",
+                    )?;
+                    let text = self.emit_automatic_json_encode(
+                        payload.into_struct_value(),
+                        variant,
+                        false,
+                    )?;
+                    let add = self.declare_libc_fn(
+                        "tyrus_json_array_builder_add_raw",
+                        &[pointer.into(), self.string_abi_type()],
+                        Some(self.context.i32_type().into()),
+                    );
+                    self.builder
+                        .build_call(
+                            add,
+                            &[builder.into(), text.into()],
+                            "automatic.json.array.add_union",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    self.emit_string_release(text)?;
+                    self.builder
+                        .build_unconditional_branch(done)
+                        .map_err(|error| error.to_string())?;
+                }
+                self.builder.position_at_end(done);
+                return Ok(());
+            }
+            Type::Named(_) | Type::Object(_) => {
                 let text = self.emit_automatic_json_encode(value.into_struct_value(), ty, false)?;
                 let add = self.declare_libc_fn(
                     "tyrus_json_array_builder_add_raw",
@@ -2038,7 +2808,7 @@ impl<'ctx> Codegen<'ctx> {
             other => {
                 return Err(format!(
                     "internal: unsupported automatic JSON array element `{other}`"
-                ))
+                ));
             }
         };
         let add = self.declare_libc_fn(
@@ -2074,7 +2844,22 @@ impl<'ctx> Codegen<'ctx> {
         type_name: &str,
         input: StructValue<'ctx>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let value_type = Type::Named(type_name.to_string());
+        self.emit_automatic_json_decode_type(&Type::Named(type_name.to_string()), input)
+    }
+
+    /// The same decoding, for a shape that has no name of its own.
+    ///
+    /// A union variant is an object type written inline, and reading one back
+    /// is reading its fields: the only thing the named path adds is the name in
+    /// the diagnostics.
+    fn emit_automatic_json_decode_type(
+        &mut self,
+        value_type: &Type,
+        input: StructValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let value_type = value_type.clone();
+        let type_name = value_type.to_string();
+        let type_name = type_name.as_str();
         let variants = vec![value_type.clone(), Type::Named("JsonError".to_string())];
         let union_type = self.union_llvm_type(&variants);
         let result_slot = self.entry_alloca(union_type, "automatic.json.result")?;
@@ -2198,7 +2983,19 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
 
         self.builder.position_at_end(known);
-        let mut decoded = self.llvm_type(&value_type).into_struct_type().get_undef();
+        // Zeroed rather than undefined, because a failure part way through the
+        // fields now releases what the earlier ones decoded, and that release
+        // reads every field: an undefined one would be freed as whatever
+        // happened to be in the register. Zero is the value a `string` release
+        // treats as owning nothing, so the fields not reached cost nothing.
+        let mut decoded = self.llvm_type(&value_type).into_struct_type().const_zero();
+        // One slot for every failure exit below to release through. A field
+        // that fails leaves the fields before it decoded and owned by nobody,
+        // since the object is never returned and nothing downstream can release
+        // it: every malformed document leaked whatever it got through first,
+        // which is a leak an untrusted caller chooses the size of.
+        let partial_slot =
+            self.entry_alloca(self.llvm_type(&value_type), "automatic.json.partial")?;
         for (index, field) in declared {
             let field_type = field_storage_type(&field);
             if let Type::Optional(inner) = transparent_codegen_type(&field_type) {
@@ -2286,6 +3083,10 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .map_err(|error| error.to_string())?;
                 self.builder
+                    .build_store(partial_slot, decoded)
+                    .map_err(|error| error.to_string())?;
+                self.emit_async_drop_value_in_place(function, partial_slot, &value_type)?;
+                self.builder
                     .build_unconditional_branch(done)
                     .map_err(|error| error.to_string())?;
 
@@ -2368,10 +3169,61 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .map_err(|error| error.to_string())?;
             self.builder
+                .build_store(partial_slot, decoded)
+                .map_err(|error| error.to_string())?;
+            self.emit_async_drop_value_in_place(function, partial_slot, &value_type)?;
+            self.builder
                 .build_unconditional_branch(done)
                 .map_err(|error| error.to_string())?;
 
             self.builder.position_at_end(type_error);
+            // A discriminant naming no declared variant is its own answer, not
+            // a type mismatch: the field is an object of the right general
+            // shape, and what it says it is names nothing this union declares.
+            let unknown_variant = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    status,
+                    self.context.i32_type().const_int(3, false),
+                    "automatic.json.field.unknown_variant",
+                )
+                .map_err(|error| error.to_string())?;
+            let unknown_variant_error = self
+                .context
+                .append_basic_block(function, "automatic.json.unknown_variant");
+            let other_type_error = self
+                .context
+                .append_basic_block(function, "automatic.json.other_type_error");
+            self.builder
+                .build_conditional_branch(unknown_variant, unknown_variant_error, other_type_error)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(unknown_variant_error);
+            self.emit_automatic_json_error(
+                result_slot,
+                &variants,
+                "ERR_JSON_UNKNOWN_VARIANT",
+                "JSON names a variant this union does not declare",
+                &field.name,
+            )?;
+            let free = self.declare_libc_fn("tyrus_json_document_free", &[pointer.into()], None);
+            self.builder
+                .build_call(
+                    free,
+                    &[document.into()],
+                    "automatic.json.document.free.unknown_variant",
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(partial_slot, decoded)
+                .map_err(|error| error.to_string())?;
+            self.emit_async_drop_value_in_place(function, partial_slot, &value_type)?;
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(other_type_error);
             let is_out_of_range = self
                 .builder
                 .build_int_compare(
@@ -2408,6 +3260,10 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .map_err(|error| error.to_string())?;
             self.builder
+                .build_store(partial_slot, decoded)
+                .map_err(|error| error.to_string())?;
+            self.emit_async_drop_value_in_place(function, partial_slot, &value_type)?;
+            self.builder
                 .build_unconditional_branch(done)
                 .map_err(|error| error.to_string())?;
 
@@ -2427,6 +3283,10 @@ impl<'ctx> Codegen<'ctx> {
                     "automatic.json.document.free.error",
                 )
                 .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(partial_slot, decoded)
+                .map_err(|error| error.to_string())?;
+            self.emit_async_drop_value_in_place(function, partial_slot, &value_type)?;
             self.builder
                 .build_unconditional_branch(done)
                 .map_err(|error| error.to_string())?;
@@ -2483,15 +3343,26 @@ impl<'ctx> Codegen<'ctx> {
             Type::F64 => "tyrus_json_document_get_f64",
             Type::Decimal => "tyrus_json_document_get_decimal",
             Type::Array(element) => {
-                return self.emit_automatic_json_array_field(document, field, element)
+                return self.emit_automatic_json_array_field(document, field, element);
             }
             Type::Named(name) => {
-                return self.emit_automatic_json_nested_field(document, field, name)
+                return self.emit_automatic_json_nested_field(document, field, name);
+            }
+            Type::Union(variants) => {
+                let variants = variants.clone();
+                return self.emit_automatic_json_union_field(document, field, &variants);
+            }
+            // A literal-typed field stores its underlying value, and reads back
+            // as one. That the value is the declared literal was settled before
+            // this point, by the discriminant comparison that chose the variant.
+            Type::Lit(literal) => {
+                let underlying = self.lit_underlying_type(literal);
+                return self.emit_automatic_json_field(document, field, &underlying);
             }
             other => {
                 return Err(format!(
                     "internal: unsupported automatic JSON field type `{other}`"
-                ))
+                ));
             }
         };
         let get = self.declare_libc_fn(
@@ -2514,7 +3385,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok((out, status))
     }
 
-    fn emit_automatic_json_nested_field(
+    pub(super) fn emit_automatic_json_nested_field(
         &mut self,
         document: PointerValue<'ctx>,
         field: &str,
@@ -2633,7 +3504,271 @@ impl<'ctx> Codegen<'ctx> {
         Ok((out, status.as_basic_value().into_int_value()))
     }
 
-    fn emit_automatic_json_array_field(
+    /// Reads a discriminated union field back out of a JSON object.
+    ///
+    /// The discriminant is what says which variant arrived, so it is read
+    /// first, as text: `"done"`, `2` and `true` all compare the same way
+    /// against the literal each variant declares. A value matching no variant
+    /// is refused rather than guessed at, which is the whole point of writing
+    /// the discriminant on the wire.
+    ///
+    /// Reports through the same `(slot, status)` contract as the other field
+    /// readers: 0 decoded, 1 missing, 2 present but unusable.
+    pub(super) fn emit_automatic_json_union_field(
+        &mut self,
+        document: PointerValue<'ctx>,
+        field: &str,
+        variants: &[Type],
+    ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let union_type = Type::Union(variants.to_vec());
+        let discriminant = tyrus_core::automatic_data_methods::union_discriminant_field(variants)
+            .ok_or_else(|| {
+            format!("error: `{field}` is not a discriminated union, so it has no variant to read")
+        })?;
+        let out = self.entry_alloca(self.llvm_type(&union_type), "automatic.json.union.out")?;
+        let status_slot = self.entry_alloca(i32_type, "automatic.json.union.status")?;
+        self.builder
+            .build_store(status_slot, i32_type.const_int(2, false))
+            .map_err(|error| error.to_string())?;
+        let key = self.const_string_abi(field, "automatic.json.union.key");
+        let raw_get = self.declare_libc_fn(
+            "tyrus_json_document_get_raw",
+            &[pointer.into(), self.string_abi_type()],
+            Some(self.string_abi_type()),
+        );
+        let raw = self
+            .builder
+            .build_call(
+                raw_get,
+                &[document.into(), key.into()],
+                "automatic.json.union.raw",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: JSON raw getter did not return text")?
+            .into_struct_value();
+        let raw_data = self
+            .builder
+            .build_extract_value(raw, 0, "automatic.json.union.raw.data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: union JSON decoding outside a function")?;
+        let present = self
+            .context
+            .append_basic_block(function, "automatic.json.union.present");
+        let missing = self
+            .context
+            .append_basic_block(function, "automatic.json.union.missing");
+        let done = self
+            .context
+            .append_basic_block(function, "automatic.json.union.done");
+        // The tag is read on one path and released on the path everything
+        // converges to, and those are not the same block: `missing` reaches
+        // `done` without ever having a tag. Parked in a slot for that reason,
+        // and emptied here, before the branch, because this is the last point
+        // that dominates both. Releasing a value that owns nothing costs
+        // nothing, so the path with no tag pays for none of it.
+        let tag_slot =
+            self.entry_alloca(self.string_abi_type(), "automatic.json.union.tag.slot")?;
+        self.builder
+            .build_store(tag_slot, self.null_string())
+            .map_err(|error| error.to_string())?;
+        let exists = self
+            .builder
+            .build_is_not_null(raw_data, "automatic.json.union.exists")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(exists, present, missing)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(missing);
+        self.builder
+            .build_store(status_slot, i32_type.const_int(1, false))
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(present);
+        let discriminant_key =
+            self.const_string_abi(&discriminant, "automatic.json.union.discriminant.key");
+        let tag_reader = self.declare_libc_fn(
+            "tyrus_json_variant_tag",
+            &[self.string_abi_type(), self.string_abi_type()],
+            Some(self.string_abi_type()),
+        );
+        let tag_text = self
+            .builder
+            .build_call(
+                tag_reader,
+                &[raw.into(), discriminant_key.into()],
+                "automatic.json.union.tag",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: JSON variant tag reader did not return text")?
+            .into_struct_value();
+        // `tyrus_json_variant_tag` renders the discriminant into a fresh string
+        // and hands it over. Nothing released it, so every union decoded from
+        // JSON leaked its tag: a handful of bytes per document, and a service
+        // decoding one per request grows until it is killed.
+        self.builder
+            .build_store(tag_slot, tag_text)
+            .map_err(|error| error.to_string())?;
+        // No discriminant to read means the field is not a variant object at
+        // all: a number, an array, an object without the field. That is a type
+        // mismatch, and keeping it apart from "the discriminant names nothing"
+        // is what makes the second answer worth having.
+        let tag_data = self
+            .builder
+            .build_extract_value(tag_text, 0, "automatic.json.union.tag.data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let has_tag = self
+            .builder
+            .build_is_not_null(tag_data, "automatic.json.union.has_tag")
+            .map_err(|error| error.to_string())?;
+        let compare = self
+            .context
+            .append_basic_block(function, "automatic.json.union.compare");
+        let shapeless = self
+            .context
+            .append_basic_block(function, "automatic.json.union.shapeless");
+        self.builder
+            .build_conditional_branch(has_tag, compare, shapeless)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(shapeless);
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(compare);
+        // Each variant in turn: compare the discriminant, and on a match decode
+        // that variant's object shape from the same text.
+        let mut next_test = self
+            .context
+            .append_basic_block(function, "automatic.json.union.variant0");
+        self.builder
+            .build_unconditional_branch(next_test)
+            .map_err(|error| error.to_string())?;
+        for (index, variant) in variants.iter().enumerate() {
+            self.builder.position_at_end(next_test);
+            let literal = tyrus_core::automatic_data_methods::union_variant_discriminant_text(
+                variant,
+                &discriminant,
+            )
+            .ok_or_else(|| {
+                format!("error: variant {index} of `{field}` has no discriminant to compare")
+            })?;
+            let expected = self.const_string_abi(&literal, "automatic.json.union.literal");
+            let matches = self.emit_string_equals(
+                tag_text,
+                expected.into_struct_value(),
+                "automatic.json.union.matches",
+            )?;
+            let decode = self
+                .context
+                .append_basic_block(function, "automatic.json.union.decode");
+            let following = if index + 1 < variants.len() {
+                self.context
+                    .append_basic_block(function, "automatic.json.union.variant_next")
+            } else {
+                self.context
+                    .append_basic_block(function, "automatic.json.union.unknown")
+            };
+            self.builder
+                .build_conditional_branch(matches, decode, following)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(decode);
+            let result = self.emit_automatic_json_decode_type(variant, raw)?;
+            let result_variants = vec![variant.clone(), Type::Named("JsonError".to_string())];
+            let result_slot = self.entry_alloca(
+                self.union_llvm_type(&result_variants),
+                "automatic.json.union.variant.result",
+            )?;
+            self.builder
+                .build_store(result_slot, result)
+                .map_err(|error| error.to_string())?;
+            let result_tag = self.load_union_tag(&result_variants, result_slot)?;
+            let decoded = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    result_tag,
+                    self.context.i8_type().const_zero(),
+                    "automatic.json.union.variant.decoded",
+                )
+                .map_err(|error| error.to_string())?;
+            let stored = self
+                .context
+                .append_basic_block(function, "automatic.json.union.variant.stored");
+            let rejected = self
+                .context
+                .append_basic_block(function, "automatic.json.union.variant.rejected");
+            self.builder
+                .build_conditional_branch(decoded, stored, rejected)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(stored);
+            let payload = self.load_union_payload(
+                &result_variants,
+                result_slot,
+                variant,
+                "automatic.json.union.variant.value",
+            )?;
+            self.store_union_variant(variants, out, index as u8, payload)?;
+            self.builder
+                .build_store(status_slot, i32_type.const_zero())
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(rejected);
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(|error| error.to_string())?;
+
+            next_test = following;
+        }
+        // No variant claimed the discriminant.
+        self.builder.position_at_end(next_test);
+        self.builder
+            .build_store(status_slot, i32_type.const_int(3, false))
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(done);
+        self.emit_string_release(raw)?;
+        let tag = self
+            .builder
+            .build_load(
+                self.string_abi_type(),
+                tag_slot,
+                "automatic.json.union.tag.owned",
+            )
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        self.emit_string_release(tag)?;
+        let status = self
+            .builder
+            .build_load(i32_type, status_slot, "automatic.json.union.status.value")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        Ok((out, status))
+    }
+
+    pub(super) fn emit_automatic_json_array_field(
         &mut self,
         document: PointerValue<'ctx>,
         field: &str,
@@ -2904,16 +4039,16 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Str => "tyrus_json_array_get_string",
                 Type::Bool => "tyrus_json_array_get_bool",
                 Type::I32 => "tyrus_json_array_get_i32",
-                Type::I64 => "tyrus_json_array_get_i64",
+                Type::I64 | Type::Isize => "tyrus_json_array_get_i64",
                 Type::U32 => "tyrus_json_array_get_u32",
-                Type::U64 => "tyrus_json_array_get_u64",
+                Type::U64 | Type::Usize => "tyrus_json_array_get_u64",
                 Type::F32 => "tyrus_json_array_get_f32",
                 Type::F64 => "tyrus_json_array_get_f64",
                 Type::Decimal => "tyrus_json_array_get_decimal",
                 other => {
                     return Err(format!(
                         "internal: unsupported automatic JSON array element `{other}`"
-                    ))
+                    ));
                 }
             };
             let get_element = self.declare_libc_fn(
@@ -3490,7 +4625,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// The result type of an extension method call. Dispatch lowers the call to
-    /// a plain function, so the type is that function's return type — looked up
+    /// a plain function, so the type is that function's return type, looked up
     /// exactly like `expr_type_hint`'s `FnCall` arm does, covering both a
     /// method with an inline body (a `fn_signatures` entry) and a shorthand
     /// binding to a `const` arrow (a closure-typed variable).
@@ -3533,7 +4668,7 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
-        // Case 1: Direct namespace call — `digest.sha256(data)`
+        // Case 1: Direct namespace call, `digest.sha256(data)`
         // The object is an Ident whose type is a crypto namespace.
         if let ExprKind::Ident(namespace) = object.kind() {
             if matches!(
@@ -3585,7 +4720,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // Case 1b: DigestStream instance method — `stream.update(data)`, `stream.digest()`, `stream.reset()`
+        // Case 1b: DigestStream instance method, `stream.update(data)`, `stream.digest()`, `stream.reset()`
         if ty_name == "DigestStream" {
             if let Some(target) = tyrus_core::crypto::digest_stream_method_target(method) {
                 // Prepend the object (self) to the args for the runtime call.
@@ -3595,7 +4730,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // Case 2: Nested namespace — `cipher.aes.encrypt(data, key)`
+        // Case 2: Nested namespace, `cipher.aes.encrypt(data, key)`
         // The object is a FieldAccess { object: "cipher", field: "aes" }.
         // Resolve the inner type (e.g., "CipherAesNamespace") and look up the method.
         if let ExprKind::FieldAccess {
@@ -3621,7 +4756,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // Algorithm module types — `uf.find(x)`, `uf.union(x, y)`, etc.
+        // Algorithm module types, `uf.find(x)`, `uf.union(x, y)`, etc.
         if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
             return Some(result);
         }
@@ -3952,7 +5087,7 @@ impl<'ctx> Codegen<'ctx> {
                     // `emit_print_value_inline_to`, like every other type. It
                     // used to be special-cased here, reachable only for a bare
                     // variable, and it `return`ed instead of continuing the
-                    // loop — which silently dropped every later argument and
+                    // loop, which silently dropped every later argument and
                     // the trailing newline.
                     let val = self.emit_expr(arg)?;
                     self.emit_print_value_inline_to(
@@ -4239,7 +5374,7 @@ impl<'ctx> Codegen<'ctx> {
             let text = self.emit_format_f64(float);
             self.emit_print_string_to(text, output);
             // `emit_format_f64` hands back a fresh `malloc`'d buffer every
-            // call and never registers or frees it itself — deliberately,
+            // call and never registers or frees it itself, deliberately,
             // since its other callers (a template literal's interpolation)
             // already track and free it on their own terms. This one never
             // did: every `console.log` of a plain float, or a float nested
@@ -4310,7 +5445,7 @@ impl<'ctx> Codegen<'ctx> {
                 // use is a runtime question. The value has to be back in
                 // memory for that: the tag and the payload are read by
                 // `getelementptr`, and a value that arrived by `extractvalue`
-                // — an interface field, a call result, an element — has no
+                // (an interface field, a call result, an element) has no
                 // address of its own.
                 Type::Union(variants) => {
                     let slot = self
@@ -4323,8 +5458,19 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_console_log_union(slot, &variants, output)?;
                 }
                 other => {
+                    // Not "internal": nothing is inconsistent here, printing
+                    // simply has no rendering for this type. Saying "internal"
+                    // told the reader their compiler was broken, and the type
+                    // was printed with the module prefix code generation adds,
+                    // so the name in the message was not the name they wrote.
+                    let name = match &other {
+                        Type::Named(name) => {
+                            tyrus_core::module_loader::original_global_name(name).to_string()
+                        }
+                        other => other.to_string(),
+                    };
                     return Err(format!(
-                        "internal: cannot print a value of type `{other}`; printing it emitted nothing at all"
+                        "error: `console.log` cannot render a value of type `{name}` yet; format the parts you want to see, or add a `toString()` to the type"
                     ));
                 }
             }
@@ -4537,8 +5683,8 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_value()
     }
 
-    /// Format a float with an exact decimal-place count — the template
-    /// literal `${x:.Nf}` specifier — instead of the shortest round-trip
+    /// Format a float with an exact decimal-place count, the template
+    /// literal `${x:.Nf}` specifier, instead of the shortest round-trip
     /// rendering `emit_format_f64` produces.
     pub(super) fn emit_format_f64_precision(
         &self,
@@ -4579,8 +5725,8 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_value()
     }
 
-    /// Format an integer zero-padded to a total width — the template literal
-    /// `${x:0Nd}` specifier — widening to 128 bits first exactly like the
+    /// Format an integer zero-padded to a total width, the template literal
+    /// `${x:0Nd}` specifier, widening to 128 bits first exactly like the
     /// plain (unformatted) integer path does, so a narrow or unsigned type
     /// renders correctly through the same varargs call.
     pub(super) fn emit_format_int_padded(
@@ -4628,7 +5774,7 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_value()
     }
 
-    /// Render a `char` — a code point in a 32-bit integer — as its UTF-8 text.
+    /// Render a `char` (a code point in a 32-bit integer) as its UTF-8 text.
     pub(super) fn emit_format_char(&self, code_point: IntValue<'ctx>) -> StructValue<'ctx> {
         let i32_type = self.context.i32_type();
         let format_fn = self.declare_libc_fn(
@@ -4701,7 +5847,7 @@ impl<'ctx> Codegen<'ctx> {
     /// `printf("%s")`.
     ///
     /// `%s` reads until the first NUL byte, so it printed a prefix of any
-    /// string that held one — the truncation this representation exists to
+    /// string that held one, the truncation this representation exists to
     /// remove. `tyrus_print_str` writes exactly `byte_len` bytes, through the
     /// same libc stream `printf` writes to, so a line assembled from several
     /// calls still comes out in order.
@@ -4725,7 +5871,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
-    /// Print a string wrapped in double quotes — how a string reads when it is
+    /// Print a string wrapped in double quotes, how a string reads when it is
     /// nested inside an array, tuple or object rather than logged on its own.
     fn emit_print_string_quoted_to(&self, value: StructValue<'ctx>, output: ConsoleOutput) {
         self.emit_literal_to("\"", "print.str.open", output);
@@ -4763,7 +5909,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Print an interface/struct value as `{ field: value, ... }`. An optional
     /// field that is absent (`null`) is omitted entirely, matching how an unset
-    /// optional property reads in TypeScript — so separators are decided at
+    /// optional property reads in TypeScript, so separators are decided at
     /// runtime via a `printed` flag.
     fn emit_print_struct_to(
         &self,
@@ -5041,7 +6187,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// C varargs promote anything narrower than `int` to `int`, so an `i8`/`i16`
-    /// value must be widened before it reaches `printf` — extended with its sign
+    /// value must be widened before it reaches `printf`, extended with its sign
     /// when the source type is signed, with zeroes when it is unsigned.
     fn promote_int_for_printf(&self, value: IntValue<'ctx>, unsigned: bool) -> IntValue<'ctx> {
         let i32_type = self.context.i32_type();
@@ -5467,70 +6613,8 @@ fn string_method_allocates(method: &str) -> bool {
     )
 }
 
-/// Whether an array method returns a newly allocated array the caller owns.
-///
-/// Methods that mutate in place (`push`, `sort`, `reverse`) hand back the same
-/// buffer the receiver already owns, and freeing that would be a double free.
-/// Methods returning a scalar (`length`, `indexOf`, `includes`) allocate
-/// nothing.
-///
-/// `join` builds a fresh `string`, not an array — its result is `Type::Str`,
-/// not `Type::Array`/`Type::Tuple`, so the call site widens its own type
-/// filter to cover it too; the name only needs to be here.
-///
-/// `at`/`pop`/`shift`/`find`/`findLast` box a fresh `T?` (the compiler's
-/// nullable-pointer representation), for any element type including a
-/// `Copy` one — the call site picks the release plan per method, since
-/// `pop`/`shift` genuinely remove the element (full ownership transfers to
-/// the box) while `at`/`find`/`findLast` leave the array unchanged (the box
-/// is a fresh allocation, but a `string` element inside it is still an alias
-/// the array itself will free later — only the box may be released, never
-/// what it points to).
-pub(super) fn array_method_allocates(method: &str) -> bool {
-    matches!(
-        method,
-        "map"
-            | "filter"
-            | "partition"
-            | "windows"
-            | "scan"
-            | "unique"
-            | "uniqueBy"
-            | "groupBy"
-            | "cartesianProduct"
-            | "zip"
-            | "transpose"
-            | "slice"
-            | "concat"
-            | "flat"
-            | "flatMap"
-            | "toReversed"
-            | "shuffle"
-            | "sample"
-            | "toSorted"
-            | "sortedBy"
-            | "with"
-            | "splice"
-            | "values"
-            | "splitAt"
-            | "join"
-            | "keys"
-            | "entries"
-            | "at"
-            | "random"
-            | "first"
-            | "last"
-            | "avg"
-            | "avgBy"
-            | "pop"
-            | "shift"
-            | "find"
-            | "findLast"
-    )
-}
-
 /// Whether an `tyrus:algorithm` method hands back a freshly allocated value
-/// that the caller owns — the `getSuffixArray` and `queryPath` result
+/// that the caller owns, the `getSuffixArray` and `queryPath` result
 /// buffers, for now.
 pub(super) fn algorithm_method_allocates(method: &str) -> bool {
     matches!(method, "getSuffixArray" | "queryPath")

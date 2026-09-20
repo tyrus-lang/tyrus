@@ -13,6 +13,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Tells this binary's scratch projects apart. A name built only from a
+/// timestamp collided whenever two tests reached it inside the same tick, and
+/// since `Drop` removes the whole directory, the loser's binary was gone by the
+/// time it tried to run: `NotFound` from a build that had just succeeded. The
+/// process id and this counter make the name unique by construction, and the
+/// timestamp stays to keep a directory left behind by a crashed run, under a
+/// process id the system later reused, from being adopted as if it were ours.
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// A value that must never appear in a diagnostic, a binary, or an artifact.
 const SECRET: &str = "sk-live-9f3a7c21-do-not-leak";
 
@@ -24,10 +33,15 @@ struct SealedProject {
 
 impl SealedProject {
     fn new(label: &str, env_file: &str, main: &str) -> Self {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let suffix = format!(
+            "{}-{}-{}",
+            std::process::id(),
+            PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
         let name = format!("sealed-{label}-{suffix}");
         let root = std::env::temp_dir().join(&name);
         let config_home = root.join("config-home");
@@ -183,7 +197,7 @@ fn a_process_environment_variable_does_not_override_a_sealed_value() {
 }
 
 /// Validator decorations run against a sealed env exactly as they do against a
-/// plain one — and the diagnostic that reports a failure must name the variable
+/// plain one, and the diagnostic that reports a failure must name the variable
 /// and the rule without ever echoing the value. A failing build writes straight
 /// into a CI log, and the code frame prints the line it points at, so redaction
 /// has to reach the frame and not only the message.
@@ -231,8 +245,8 @@ fn a_failing_validator_on_a_sealed_env_never_prints_the_value() {
 }
 
 /// The binary refuses a sealed artifact it was not built for. The fingerprint
-/// binds the executable to the key that sealed the file, so rotating the key —
-/// which reseals the env under a new one — must make the previously built binary
+/// binds the executable to the key that sealed the file, so rotating the key,
+/// which reseals the env under a new one, must make the previously built binary
 /// abort rather than run against an artifact it cannot vouch for.
 #[test]
 fn a_binary_rejects_a_sealed_artifact_sealed_under_another_key() {

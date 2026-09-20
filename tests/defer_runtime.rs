@@ -5,6 +5,15 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Tells this binary's scratch projects apart. A name built only from a
+/// timestamp collided whenever two tests reached it inside the same tick, and
+/// since `Drop` removes the whole directory, the loser's binary was gone by the
+/// time it tried to run: `NotFound` from a build that had just succeeded. The
+/// process id and this counter make the name unique by construction, and the
+/// timestamp stays to keep a directory left behind by a crashed run, under a
+/// process id the system later reused, from being adopted as if it were ours.
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct DeferProject {
     root: PathBuf,
     name: String,
@@ -12,10 +21,15 @@ struct DeferProject {
 
 impl DeferProject {
     fn new(source: &str) -> Self {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let suffix = format!(
+            "{}-{}-{}",
+            std::process::id(),
+            PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
         let name = format!("defer-runtime-{suffix}");
         let root = std::env::temp_dir().join(&name);
         fs::create_dir_all(root.join("src")).unwrap();
@@ -131,14 +145,14 @@ function main(): void {
 /// finalizers exactly like a `return` does.
 ///
 /// Every other case in this file leaves its function through `return`, `break`,
-/// `continue` or error propagation, and all of them worked — which is why this
+/// `continue` or error propagation, and all of them worked, which is why this
 /// gap survived: the terminator the generator builds for an implicit exit is
 /// what makes the block terminated, and `pop_scope` skips a terminated block,
 /// so the finalizers were dropped with no diagnostic anywhere. A `defer` that
 /// closes a file or releases a lock simply did not run.
 ///
 /// The four shapes are the four places that terminator is built: a plain
-/// function, an arrow function, the entry `main`, and a specialized generic —
+/// function, an arrow function, the entry `main`, and a specialized generic,
 /// the last one stayed broken after the first three were fixed, because it is
 /// emitted by its own path.
 #[test]
@@ -182,7 +196,7 @@ function main(): void {
 /// A closure's finalizers belong to the closure, not to whoever created it.
 ///
 /// Code generation swaps every per-function state stack when it emits a
-/// closure body — locals, owned natives, string-array ownership, and the rest —
+/// closure body, locals, owned natives, string-array ownership, and the rest,
 /// so the closure cannot disturb the function around it. The deferred-finalizer
 /// stack was missing from that list, so a `defer` inside a closure registered
 /// itself in the *enclosing* function's scope.

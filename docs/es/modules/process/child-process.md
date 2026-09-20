@@ -1,0 +1,27 @@
+---
+title: ChildProcess
+description: Controla un proceso hijo y transporta sus streams estándar.
+---
+
+# ChildProcess
+
+`ChildProcess` posee un programa externo iniciado y expone sus descriptores estándar como streams separados por capacidad.
+
+<SignatureBlock>ChildProcess</SignatureBlock>
+
+## Miembros
+
+| Miembro | Firma | Finalidad |
+| --- | --- | --- |
+| `pid` | `u32` | Identificador del proceso en el sistema operativo. |
+| `stdin` | `WritableStream<u8[]>` | Envía bytes a la entrada estándar. |
+| `stdout` | `ReadableStream<u8[]>` | Recibe bytes de la salida estándar. |
+| `stderr` | `ReadableStream<u8[]>` | Recibe bytes del error estándar. |
+| `wait` | `() => Promise<i32>` | Se resuelve con el código de salida. |
+| `kill` | `() => Promise<void>` | Solicita la terminación de un hijo en ejecución. |
+
+## Uso y errores
+
+<!-- @include: ../../../.fragments/modules/process/child-process.md -->
+
+Cerrar `stdin` entrega EOF sin cerrar la salida. Los streams de salida y error permanecen legibles después de `kill()` para drenar bytes aceptados. Liberar el último handle termina y recolecta un hijo todavía en ejecución.

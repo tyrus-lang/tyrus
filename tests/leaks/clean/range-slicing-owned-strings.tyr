@@ -2,7 +2,7 @@
 // codegen with `.concat()`, `.toReversed()`, `.with()` and `.values()`. All
 // five previously corrupted memory for a `string[]` receiver: the shared
 // runtime helper (`tyrus_array_slice`/`tyrus_array_concat`/`tyrus_array_with`)
-// did a raw byte copy of each element, which only duplicates the pointer —
+// did a raw byte copy of each element, which only duplicates the pointer,
 // never the string it points to. The destination array still unconditionally
 // frees its own elements at scope exit, so a heap-owned string got freed
 // twice, and a literal array's static (`.rodata`) string got freed at all
@@ -12,8 +12,8 @@
 // `tyrus_array_with_owned_strings`) that `strdup` every element instead.
 //
 // A second, unrelated bug surfaced investigating this one: `.values()` was
-// missing from `array_method_allocates`, so its result — allocated the exact
-// same way as `.slice()` — was never registered for cleanup at all, leaking
+// missing from `array_method_allocates`, so its result, allocated the exact
+// same way as `.slice()`, was never registered for cleanup at all, leaking
 // its buffer (and, for a `string[]`, its element contents) even for the
 // already-correct byte-copy path. Fixed by adding it to the allow-list.
 //

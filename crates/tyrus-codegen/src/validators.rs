@@ -83,13 +83,68 @@ impl<'ctx> Codegen<'ctx> {
         Ok(function)
     }
 
+    /// The decorations declared on `object.field`, when the object's type names
+    /// an interface that declares any.
+    pub(super) fn field_decorators(
+        &mut self,
+        object: &Expr,
+        field: &str,
+    ) -> Option<(Vec<ValidatorDecorator>, Type)> {
+        let object_ty = self.expr_type_hint(object)?;
+        let Type::Named(name) = transparent_codegen_type(&self.resolve_type(&object_ty)).clone()
+        else {
+            return None;
+        };
+        let declared = self
+            .interfaces
+            .get(name.as_str())?
+            .iter()
+            .find(|candidate| candidate.name == field)?;
+        if declared.decorators.is_empty() {
+            return None;
+        }
+        Some((declared.decorators.clone(), field_storage_type(declared)))
+    }
+
+    /// Re-checks a decorated field against the value being written into it.
+    ///
+    /// A decoration is checked where an object is built, which is not enough on
+    /// its own: the object stays reachable and mutable afterwards, so a later
+    /// assignment could put a value in it that the declaration forbids and
+    /// nothing would notice. Checking the written value here is what makes the
+    /// decoration a property of the field rather than of the moment it was
+    /// first filled.
+    ///
+    /// Only the value being written is checked, never the whole object. The
+    /// rest of it was already valid and did not change, so re-checking it would
+    /// turn a loop of assignments into quadratic work for no added guarantee.
+    pub(super) fn emit_assigned_field_validator_checks(
+        &mut self,
+        object: &Expr,
+        field: &str,
+        stored: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        let Some((decorators, ty)) = self.field_decorators(object, field) else {
+            return Ok(());
+        };
+        let owns_collection = self.validation_depth == 0;
+        if owns_collection {
+            self.emit_validation_issues_begin();
+        }
+        self.emit_validator_checks(stored, &ty, &decorators, field)?;
+        if owns_collection {
+            self.emit_validation_issues_finish();
+        }
+        Ok(())
+    }
+
     pub(super) fn emit_object_value_validator_checks(
         &mut self,
         value: StructValue<'ctx>,
         fields: &[(u32, Field)],
     ) -> Result<(), String> {
         // Inside an enclosing construction the checks join its collection; on
-        // their own — an object update, an `.env` startup — they open one.
+        // their own, an object update, an `.env` startup, they open one.
         let owns_collection = self.validation_depth == 0;
         if owns_collection {
             self.emit_validation_issues_begin();
@@ -125,7 +180,12 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_extract_value(value, *index, &field.name)
                 .map_err(|error| error.to_string())?;
-            self.emit_validator_predicate_checks(field_value, &storage_type, &field.decorators)?;
+            self.emit_validator_predicate_checks(
+                field_value,
+                &storage_type,
+                &field.decorators,
+                &field.name,
+            )?;
         }
         Ok(())
     }
@@ -201,7 +261,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// An optional carries a value only when it is present. `@notNull`/`@required`
     /// test the optional itself; every other validator applies to the payload and
-    /// must run only when there is one — the same rule compile-time validation
+    /// must run only when there is one, the same rule compile-time validation
     /// already applies to a literal. Without this an optional field emitted no
     /// checks at all, and an absent optional parameter failed its own validator.
     fn emit_optional_validator_checks(
@@ -259,48 +319,50 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         ty: &Type,
         decorators: &[ValidatorDecorator],
+        target: &str,
     ) -> Result<(), String> {
         if decorators.is_empty() {
             return Ok(());
         }
         let resolved = self.resolve_type(ty);
         if let Type::Optional(inner) = transparent_codegen_type(&resolved).clone() {
-            return self
-                .emit_optional_validator_predicate_checks(value, &inner, &resolved, decorators);
+            return self.emit_optional_validator_predicate_checks(
+                value, &inner, &resolved, decorators, target,
+            );
         }
         let decorators = normalize_decorator_set(decorators);
         for decorator in &decorators {
             if let Some(invalid) =
                 self.membership_validator_invalid_condition(value, &resolved, decorator)?
             {
-                self.emit_return_false_if(invalid);
+                self.emit_issue_and_return_false_if(invalid, decorator, target);
             }
             if let Some(invalid) =
                 self.boolean_validator_invalid_condition(value, &resolved, decorator)
             {
-                self.emit_return_false_if(invalid);
+                self.emit_issue_and_return_false_if(invalid, decorator, target);
             }
             if let Some(invalid) =
                 self.numeric_validator_invalid_condition(value, &resolved, decorator)?
             {
-                self.emit_return_false_if(invalid);
+                self.emit_issue_and_return_false_if(invalid, decorator, target);
             }
             if matches!(transparent_codegen_type(&resolved), Type::Str) && value.is_struct_value() {
                 if let Some(invalid) =
                     self.string_validator_invalid_condition(value.into_struct_value(), decorator)?
                 {
-                    self.emit_return_false_if(invalid);
+                    self.emit_issue_and_return_false_if(invalid, decorator, target);
                 }
             }
             if let Some(invalid) =
                 self.array_validator_invalid_condition(value, &resolved, decorator)?
             {
-                self.emit_return_false_if(invalid);
+                self.emit_issue_and_return_false_if(invalid, decorator, target);
             }
             if let Some(invalid) =
                 self.presence_validator_invalid_condition(value, &resolved, decorator)
             {
-                self.emit_return_false_if(invalid);
+                self.emit_issue_and_return_false_if(invalid, decorator, target);
             }
         }
         Ok(())
@@ -315,6 +377,7 @@ impl<'ctx> Codegen<'ctx> {
         inner: &Type,
         optional_ty: &Type,
         decorators: &[ValidatorDecorator],
+        target: &str,
     ) -> Result<(), String> {
         let (presence, payload): (Vec<_>, Vec<_>) = normalize_decorator_set(decorators)
             .into_iter()
@@ -323,7 +386,7 @@ impl<'ctx> Codegen<'ctx> {
             if let Some(invalid) =
                 self.presence_validator_invalid_condition(value, optional_ty, decorator)
             {
-                self.emit_return_false_if(invalid);
+                self.emit_issue_and_return_false_if(invalid, decorator, target);
             }
         }
         if payload.is_empty() || !value.is_pointer_value() {
@@ -354,7 +417,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(self.llvm_type(inner), pointer, "validator.pred_payload")
             .map_err(|error| error.to_string())?;
-        self.emit_validator_predicate_checks(payload_value, inner, &payload)?;
+        self.emit_validator_predicate_checks(payload_value, inner, &payload, target)?;
         if !self.current_block_terminated() {
             self.builder.build_unconditional_branch(done).unwrap();
         }
@@ -362,7 +425,22 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    fn emit_return_false_if(&self, invalid: IntValue<'ctx>) {
+    /// Records what failed, then leaves the predicate with `false`.
+    ///
+    /// A predicate answers yes or no, and that used to be everything a rejected
+    /// request could report: `issues` was an empty array in every `400`, so a
+    /// client was told the request was invalid and never which field or which
+    /// rule. The decoration already knows both, and this branch is about to
+    /// return anyway, so recording it costs one call on a path that is already
+    /// the failure path.
+    fn emit_issue_and_return_false_if(
+        &self,
+        invalid: IntValue<'ctx>,
+        decorator: &ValidatorDecorator,
+        target: &str,
+    ) {
+        let validator = validator_display(decorator);
+        let detail = validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string());
         let current_function = self
             .builder
             .get_insert_block()
@@ -378,6 +456,28 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(invalid, failed, passed)
             .unwrap();
         self.builder.position_at_end(failed);
+        let target = self.validation_target(target);
+        let target = self
+            .const_string_abi(&target, "validation.target")
+            .into_struct_value();
+        let validator = self
+            .const_string_abi(&validator, "validation.validator")
+            .into_struct_value();
+        let detail = self
+            .const_string_abi(&detail, "validation.detail")
+            .into_struct_value();
+        let add = self.declare_libc_fn(
+            "tyrus_validation_issue_add",
+            &[
+                self.string_abi_type(),
+                self.string_abi_type(),
+                self.string_abi_type(),
+            ],
+            None,
+        );
+        self.builder
+            .build_call(add, &[target.into(), validator.into(), detail.into()], "")
+            .unwrap();
         self.builder
             .build_return(Some(&self.context.bool_type().const_zero()))
             .unwrap();
@@ -1542,8 +1642,13 @@ impl<'ctx> Codegen<'ctx> {
         // its catch binding owns it until normal catch cleanup or rethrow.
         self.emit_recoverable_runtime_error_cleanups()
             .expect("validation failure cleanup emission failed");
-        self.emit_throw_value(error.into(), ThrownValue::Validation, function)
-            .expect("validation throw emission failed");
+        self.emit_throw_value(
+            error.into(),
+            ThrownValue::Validation,
+            function,
+            &Type::Named("ValidationError".to_string()),
+        )
+        .expect("validation throw emission failed");
         self.builder.position_at_end(valid);
     }
 

@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The nearest ancestor directory of `start` that holds an `tyrus.json` — the
+/// The nearest ancestor directory of `start` that holds an `tyrus.json`, the
 /// real project boundary. Anchoring project-wide scans here (instead of the
 /// editor's open folder) keeps them inside one project in a monorepo.
 pub(super) fn nearest_project_root(start: &Path) -> Option<PathBuf> {

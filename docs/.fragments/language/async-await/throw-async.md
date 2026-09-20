@@ -1,7 +1,7 @@
 ```tyrus
 async function validate(value: i32): Promise<i32> {
     if (value < 0) {
-        throw { message: "value must be non-negative" };
+        throw { message: "value must be non-negative", code: "ERR_VALUE_MUST_BE_NON_NEGATIVE" };
     }
     return value;
 }

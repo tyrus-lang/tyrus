@@ -1,8 +1,8 @@
 use super::*;
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
-// This file compiles in two parents — inside `module_loader` via `#[path]`, and
-// as a module of the `unit` test crate — so items are reached through `crate::`,
+// This file compiles in two parents, inside `module_loader` via `#[path]`, and
+// as a module of the `unit` test crate, so items are reached through `crate::`,
 // which `tests/unit.rs` re-exports to make resolvable in both.
 use crate::module_loader::render_parse_error;
 use crate::parser::ParseError;
@@ -508,10 +508,7 @@ fn resolves_crypto_aliases_and_requires_catchable_failures_to_be_handled() {
     )
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
-    assert!(
-        error.contains("unhandled-throw"),
-        "unexpected diagnostics: {error}"
-    );
+    assert!(error.contains("E3011"), "unexpected diagnostics: {error}");
     fs::write(
         root.join("main.tyr"),
         r#"
@@ -565,10 +562,7 @@ fn jwt_requires_typed_json_safe_claim_objects() {
     )
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
-    assert!(
-        error.contains("crypto-jwt-claims-not-object"),
-        "unexpected diagnostics: {error}"
-    );
+    assert!(error.contains("E3279"), "unexpected diagnostics: {error}");
     fs::write(
         root.join("main.tyr"),
         r#"
@@ -586,10 +580,7 @@ fn jwt_requires_typed_json_safe_claim_objects() {
     )
     .unwrap();
     let error = load_program(&root.join("main.tyr"), None).unwrap_err();
-    assert!(
-        error.contains("crypto-jwt-claim-field-unsupported"),
-        "unexpected diagnostics: {error}"
-    );
+    assert!(error.contains("E3280"), "unexpected diagnostics: {error}");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -601,7 +592,7 @@ fn resolves_native_http_router_import() {
     fs::write(
         root.join("main.tyr"),
         r#"
-            import { createRouter, HttpReply, HttpStatus } from "tyrus:http";
+            import { createRouter, HttpError, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
             interface HealthRequest {}
             interface HealthResponse {
                 status: string;
@@ -611,7 +602,11 @@ fn resolves_native_http_router_import() {
             };
             const app: HttpRouter = createRouter();
             app.get("/health", { response: { 200: HealthResponse }, handler: handler });
-            app.listen(3000);
+            try {
+                app.listen(3000);
+            } catch (error: HttpError) {
+                console.error(error.code);
+            }
         "#,
     )
     .unwrap();
@@ -624,6 +619,289 @@ fn resolves_native_http_router_import() {
             ..
         }, .. }) if callee == "__tyrus_http_createRouter"
     )));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resolves_public_stream_capability_imports() {
+    let root =
+        std::env::temp_dir().join(format!("tyrus-stream-module-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { DuplexStream, ReadableStream, StreamError, TransformStream, WritableStream } from "tyrus:stream";
+            type Input = ReadableStream<u8[]>;
+            type Output = WritableStream<u8[]>;
+            type Socket = DuplexStream<u8[], u8[]>;
+            type Compression = TransformStream<u8[], u8[]>;
+            function inspect(input: ReadableStream<u8[]>, output: WritableStream<u8[]>): void {
+                const read: Promise<u8[]?> = input.read();
+                const write: Promise<void> = output.write([1, 2, 3]);
+                const pipe: Promise<void> = input.pipeTo(output);
+                const closeInput: Promise<void> = input.close();
+                const closeOutput: Promise<void> = output.close();
+            }
+            function inspectSocket(socket: DuplexStream<u8[], u8[]>): void {
+                const closeReadable: Promise<void> = socket.readable.close();
+                const closeWritable: Promise<void> = socket.writable.close();
+                const closeSocket: Promise<void> = socket.close();
+            }
+            function inspectTransform(transform: TransformStream<string, u8[]>): void {
+                const write: Promise<void> = transform.writable.write("payload");
+                const read: Promise<u8[]?> = transform.readable.read();
+                const close: Promise<void> = transform.close();
+            }
+            function report(error: StreamError): void {
+                console.error(error.code, error.message);
+            }
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let aliases = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::TypeAlias { name, ty, .. } => Some((name.as_str(), ty)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(aliases.len(), 4);
+    assert!(aliases
+        .iter()
+        .all(|(_, ty)| matches!(ty, Type::Apply { .. })));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resolves_public_process_imports_and_child_streams() {
+    let root =
+        std::env::temp_dir().join(format!("tyrus-process-module-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { ChildProcess, exec, ProcessError } from "tyrus:process";
+            import { ReadableStream, WritableStream } from "tyrus:stream";
+            async function run(): Promise<i32> throws ProcessError {
+                const child: ChildProcess = exec("tool", ["--version"]);
+                const stdin: WritableStream<u8[]> = child.stdin;
+                const stdout: ReadableStream<u8[]> = child.stdout;
+                const stderr: ReadableStream<u8[]> = child.stderr;
+                await stdin.close();
+                return await child.wait();
+            }
+        "#,
+    )
+    .unwrap();
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    assert!(!program.items.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn requires_native_http_router_import_for_type_annotations() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-router-import-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter } from "tyrus:http";
+            const app: HttpRouter = createRouter();
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("cannot find type `HttpRouter` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn requires_native_http_reply_import_for_type_annotations() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-reply-import-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter, HttpRouter, HttpStatus } from "tyrus:http";
+            interface HealthResponse { status: string; }
+            const handler = (request: {}, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
+            };
+            const app: HttpRouter = createRouter();
+            app.get("/health", { response: { 200: HealthResponse }, handler });
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("cannot find type `HttpReply` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resolves_native_http_contract_type_imports() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-contract-imports-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { CookieOptions, CorsOptions, CsrfOptions, createRouter, HttpRequest, HttpResponse, HttpRouter, HttpStatus } from "tyrus:http";
+            const cors: CorsOptions = { origin: ["https://example.com"], methods: ["GET", "OPTIONS", "QUERY"], allowedHeaders: ["X-Api-Key"], exposedHeaders: [], credentials: false, maxAge: 0 };
+            const cookie: CookieOptions = { path: "/", secure: true, httpOnly: true, sameSite: "lax" };
+            const csrf: CsrfOptions = { cookie: "__Host-csrf", header: "x-csrf-token" };
+            function guard(request: HttpRequest): HttpResponse | true {
+                if (request.headers.includes("authorization")) { return true; }
+                return { statusCode: HttpStatus.Unauthorized, body: "Authorization required", cookies: "" };
+            }
+            const app: HttpRouter = createRouter();
+            app.cors(cors);
+            app.csrf(csrf);
+        "#,
+    )
+    .unwrap();
+
+    load_program(&root.join("main.tyr"), None).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn native_http_option_literal_unions_reject_invalid_values() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-option-literals-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { CorsOptions } from "tyrus:http";
+            const cors: CorsOptions = { origin: [], methods: ["get"], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 };
+        "#,
+    )
+    .unwrap();
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(error.contains("E0308"), "unexpected diagnostics: {error}");
+
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { CookieOptions } from "tyrus:http";
+            const cookie: CookieOptions = { sameSite: "Lax" };
+        "#,
+    )
+    .unwrap();
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(error.contains("E0308"), "unexpected diagnostics: {error}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn requires_native_cors_options_import() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-cors-import-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter, HttpRouter } from "tyrus:http";
+            const app: HttpRouter = createRouter();
+            app.cors({ origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 });
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("cannot find type `CorsOptions` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn requires_native_csrf_options_import() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-csrf-import-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter, HttpRouter } from "tyrus:http";
+            const app: HttpRouter = createRouter();
+            app.csrf({ cookie: "__Host-csrf", header: "x-csrf-token" });
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("cannot find type `CsrfOptions` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn requires_native_raw_http_type_imports() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-raw-type-imports-required-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { createRouter, HttpRouter } from "tyrus:http";
+            function guard(request: HttpRequest): HttpResponse | true {
+                return true;
+            }
+            const app: HttpRouter = createRouter();
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("cannot find type `HttpRequest` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
+    assert!(
+        error.contains("cannot find type `HttpResponse` in this scope"),
+        "unexpected diagnostics: {error}"
+    );
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -880,7 +1158,7 @@ fn requires_imported_throws_to_be_handled() {
     fs::write(root.join("main.tyr"), "import { accept } from \"./validation\";\nconst readAge = (): i32 => 16;\nconst main = (): void => { accept(readAge()); };").unwrap();
     let error = load_program(&root.join("main.tyr"), None)
         .expect_err("imported ValidationError must be handled");
-    assert!(error.contains("unhandled-throw"), "got: {error}");
+    assert!(error.contains("E3011"), "got: {error}");
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -1408,8 +1686,8 @@ fn two_modules_may_each_declare_an_enum_with_the_same_name() {
     fs::remove_dir_all(root).unwrap();
 }
 
-/// A math constant lives in three tables — the module's exports, the name list
-/// and the value list — and adding one means editing all three. Driving the
+/// A math constant lives in three tables, the module's exports, the name list
+/// and the value list, and adding one means editing all three. Driving the
 /// test from the name list rather than from a copy of it is what turns "added
 /// to two of the three" into a failure instead of a constant that resolves and
 /// then has no value, or has a value nobody can import.
@@ -1942,7 +2220,7 @@ fn original_global_name_undoes_only_a_real_module_prefix() {
 /// code frame, exactly like a type error in the same file. This was a real
 /// regression in experience: the parser stashed `E0003`, the range of the name
 /// and a rename suggestion, and all three were discarded by formatting the
-/// error as a plain message — so a reserved keyword reported no position while
+/// error as a plain message, so a reserved keyword reported no position while
 /// a type error two lines below reported `file:line:column` with a `^^^`.
 #[test]
 fn a_parse_error_with_a_span_is_rendered_as_a_code_frame() {
@@ -2075,4 +2353,58 @@ fn switch_case_labels_are_renamed_like_any_other_expression() {
     ));
 
     let _ = fs::remove_dir_all(&root);
+}
+
+/// Code generation types a binding written without an annotation from the
+/// return type declared here.
+///
+/// It used to keep a list of its own, one hand-written line per export, and a
+/// list like that is only as complete as the last person to remember it: every
+/// export missing from it made `const app = createRouter();` fail to infer,
+/// with an error that named neither the binding nor the call. Reading the
+/// declaration is what makes a new export answer without anyone remembering.
+#[test]
+fn a_native_export_answers_with_the_return_type_it_declares() {
+    use crate::ast::Type;
+    use crate::module_loader::native_target_return_type;
+
+    assert_eq!(
+        native_target_return_type("__tyrus_http_createRouter"),
+        Some(Type::Named("HttpRouter".to_string())),
+    );
+    assert_eq!(
+        native_target_return_type("__tyrus_http_fetch"),
+        Some(Type::Apply {
+            name: "Promise".to_string(),
+            args: vec![Type::Named("HttpClientResponse".to_string())],
+        }),
+    );
+    // A name no module exports answers nothing rather than guessing.
+    assert_eq!(native_target_return_type("__tyrus_not_an_export"), None);
+}
+
+#[test]
+fn an_aliased_native_import_may_leave_out_its_trailing_optional_arguments() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-aliased-optional-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { DirEntry, FsError, readdir as list } from "tyrus:fs";
+            try {
+                const entries: DirEntry[] = list(".");
+                console.log(entries.length);
+            } catch (error: FsError) {
+                console.error(error.code);
+            }
+        "#,
+    )
+    .unwrap();
+    let result = load_program(&root.join("main.tyr"), None);
+    fs::remove_dir_all(&root).unwrap();
+    result.expect("an alias accepts the call its export accepts");
 }

@@ -742,11 +742,15 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_insert_value(error, message, 1, "algorithm.error.value.message")
             .map_err(|e| e.to_string())?;
-        let async_throw = self
-            .async_results
-            .last()
-            .copied()
-            .map(|promise| (promise, message));
+        let async_throw = self.async_results.last().copied().map(|promise| {
+            (
+                promise,
+                crate::AsyncRejection::Structured {
+                    code_index: 0,
+                    message_index: 1,
+                },
+            )
+        });
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into_struct_value().into(),
@@ -754,6 +758,7 @@ impl<'ctx> Codegen<'ctx> {
             function,
             async_throw,
             self.context.bool_type().const_zero(),
+            &error_ty,
         )?;
         self.builder.position_at_end(success);
         Ok(())
@@ -1217,9 +1222,30 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let input_ty = self
-            .expr_type_hint(&args[0])
-            .ok_or("error: cannot infer graph path input type")?;
+        // The runtime reads a plain graph with the layout of the declared
+        // parameter, so a literal written in the call takes that type and not
+        // the one its own numbers suggest: `[[[1, 1]], [[0, -3]]]` inferred as
+        // nested integer arrays was read as `[usize, i32]` pairs, out of bounds.
+        // Only a `Graph` value keeps the type it has.
+        let hinted = self.expr_type_hint(&args[0]);
+        let declared = match target {
+            tyrus_core::algorithm::IDDFS_TARGET | tyrus_core::algorithm::IDDFS_INFO_TARGET => None,
+            tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
+            | tyrus_core::algorithm::FLOYD_WARSHALL_INFO_TARGET => Some(Type::Array(Box::new(
+                Type::Array(Box::new(Type::Optional(Box::new(Type::I32)))),
+            ))),
+            _ => Some(Type::Array(Box::new(Type::Array(Box::new(Type::Tuple(
+                vec![Type::Usize, Type::I32],
+            )))))),
+        };
+        let input_ty = match (hinted, declared) {
+            (Some(hinted), _) if matches!(transparent_codegen_type(&hinted), Type::Graph(_, _)) => {
+                hinted
+            }
+            (_, Some(declared)) => declared,
+            (Some(hinted), None) => hinted,
+            (None, None) => return Err("error: cannot infer graph path input type".into()),
+        };
         let graph_input = matches!(transparent_codegen_type(&input_ty), Type::Graph(_, _));
         let start = if args.len() > 1 {
             Some(self.emit_expr_as(&args[1], &Type::Usize)?)
@@ -2685,7 +2711,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             // `min`/`max` and `SortedMap.get` hand back a freshly `malloc`ed
             // `T?` box (null when absent). The box owns only its own allocation
-            // — the payload is a borrowed copy of the stored element bytes — so
+            // (the payload is a borrowed copy of the stored element bytes) so
             // it is released with `Value`, never recursed into.
             let optional_ty = if matches!(
                 target,
@@ -7051,7 +7077,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `Graph.edges()` — returns `(source, target, weight)[]` by zipping the
+    /// `Graph.edges()`, returns `(source, target, weight)[]` by zipping the
     /// three graph fillers into tuples. The element strings (if any) move from
     /// the intermediate arrays into the tuples, so only the buffers are freed.
     fn emit_graph_edges(
@@ -7170,7 +7196,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    /// `Graph.mapEdges(callback)` — copies the nodes, then maps each edge weight
+    /// `Graph.mapEdges(callback)`, copies the nodes, then maps each edge weight
     /// through the callback and adds the mapped edges to a new graph.
     fn emit_graph_map_edges(
         &mut self,
@@ -7320,7 +7346,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(new_graph.into())
     }
 
-    /// `Graph.mapNodes(callback)` — maps every node through the callback, adds
+    /// `Graph.mapNodes(callback)`, maps every node through the callback, adds
     /// the mapped nodes, then re-adds each edge between the mapped endpoints
     /// with its original weight.
     fn emit_graph_map_nodes(

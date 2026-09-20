@@ -1,6 +1,6 @@
 ```tyrus
 const shout: string = "tyrus";
-const loud: string = shout.toUpperCase(); // "TYRUS"
+const loud: string = shout.toUpperCase(); // TYRUS
 ```
 
 ::: danger error

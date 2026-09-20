@@ -62,7 +62,7 @@ mod methods;
 mod process;
 mod repl_session;
 mod statements;
-use statements::ThrownValue;
+use statements::{AsyncRejection, ThrownValue};
 mod string_repr;
 mod strings;
 mod test;
@@ -80,7 +80,7 @@ use helpers::{
 /// worked the rest out from the value's *type*. That is enough while every
 /// allocable thing inside a value is an allocation, and wrong as soon as one is
 /// not: `["a", "b"]` allocates its buffer but not its elements, so a release
-/// driven by the type alone either frees static strings — corruption — or frees
+/// driven by the type alone either frees static strings (corruption) or frees
 /// nothing and leaks the buffer.
 ///
 /// Recording the plan at the point ownership is *taken*, where what was
@@ -104,7 +104,7 @@ pub(crate) enum ReleasePlan {
     /// What lets an aggregate be claimed when its parts disagree. The release
     /// used to free an object's string fields as a group, so an object mixing
     /// an allocated and a static string could not be claimed at all without
-    /// freeing the static one — it was left to leak. Naming the fields makes
+    /// freeing the static one, it was left to leak. Naming the fields makes
     /// the mixed case expressible, and reaches fields the group rule never
     /// looked at, such as an array held by an object.
     Fields(Vec<(usize, ReleasePlan)>),
@@ -116,23 +116,23 @@ pub(crate) enum ReleasePlan {
     /// at a runtime `gep` offset into a malloc'd buffer. A literal mixing
     /// static and freshly-allocated elements (`["a", b.toUpperCase(), "c"]`)
     /// needed the same "name the parts that disagree" idea `Fields` gave
-    /// objects, applied to buffer offsets instead of struct fields — without
+    /// objects, applied to buffer offsets instead of struct fields, without
     /// it, this shape could only be claimed all-or-nothing, and a mix left
     /// both the buffer and every owned element to leak.
     ArrayElements(Vec<usize>),
     /// Release an `Optional` box: free what the boxed value owns under the
     /// given inner plan, then free the box pointer itself.
     ///
-    /// `emit_optional_box` never registers its own release — its result is
+    /// `emit_optional_box` never registers its own release, its result is
     /// used inside conditional branches a caller further merges into a phi
     /// in some call sites, and a pre-merge registration does not dominate a
     /// post-merge free. Boxing a value that *itself* already carries its own
     /// pending registration (an object literal with an owned optional field,
-    /// coerced into `T?`) left that inner registration on the pre-box value
-    /// — a different SSA value than the box pointer everything downstream
+    /// coerced into `T?`) left that inner registration on the pre-box value,
+    /// a different SSA value than the box pointer everything downstream
     /// actually holds. Nothing ever matched it by identity to forget or
     /// transfer it, so it survived as an orphaned pending entry, eventually
-    /// swept by an unrelated later statement's cleanup — which crashed the
+    /// swept by an unrelated later statement's cleanup, which crashed the
     /// LLVM verifier ("does not dominate all uses") when that statement
     /// happened to sit in a sibling branch, and silently reused already-freed
     /// memory (wrong output, not caught by valgrind) when it did not. `Box`
@@ -148,10 +148,17 @@ pub struct Codegen<'ctx> {
     /// Variable name to stack slot.
     vars: Vec<HashMap<String, (PointerValue<'ctx>, Type)>>,
     /// Track concrete value type for variables with union declared types.
-    /// Parallel to `vars` — same scope stack, same variable names.
+    /// Parallel to `vars`, same scope stack, same variable names.
     var_concrete_types: Vec<HashMap<String, Type>>,
     /// Variables known to be non-zero from validator facts in the current scope.
     non_zero_vars: Vec<HashSet<String>>,
+    /// Field paths an enclosing condition proved present, mirroring `vars`.
+    ///
+    /// Narrowing a binding replaces the type recorded for its name, which a
+    /// path has none of: `request.query.name` is not a name the scope holds.
+    /// The checker records the same paths, and the two must agree, a read the
+    /// checker types as the payload has to be emitted as the payload.
+    narrowed_paths: Vec<HashSet<String>>,
     /// Heap closure environments owned by bindings in each lexical scope.
     owned_closure_vars: Vec<HashSet<String>>,
     /// Typed environment destructors for closures with recursively-owned captures.
@@ -168,7 +175,7 @@ pub struct Codegen<'ctx> {
     /// outermost first.
     ///
     /// A `for...of` over an owned native result releases that array in the
-    /// loop's exit block, which `break` reaches and `return` does not — the
+    /// loop's exit block, which `break` reaches and `return` does not, the
     /// return path jumps straight out of the function. The array cannot simply
     /// stay in `pending_owned_native_results` instead: the per-statement sweep
     /// inside the loop body would free it on the first iteration, while the
@@ -183,8 +190,8 @@ pub struct Codegen<'ctx> {
     /// Stack of pending-list ranges protected by a statement that owns them.
     /// `discard_owned_native_result` normally drains the whole pending list;
     /// a `for...of` whose iterable is an owned native result (a direct
-    /// `for (const x of g.nodes())`) pushes `(start, guard)` here — the list
-    /// length before and after evaluating the iterable — so that
+    /// `for (const x of g.nodes())`) pushes `(start, guard)` here, the list
+    /// length before and after evaluating the iterable, so that
     /// expression-statements inside the loop body only drain the entries they
     /// created themselves, leaving the iterable's array alive until the
     /// loop's exit block releases that `start..guard` range exactly once.
@@ -194,8 +201,8 @@ pub struct Codegen<'ctx> {
     /// "drain everything" behaviour.
     pending_owned_native_guard: Vec<(usize, usize)>,
     /// A call result from a function in `fn_conditionally_owned_returns`,
-    /// awaiting transfer to a binding, alongside the runtime bit — loaded from
-    /// `tyrus.return.owned` right after the call — saying whether the callee
+    /// awaiting transfer to a binding, alongside the runtime bit, loaded from
+    /// `tyrus.return.owned` right after the call, saying whether the callee
     /// actually allocated it. Parallel to `pending_owned_native_results`,
     /// which always releases unconditionally: this releases only when the bit
     /// says so, decided at run time rather than compile time.
@@ -204,7 +211,7 @@ pub struct Codegen<'ctx> {
     /// the bit that decides whether scope exit may release them. Parallel to
     /// `owned_native_vars`.
     conditionally_owned_vars: Vec<HashMap<String, IntValue<'ctx>>>,
-    /// A mutable (`let`) synchronous `string` local's ownership bit — a
+    /// A mutable (`let`) synchronous `string` local's ownership bit, a
     /// stack slot holding an `i1`, mirroring the async `string_ownership`
     /// mechanism but for ordinary functions. `owned_native_vars`'s plan is
     /// decided once, at the single point in the AST where a binding is
@@ -212,13 +219,13 @@ pub struct Codegen<'ctx> {
     /// same point exactly once, so a static plan cannot tell "owned, because
     /// a *previous runtime iteration* of this very store put something
     /// there" from "not owned, because the declaration's literal never
-    /// was" — the two look identical at compile time. Reading the bit at
+    /// was", the two look identical at compile time. Reading the bit at
     /// run time, and rewriting it on every reassignment, is what makes the
     /// release decision follow the value actually there instead of the
     /// state of compilation. A name tracked here is never also entered into
     /// `owned_native_vars`: the two are mutually exclusive per binding.
     mutable_string_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
-    /// A synchronous `string[]` local's ownership *mode* — a stack slot holding
+    /// A synchronous `string[]` local's ownership *mode*, a stack slot holding
     /// an `i8`, the array sibling of `mutable_string_ownership` and the
     /// synchronous mirror of the async frame's tracked string-array mode.
     ///
@@ -230,7 +237,7 @@ pub struct Codegen<'ctx> {
     /// above: `parts.push(x)` inside an `if` compiles to one point in the AST
     /// but only sometimes runs, so "were the elements replaced by clones?" is a
     /// property of the execution, not of the compilation. Freeing on the wrong
-    /// answer is not a leak but a crash — `free` on a `.rodata` pointer — which
+    /// answer is not a leak but a crash, `free` on a `.rodata` pointer, which
     /// is why the mode is read back at run time instead of assumed.
     ///
     /// Mode `1` is what keeps a purely static array allocation-free: it is
@@ -280,7 +287,7 @@ pub struct Codegen<'ctx> {
     /// rather than a reference-counted heap struct.
     ///
     /// The declaration reads this to decide whether the binding owns anything,
-    /// and the two questions are not the same — the same distinction, and the
+    /// and the two questions are not the same, the same distinction, and the
     /// same hazard, as `array_literal_on_stack` above. Releasing a stack
     /// environment would decrement whatever the first captured pointer happens
     /// to be and then hand a stack address to `free`.
@@ -290,7 +297,7 @@ pub struct Codegen<'ctx> {
     ///
     /// The literal emitter is reached from four places and none of them knows
     /// which declaration it is initializing, so the answer travels this way
-    /// rather than through four signatures — the same arrangement
+    /// rather than through four signatures, the same arrangement
     /// `pending_closure_drop_fn` above already uses.
     stack_array_pending: bool,
     /// What the array literal just emitted actually did, as opposed to what it
@@ -307,13 +314,24 @@ pub struct Codegen<'ctx> {
     /// Functions that hand the caller a container it must release, rather than
     /// a handle someone else still owns. See `returns_owned_container`.
     fn_owned_returns: HashSet<String>,
-    /// Functions whose `return`s are a genuine mix of allocated and borrowed —
+    /// Functions whose `return`s are a genuine mix of allocated and borrowed,
     /// disjoint from `fn_owned_returns`. The caller cannot tell which ran, so
     /// the callee tells it through the `tyrus.return.owned` TLS bit.
     fn_conditionally_owned_returns: HashSet<String>,
     /// Types each function declares with `throws`. Only `assertThrows` needs
     /// it, to know which type its generated `catch` must bind.
     fn_throws: HashMap<String, Vec<Type>>,
+    /// One frame per function being emitted: what it declares it throws, and
+    /// the `catch` type of every `try` open around the current position. A
+    /// `throw` builds its value as the type it will be caught as.
+    throw_frames: Vec<crate::statements::ThrowFrame>,
+    /// Interfaces of this program that extend `Error`, which a `catch (error)`
+    /// takes with their `message` and `code`.
+    error_subtypes: std::collections::HashSet<String>,
+    /// For each `catch (error)` whose body is being emitted, where the type tag
+    /// and the whole value of an `Error` subtype were kept, so `error is S`
+    /// can answer and narrow.
+    catch_error_subtypes: Vec<crate::statements::ErrorSubtypeStorage<'ctx>>,
     /// Counter making each `assertThrows` call site's generated bindings
     /// unique within a function.
     next_assert_throws_id: usize,
@@ -331,8 +349,8 @@ pub struct Codegen<'ctx> {
     /// Inside an async function `record_owned_native_result` is otherwise a
     /// no-op, because a value *moved* into the heap frame must not also be
     /// freed at its source. The cost of that blanket rule was that an owned
-    /// temporary which never becomes a binding — `(base + "x").length`,
-    /// `take(a + b)`, `(maybe ?? "").length` — had nobody to release it, and
+    /// temporary which never becomes a binding, `(base + "x").length`,
+    /// `take(a + b)`, `(maybe ?? "").length`, had nobody to release it, and
     /// leaked once per evaluation. A statement with no `await` anywhere in it,
     /// including its nested blocks, is emitted as straight-line code within a
     /// single state-machine block, so the statement-end sweep dominates every
@@ -361,7 +379,7 @@ pub struct Codegen<'ctx> {
     /// types an `await` on such a local would not be recognized as a suspension.
     async_prescan_types: HashMap<String, Type>,
     type_aliases: HashMap<String, Type>,
-    /// Interface fields in **storage order** — the order the LLVM struct type is
+    /// Interface fields in **storage order**, the order the LLVM struct type is
     /// built from, and therefore the order every positional field access has to
     /// agree with. For a user-declared interface this is not the order the
     /// source wrote: fields are sorted widest-alignment-first so the padding
@@ -370,14 +388,14 @@ pub struct Codegen<'ctx> {
     /// to a human reads `declared_interfaces` instead.
     interfaces: HashMap<String, Vec<Field>>,
     /// The same fields in the order the source declared them, for the paths
-    /// where that order is itself the contract — rendering a struct, and the
+    /// where that order is itself the contract, rendering a struct, and the
     /// order validation issues are raised in. Holds only user-declared
     /// interfaces; a name missing from here is stored exactly as declared.
     declared_interfaces: HashMap<String, Vec<Field>>,
     /// Interfaces whose field order is an ABI contract with the runtime, and so
     /// must never be permuted. Captured from whatever `Codegen::new` seeded
     /// before any user interface is registered, which is exactly the native
-    /// set — a gate that cannot fall out of date as native modules are added.
+    /// set, a gate that cannot fall out of date as native modules are added.
     native_layout_interfaces: HashSet<String>,
     /// Resolved enums, keyed by name, for member lowering and repr resolution.
     enums: HashMap<String, ResolvedEnum>,
@@ -398,7 +416,7 @@ pub struct Codegen<'ctx> {
     /// Loop nest stack: (continue_bb, break_bb)
     /// Continue block, break block, and the scope depth outside the loop body.
     /// A `continue` unwinds to that depth, which a nested `switch` inside the
-    /// loop would otherwise obscure — `break_targets` tracks the innermost
+    /// loop would otherwise obscure, `break_targets` tracks the innermost
     /// construct accepting `break`, and that is not always the loop.
     loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>, usize)>,
     /// Innermost construct that accepts `break` (`loop` or `switch`).
@@ -414,10 +432,13 @@ pub struct Codegen<'ctx> {
     /// with `catch_context_restores`. A `throw` consults the innermost one to
     /// store its value in the representation that `catch` reads.
     catch_binding_types: Vec<Type>,
+    /// The `try` regions of each async poll being emitted whose synchronous
+    /// stretches reach their `catch` through the guarded poll wrapper.
+    async_throw_regions: Vec<core::throw_regions::AsyncThrowRegions<'ctx>>,
     /// A live `catch` binding's name and the slot holding whether its value is
     /// an allocation, for a `string` catch type only. Consulted when that exact
     /// binding is rethrown, so the runtime bit a `throw` set travels through a
-    /// rethrow instead of being recomputed — recomputing it statically would
+    /// rethrow instead of being recomputed, recomputing it statically would
     /// always answer "not owned", since a catch binding is never registered as
     /// a scope-owned local.
     catch_error_owned_slots: Vec<(String, PointerValue<'ctx>)>,
@@ -432,6 +453,7 @@ pub struct Codegen<'ctx> {
     /// program as a call at the start of `main`. `take`n alongside the env
     /// startup, so it is emitted exactly once.
     worker_threads: Option<u32>,
+    development_https: bool,
     /// Declared type of each env variable, for `process.env.<NAME>` lowering.
     env_var_types: HashMap<String, Type>,
     env_validation_mode: bool,
@@ -477,7 +499,7 @@ struct BreakTarget<'ctx> {
     /// owned by the scopes it jumps out of, down to this depth and no further:
     /// the loop's own bindings, a `for` counter among them, outlive the jump.
     scope_depth: usize,
-    /// Where a `break value` stores its payload before leaving the loop — set
+    /// Where a `break value` stores its payload before leaving the loop, set
     /// only by `loop` expressions. A plain `loop`/`while`/`for`/`switch`
     /// target carries `None`.
     value_slot: Option<(PointerValue<'ctx>, Type)>,
@@ -632,6 +654,7 @@ pub fn compile_with_env_options_and_target(
         sealed_env,
         target,
         None,
+        false,
     )
 }
 
@@ -649,11 +672,15 @@ pub fn compile_with_runtime_options(
     sealed_env: Option<&SealedEnvMetadata>,
     target: CompileTarget,
     worker_threads: Option<u32>,
+    development_https: bool,
 ) -> Result<(), String> {
     let context = Context::create();
     let mut codegen = Codegen::new(&context, project_name, optimize, target);
     if let Some(threads) = worker_threads {
         codegen.set_worker_threads(threads);
+    }
+    if development_https {
+        codegen.set_development_https();
     }
     if let Some(schema) = env_schema {
         if let Some(sealed) = sealed_env {

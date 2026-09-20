@@ -17,4 +17,4 @@ A `Sender<T>`/`Receiver<T>` moved into a `spawn` task is consumed there, the sam
 
 <!-- @include: ../../.fragments/modules/task/channel.md -->
 
-A capacity of `0` is a compile error (`tasks-invalid-capacity`): a channel with no room holds nothing, so every `send` would wait for a `recv` that has nowhere to take the value from. Omit the argument to use the default capacity.
+A capacity of `0` is a compile error (`E3035`): a channel with no room holds nothing, so every `send` would wait for a `recv` that has nowhere to take the value from. Omit the argument to use the default capacity.

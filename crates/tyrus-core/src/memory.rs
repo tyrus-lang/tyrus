@@ -135,7 +135,17 @@ pub fn supports_drop(ty: &Type) -> bool {
             | Type::SkipList(_)
             | Type::SortedMap(_, _)
             | Type::Graph(_, _)
-    ) || matches!(ty, Type::Named(name) if name == "DigestStream")
+    ) || matches!(
+        ty,
+        Type::Named(name) if matches!(name.as_str(), "DigestStream" | "Semaphore" | "ChildProcess" | "WebSocket")
+    ) || matches!(
+        ty,
+        // Calls borrow these handles, so an explicit `drop` is the way to end a
+        // binding's reference early: dropping the last `Sender` is what lets a
+        // receiver observe the end of the channel.
+        Type::Apply { name, args }
+            if args.len() == 1 && matches!(name.as_str(), "Sender" | "Receiver" | "Mutex" | "RwLock")
+    )
 }
 
 pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {

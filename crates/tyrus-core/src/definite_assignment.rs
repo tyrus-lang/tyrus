@@ -17,7 +17,7 @@ use std::collections::HashSet;
 /// The diagnostic code for "use of a possibly-uninitialized variable".
 pub const USE_BEFORE_ASSIGN: &str = "E0381";
 
-/// The diagnostic code for "declared but never assigned a value" — a deferred
+/// The diagnostic code for "declared but never assigned a value", a deferred
 /// `let` that never receives a value anywhere. Editor-only (a warning); it is
 /// not a hard error because an unread, unassigned variable is merely dead code.
 pub const NEVER_ASSIGNED: &str = "E0382";
@@ -84,7 +84,7 @@ struct Analyzer {
     /// Names declared in this body without an initializer, in declaration order.
     deferred: Vec<String>,
     deferred_set: HashSet<String>,
-    /// Deferred names assigned inside a nested closure — excluded from flagging,
+    /// Deferred names assigned inside a nested closure, excluded from flagging,
     /// since a closure's run time is unknown.
     excluded: HashSet<String>,
     /// Names assigned anywhere in this body (across all branches).

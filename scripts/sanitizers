@@ -89,6 +89,27 @@ for arg in "$@"; do
     esac
 done
 
+# Without a symbolizer the reports are raw addresses, which say nothing about
+# which allocation leaked. The plain `llvm-symbolizer` name is frequently
+# absent on distributions that ship only the version-suffixed binaries, so the
+# suffixed ones are accepted too, and a run with none of them says so instead
+# of producing a report nobody can read.
+if [[ -z ${ASAN_SYMBOLIZER_PATH:-} ]]; then
+    for candidate in llvm-symbolizer llvm-symbolizer-18 llvm-symbolizer-17; do
+        if command -v "${candidate}" >/dev/null 2>&1; then
+            ASAN_SYMBOLIZER_PATH="$(command -v "${candidate}")"
+            break
+        fi
+    done
+fi
+if [[ -n ${ASAN_SYMBOLIZER_PATH:-} ]]; then
+    export ASAN_SYMBOLIZER_PATH
+    echo "    symbolizer: ${ASAN_SYMBOLIZER_PATH}"
+else
+    echo "warning: no llvm-symbolizer found; sanitizer reports will carry raw addresses." >&2
+    echo "         install LLVM, or set ASAN_SYMBOLIZER_PATH to the binary to use." >&2
+fi
+
 RUSTFLAGS="${RUSTFLAGS:-} -Zsanitizer=address"
 ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:halt_on_error=1}"
 LSAN_OPTIONS="${LSAN_OPTIONS:-halt_on_error=1}"
@@ -104,7 +125,7 @@ export RUSTFLAGS ASAN_OPTIONS LSAN_OPTIONS TYRUS_LINK_ADDRESS_SANITIZER CARGO_TA
 
 # The same opt-out `scripts/leak-check` uses, and for the same reason: neither
 # tool can see through mimalloc's arena. It matters more here than there,
-# because ASan does not merely lose visibility — mimalloc's process
+# because ASan does not merely lose visibility, mimalloc's process
 # initialization calls `clock_gettime` through ASan's interceptor before ASan
 # has finished installing it, and the null pointer crashes the binary before a
 # single test runs.
@@ -126,7 +147,7 @@ sanitizer_runtime_cargo=(
 #
 #   tyrus-runtime staticlib is required for JIT symbol resolution
 #
-# Build it first, with the same toolchain, flags and target as the run — the
+# Build it first, with the same toolchain, flags and target as the run, the
 # objects end up linked into instrumented binaries, so they have to be
 # instrumented too.
 echo "==> Building the runtime staticlib for JIT symbol resolution"

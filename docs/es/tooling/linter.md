@@ -65,7 +65,7 @@ El archivo es un objeto JSON plano que mapea nombres de reglas a severidades. No
 | `prefer-borrow` | `info` | performance | no | Sugiere pasar referencias cuando ownership no es necesario. |
 | `prefer-const` | `warn` | style | yes | Sugiere `const` para bindings que nunca se reasignan. |
 | `prefer-nullish-coalescing` | `info` | style | no | Sugiere `??` para patrones de fallback nullable. |
-| `repository-no-http-error` | `warn` | safety | no | Avisa cuando repositories lanzan errores de la capa HTTP. |
+| `repository-no-http-error` | `warn` | safety | no | Avisa cuando repositories dependen de `HttpReply`. |
 | `repository-only-db-access` | `error` | safety | no | Restringe acceso directo a la base de datos a módulos repository. |
 | `route-no-business-logic` | `warn` | complexity | no | Avisa cuando módulos de ruta contienen lógica de negocio. |
 | `service-no-reply` | `error` | safety | no | Prohíbe que services dependan de `HttpReply`. |

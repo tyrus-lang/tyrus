@@ -7,7 +7,7 @@ use crate::{
     TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
 };
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use tokio::runtime::{Builder, Runtime};
 use tyrus_string::TyrusString;
@@ -127,7 +127,7 @@ pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
 /// The program's lifetime is `main`'s: when `main`'s Promise settles, every
 /// task still pending is cancelled rather than awaited. A task that outlives
 /// the function that started it is only reachable through its `JoinHandle`, so
-/// the way to keep one alive is to `await handle.join()` before returning —
+/// the way to keep one alive is to `await handle.join()` before returning,
 /// there is no detached-task lifetime beyond `main`.
 ///
 /// The count of what was left pending is reported only when
@@ -135,7 +135,7 @@ pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
 /// warning: `race` and `timeout` cancel the tasks they did not pick, so a
 /// program using them correctly ends with pending tasks by design, and a
 /// warning that fires on correct programs is one people learn to ignore. As an
-/// opt-in it stays useful for the case it was built for — finding the task
+/// opt-in it stays useful for the case it was built for, finding the task
 /// that silently never ran because its `join` was forgotten.
 #[no_mangle]
 pub extern "C" fn tyrus_runtime_shutdown() {
@@ -179,8 +179,8 @@ pub(crate) fn schedule_runtime_callback(
     });
 }
 
-struct PromiseTaskOwner {
-    promise: usize,
+pub(crate) struct PromiseTaskOwner {
+    pub(crate) promise: usize,
 }
 
 impl Drop for PromiseTaskOwner {
@@ -195,12 +195,28 @@ impl PromiseTaskOwner {
     /// Reading `self.promise` into a local allowed non-lexical lifetimes to
     /// drop the guard before the native call. If the caller had released its
     /// handle meanwhile, the completion path then dereferenced freed memory.
-    unsafe fn fulfill_void(&self) {
+    pub(crate) unsafe fn fulfill_void(&self) {
         unsafe {
             crate::tyrus_promise_fulfill(
                 self.promise as *mut TyrusPromise,
                 std::ptr::null_mut(),
                 None,
+            );
+        }
+    }
+
+    /// Rejects the promise with a stable code and a readable message, under the
+    /// same ownership discipline as `fulfill_void`.
+    ///
+    /// Both strings must be static: this is a failure path, and a message
+    /// formatted at the moment of failure is a message that can fail to be
+    /// produced.
+    pub(crate) unsafe fn reject_structured(&self, code: &'static str, message: &'static str) {
+        unsafe {
+            crate::tyrus_promise_reject_pending_structured(
+                self.promise as *mut TyrusPromise,
+                tyrus_string::TyrusString::literal(code),
+                tyrus_string::TyrusString::literal(message),
             );
         }
     }
@@ -212,8 +228,79 @@ pub struct TyrusAsyncTask {
     drop_frame: TyrusAsyncDropFrame,
     frame: *mut c_void,
     result: *mut TyrusPromise,
-    dependency: AtomicPtr<TyrusPromise>,
+    /// The Promise this task is suspended on, and one reference to it.
+    ///
+    /// Owned rather than borrowed, and behind a lock rather than an
+    /// `AtomicPtr`, because three places read this pointer and use it: the
+    /// cancellation hook, the wake callback and `Drop`. Borrowing was sound
+    /// only while the frame that stored the Promise still held it, and
+    /// cancellation broke exactly that: the frame is resumed through the
+    /// failure path *without* the dependency settling, so it can release the
+    /// Promise and move on while this pointer still names it. The lock is what
+    /// lets a reader take its own reference without racing the release; the
+    /// reference is dropped before the Promise is used, so no two Promise locks
+    /// are ever held at once.
+    dependency: std::sync::Mutex<*mut TyrusPromise>,
     state: AtomicU8,
+    /// Whether the cancellation has already interrupted a wait.
+    ///
+    /// A cancellation interrupts the wait the task is in, once. Everything the
+    /// task awaits after that is its cleanup running: `finally` sending a close
+    /// frame, removing a temporary file, draining a connection. Interrupting
+    /// those too would mean cleanup can never await at all, which leaves the
+    /// contract promising a grace period that nothing could ever use.
+    interrupted: AtomicBool,
+}
+
+impl TyrusAsyncTask {
+    /// Records what this task is now suspended on, taking a reference of its
+    /// own and releasing whatever it was suspended on before.
+    ///
+    /// There normally is nothing before: a dependency is given up when it
+    /// settles. A cancelled task is the exception, because it is resumed
+    /// without its dependency settling and goes on to await something else.
+    unsafe fn set_dependency(&self, dependency: *mut TyrusPromise) {
+        let replaced = {
+            let mut slot = match self.dependency.lock() {
+                Ok(slot) => slot,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if !dependency.is_null() {
+                tyrus_promise_retain(dependency);
+            }
+            std::mem::replace(&mut *slot, dependency)
+        };
+        if !replaced.is_null() {
+            tyrus_promise_free(replaced);
+        }
+    }
+
+    /// Takes the dependency out, handing its reference to the caller, which
+    /// must release it.
+    unsafe fn take_dependency(&self) -> *mut TyrusPromise {
+        let mut slot = match self.dependency.lock() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        std::mem::replace(&mut *slot, std::ptr::null_mut())
+    }
+
+    /// A reference to what this task is suspended on, or null.
+    ///
+    /// The reference is taken under the lock, which is what makes it safe to
+    /// use after the lock is released: without it, a reader holding the bare
+    /// pointer races the release that `set_dependency` or `Drop` is about to
+    /// perform. The caller must release what it gets back.
+    unsafe fn dependency_reference(&self) -> *mut TyrusPromise {
+        let slot = match self.dependency.lock() {
+            Ok(slot) => slot,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if slot.is_null() {
+            return std::ptr::null_mut();
+        }
+        tyrus_promise_retain(*slot)
+    }
 }
 
 unsafe impl Send for TyrusAsyncTask {}
@@ -228,12 +315,13 @@ impl Drop for TyrusAsyncTask {
             LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
         }
         unsafe {
-            let dependency = self.dependency.swap(std::ptr::null_mut(), Ordering::AcqRel);
+            let dependency = self.take_dependency();
             if !dependency.is_null() {
                 tyrus_promise_cancel_pending(
                     dependency,
                     TyrusString::literal("async task was cancelled"),
                 );
+                tyrus_promise_free(dependency);
             }
             if let Some(drop_frame) = self.drop_frame {
                 drop_frame(self.frame);
@@ -259,6 +347,11 @@ fn enqueue(task: *mut TyrusAsyncTask) {
         let task_ptr = address as *mut TyrusAsyncTask;
         let task = unsafe { task_ref(task_ptr) };
         task.state.store(TASK_POLLING, Ordering::Release);
+        // A settled result means nothing is left to produce. A *requested*
+        // cancellation is the opposite: the frame still has to be polled, once
+        // per suspension, so it can run its way out through `finally`. Treating
+        // the two alike is what used to abandon the frame at its suspension
+        // point and skip every piece of cleanup the program had written.
         if unsafe { tyrus_promise_state(task.result) } != TYRUS_PROMISE_PENDING {
             if task.state.swap(TASK_COMPLETE, Ordering::AcqRel) != TASK_COMPLETE {
                 LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
@@ -336,8 +429,9 @@ pub unsafe extern "C" fn tyrus_async_task_new(
         drop_frame,
         frame,
         result,
-        dependency: AtomicPtr::new(std::ptr::null_mut()),
+        dependency: std::sync::Mutex::new(std::ptr::null_mut()),
         state: AtomicU8::new(TASK_IDLE),
+        interrupted: AtomicBool::new(false),
     });
     // The result Promise owns one task reference for exactly as long as the
     // task can still make progress. Settlement schedules a final pass (needed
@@ -348,7 +442,55 @@ pub unsafe extern "C" fn tyrus_async_task_new(
         Some(tyrus_async_task_result_settled),
         result_context,
     );
+    // What cancelling this task means. The hook holds a weak reference: the
+    // result promise is the task's liveness owner, and a strong one here would
+    // be a cycle between the two that neither could break.
+    let cancel_context = Box::new(TaskCancelRequest {
+        task: Arc::downgrade(&task),
+    });
+    crate::tyrus_promise_on_cancel_request(
+        result,
+        tyrus_async_task_cancel_requested,
+        Box::into_raw(cancel_context).cast(),
+        Some(drop_task_cancel_request),
+    );
     Arc::into_raw(task).cast_mut()
+}
+
+struct TaskCancelRequest {
+    task: Weak<TyrusAsyncTask>,
+}
+
+/// Deliver a cancellation request to a task.
+///
+/// Cancelling the promise the task is suspended on is what does the work, and
+/// it is the whole mechanism: the frame is then resumed through the same path a
+/// failed dependency already takes, which is the path that runs `finally`. It is
+/// also what reaches a transfer in flight, since the dependency of a task
+/// waiting on `fetch` is that request's own promise.
+///
+/// A task suspended on nothing is simply scheduled: it will see the request at
+/// its next suspension point.
+unsafe extern "C" fn drop_task_cancel_request(context: *mut c_void) {
+    drop(Box::from_raw(context.cast::<TaskCancelRequest>()));
+}
+
+unsafe extern "C" fn tyrus_async_task_cancel_requested(context: *mut c_void) {
+    let context = &*context.cast::<TaskCancelRequest>();
+    let Some(task) = context.task.upgrade() else {
+        return;
+    };
+    let dependency = task.dependency_reference();
+    if !dependency.is_null() {
+        if !task.interrupted.swap(true, Ordering::AcqRel) {
+            crate::tyrus_promise_request_cancel(
+                dependency,
+                TyrusString::literal("the awaiting task was cancelled"),
+            );
+        }
+        tyrus_promise_free(dependency);
+    }
+    schedule(Arc::as_ptr(&task).cast_mut());
 }
 
 unsafe extern "C" fn tyrus_async_task_result_settled(context: *mut c_void) {
@@ -375,7 +517,21 @@ pub unsafe extern "C" fn tyrus_async_task_await(
     dependency: *mut TyrusPromise,
 ) {
     let task_ref = task_ref(task);
-    task_ref.dependency.store(dependency, Ordering::Release);
+    task_ref.set_dependency(dependency);
+    // A cancellation asked for before this suspension has to reach the promise
+    // being suspended on now: the request arrives once, but a task goes on
+    // reaching new suspension points, and one that started waiting after the
+    // request would otherwise wait out its full duration before noticing. That
+    // is the shape of `spawn` followed straight away by `abort`, where the task
+    // had not yet run and so was suspended on nothing at all.
+    if crate::tyrus_promise_cancel_requested(task_ref.result) == 1
+        && !task_ref.interrupted.swap(true, Ordering::AcqRel)
+    {
+        crate::tyrus_promise_request_cancel(
+            dependency,
+            TyrusString::literal("the awaiting task was cancelled"),
+        );
+    }
     Arc::increment_strong_count(task);
     let task_owner = Arc::from_raw(task);
     let context = Box::new(TaskDependencyWake {
@@ -404,8 +560,10 @@ pub unsafe extern "C" fn tyrus_async_task_wake(context: *mut c_void) {
     let Some(task) = context.task.upgrade() else {
         return;
     };
-    task.dependency
-        .store(std::ptr::null_mut(), Ordering::Release);
+    let dependency = task.take_dependency();
+    if !dependency.is_null() {
+        tyrus_promise_free(dependency);
+    }
     schedule(Arc::as_ptr(&task).cast_mut());
 }
 
@@ -427,10 +585,18 @@ pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32
         0
     } else {
         let message = crate::tyrus_promise_error_message(promise);
-        if message.is_null() {
-            eprintln!("tyrus asynchronous operation failed with state {state}");
-        } else {
-            eprintln!("{}", unsafe { message.as_str() });
+        // The stable code is printed alongside the prose, in the same
+        // `code: message` shape a `catch` block would write. This is the one
+        // place where nobody caught the error, so the log line is all that is
+        // left of it, and the code is the half that can be compared against
+        // without parsing English.
+        let code = crate::tyrus_promise_error_code(promise);
+        match (message.is_null(), code.is_null()) {
+            (true, _) => eprintln!("tyrus asynchronous operation failed with state {state}"),
+            (false, true) => eprintln!("{}", unsafe { message.as_str() }),
+            (false, false) => eprintln!("{}: {}", unsafe { code.as_str() }, unsafe {
+                message.as_str()
+            }),
         }
         state
     }
@@ -468,8 +634,33 @@ pub extern "C" fn tyrus_sleep(milliseconds: u64) {
 ///
 /// `promise` must be a valid Promise handle and `reason` must be a valid NUL-terminated string.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_task_cancel(promise: *mut TyrusPromise, reason: TyrusString) -> i32 {
-    crate::tyrus_promise_cancel_pending(promise, reason)
+pub unsafe extern "C" fn tyrus_task_cancel(
+    promise: *mut TyrusPromise,
+    reason: TyrusString,
+    grace_millis: u64,
+) -> i32 {
+    let started = crate::tyrus_promise_request_cancel(promise, reason);
+    // `u64::MAX` is the sentinel the caller writes by omitting the argument:
+    // cleanup that is still making progress is not something to interrupt by
+    // default, so a program with somewhere to be has to say so.
+    if started == 0 || grace_millis == u64::MAX {
+        return started;
+    }
+    crate::tyrus_promise_retain(promise);
+    let address = promise as usize;
+    executor().spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(grace_millis)).await;
+        let promise = address as *mut TyrusPromise;
+        // Settling here is what cuts the work: the frame stops being resumed,
+        // so whatever its cleanup had not finished does not finish. That is the
+        // deadline doing its job, and the reason it is never the default.
+        crate::tyrus_promise_cancel_pending(
+            promise,
+            TyrusString::literal("cancellation cleanup exceeded its deadline"),
+        );
+        crate::tyrus_promise_free(promise);
+    });
+    started
 }
 
 #[cfg(test)]
@@ -669,11 +860,15 @@ mod tests {
         let promise = tyrus_promise_pending();
         unsafe {
             assert_eq!(
-                tyrus_task_cancel(promise, TyrusString::literal("Cancelled by caller")),
+                tyrus_task_cancel(
+                    promise,
+                    TyrusString::literal("Cancelled by caller"),
+                    u64::MAX
+                ),
                 1
             );
             assert_eq!(
-                tyrus_task_cancel(promise, TyrusString::literal("Ignored")),
+                tyrus_task_cancel(promise, TyrusString::literal("Ignored"), u64::MAX),
                 0
             );
             assert_eq!(

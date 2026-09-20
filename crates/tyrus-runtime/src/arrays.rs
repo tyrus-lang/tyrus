@@ -138,8 +138,8 @@ pub unsafe extern "C" fn tyrus_array_clone_owned(
 /// Give every element of `array` an allocation of its own, replacing it with a
 /// deep clone of itself.
 ///
-/// The byte-copying array methods — `slice`, `concat`, `toReversed`, `with`,
-/// `values` — duplicate each element's bytes. For an element that owns memory,
+/// The byte-copying array methods, `slice`, `concat`, `toReversed`, `with`,
+/// `values`, duplicate each element's bytes. For an element that owns memory,
 /// an inner array or a struct holding a `string`, that copies the pointer and
 /// not what it points at, so the source and the copy end up sharing one
 /// allocation and both free it. Running this over the copy breaks the sharing.
@@ -199,7 +199,7 @@ pub unsafe extern "C" fn tyrus_array_drop_owned_contents(
 /// pointer, so equality is about the text it points at and not about the
 /// address. A float is a *number*, and its bytes lie about it in both
 /// directions: `-0.0` and `0.0` are the same number written with different
-/// bits, and two `NaN`s are different numbers — `NaN !== NaN` — written with
+/// bits, and two `NaN`s are different numbers, `NaN !== NaN`, written with
 /// the same bits. Comparing a float bytewise made the array methods disagree
 /// with the language's own `===`. Kind `0` is the bytes, and is the default.
 const STRING_ELEMENT: i32 = 1;
@@ -608,7 +608,7 @@ pub unsafe extern "C" fn tyrus_array_index_of(
 }
 
 /// `array.count(value)`: how many elements equal `value`, using the same
-/// comparison `.includes()`/`.indexOf()` already use (`array_values_equal`) —
+/// comparison `.includes()`/`.indexOf()` already use (`array_values_equal`),
 /// unlike those, every element is visited rather than stopping at the first
 /// match. Returns `-1` on a malformed array or a null `value`, the same
 /// not-found sentinel `tyrus_array_index_of` uses, since a count can never
@@ -647,8 +647,8 @@ pub unsafe extern "C" fn tyrus_array_count_equal(
 /// thousand elements used to cost about fifty million comparisons, and the cost
 /// grew with the square of the length.
 ///
-/// The key is exactly the bytes that decided equality before — the raw bytes of
-/// a scalar element, the contents of a `string` element — so the notion of
+/// The key is exactly the bytes that decided equality before, the raw bytes of
+/// a scalar element, the contents of a `string` element, so the notion of
 /// "equal" is unchanged and only the cost of finding it out is different.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_unique(
@@ -940,7 +940,7 @@ pub unsafe extern "C" fn tyrus_array_sample(
 }
 
 /// `array.slice(start, end)` (and the shared `toReversed`/`values` path) for a
-/// `string[]` receiver — a plain byte copy (`copy_array_range`) would only
+/// `string[]` receiver, a plain byte copy (`copy_array_range`) would only
 /// duplicate the pointers, leaving the source and the result aliasing the
 /// same heap (or, for a literal array, `.rodata`) strings; the destination
 /// array unconditionally frees its own elements at scope exit, so an aliased
@@ -1017,7 +1017,7 @@ pub unsafe extern "C" fn tyrus_array_concat(
     0
 }
 
-/// `array.concat(other)` for a `string[]` receiver — see
+/// `array.concat(other)` for a `string[]` receiver, see
 /// `tyrus_array_slice_owned_strings` for why a raw byte copy is unsafe here.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_concat_owned_strings(
@@ -1443,7 +1443,7 @@ pub unsafe extern "C" fn tyrus_array_with(
     0
 }
 
-/// `array.with(index, value)` for a `string[]` receiver — see
+/// `array.with(index, value)` for a `string[]` receiver, see
 /// `tyrus_array_slice_owned_strings` for why a raw byte copy is unsafe here.
 /// Every element is cloned via `tyrus_array_clone_strings`, then the clone at
 /// `index` is freed and replaced with a fresh `strdup` of `value`.
@@ -1490,7 +1490,7 @@ pub unsafe extern "C" fn tyrus_array_with_owned_strings(
     0
 }
 
-/// `array.at(index)` — a freshly allocated copy of the element at `index`
+/// `array.at(index)`, a freshly allocated copy of the element at `index`
 /// (negative indices count from the end), or null when out of bounds. The
 /// nullable pointer matches the compiler's `T?` representation.
 #[no_mangle]
@@ -1520,7 +1520,7 @@ pub unsafe extern "C" fn tyrus_array_at(
     storage
 }
 
-/// `array.keys()` — a new `usize[]` holding `0..length`.
+/// `array.keys()`, a new `usize[]` holding `0..length`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_keys(array: *const TyrusArray, output: *mut TyrusArray) {
     let Some(output) = output.as_mut() else {
@@ -2380,8 +2380,8 @@ mod tests {
             capacity: strings.len(),
         };
         let needle = TyrusString::literal("ada");
-        // A `string` element is itself a pointer, so — matching how codegen
-        // always passes `value` through a stack slot — the needle must be a
+        // A `string` element is itself a pointer, so, matching how codegen
+        // always passes `value` through a stack slot, the needle must be a
         // pointer *to* the `char*` slot, not the `char*` itself.
         let needle_ptr = needle.borrow();
         let floats = [0.0_f64, -0.0, 1.5];

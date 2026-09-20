@@ -13,7 +13,7 @@
 // because a value *moved* into the heap frame must not also be freed at its
 // source, but it was applied to every statement of every async function rather
 // than to the statements that actually suspend. A temporary consumed by a
-// borrowing operation — `.length` reads, it does not take — was then owned by
+// borrowing operation, `.length` reads, it does not take, was then owned by
 // nobody at all: the frame never took it, and the statement-end sweep that
 // releases exactly this in a synchronous function had been switched off.
 //
@@ -21,14 +21,14 @@
 // nested block included, is emitted as straight-line code inside a single
 // state-machine block. The statement-end sweep therefore dominates whatever the
 // statement allocated, which is the whole reason the synchronous rules are
-// sound — so `async_temporaries_tracked` re-enables them for that statement and
+// sound, so `async_temporaries_tracked` re-enables them for that statement and
 // leaves the blanket rule in place for a statement that does suspend.
 //
 // The other half of the fix is what proved the first half was incomplete: every
 // place that hands a value to the async frame had to start dropping the pending
 // registration, because until now there was never one to drop.
 // `transfer_owned_native_result` located the entry of a value being bound to a
-// name and returned without removing it — ASan caught that here on `numbers`,
+// name and returned without removing it, ASan caught that here on `numbers`,
 // freed by the frame's drop glue at scope exit and again by the sweep at the end
 // of the declaration that introduced it. The three `replace_async_*_local` paths
 // had the same gap for assignment to an already-declared frame local, and the

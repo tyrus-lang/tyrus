@@ -5,7 +5,7 @@
 //
 // That is why this case is here. The old representation kept a 16-byte `string`
 // payload, and code that released it existed; if any of it survived the change,
-// it would now be freeing an address computed from a zero-width field — reading
+// it would now be freeing an address computed from a zero-width field, reading
 // or freeing memory that belongs to whatever follows the union in its frame.
 // The text a variant renders to lives in read-only memory and must never reach
 // `free`, and valgrind is what says so rather than a byte count.

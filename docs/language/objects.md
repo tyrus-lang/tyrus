@@ -21,6 +21,12 @@ Every named data interface receives automatic data methods without annotations o
 
 Creates an independent structural copy.
 
+`copy()` is not only for objects: it exists on every value that owns a buffer, which is every type that is not `Copy`. That covers `string`, arrays, tuples, and the optionals, results and unions built from them. On a `Copy` scalar such as `i32` there is no method, because `let a = b` already duplicates one and a method would suggest something else happens.
+
+The result is a plain value of its own type. A decoration belongs to the field a value was read from, not to the value, so nothing about the source's declaration follows the copy.
+
+Reading a field into a binding of the same type moves it: `const items = order.items;` hands the field to `items`, `order` stays usable through its other fields, and reading `order.items` or `order` as a whole afterwards is refused (`E0382`) until the field is assigned again. Where a move cannot happen, the compiler suggests `copy()` instead: when the owner's fields carry validators, whose rules describe the value as a whole, when the field is reached through a reference, or when the binding is declared with a different type than the field, such as a `string` read out of a narrowed `string?` (`E3081`). `order.items.copy()` says what it does and keeps the cost visible, which a copy inserted silently would not.
+
 <!-- @include: ../.fragments/language/objects/automatic-data-copy.md -->
 
 ### `equals(other: Type)`
@@ -43,9 +49,13 @@ Produces a readable representation in declared field order, quotes and escapes s
 
 ### `toJson(options?: { pretty: boolean })`
 
-Encodes canonical JSON in declared field order with a space after each colon. Pass `{ pretty: true }` for multi-line JSON with four-space indentation.
+Encodes canonical JSON with a space after each colon. Pass `{ pretty: true }` for multi-line JSON with four-space indentation. Keys are written in sorted order, not declaration order, so the same data always produces the same text: adding a field later does not move the ones already there. A `decimal` is written in plain notation, the same text it prints as: `12.50d` is `12.5`, with every digit preserved and no rounding.
 
 <!-- @include: ../.fragments/language/objects/automatic-data-to-json.md -->
+
+A field holding a discriminated union is written as the object its live variant already is: there is no envelope, and the discriminant field is what tells a reader which variant it got. `fromJson` reads one back the same way, choosing the variant by its discriminant; a discriminant naming no declared variant is refused with `ERR_JSON_UNKNOWN_VARIANT` rather than guessed at, which is the whole reason for writing it.
+
+<!-- @include: ../.fragments/language/objects/automatic-data-to-json-union.md -->
 
 ### `Type.fromJson(text: string)`
 

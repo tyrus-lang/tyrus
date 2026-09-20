@@ -65,7 +65,7 @@ function main(): void {
 fn a_helper_that_can_abort_gets_nounwind_and_nothing_more() {
     // `factorial` reaches `tyrus_panic` on overflow, so it may not return and
     // its abort path writes a message. Claiming either would let LLVM delete a
-    // call whose result is unused — and with it the abort the program owed.
+    // call whose result is unused, and with it the abort the program owed.
     let ir = emitted_ir(
         "pure_aborting",
         r#"

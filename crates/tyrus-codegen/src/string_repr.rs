@@ -1,7 +1,7 @@
 //! The `string` representation, and the only place that knows its shape.
 //!
 //! A `string` value is `{ptr, i64}`: the UTF-8 bytes, then both lengths packed
-//! into one word — the byte length in the low half with the ownership bit at its
+//! into one word, the byte length in the low half with the ownership bit at its
 //! top, and the character count in the high half. It is bit-for-bit
 //! `tyrus_string::TyrusString`, whose documentation carries the reasoning; this
 //! module is the code side of that contract.
@@ -12,7 +12,7 @@
 //! will not do it for you. A declaration written as `{ptr, i32, i32}` puts the
 //! three fields in three registers; a `#[repr(C)]` Rust function reading the
 //! same struct expects two. Measured against a Rust staticlib, the mismatch
-//! loses the character count with no verifier complaint and no crash — `length`
+//! loses the character count with no verifier complaint and no crash, `length`
 //! simply answers with a wrong number.
 //!
 //! Describing the value the way the ABI already wants it removes the coercion
@@ -50,8 +50,8 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// The seam that made the flip reviewable: it existed first returning a
     /// bare pointer, so the five-hundred-odd `declare_libc_fn` sites could be
-    /// classified — most pass a pointer that is *not* a string, an array, a
-    /// runtime handle, a `printf` format, an out-parameter — while every call
+    /// classified, most pass a pointer that is *not* a string, an array, a
+    /// runtime handle, a `printf` format, an out-parameter, while every call
     /// was still bit-identical and a wrong answer showed up as a failing test
     /// rather than as a corrupt argument. It now returns the struct, and every
     /// site that was marked follows it.
@@ -70,7 +70,7 @@ impl<'ctx> Codegen<'ctx> {
     /// The value-side twin of [`string_abi_type`](Self::string_abi_type), and it
     /// emits a `string` value. The classification problem was the same one: of
     /// the sixty-odd `build_global_string_ptr` sites, some are `printf` formats
-    /// and libc needles — which stay C strings forever — and the rest were
+    /// and libc needles (which stay C strings forever) and the rest were
     /// `string` values that had to become [`const_string`](Self::const_string).
     /// Marking them while the two were identical is what made that difference
     /// reviewable.
@@ -95,11 +95,11 @@ impl<'ctx> Codegen<'ctx> {
     /// Whether two strings hold the same text, as an `i1`.
     ///
     /// Compares the byte lengths first: two strings of different lengths cannot
-    /// be equal, and deciding that touches no memory at all — where `strcmp`
+    /// be equal, and deciding that touches no memory at all, where `strcmp`
     /// walked both buffers until they diverged.
     ///
-    /// The guard is expressed as a count of zero rather than as a branch —
-    /// `memcmp` with a count of zero reads nothing and answers zero — so this
+    /// The guard is expressed as a count of zero rather than as a branch,
+    /// `memcmp` with a count of zero reads nothing and answers zero, so this
     /// stays one expression and needs no basic blocks.
     pub(super) fn emit_string_equals(
         &self,
@@ -123,8 +123,8 @@ impl<'ctx> Codegen<'ctx> {
         // branch, for the reason the length guard above is: `memcmp` with a
         // count of zero reads nothing and answers zero, so `bytes_match` comes
         // out true and the `and` with `same_length` below decides the result on
-        // its own. Same pointer with different lengths — which nothing in this
-        // representation can produce, since there is no slicing — still answers
+        // its own. Same pointer with different lengths, which nothing in this
+        // representation can produce, since there is no slicing, still answers
         // false through that guard.
         let same_data = self
             .builder
@@ -189,7 +189,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// Separate from [`emit_string_equals`](Self::emit_string_equals) because it
     /// is a different question. Equality can settle on the lengths alone;
-    /// ordering cannot — `"ab"` sorts before `"b"` despite being longer — so it
+    /// ordering cannot (`"ab"` sorts before `"b"` despite being longer) so it
     /// compares the common prefix and falls back to the lengths only when that
     /// prefix ties.
     pub(super) fn emit_string_compare(
@@ -273,7 +273,7 @@ impl<'ctx> Codegen<'ctx> {
         // defined. Emitting `malloc` here instead was tried and reverted: LLVM
         // does know that function by name, but knowing it was not enough to
         // delete a dead allocation, because deleting the pair also requires the
-        // release to be a `free` it knows — and ours is a reference-count
+        // release to be a `free` it knows, and ours is a reference-count
         // decrement. It bought 6% on a microbenchmark in exchange for a second
         // definition of the header layout, which is not a trade worth making.
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -283,7 +283,7 @@ impl<'ctx> Codegen<'ctx> {
             Some(pointer.into()),
         );
         // Lengths are added up in 64 bits whatever the target, while `usize` is
-        // 32 bits on wasm32 — so the total is narrowed to the width the
+        // 32 bits on wasm32, so the total is narrowed to the width the
         // allocator was declared with.
         let bytes = self.truncate_to_usize(bytes);
         Ok(self
@@ -367,7 +367,7 @@ impl<'ctx> Codegen<'ctx> {
     /// This is a dividend of the representation rather than a trick: sizing the
     /// buffer up front needs every operand's length *without reading it*, which
     /// is exactly what a length carried in the value provides and what a
-    /// NUL-terminated `char*` could never have given — measuring the operands
+    /// NUL-terminated `char*` could never have given, measuring the operands
     /// would have cost the scan the single allocation was meant to save.
     pub(super) fn emit_string_concat_many(
         &self,
@@ -463,7 +463,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.build_owned_string(buffer, bytes, chars, name)?.into())
     }
 
-    /// A fresh string holding every part in order, in one allocation — what a
+    /// A fresh string holding every part in order, in one allocation, what a
     /// template literal produces.
     ///
     /// This replaces a pair of `snprintf` calls: one over a `%s`-per-part
@@ -520,7 +520,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// This is what the ownership bit was for. The old release paths had to
     /// *deduce* whether a pointer came from `.rodata` or from the heap, and
-    /// getting that wrong is a crash rather than a leak — the comments in
+    /// getting that wrong is a crash rather than a leak, the comments in
     /// `arrays.rs` and `methods.rs` are the record of it having happened. Now
     /// the value says so.
     ///
@@ -529,7 +529,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_string_release(&self, value: StructValue<'ctx>) -> Result<(), String> {
         // Passes the *pointer*, with the ownership bit deciding here whether
         // there is anything to release. Handing over the whole value would be
-        // tidier — the runtime could ask both questions itself — and it is
+        // tidier (the runtime could ask both questions itself) and it is
         // exactly what stopped LLVM from recognizing this as the allocator's
         // free: the pointer it must pair with the allocation was buried in a
         // struct. A dead concatenation cost 38,4 ms instead of 5,2 on that.
@@ -569,7 +569,7 @@ impl<'ctx> Codegen<'ctx> {
     /// pick it up.
     ///
     /// The global holds the exact bytes with no terminator. Text that also has
-    /// to reach a C function — a `printf` format, a path — needs
+    /// to reach a C function (a `printf` format, a path) needs
     /// [`build_global_string_ptr`](inkwell::builder::Builder::build_global_string_ptr)
     /// instead, which is a different thing that happens to be spelled similarly.
     pub(super) fn const_string(&self, text: &str) -> StructValue<'ctx> {
@@ -578,14 +578,14 @@ impl<'ctx> Codegen<'ctx> {
 
     /// [`const_string`](Self::const_string) with a chosen name for the global.
     ///
-    /// The name is what makes the emitted IR readable — and what the codegen
+    /// The name is what makes the emitted IR readable, and what the codegen
     /// tests match on to tell, say, the `boolean` renderer's `@bool.true` apart
     /// from every other constant in the module.
     pub(super) fn const_string_named(&self, text: &str, name: &str) -> StructValue<'ctx> {
         let bytes = text.as_bytes();
         // Identical text gets one address. That is what makes the shared-buffer
         // shortcut in `emit_string_equals` fire for two separately written
-        // literals — comparing `"ready"` against `"ready"` settles on the
+        // literals, comparing `"ready"` against `"ready"` settles on the
         // pointers instead of walking the text.
         //
         // Only the two generic names are interned: `str`, which every string
@@ -648,7 +648,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Whether an emitted value is a `string`, decided by its LLVM shape rather
-    /// than by a static hint — which is what lets a comparison or a print
+    /// than by a static hint, which is what lets a comparison or a print
     /// recognize one even where the hint is missing.
     pub(super) fn is_string_value(&self, value: BasicValueEnum<'ctx>) -> bool {
         value.is_struct_value() && value.into_struct_value().get_type() == self.string_type()

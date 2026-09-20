@@ -282,14 +282,14 @@ pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
 ///
 /// The only function in this module that cannot be shared as-is.
 /// `wasm32-unknown-unknown` runs with no host imports, by design, to keep the
-/// playground's sandbox closed — so there is no clock, no `getrandom`/WASI
+/// playground's sandbox closed, so there is no clock, no `getrandom`/WASI
 /// entropy and no OS randomness. Reaching for `std::time::SystemTime` here
 /// traps the whole module, because `std` has no clock backend on this target.
 ///
 /// This uses a xorshift64 PRNG seeded from the only varying sources available
 /// without I/O: a call counter and the stack address of a local. It is
 /// deterministic across separate runs of the same binary and is NOT
-/// cryptographically secure — never use it for tokens, keys or nonces.
+/// cryptographically secure, never use it for tokens, keys or nonces.
 #[cfg(not(feature = "os-entropy"))]
 #[no_mangle]
 pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
@@ -343,7 +343,7 @@ pub extern "C" fn tyrus_math_round_to(x: f64, decimals: i32) -> f64 {
 /// Takes `(data, length)` rather than a `TyrusArray` by value: a 24-byte
 /// aggregate is classified `MEMORY` under the x86-64 System V ABI, and
 /// nothing in this codegen backend performs that classification for a
-/// struct-by-value call — passing `TyrusArray` directly here previously
+/// struct-by-value call, passing `TyrusArray` directly here previously
 /// desynced the caller and callee's view of the struct's fields, reading
 /// garbage lengths and segfaulting. The two-scalar form matches every other
 /// native call in this codebase that borrows an array's contents (see
@@ -675,7 +675,7 @@ pub extern "C" fn tyrus_math_next_prime(n: u64) -> u64 {
 /// value, mirroring `tyrus_process_argv` (`tyrus-runtime/src/process.rs`):
 /// a 24-byte aggregate is classified `MEMORY` under the x86-64 System V
 /// ABI, and this codegen backend does not perform that classification for
-/// a struct-by-value return — returning `TyrusArray` directly previously
+/// a struct-by-value return, returning `TyrusArray` directly previously
 /// desynced the caller and callee's view of the struct, corrupting memory.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_math_prime_factors(n: u64, out_array: *mut TyrusArray) {

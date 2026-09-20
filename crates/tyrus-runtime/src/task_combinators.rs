@@ -4,7 +4,7 @@
 //! of its own: `JoinHandle<T>` reuses `Promise<T>`'s exact representation
 //! (see `crates/tyrus-codegen/src/expressions.rs`'s doc comment on
 //! `emit_join_handle_instance_method`), so codegen dispatches it straight to
-//! the existing `tyrus_promise_all_typed` — the same call `Promise.all`
+//! the existing `tyrus_promise_all_typed`, the same call `Promise.all`
 //! itself emits.
 
 use std::ffi::c_void;
@@ -30,7 +30,7 @@ unsafe impl Send for RaceCancelContext {}
 // The combinator that settled `output` (`settle_input`, in
 // `promise_combinators.rs`) does so while holding its own internal
 // `CombinatorState::data` mutex, and `tyrus_promise_fulfill` calls every
-// waiter registered on `output` — including this one — synchronously, from
+// waiter registered on `output` (including this one) synchronously, from
 // inside that same call. Cancelling a loser that is *also* one of this
 // race's own inputs re-enters `settle_input` for that loser's index (the
 // combinator registered its own wake on every input too) and deadlocks
@@ -49,12 +49,12 @@ unsafe extern "C" fn cancel_race_losers_deferred(context: *mut c_void) {
     }
 }
 
-/// `race<T>(handles: JoinHandle<T>[]): Promise<T>` — resolves or rejects with
+/// `race<T>(handles: JoinHandle<T>[]): Promise<T>`, resolves or rejects with
 /// whichever handle settles first, exactly like `Promise.race`, and then
 /// cooperatively cancels every other handle through the same mechanism
 /// `cancel`/`JoinHandle<T>.abort()` already use. Cancelling a handle that has
 /// already settled (the winner, or one that finished between the race
-/// settling and this cleanup running) is a harmless no-op — `cancel` only
+/// settling and this cleanup running) is a harmless no-op, `cancel` only
 /// ever transitions a still-pending Promise.
 ///
 /// # Safety
@@ -108,8 +108,8 @@ unsafe extern "C" fn task_settled_first(context: *mut c_void) {
         return;
     }
     transfer_or_propagate(state.task, state.output);
-    // The timer is not a cooperative task with a body to interrupt — it is a
-    // plain `tokio::time::sleep`, harmless to let run to completion — but
+    // The timer is not a cooperative task with a body to interrupt, it is a
+    // plain `tokio::time::sleep`, harmless to let run to completion, but
     // cancelling it here still frees the caller from ever observing it settle.
     tyrus_promise_cancel_pending(state.timer, TyrusString::literal("task settled first"));
     crate::tyrus_promise_free(state.output);
@@ -132,7 +132,7 @@ unsafe extern "C" fn timer_settled_first(context: *mut c_void) {
     crate::tyrus_promise_free(state.timer);
 }
 
-/// `timeout<T>(ms: u64, task: Promise<T>): Promise<T>` — resolves/rejects
+/// `timeout<T>(ms: u64, task: Promise<T>): Promise<T>`, resolves/rejects
 /// with `task`'s own outcome if it settles within `ms` milliseconds,
 /// otherwise rejects and cooperatively cancels `task` (through the same
 /// mechanism `cancel` uses) once the timer elapses first.

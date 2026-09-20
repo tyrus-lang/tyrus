@@ -35,8 +35,8 @@ const main = (): void => {
 fn no_unused_vars_does_not_fire_for_wildcard_discard_bindings() {
     // `_` in an array destructure position gets a synthesized,
     // source-unspellable name (`__tyrus_discard_N`), which already starts
-    // with `_` — the existing convention `no-unused-vars` uses to recognize
-    // an intentionally-unused binding — so the discard needs no rule change
+    // with `_`, the existing convention `no-unused-vars` uses to recognize
+    // an intentionally-unused binding, so the discard needs no rule change
     // of its own to be exempt.
     let source = r#"
 const pair = (): [i32, string] => [1, "a"];
@@ -58,7 +58,7 @@ const main = (): void => {
 
 #[test]
 fn no_unused_vars_does_not_fire_for_a_variable_only_used_as_a_shorthand_object_field() {
-    // `{ name }` desugars to a field whose value is `Ident(name)` — an
+    // `{ name }` desugars to a field whose value is `Ident(name)`, an
     // ordinary read, the same node shape `no-unused-vars` already inspects
     // for `{ name: name }`, so a variable used only through the shorthand
     // form needs no rule change of its own to count as used.
@@ -133,7 +133,7 @@ fn project_lint_resolves_native_enums_and_imported_http_handlers() {
     .unwrap();
     std::fs::write(
         src.join("server.tyr"),
-        "import { createRouter } from \"tyrus:http\";\n\
+        "import { createRouter, HttpError, HttpRouter } from \"tyrus:http\";\n\
          import { HealthResponse, healthHandler } from \"./handler\";\n\n\
          export const startServer = (): void => {\n\
              const app: HttpRouter = createRouter();\n\
@@ -141,7 +141,11 @@ fn project_lint_resolves_native_enums_and_imported_http_handlers() {
                  response: { 200: HealthResponse },\n\
                  handler: healthHandler,\n\
              });\n\
-             app.listen(3333);\n\
+             try {\n\
+                 app.listen(3333);\n\
+             } catch (error: HttpError) {\n\
+                 console.error(error.code);\n\
+             }\n\
          };\n",
     )
     .unwrap();
@@ -167,7 +171,7 @@ fn no_unused_imports_recognizes_a_type_only_used_through_inference() {
     let src = root.join("src");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&src).unwrap();
-    // `UserInfo` never appears as a token anywhere below — resolving
+    // `UserInfo` never appears as a token anywhere below, resolving
     // `info.username` is the only thing that needs it, through the
     // checker's own inferred type for `info`, not through the annotation.
     std::fs::write(
@@ -194,7 +198,7 @@ fn no_unused_imports_recognizes_a_type_only_used_through_inference() {
         "UserInfo is used through inference alone and should not be flagged, got {diagnostics:#?}"
     );
     // `CpuInfo` really is unused here (only `cpus()`'s length is read, never
-    // a field) — the fix must not make every type import look used.
+    // a field), the fix must not make every type import look used.
     let unused_cpu_info = diagnostics
         .iter()
         .any(|d| d.code == "no-unused-imports" && d.message.contains("CpuInfo"));
@@ -283,8 +287,8 @@ fn project_lint_loads_configured_env_schema_before_reporting_compiler_diagnostic
     assert!(
         diagnostics
             .iter()
-            .all(|diagnostic| diagnostic.code != "env-not-configured"),
-        "expected configured env schema to suppress env-not-configured, got {diagnostics:#?}"
+            .all(|diagnostic| diagnostic.code != "E3140"),
+        "expected configured env schema to suppress E3140, got {diagnostics:#?}"
     );
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -574,10 +578,14 @@ fn repository_no_http_error_fires_in_repository_modules() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&repositories).unwrap();
     let source = r#"
-import { HttpError } from "tyrus:http";
+import { HttpReply } from "tyrus:http";
 
-export const findUserRepository = (): void => {
-    throw HttpError.NotFound("User not found");
+interface UserResponse {
+    id: i32;
+}
+
+export const findUserRepository = (reply: HttpReply<UserResponse>): void => {
+    console.log(reply);
 };
 "#;
     std::fs::write(repositories.join("user.tyr"), source).unwrap();
@@ -587,7 +595,7 @@ export const findUserRepository = (): void => {
     assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
     assert!(diagnostics
         .iter()
-        .all(|diagnostic| &source[diagnostic.range.clone()] == "HttpError"));
+        .all(|diagnostic| &source[diagnostic.range.clone()] == "HttpReply"));
     let _ = std::fs::remove_dir_all(&root);
 }
 

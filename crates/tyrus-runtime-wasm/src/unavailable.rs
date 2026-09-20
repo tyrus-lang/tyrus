@@ -22,6 +22,246 @@ use crate::sandbox::{unavailable, FS_ERROR, OS_ERROR};
 use crate::stubs::BoxedPayload;
 use std::ffi::{c_char, c_void};
 
+unsafe fn stream_unavailable() -> ! {
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tyrus:stream` is not available in the playground sandbox"
+                .as_ptr(),
+        )
+    }
+}
+
+unsafe fn process_unavailable() -> ! {
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `tyrus:process` is not available in the playground sandbox"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_process_exec(
+    _command: TyrusString,
+    _args: *const TyrusStringArray,
+) -> *const TyrusChildProcess {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_process_take_error(out: *mut ProcessErrorTaken) {
+    if !out.is_null() {
+        unsafe {
+            *out = ProcessErrorTaken {
+                code: TyrusString::null(),
+                message: TyrusString::null(),
+            }
+        };
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_retain(
+    child: *const TyrusChildProcess,
+) -> *const TyrusChildProcess {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_free(child: *const TyrusChildProcess) {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_pid(child: *const TyrusChildProcess) -> u32 {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_stdin(
+    child: *const TyrusChildProcess,
+) -> *const TyrusWritableStream {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_stdout(
+    child: *const TyrusChildProcess,
+) -> *const TyrusReadableStream {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_stderr(
+    child: *const TyrusChildProcess,
+) -> *const TyrusReadableStream {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_wait(
+    child: *const TyrusChildProcess,
+) -> *mut TyrusPromise {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_child_process_kill(
+    child: *const TyrusChildProcess,
+) -> *mut TyrusPromise {
+    unsafe { process_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_stream_new(capacity_bytes: usize, out: *mut TyrusStreamPair) {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_readable_stream_retain(
+    stream: *const TyrusReadableStream,
+) -> *const TyrusReadableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_readable_stream_free(stream: *const TyrusReadableStream) {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_writable_stream_retain(
+    stream: *const TyrusWritableStream,
+) -> *const TyrusWritableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_writable_stream_free(stream: *const TyrusWritableStream) {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_readable_stream_read(
+    stream: *const TyrusReadableStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_writable_stream_write(
+    stream: *const TyrusWritableStream,
+    value: *mut c_void,
+    bytes: usize,
+    drop_value: TyrusPromiseDrop,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_readable_stream_close(
+    stream: *const TyrusReadableStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_writable_stream_close(
+    stream: *const TyrusWritableStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_readable_stream_pipe_to(
+    source: *const TyrusReadableStream,
+    destination: *const TyrusWritableStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_new(
+    readable: *const TyrusReadableStream,
+    writable: *const TyrusWritableStream,
+) -> *const TyrusDuplexStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_retain(
+    stream: *const TyrusDuplexStream,
+) -> *const TyrusDuplexStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_free(stream: *const TyrusDuplexStream) {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_readable(
+    stream: *const TyrusDuplexStream,
+) -> *const TyrusReadableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_writable(
+    stream: *const TyrusDuplexStream,
+) -> *const TyrusWritableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_duplex_stream_close(
+    stream: *const TyrusDuplexStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_new(
+    readable: *const TyrusReadableStream,
+    writable: *const TyrusWritableStream,
+) -> *const TyrusTransformStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_retain(
+    stream: *const TyrusTransformStream,
+) -> *const TyrusTransformStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_free(stream: *const TyrusTransformStream) {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_readable(
+    stream: *const TyrusTransformStream,
+) -> *const TyrusReadableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_writable(
+    stream: *const TyrusTransformStream,
+) -> *const TyrusWritableStream {
+    unsafe { stream_unavailable() }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_transform_stream_close(
+    stream: *const TyrusTransformStream,
+) -> *mut TyrusPromise {
+    unsafe { stream_unavailable() }
+}
+
 /// Unavailable in the sandbox; see the module docs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32 {
@@ -242,6 +482,22 @@ pub unsafe extern "C" fn tyrus_fs_take_error(out: *mut FsErrorTaken) {
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_fs_read_file_stream(
+    _path: TyrusString,
+) -> *const TyrusReadableStream {
+    unsafe { stream_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_fs_write_file_stream(
+    _path: TyrusString,
+) -> *const TyrusWritableStream {
+    unsafe { stream_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_http_own_response_body(body: *const c_char) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -267,18 +523,35 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     }
 }
 
+/// The options of `app.docs(...)`, never read here: the stub only has to
+/// accept the same pointer generated code passes on every target.
+#[repr(C)]
+pub struct DocsOptions {
+    _opaque: [u8; 0],
+}
+
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_http_reply_error(
+pub unsafe extern "C" fn tyrus_http_reply_clear_cookies(_response: *mut HttpResponse) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `replyClearCookies` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_reply_set_cookies(
     _response: *mut HttpResponse,
-    _status: i32,
-    _error: TyrusString,
-    _message: TyrusString,
+    _cookies: *const TyrusArray,
 ) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
         tyrus_panic(
-            c"tyrus runtime error: `replyError` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+            c"tyrus runtime error: `replySetCookies` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
                 .as_ptr(),
         )
     }
@@ -302,18 +575,15 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_all(
-    _router: *mut HttpRouter,
-    _path: TyrusString,
-    _handler: Option<HttpHandler>,
-    _body_limit: i64,
-    _pre_handlers: *const HttpPreHandler,
-    _pre_handlers_len: usize,
+pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
+    router: *mut HttpRouter,
+    proxies: *const TyrusStringArray,
+    identity_header: *const TyrusString,
 ) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
         tyrus_panic(
-            c"tyrus runtime error: `all` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+            c"tyrus runtime error: `trustedProxies` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
                 .as_ptr(),
         )
     }
@@ -339,6 +609,8 @@ pub unsafe extern "C" fn tyrus_http_router_cors(
 pub unsafe extern "C" fn tyrus_http_router_fallback(
     router: *mut HttpRouter,
     handler: Option<HttpHandler>,
+    pre_handlers: *const HttpPreHandler,
+    pre_handlers_len: usize,
 ) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -363,7 +635,11 @@ pub unsafe extern "C" fn tyrus_http_router_free(router: *mut HttpRouter) {
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_listen(router: *mut HttpRouter, port: i32) -> i32 {
+pub unsafe extern "C" fn tyrus_http_router_listen(
+    router: *mut HttpRouter,
+    port: i32,
+    options: *const HttpServerOptions,
+) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
         tyrus_panic(
@@ -762,6 +1038,49 @@ pub unsafe extern "C" fn tyrus_promise_clone_aggregate_error(
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_attach_thrown(
+    _promise: *mut TyrusPromise,
+    _tag: u64,
+    _data: *mut c_void,
+    _drop_data: TyrusPromiseDrop,
+) {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `attachThrown` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_error_thrown_tag(_promise: *const TyrusPromise) -> u64 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `errorThrownTag` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_error_thrown_data(
+    _promise: *const TyrusPromise,
+) -> *const c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `errorThrownData` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_error_code(_promise: *const TyrusPromise) -> TyrusString {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -935,6 +1254,50 @@ pub unsafe extern "C" fn tyrus_promise_state(promise: *const TyrusPromise) -> i3
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_cancel_requested(promise: *const TyrusPromise) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `cancel` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_request_cancel(
+    promise: *mut TyrusPromise,
+    reason: TyrusString,
+) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `cancel` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_on_cancel_request(
+    promise: *mut TyrusPromise,
+    hook: TyrusPromiseCancelHook,
+    context: *mut c_void,
+    drop_context: TyrusPromiseDrop,
+) -> i32 {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `cancel` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_take_value(promise: *mut TyrusPromise) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -985,6 +1348,7 @@ pub unsafe extern "C" fn tyrus_style(
 pub unsafe extern "C" fn tyrus_task_cancel(
     _promise: *mut TyrusPromise,
     _reason: TyrusString,
+    _grace_millis: u64,
 ) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1509,3 +1873,140 @@ pub unsafe extern "C" fn tyrus_semaphore_permit_release(_permit: *mut TyrusSemap
         )
     }
 }
+
+unsafe fn websocket_unavailable() -> ! {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `WebSocket` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_ws(
+    router: *mut HttpRouter,
+    path: TyrusString,
+    handler: Option<WebSocketHandler>,
+    origins: *const TyrusStringArray,
+    protocols: *const TyrusStringArray,
+    max_message_bytes: i64,
+    pre_handlers: *const HttpPreHandler,
+    pre_handlers_len: usize,
+    rate_limit_max: i64,
+    rate_limit_window_millis: i64,
+    rate_limit_global_max: i64,
+    rate_limit_ban: i64,
+    rate_limit_ban_window_millis: i64,
+) -> i32 {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_websocket_connect(
+    url: TyrusString,
+    protocols: *const TyrusStringArray,
+) -> *mut TyrusPromise {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_receive(
+    handle: *const WebSocketHandle,
+) -> *mut TyrusPromise {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_stream_duplex(
+    handle: *const WebSocketHandle,
+) -> *mut TyrusPromise {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_send_text(
+    handle: *const WebSocketHandle,
+    message: TyrusString,
+) -> *mut TyrusPromise {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_send_bytes(
+    handle: *const WebSocketHandle,
+    data: *const TyrusArray,
+) -> *mut TyrusPromise {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_close(
+    handle: *const WebSocketHandle,
+    code: i32,
+    reason: TyrusString,
+) -> *mut TyrusPromise {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_protocol(handle: *const WebSocketHandle) -> TyrusString {
+    unsafe { websocket_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_retain(
+    handle: *const WebSocketHandle,
+) -> *const WebSocketHandle {
+    handle
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_websocket_free(handle: *const WebSocketHandle) {}
+
+unsafe fn docs_unavailable() -> ! {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `app.docs` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_router_describe(
+    router: *mut HttpRouter,
+    fragment: TyrusString,
+) -> i32 {
+    unsafe { docs_unavailable() }
+}
+
+/// Unavailable in the sandbox - see the module docs.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn tyrus_http_router_docs(
+    router: *mut HttpRouter,
+    options: *const DocsOptions,
+    pre_handlers: *const HttpPreHandler,
+    pre_handlers_len: usize,
+) -> i32 {
+    unsafe { docs_unavailable() }
+}
+
+/// Development HTTPS has no server to apply to in the sandbox, so enabling it
+/// is accepted and does nothing.
+#[no_mangle]
+pub extern "C" fn tyrus_runtime_configure_development_https(enabled: i32) {}

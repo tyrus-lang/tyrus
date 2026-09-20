@@ -5,7 +5,7 @@ description: Numeric, logical, bitwise, ternary, pipeline, typeof, type assertio
 
 # Operators and Expressions
 
-tyrus keeps familiar operators where the semantics can be checked statically and lowered to native code.
+Tyrus keeps familiar operators where the semantics can be checked statically and lowered to native code.
 
 ## Operator Groups
 
@@ -56,7 +56,7 @@ The ternary condition must be `boolean` and both branches must have the same typ
 
 ## typeof
 
-The `typeof` operator returns a `string` describing the native tyrus type of a value at runtime. Numeric types keep their native names instead of collapsing to JavaScript's `"number"`.
+The `typeof` operator returns a `string` naming the tyrus type of a value at runtime: the type's own name, not a JavaScript category. Numeric types stay distinct instead of collapsing to `"number"`, an array reports its element type, an interface reports its name, and an optional keeps its `?`. Only two shapes answer with a category, because they have no name to give: an anonymous object type (`"object"`) and a function (`"function"`).
 
 <!-- @include: ../.fragments/language/operators/typeof-values.md -->
 
@@ -85,6 +85,10 @@ Inside the `true` branch, the compiler narrows `value` to `string`. Outside, it 
 <!-- @include: ../.fragments/language/operators/is-not-is.md -->
 
 `is`/`not is` also work in `while` conditions and boolean assignments. The check runs at runtime by comparing the union's type tag against the target type.
+
+A caught error keeps the type it was thrown as, so `is` also tells errors apart. In `catch (error)`, `error is ConfigError` is `true` when the value thrown was a `ConfigError` (a module error such as `FsError`, or an interface that extends `Error`), and inside that branch `error` has every field of the subtype. A `catch (error: A | B)` narrows to the variant the same way. This holds in an `async` function too, including for an error that arrives as a rejected `await`, and in a `catch (error)` that awaits before checking. Only an `Error` that did not come from a `catch` cannot tell its subtype (`E3297`). A handler that checks for the errors it knows ends with `throw error;` for the rest: the value goes on with its subtype, so the next `catch` still tells it apart, and an error type added later is passed on instead of silenced.
+
+<!-- @include: ../.fragments/language/operators/is-caught-error.md -->
 
 ## Type Assertions
 

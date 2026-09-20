@@ -176,6 +176,60 @@ impl<'ctx> Codegen<'ctx> {
         Ok(promise.into())
     }
 
+    pub(super) fn emit_fs_file_stream(
+        &mut self,
+        args: &[Expr],
+        readable: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let function = if readable {
+            "readFileStream"
+        } else {
+            "writeFileStream"
+        };
+        if args.len() != 1 {
+            return Err(format!(
+                "error: `fs.{function}` expects 1 argument (path), found {}",
+                args.len()
+            ));
+        }
+        let path_value = self.emit_expr(&args[0])?;
+        if !path_value.is_struct_value() {
+            return Err(format!("error: `fs.{function}` path must be a string"));
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let symbol = if readable {
+            "tyrus_fs_read_file_stream"
+        } else {
+            "tyrus_fs_write_file_stream"
+        };
+        let constructor =
+            self.declare_libc_fn(symbol, &[self.string_abi_type()], Some(pointer.into()));
+        let stream = self
+            .builder
+            .build_call(
+                constructor,
+                &[path_value.into_struct_value().into()],
+                "fs.file_stream",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap();
+        self.guard_fs_runtime_error()?;
+        self.record_owned_native_result(
+            stream,
+            Type::Apply {
+                name: if readable {
+                    "ReadableStream".to_string()
+                } else {
+                    "WritableStream".to_string()
+                },
+                args: vec![Type::Array(Box::new(Type::U8))],
+            },
+        );
+        Ok(stream)
+    }
+
     pub(super) fn emit_fs_append_file(
         &mut self,
         args: &[Expr],
@@ -1040,7 +1094,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         // An absent error leaves the slot zeroed, so the null string is what
-        // says "no error" — read from the value's own pointer.
+        // says "no error", read from the value's own pointer.
         let failed = self
             .builder
             .build_not(self.string_is_null(code)?, "fs.error.present")
@@ -1081,11 +1135,15 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(error, message, 1, "fs.error.value.message")
             .map_err(|error| error.to_string())?
             .into_struct_value();
-        let async_throw = self
-            .async_results
-            .last()
-            .copied()
-            .map(|promise| (promise, message));
+        let async_throw = self.async_results.last().copied().map(|promise| {
+            (
+                promise,
+                crate::AsyncRejection::Structured {
+                    code_index: 0,
+                    message_index: 1,
+                },
+            )
+        });
         // The error path jumps straight to the active catch context, so it
         // never reaches the statement's ordinary end-of-expression cleanup.
         // Emit cleanup for this branch without consuming the bookkeeping that
@@ -1097,6 +1155,7 @@ impl<'ctx> Codegen<'ctx> {
             function,
             async_throw,
             self.context.bool_type().const_zero(),
+            &error_type,
         )?;
 
         self.builder.position_at_end(success);

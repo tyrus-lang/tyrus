@@ -233,6 +233,15 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
+        if let Some((range, markdown)) = http_route_option_hover_at(&source, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
         if let Some(diagnostic) = analysis.diagnostics.iter().find(|diagnostic| {
             diagnostic.range.contains(&offset)
                 || diagnostic
@@ -590,7 +599,7 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let mut analysis = analyze(&source);
-        let (_, _, import_behaviors, _, _, _, _) = self
+        let (_, _, import_behaviors, _, _, _, _, _) = self
             .add_import_diagnostics(&uri, &source, &mut analysis)
             .await;
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
@@ -603,6 +612,12 @@ impl LanguageServer for Backend {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         if let Some(items) = figlet_font_completion_items(&source, offset) {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+        // Response header names, before the generic string-literal suppression
+        // below: `reply.header("` is one of the few string arguments where the
+        // set of useful values is known.
+        if let Some(items) = response_header_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         if let Some(receiver) = object_projection_key_completion_receiver(&source, offset) {
@@ -630,6 +645,9 @@ impl LanguageServer for Backend {
         if let Some(items) =
             member_completion_items_with_behaviors(&source, offset, &analysis, &import_behaviors)
         {
+            return Ok(Some(CompletionResponse::Array(items)));
+        }
+        if let Some(items) = http_route_option_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         let terminate_function_statement = completion_starts_statement(&source, offset);
@@ -771,7 +789,7 @@ impl LanguageServer for Backend {
                 }
             };
             let detail = match &import_edit {
-                Some((_, module)) => format!("{} — auto import from {module}", export.ty),
+                Some((_, module)) => format!("{}, auto import from {module}", export.ty),
                 None => export.ty.clone(),
             };
             let mut item = CompletionItem {
@@ -979,8 +997,8 @@ impl LanguageServer for Backend {
         };
         let analysis = analyze(&source);
         let mut entries: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
-        // Parameter uses (in the body) and their declarations (in the signature)
-        // — the grammar only colors the first parameter, so the declarations are
+        // Parameter uses (in the body) and their declarations (in the signature),
+        // the grammar only colors the first parameter, so the declarations are
         // surfaced here for every one.
         for range in analysis.parameter_refs(&source) {
             entries.push((range, SEMANTIC_TOKEN_PARAMETER));
@@ -1099,7 +1117,7 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
-        if diagnostic_code_is(diagnostic, "result-return-requires-constructor") {
+        if diagnostic_code_is(diagnostic, "E3074") {
             push_result_variant_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
@@ -1107,7 +1125,7 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Ok");
             continue;
         }
-        if diagnostic_code_is(diagnostic, "result-return-requires-ok-void") {
+        if diagnostic_code_is(diagnostic, "E3075") {
             push_result_void_ok_code_action(&mut actions, uri, diagnostic);
             continue;
         }
@@ -1115,7 +1133,7 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_result_constructor_code_action(&mut actions, uri, source, diagnostic, "Err");
             continue;
         }
-        if diagnostic_code_is(diagnostic, "optional-presence-comparison") {
+        if diagnostic_code_is(diagnostic, "E3079") {
             push_optional_presence_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
@@ -1125,11 +1143,11 @@ pub(super) fn quick_fixes_for_diagnostics(
         if let Some(fix) = matching_lint_fix(lint_diagnostics, source, diagnostic) {
             push_lint_fix_code_action(&mut actions, uri, source, diagnostic, fix);
         }
-        if diagnostic_code_is(diagnostic, "unhandled-throw") {
+        if diagnostic_code_is(diagnostic, "E3011") {
             push_unhandled_throw_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
-        if diagnostic_code_is(diagnostic, "async-await-outside-async") {
+        if diagnostic_code_is(diagnostic, "E3000") {
             push_add_async_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
@@ -1137,7 +1155,11 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_promise_modifier_code_actions(&mut actions, uri, source, diagnostic);
             continue;
         }
-        if diagnostic_code_is(diagnostic, "tasks-await-spawn-immediately") {
+        if diagnostic_code_is(diagnostic, "E3298") {
+            push_function_type_throws_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E3031") {
             push_call_task_directly_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
@@ -1187,6 +1209,14 @@ pub(super) fn quick_fixes_for_diagnostics(
                     ..CodeAction::default()
                 }));
             }
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E2743") {
+            push_trim_cors_origin_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E0412") {
+            push_import_native_type_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
         if diagnostic_code_is(diagnostic, "E0706") {
@@ -1388,7 +1418,7 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
     // Borrowing at the move site alone only *is* a fix while the binding's
     // type still follows from its initializer. Against an explicit `: string`
     // the borrow contradicts the annotation, and the edit trades one error for
-    // another (`E0308: expected \`string\`, found \`&string\``) — so the
+    // another (`E0308: expected \`string\`, found \`&string\``), so the
     // annotated declaration is the only fix offered there, and it becomes the
     // preferred one. Found by a user clicking the CodeLens on
     // `const b: string = a;`.
@@ -1460,7 +1490,7 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
 ///
 /// Deliberately syntactic and line-bound: it decides whether an edit would
 /// contradict an annotation the author wrote, and a declaration split across
-/// lines simply answers `None` — which keeps the minimal fix on offer, exactly
+/// lines simply answers `None`, which keeps the minimal fix on offer, exactly
 /// as before this check existed.
 fn declaration_annotation(statement: &str) -> Option<&str> {
     let rest = statement
@@ -1661,7 +1691,7 @@ fn env_code_actions(
         .filter(|diagnostic| {
             matches!(
                 &diagnostic.code,
-                Some(NumberOrString::String(code)) if code == "env-export-raw-decorator"
+                Some(NumberOrString::String(code)) if code == "E3152"
             )
         })
         .cloned()
@@ -1719,8 +1749,8 @@ pub(super) fn comment_all_raw_decorators_action(
 ///
 /// The diagnostic anchors on the literal, so the annotation has to be located on
 /// the same line: it is the type written between the last `:` and the `=` that
-/// precede the literal. When there is no annotation to widen — a reassignment,
-/// say — there is no deterministic fix and no action is offered.
+/// precede the literal. When there is no annotation to widen, a reassignment,
+/// say, there is no deterministic fix and no action is offered.
 pub(super) fn push_widen_integer_annotation_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -2021,6 +2051,64 @@ pub(super) fn push_lint_fix_code_action(
     }));
 }
 
+/// Offers to cut the path off a CORS origin literal.
+///
+/// Only this one shape of `E2743` has a deterministic answer. A missing scheme
+/// does not: `http` and `https` are different origins, and guessing would hand
+/// the program a rule that looks right and matches nothing. An empty list and a
+/// malformed header name have no single correct replacement either, so they get
+/// the `help:` line and no action.
+fn push_trim_cors_origin_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    let Some(literal) = source.get(start..end) else {
+        return;
+    };
+    // The diagnostic range covers the quoted literal, quotes included.
+    let quote = literal.chars().next().filter(|c| *c == '"' || *c == '\'');
+    let Some(quote) = quote else {
+        return;
+    };
+    let Some(origin) = literal
+        .strip_prefix(quote)
+        .and_then(|rest| rest.strip_suffix(quote))
+    else {
+        return;
+    };
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return;
+    };
+    let Some(index) = rest.find(['/', '?', '#']) else {
+        return;
+    };
+    let trimmed = format!("{scheme}://{}", &rest[..index]);
+    if trimmed == origin {
+        return;
+    }
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Trim the origin to `{trimmed}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: diagnostic.range,
+                    new_text: format!("{quote}{trimmed}{quote}"),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
 fn diagnostic_code_is(diagnostic: &Diagnostic, expected: &str) -> bool {
     matches!(
         diagnostic.code.as_ref(),
@@ -2233,6 +2321,183 @@ pub(super) fn push_unhandled_throw_code_actions(
     }));
 }
 
+/// `E3298`: adds what a function throws to the function type it was passed or
+/// assigned as. Offered only when that annotation is found in the same file,
+/// written on the parameter of the function being called or on the declaration
+/// being initialized, which is the only place the edit is certain to be right.
+pub(super) fn push_function_type_throws_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    use tyrus_core::lexer::Token;
+    let Some(effects) = diagnostic.message.split('`').nth(1) else {
+        return;
+    };
+    let offset = position_to_byte_offset(source, diagnostic.range.start);
+    let tokens = tyrus_lint::lex(source);
+    let Some((start, end)) = function_type_annotation_tokens(&tokens, offset) else {
+        return;
+    };
+    let mut depth = 0i32;
+    let mut has_throws = false;
+    for token in &tokens[start..end] {
+        match token.token {
+            Token::LParen | Token::LBracket | Token::LBrace | Token::Lt => depth += 1,
+            Token::RParen | Token::RBracket | Token::RBrace | Token::Gt => depth -= 1,
+            Token::Throws if depth == 0 => has_throws = true,
+            _ => {}
+        }
+    }
+    let insert_at = tokens[end - 1].range.end;
+    let new_text = if has_throws {
+        format!(" | {effects}")
+    } else {
+        format!(" throws {effects}")
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Declare `throws {effects}` in the function type"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, insert_at..insert_at),
+                    new_text,
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+/// The token range of the function type annotation a value at `offset` is
+/// checked against: the annotation of `const name: T = value`, or of the
+/// parameter that receives `value` in a call to a function declared in this
+/// file.
+fn function_type_annotation_tokens(
+    tokens: &[tyrus_lint::SpannedToken],
+    offset: usize,
+) -> Option<(usize, usize)> {
+    use tyrus_core::lexer::Token;
+    let index = tokens
+        .iter()
+        .position(|token| token.range.start >= offset)?;
+    if index == 0 {
+        return None;
+    }
+    if matches!(tokens[index - 1].token, Token::Eq) {
+        let mut depth = 0i32;
+        for colon in (0..index - 1).rev() {
+            match tokens[colon].token {
+                Token::RParen | Token::RBracket | Token::RBrace | Token::Gt => depth += 1,
+                Token::LParen | Token::LBracket | Token::LBrace | Token::Lt => depth -= 1,
+                Token::Colon if depth == 0 => {
+                    return (colon + 1 < index - 1).then_some((colon + 1, index - 1));
+                }
+                Token::Semicolon | Token::Const | Token::Let if depth == 0 => return None,
+                _ => {}
+            }
+        }
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut argument = 0usize;
+    let mut open = None;
+    for position in (0..index).rev() {
+        match tokens[position].token {
+            Token::RParen | Token::RBracket | Token::RBrace => depth += 1,
+            Token::LParen if depth == 0 => {
+                open = Some(position);
+                break;
+            }
+            Token::LParen | Token::LBracket | Token::LBrace => depth -= 1,
+            Token::Comma if depth == 0 => argument += 1,
+            Token::Semicolon if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    let open = open?;
+    let Token::Ident(callee) = &tokens.get(open.checked_sub(1)?)?.token else {
+        return None;
+    };
+    let parameters = function_parameters_open(tokens, callee)?;
+    let mut depth = 0i32;
+    let mut current = 0usize;
+    let mut colon = None;
+    for position in parameters + 1..tokens.len() {
+        match tokens[position].token {
+            Token::LParen | Token::LBracket | Token::LBrace | Token::Lt => depth += 1,
+            Token::RParen | Token::RBracket | Token::RBrace | Token::Gt if depth > 0 => depth -= 1,
+            Token::RParen | Token::Comma | Token::Eq if depth == 0 => {
+                if current == argument {
+                    let colon: usize = colon?;
+                    return (colon + 1 < position).then_some((colon + 1, position));
+                }
+                if matches!(tokens[position].token, Token::RParen) {
+                    return None;
+                }
+                if matches!(tokens[position].token, Token::Comma) {
+                    current += 1;
+                    colon = None;
+                }
+            }
+            Token::Colon if depth == 0 && current == argument && colon.is_none() => {
+                colon = Some(position)
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The `(` that opens the parameter list of `function name(` or of
+/// `const name = (`, allowing `async` and type parameters in between.
+fn function_parameters_open(tokens: &[tyrus_lint::SpannedToken], name: &str) -> Option<usize> {
+    use tyrus_core::lexer::Token;
+    for (position, token) in tokens.iter().enumerate() {
+        if !matches!(&token.token, Token::Ident(candidate) if candidate == name) || position == 0 {
+            continue;
+        }
+        let mut next = position + 1;
+        match tokens[position - 1].token {
+            Token::Function => {}
+            Token::Const | Token::Let if matches!(tokens.get(next)?.token, Token::Eq) => {
+                next += 1;
+                if matches!(tokens.get(next)?.token, Token::Async) {
+                    next += 1;
+                }
+            }
+            _ => continue,
+        }
+        if matches!(tokens.get(next)?.token, Token::Lt) {
+            let mut depth = 0i32;
+            while let Some(token) = tokens.get(next) {
+                match token.token {
+                    Token::Lt => depth += 1,
+                    Token::Gt => {
+                        depth -= 1;
+                        if depth == 0 {
+                            next += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                next += 1;
+            }
+        }
+        if matches!(tokens.get(next)?.token, Token::LParen) {
+            return Some(next);
+        }
+    }
+    None
+}
+
 pub(super) fn native_promise_hover_at(
     source: &str,
     offset: usize,
@@ -2250,7 +2515,7 @@ pub(super) fn native_promise_hover_at(
     if name == "Error" {
         return Some((
             token.range.clone(),
-            "Native asynchronous error type.\n\n```tyrus\ninterface Error {\n    readonly message: string;\n}\n```"
+            "Recoverable error type bound by `catch (error)` when no type is written.\n\n```tyrus\ninterface Error {\n    readonly message: string;\n    readonly code: string;\n}\n```"
                 .to_string(),
         ));
     }
@@ -2316,7 +2581,7 @@ pub(super) fn global_builtin_hover_at(
 ///
 /// Only the direct form is fixed. `await spawn(...).join()` is reported by the
 /// same diagnostic, but its fix is to store the handle, do other work, then
-/// join — which work goes between them is the author's decision, and a Quick
+/// join, which work goes between them is the author's decision, and a Quick
 /// Fix that guessed would be rewriting the program rather than correcting it.
 ///
 /// The diagnostic's range covers the whole `spawn(...)` call, so the argument
@@ -2467,6 +2732,43 @@ pub(super) fn push_call_task_directly_code_action(
             )])),
             ..WorkspaceEdit::default()
         }),
+        ..CodeAction::default()
+    }));
+}
+
+/// Offers the import for a native type used without one.
+///
+/// The name exists, it is just not in this file yet, and the module that
+/// exports it is known, so the fix is a single deterministic edit rather than
+/// a guess. The diagnostic's own message carries the name.
+pub(super) fn push_import_native_type_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let Some(name) = diagnostic
+        .message
+        .strip_prefix("cannot find type `")
+        .and_then(|rest| rest.split('`').next())
+    else {
+        return;
+    };
+    let Some(module) = tyrus_core::module_loader::native_module_exporting(name) else {
+        return;
+    };
+    let Some(edit) = crate::imports::auto_import_edit(source, module, name) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Import `{name}` from `{module}`"),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
         ..CodeAction::default()
     }));
 }
@@ -2659,12 +2961,9 @@ fn push_validator_code_actions(
     diagnostic: &Diagnostic,
 ) {
     let code = diagnostic_code(diagnostic);
-    if matches!(
-        code.as_deref(),
-        Some("validator-decorations-redundant" | "validator-decorations-invalid-target")
-    ) {
+    if matches!(code.as_deref(), Some("E3164" | "E3161")) {
         if let Some(edit) = remove_validator_decorator_edit(source, diagnostic.range) {
-            let title = if code.as_deref() == Some("validator-decorations-redundant") {
+            let title = if code.as_deref() == Some("E3164") {
                 "Remove redundant validator decoration".to_string()
             } else {
                 "Remove incompatible validator decoration".to_string()
@@ -2677,13 +2976,13 @@ fn push_validator_code_actions(
                     changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
                     ..WorkspaceEdit::default()
                 }),
-                is_preferred: Some(code.as_deref() == Some("validator-decorations-redundant")),
+                is_preferred: Some(code.as_deref() == Some("E3164")),
                 ..CodeAction::default()
             }));
         }
     }
 
-    if code.as_deref() == Some("validator-decorations-invalid-target") {
+    if code.as_deref() == Some("E3161") {
         if let Some((from, to)) = invalid_target_validator_replacement(&diagnostic.message) {
             if let Some(edit) = replace_validator_name_edit(source, diagnostic.range, &from, &to) {
                 actions.push(CodeActionOrCommand::CodeAction(CodeAction {
@@ -2701,15 +3000,7 @@ fn push_validator_code_actions(
         }
     }
 
-    if matches!(
-        code.as_deref(),
-        Some(
-            "validator-decorations-invalid-target"
-                | "validator-decorations-invalid-argument"
-                | "validator-decorations-contradictory"
-                | "validator-decorations-redundant"
-        )
-    ) {
+    if matches!(code.as_deref(), Some("E3161" | "E3162" | "E3163" | "E3164")) {
         if let Some(edit) = add_validator_message_edit(source, diagnostic.range) {
             actions.push(CodeActionOrCommand::CodeAction(CodeAction {
                 title: "Add custom validator message".to_string(),
@@ -2996,7 +3287,7 @@ pub(super) fn diagnostic_change_async_return_type_help(message: &str) -> Option<
 /// initialized with a borrow.
 ///
 /// The diagnostic's own range is the annotation, so the correction is a
-/// straight replacement of it — nothing to guess.
+/// straight replacement of it, nothing to guess.
 pub(super) fn diagnostic_change_annotation_to_borrow_help(message: &str) -> Option<String> {
     message
         .strip_prefix("change the annotation to `")

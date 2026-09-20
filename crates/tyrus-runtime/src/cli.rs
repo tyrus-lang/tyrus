@@ -21,7 +21,7 @@ use std::io::IsTerminal;
 use tyrus_string::TyrusString;
 
 // Field-layout note: a required `string` is a single `*const c_char`, but an
-// optional `string?` is *boxed* by the code generator — `Optional(Str)` wraps an
+// optional `string?` is *boxed* by the code generator, `Optional(Str)` wraps an
 // already-pointer `Str`, yielding a pointer-to-pointer (`OptStr`). Optional
 // scalars box a value, so they stay single pointers (`*const i32`, etc.).
 type OptStr = *const TyrusString;

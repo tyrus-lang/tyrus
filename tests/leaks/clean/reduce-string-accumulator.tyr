@@ -1,7 +1,7 @@
 // `words.reduce((acc, w) => acc.concat(w), "")` built a fresh string on
-// every call — every synchronous closure return already clones whenever the
+// every call, every synchronous closure return already clones whenever the
 // return type is owned-value-supported, `Str` included, so even a bare
-// `(acc, w) => acc` clones just as much as a `concat` call does — but the
+// `(acc, w) => acc` clones just as much as a `concat` call does, but the
 // loop discarded every intermediate accumulator except by coincidence, and
 // never claimed the final result at all.
 //
@@ -17,7 +17,7 @@
 // a leak): `emit_arrow_fn`/`emit_async_arrow_fn` were missing three scope
 // stacks from what they save and restore around compiling a closure's body
 // in isolation. Reassigning a mutable `string` bound from *any* call that
-// compiles a closure — not specific to `reduce` — desynced those stacks and
+// compiles a closure (not specific to `reduce`) desynced those stacks and
 // crashed the next scope-exit cleanup with an index-out-of-bounds panic.
 // Exercised below via the mutable rebind case.
 //
@@ -49,7 +49,7 @@ const main = (): void => {
         );
         total += nested.length;
 
-        // Mutable rebind — also the regression case for the scope-stack
+        // Mutable rebind, also the regression case for the scope-stack
         // desync panic described above.
         let acc3: string = words.reduce((acc: string, w: string): string => acc.concat(w), "");
         acc3 = words.reduce((acc: string, w: string): string => acc.concat(w), "");

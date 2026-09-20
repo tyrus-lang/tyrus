@@ -452,7 +452,7 @@ fn token_style(
         }
         // `at`/`typeof`/`await` fall through to the grammar's generic
         // `keyword.other`/`keyword.operator.expression` rule, and
-        // `extends`/`readonly` are `storage.modifier` — both resolve to the
+        // `extends`/`readonly` are `storage.modifier`, both resolve to the
         // theme's generic (pink) rule, same as control keywords.
         Token::At | Token::Typeof | Token::Await | Token::Extends | Token::Readonly => {
             Style::new().fg(CONTROL_KEYWORD_COLOR)
@@ -676,7 +676,7 @@ impl ReplCompleter {
     ///
     /// `Completer::complete` answers with a `CompletionResult`, which also
     /// carries whether the set is final and what prefix it was computed
-    /// against — reedline can now ask for completions without blocking. None of
+    /// against, reedline can now ask for completions without blocking. None of
     /// that concerns the tyrus side, which computes synchronously and always
     /// has a final answer, and the tests want the suggestions rather than the
     /// wrapper. So the work stays here and the trait impl is the adapter.
@@ -1161,7 +1161,7 @@ impl ReplTerminalMode {
 ///
 /// This one handles input that is *already* LF: a paste into a terminal without
 /// bracketed-paste support. [`ReplTerminalMode`] handles input that only
-/// becomes LF on the way in — while a line is being evaluated, reedline has
+/// becomes LF on the way in, while a line is being evaluated, reedline has
 /// restored canonical mode, where `ICRNL` is on by default and rewrites every
 /// arriving CR into LF. Anything typed during an evaluation therefore reaches
 /// the next read as Ctrl+J and hits the same batcher defect, even though the
@@ -1171,7 +1171,7 @@ impl ReplTerminalMode {
 /// Removing this call leaves a burst of LF lines broken; removing
 /// [`ReplTerminalMode`] leaves ordinary typing during an evaluation broken, and
 /// that one only shows up when an evaluation is slow enough for a key to land
-/// inside it — a loaded machine is enough. Both were verified by reverting each
+/// inside it, a loaded machine is enough. Both were verified by reverting each
 /// on its own: without this call one test fails and the other forty-three pass;
 /// the ICRNL rewrite was confirmed by reading the flag back from a fresh pty.
 fn read_repl_line(editor: &mut Reedline, prompt: &dyn Prompt) -> std::io::Result<Signal> {
@@ -1606,7 +1606,7 @@ impl Session {
                     println!("{}", doc.description);
                 }
                 for (name, desc) in &doc.params {
-                    println!("  @param {} — {}", name, desc);
+                    println!("  @param {}, {}", name, desc);
                 }
                 if let Some(ret) = &doc.returns {
                     println!("  @returns {}", ret);
@@ -1762,7 +1762,7 @@ impl Session {
     /// Replays `content` (read from `path`) the way it was typed: splits it
     /// into units with the same completeness detection the run loop uses,
     /// echoes each unit as a `tyrus> ` transcript with syntax highlighting,
-    /// and runs it — so every program output appears right below the line
+    /// and runs it, so every program output appears right below the line
     /// that produced it. Used by `:restore` and `:load` alike. On any
     /// failure, rolls back to `saved` and reports the error, leaving the
     /// session unchanged.
@@ -2111,7 +2111,7 @@ mod tests {
     #[test]
     fn completer_does_not_offer_keywords_inside_member_context() {
         let mut c = make_completer();
-        // Inside `console.` only members are suggested — no `let`/`lo*` keywords.
+        // Inside `console.` only members are suggested, no `let`/`lo*` keywords.
         let suggestions = c.suggestions_for("console.l", 9);
         assert!(
             suggestions.iter().all(|s| s.value != "let "),
@@ -2775,7 +2775,7 @@ mod tests {
     #[test]
     fn input_status_errors_on_stray_tokens() {
         // The `;` arrives before the input runs out, so the parser trips on a
-        // token rather than on the end — `Error`, not `Incomplete`. Reaching
+        // token rather than on the end, `Error`, not `Incomplete`. Reaching
         // `Error` at all is the assertion now: the classification moved into
         // `ParseError::at_end_of_input`, so there is no message to re-inspect.
         match input_status("console.log(numbers[1];") {
@@ -2917,7 +2917,7 @@ mod tests {
     ///
     /// The escape analysis promotes an array literal to a stack slot when
     /// nothing in the body it can see carries the array out of scope. A REPL
-    /// line is its own compilation unit, so "the body it can see" is one line —
+    /// line is its own compilation unit, so "the body it can see" is one line,
     /// and the binding has to outlive that line. If the promotion applies here,
     /// the second line reads a frame that is already gone: a use-after-return
     /// that no leak check can catch, because stack memory does not leak.
@@ -3059,7 +3059,7 @@ mod tests {
     /// Phantom-move regression: `let newName = name;` must not report
     /// `E0382 use of moved value: name`. The transform declares module-scope
     /// globals bare and runs the initializer only in the step, so `name` is
-    /// moved exactly once there, like in a file — and a genuine post-move use
+    /// moved exactly once there, like in a file, and a genuine post-move use
     /// still errors, keeping the move semantics of a .tyr file.
     #[test]
     fn repl_declaration_referencing_global_is_not_a_phantom_move() {
@@ -3170,7 +3170,7 @@ mod tests {
     /// REPL memory leak regression: exercise Session methods (eval, load_file,
     /// reset, save, restore) 200 times under valgrind, including an owned
     /// (heap-allocated) `string` module-scope declaration, use, and
-    /// reassignment through the real incremental JIT path — not just `i32`,
+    /// reassignment through the real incremental JIT path, not just `i32`,
     /// a `Copy` type that never exercises string ownership. Run via:
     ///   cargo test --bin tyrus --no-run -- -- repl_leak_loop
     ///   valgrind --leak-check=summary <test-binary> repl_leak_loop --nocapture
@@ -3217,7 +3217,7 @@ mod tests {
                 .eval("console.log(name);")
                 .unwrap_or_else(|e| panic!("iteration {i}: eval string use failed: {e}"));
 
-            // eval: reassignment of an owned module-scope global — the
+            // eval: reassignment of an owned module-scope global, the
             // previous value must be dropped by each step that reassigns it.
             session
                 .eval(r#"let mutableName: string = "first";"#)
@@ -3768,7 +3768,7 @@ pub fn run() {
                 // than a decision: a future signal this REPL ought to handle
                 // would be ignored in silence, and only a review at the next
                 // reedline upgrade would notice. It sits last so it cannot
-                // shadow a real arm — placed before `Success` it swallowed
+                // shadow a real arm, placed before `Success` it swallowed
                 // every line the user typed, and the REPL answered nothing.
                 Ok(_) => continue,
                 Err(e) => {

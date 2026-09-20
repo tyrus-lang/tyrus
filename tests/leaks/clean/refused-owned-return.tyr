@@ -3,8 +3,8 @@
 // `conditional` allocates a fresh `Map` on one path and returns a parameter on
 // the other. No static analysis over the call site can tell which path a
 // given call took, so the callee tells the caller itself: a thread-local
-// `i1` (`tyrus.return.owned`) is written at each `return` — `true` for the
-// fresh allocation, `false` for the borrowed parameter — and the caller reads
+// `i1` (`tyrus.return.owned`) is written at each `return`, `true` for the
+// fresh allocation, `false` for the borrowed parameter, and the caller reads
 // it immediately after the call, a load that trivially dominates everything
 // after it since the callee's return always dominates the call site. The
 // caller frees only when the bit says so, through a release kept separate
@@ -14,7 +14,7 @@
 //
 // A function only qualifies when its `return`s are a genuine mix of owned and
 // borrowed provenance, classified per branch of an `if`/`else` rather than by
-// an end-of-function merge — an early version of the analysis shared one
+// an end-of-function merge, an early version of the analysis shared one
 // `owned` set across sibling branches and would have let an allocation named
 // `x` in one branch vouch for a same-named, differently-provenanced `x` in
 // another: a double free rather than a leak, caught before it was ever built.
@@ -25,7 +25,7 @@
 // only releases a binding's previous value when the *new* value is itself a
 // pending native-owned result; a conditionally-owned result is tracked in a
 // separate pending list, so that path never saw it, never freed the old
-// value, and never claimed the new one — which was then swept as an
+// value, and never claimed the new one, which was then swept as an
 // abandoned temporary by the same generic cleanup that frees unbound owned
 // call results, while the binding's tracking entry still pointed at the old,
 // now-reused bit. Fixed by giving reassignment its own conditional-ownership

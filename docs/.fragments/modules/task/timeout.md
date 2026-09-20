@@ -1,13 +1,13 @@
 ```tyrus
-import { timeout, sleep } from "tyrus:tasks";
+import { timeout, sleepAsync } from "tyrus:task";
 
 async function slowTask(): Promise<i32> {
-    await sleep(300);
+    await sleepAsync(300);
     return 42;
 }
 
 async function fastTask(): Promise<i32> {
-    await sleep(5);
+    await sleepAsync(5);
     return 7;
 }
 

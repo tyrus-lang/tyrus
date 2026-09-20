@@ -57,7 +57,7 @@ use crate::Codegen;
 /// definitions, and only the requested step function is run.
 pub struct ReplJitSession {
     /// The context every module of this session is built in, kept because
-    /// LLVM 22 removed `LLVMOrcThreadSafeContextGetContext` — a thread-safe
+    /// LLVM 22 removed `LLVMOrcThreadSafeContextGetContext`, a thread-safe
     /// context no longer hands out the context it guards. The direction is
     /// inverted instead: the context is created first and the thread-safe
     /// wrapper is built around it, so this is the same pointer the wrapper
@@ -179,7 +179,7 @@ impl ReplJitSession {
             // `self.ts_context`, which disposes it in `Drop for
             // ReplJitSession`. `Context::new` builds an *owning* wrapper
             // whose own Drop impl calls `LLVMContextDispose`, so it must
-            // never run here — wrap it in `ManuallyDrop` immediately, before
+            // never run here, wrap it in `ManuallyDrop` immediately, before
             // any fallible call (`codegen_and_verify` below returns `Err` on
             // ordinary compiler bugs such as an IR-verification failure).
             // Without this, an early `?` return would dispose the context

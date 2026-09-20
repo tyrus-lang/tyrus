@@ -6,13 +6,13 @@
 //!
 //! * `const`/`let` declarations stay at module scope as a bare typed `let`
 //!   global (`let name: <type>;`), so the module-level global they produce
-//!   can be (re)assigned by the step that initializes it — except
+//!   can be (re)assigned by the step that initializes it, except
 //!   arrow-function declarations, which become real module-level functions
 //!   and are kept verbatim;
 //! * every other top-level statement is collected into the body of a
 //!   dedicated `__repl_step_N` function, one per unit;
 //! * the initializer of a module-scope declaration runs only in the step, so
-//!   its side effects — and its moves — happen exactly once, when the
+//!   its side effects (and its moves) happen exactly once, when the
 //!   declaration is entered, not at JIT module-add time. A module-scope
 //!   declaration that also ran its initializer at module-add would move other
 //!   globals there and then again in the step, producing the phantom

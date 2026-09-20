@@ -2,7 +2,7 @@
 // tokenizes a handful of lines, asserting the scopes that matter. This exists
 // because an invalid regex (e.g. a variable-length lookbehind, which Oniguruma
 // rejects but many other engines accept) makes VS Code silently drop the whole
-// grammar — every token renders unstyled — with no error anywhere. A JSON-valid
+// grammar (every token renders unstyled) with no error anywhere. A JSON-valid
 // grammar is not enough; the regexes must actually compile in Oniguruma.
 
 import { readFileSync } from "node:fs";
@@ -79,7 +79,7 @@ const cases = [
 registry.loadGrammar("source.tyr").then((grammar) => {
   if (!grammar) {
     console.error(
-      "tyrus grammar failed to load — an invalid regex likely broke it in Oniguruma"
+      "tyrus grammar failed to load, an invalid regex likely broke it in Oniguruma"
     );
     process.exit(1);
   }

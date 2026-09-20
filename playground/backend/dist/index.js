@@ -5,7 +5,7 @@ import rateLimit from "@fastify/rate-limit";
 import helmet from "@fastify/helmet";
 import { playgroundRoutes } from "./routes.js";
 // Node's built-in .env loader (stable since v20.6, no `dotenv` dependency
-// needed). Unlike `dotenv`'s config(), this throws if the file is missing —
+// needed). Unlike `dotenv`'s config(), this throws if the file is missing,
 // which is expected in production, where real env vars are injected by the
 // process manager/container instead of a checked-in .env file.
 try {
@@ -17,7 +17,7 @@ catch (err) {
 }
 const app = Fastify({
     logger: true,
-    // Only trust X-Forwarded-For when it comes from the loopback interface —
+    // Only trust X-Forwarded-For when it comes from the loopback interface,
     // i.e. from the nginx reverse proxy in front of this process (see
     // playground/deploy/nginx.conf). Without this, any direct client can set
     // its own X-Forwarded-For and spoof a different IP on every request,
@@ -44,7 +44,7 @@ await app.register(helmet, {
         },
     },
     referrerPolicy: { policy: "no-referrer" },
-    // The API returns application/wasm, application/octet-stream and JSON —
+    // The API returns application/wasm, application/octet-stream and JSON,
     // never cross-origin-embedded resources, so COEP/CORP defaults are fine.
 });
 await app.register(cors, {

@@ -221,3 +221,8 @@ Parentheses group a type, so an array of function type can be written inline ins
 <!-- @include: ../.fragments/language/types/parenthesized-types.md -->
 
 What tells a group from a parameter list is the arrow, and it is only readable after the closing parenthesis: `(n: i32) => i32` is a function type, `(i32)[]` is an array of `i32`. A group holds one type, unnamed and without `...`; anything else is a parameter list and still needs its arrow.
+
+
+A function type can declare what the function may throw: `(string) => i32 throws string`. A call through a value of that type has to catch or propagate those errors, like a direct call, and a function that throws cannot be used where the function type does not declare it (`E3298`). An `async` function reports its errors as a rejection instead, so it fits a function type without `throws`.
+
+<!-- @include: ../.fragments/language/types/function-throws.md -->

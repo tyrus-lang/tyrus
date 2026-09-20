@@ -1,5 +1,5 @@
 // Binding the result of an allocating array method to a name used to leak its
-// buffer — 32 bytes per iteration — while the same call as a temporary was
+// buffer (32 bytes per iteration) while the same call as a temporary was
 // released correctly.
 //
 // The cause was not the ownership machinery but the dispatch: a call with an

@@ -33,7 +33,7 @@ impl DocComment {
             parts.push(self.description.clone());
         }
         for (name, description) in &self.params {
-            parts.push(format!("@param {name} — {description}"));
+            parts.push(format!("@param {name}, {description}"));
         }
         if let Some(returns) = &self.returns {
             parts.push(format!("@returns {returns}"));

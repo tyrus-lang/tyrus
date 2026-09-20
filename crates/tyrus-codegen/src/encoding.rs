@@ -322,11 +322,15 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(error, message, 1, "encoding.error.value.message")
             .map_err(|error| error.to_string())?
             .into_struct_value();
-        let async_throw = self
-            .async_results
-            .last()
-            .copied()
-            .map(|promise| (promise, message));
+        let async_throw = self.async_results.last().copied().map(|promise| {
+            (
+                promise,
+                crate::AsyncRejection::Structured {
+                    code_index: 0,
+                    message_index: 1,
+                },
+            )
+        });
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into(),
@@ -334,6 +338,7 @@ impl<'ctx> Codegen<'ctx> {
             function,
             async_throw,
             self.context.bool_type().const_zero(),
+            &error_ty,
         )?;
         self.builder.position_at_end(success);
         Ok(())

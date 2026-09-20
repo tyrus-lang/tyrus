@@ -1,7 +1,7 @@
 //! Reporting "this is not available here" instead of trapping.
 //!
 //! The playground runs a program inside a WASM instance in a Web Worker. It has
-//! no filesystem, no sockets, no processes and no operating system to ask — so
+//! no filesystem, no sockets, no processes and no operating system to ask, so
 //! `tyrus:os`, `tyrus:fs`, `tyrus:net`, `tyrus:http`, `process` and the async
 //! executor cannot work there, and never will. That part is a fact about the
 //! sandbox, not a gap to fill.
@@ -17,7 +17,7 @@
 //! it, match on a stable `code`, and print a message that says what happened.
 //!
 //! Both strings are `&'static` with an explicit NUL, so nothing is allocated and
-//! nothing has to be freed — the same guarantee the native error slots give, and
+//! nothing has to be freed, the same guarantee the native error slots give, and
 //! what lets a caught error outlive the call that produced it.
 
 use std::cell::Cell;
@@ -46,7 +46,7 @@ impl ErrorSlot {
     /// Announcing matters because only some of these APIs can actually raise:
     /// an export whose `ExportInfo` carries no `throws` has no error channel at
     /// all, so codegen never drains this slot and the caller just receives the
-    /// empty value. `cpus()` is one — without the notice it returns an empty
+    /// empty value. `cpus()` is one, without the notice it returns an empty
     /// list and the program silently concludes the machine has no CPUs.
     ///
     /// Announcing is *not* aborting: these are recoverable conditions, and the
@@ -65,7 +65,7 @@ impl ErrorSlot {
     }
 
     /// Move the pending error into `code_out`/`message_out`, leaving them
-    /// untouched when nothing is pending — the caller checks its own pre-zeroed
+    /// untouched when nothing is pending, the caller checks its own pre-zeroed
     /// slot rather than a return value, exactly as the native runtime does.
     ///
     /// # Safety
@@ -79,7 +79,7 @@ impl ErrorSlot {
         let Some(error) = self.0.take() else {
             return;
         };
-        // Static text, so these own nothing and releasing them is a no-op —
+        // Static text, so these own nothing and releasing them is a no-op,
         // which is the contract `<Module>Error` codes are written to.
         if !code_out.is_null() {
             *code_out = TyrusString::literal(error.code);
@@ -129,7 +129,7 @@ macro_rules! sandbox_error {
 /// Record that `$api` from `$module` is unavailable, then yield `$fallback`.
 ///
 /// The value handed back is what generated code reads when it does not check
-/// the error slot, so it has to be the harmless empty case for the type — never
+/// the error slot, so it has to be the harmless empty case for the type, never
 /// an uninitialized or arbitrary one.
 macro_rules! unavailable {
     ($slot:expr, $code:literal, $api:literal) => {{

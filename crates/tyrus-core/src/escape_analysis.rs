@@ -3,7 +3,7 @@
 //! A `let numbers: i32[] = [1, 2, 3]` inside a loop allocates a heap buffer on
 //! every iteration and frees it at the end of the same one. If nothing can
 //! observe that buffer after the scope ends, the allocation is pure ceremony
-//! and the bytes could live on the stack — measured at **3,27×** on a loop
+//! and the bytes could live on the stack, measured at **3,27×** on a loop
 //! dominated by exactly that shape.
 //!
 //! # Why this errs toward "it escapes"
@@ -17,14 +17,14 @@
 //! So the question asked here is deliberately narrow. A binding qualifies only
 //! when *every* mention of its name in the whole function is one of two shapes:
 //!
-//! * indexing it — `numbers[i]`, including on the left of an assignment, which
+//! * indexing it, `numbers[i]`, including on the left of an assignment, which
 //!   writes an element without moving the buffer; and
-//! * reading its length — `numbers.length`.
+//! * reading its length, `numbers.length`.
 //!
 //! Anything else disqualifies it, including uses this analysis could in
 //! principle prove safe. Returning it, assigning it to another name, passing it
 //! to a function, putting it in an object, capturing it in a closure, calling
-//! any method on it — all escape, and `push` escapes twice over, since growing
+//! any method on it, all escape, and `push` escapes twice over, since growing
 //! a buffer means replacing it and a stack slot cannot be replaced.
 //!
 //! # Why the walk has no wildcard arm
@@ -34,7 +34,7 @@
 //! would silently conclude that a binding is contained when it is not. So the
 //! traversal below matches every variant of `ExprKind` and `StmtKind`
 //! explicitly, with no `_ =>`. Adding a node to the AST therefore breaks this
-//! file, which is the intended behaviour — somebody has to decide whether the
+//! file, which is the intended behaviour, somebody has to decide whether the
 //! new node can carry an array out of its scope.
 
 use crate::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
@@ -85,13 +85,13 @@ pub(crate) enum Subject {
     /// A local array. `name[i]` and `name.length` read it without moving the
     /// buffer, so they keep it contained.
     Array,
-    /// A loop counter. Reading it is free — a read cannot change it — so only
+    /// A loop counter. Reading it is free (a read cannot change it) so only
     /// a *write* counts, plus any mention from inside a closure, which may
     /// write through to the slot when the closure is confined. Used by
     /// [`crate::bounds_check`] to prove that the value compared against a
     /// length at the top of a loop is still that value at the indexing.
     Counter,
-    /// A local closure. Calling it — `name()` — runs it inside the frame that
+    /// A local closure. Calling it (`name()`) runs it inside the frame that
     /// declared it, so a call keeps it confined. Nothing else does: naming it
     /// bare hands the closure value to somebody who may outlive the frame.
     Closure,
@@ -102,14 +102,14 @@ pub(crate) enum Subject {
 ///
 /// A closure that stays inside its frame can capture by *reference*: the slots
 /// it points at are guaranteed to still be there whenever it runs. That is
-/// what makes the ordinary counter shape work —
+/// what makes the ordinary counter shape work,
 ///
 /// ```text
 /// let counter = 0;
 /// const bump = (): i32 => { counter = counter + 1; return counter; };
 /// ```
-///
-/// — which under a by-value environment silently loses every write, because
+///,
+/// which under a by-value environment silently loses every write, because
 /// each call gets a fresh copy of `counter` and stores back into the copy. The
 /// same snapshot makes *reads* wrong too: `n = 2` after the closure was built
 /// is invisible to it.
@@ -175,7 +175,7 @@ pub fn analyze_confined_closures(program: &Program) -> ConfinedClosures {
 }
 
 /// Judges every closure declaration in `body`, then recurses into the bodies
-/// hanging off it — a closure declared inside another closure is confined by
+/// hanging off it, a closure declared inside another closure is confined by
 /// *that* one, not by the function around them both.
 ///
 /// Unlike the array analysis this does not stop at `async`. The question here
@@ -212,7 +212,7 @@ fn confined_in_nested_bodies(stmt: &Stmt, confined: &mut ConfinedClosures) {
     }
 }
 
-/// The names a closure body assigns to but did not declare — the writes that a
+/// The names a closure body assigns to but did not declare, the writes that a
 /// by-value environment silently discards.
 ///
 /// Only whole-binding assignment counts (`x = ...`, `x += ...`, `x++`). An
@@ -240,7 +240,7 @@ pub fn closure_assigned_captures(
 }
 
 /// Walks statements collecting whole-binding writes to names the body did not
-/// declare, descending into nested blocks but never into a nested closure — a
+/// declare, descending into nested blocks but never into a nested closure, a
 /// write in there belongs to *that* closure's environment, not this one's.
 fn collect_assignments(
     body: &[Stmt],
@@ -292,7 +292,7 @@ fn collect_assigning_expr(
 /// Whether the declaration binds a synchronous arrow function.
 ///
 /// An `async` arrow is compiled through `emit_async_arrow_fn`, which builds an
-/// owned environment that outlives every suspension by design — a different
+/// owned environment that outlives every suspension by design, a different
 /// mechanism this analysis has nothing to say about.
 fn is_synchronous_closure_literal(value: Option<&Expr>) -> bool {
     matches!(
@@ -311,7 +311,7 @@ fn is_synchronous_closure_literal(value: Option<&Expr>) -> bool {
 /// A global `const` table is built at run time today: the top of `main` calls
 /// `malloc`, stores every element one by one, and the end of `main` frees it.
 /// None of that is necessary for a value that is constant, deeply immutable and
-/// known at compile time — the buffer can be a constant global the loader maps
+/// known at compile time, the buffer can be a constant global the loader maps
 /// read-only, and the header can point at it.
 #[derive(Debug, Default, Clone)]
 pub struct ConstantGlobalArrays {
@@ -344,16 +344,16 @@ impl ConstantGlobalArrays {
 ///
 /// # Why this reuses `Subject::Array` rather than relaxing it
 ///
-/// The question is not the same one [`analyze`] asks — nothing here is going on
-/// a stack frame — but the property needed is strictly weaker, so the stricter
+/// The question is not the same one [`analyze`] asks, nothing here is going on
+/// a stack frame, but the property needed is strictly weaker, so the stricter
 /// answer is sound as-is. A buffer in `.rodata` must never be freed and never
 /// be reallocated. `Subject::Array` already refuses every mention that could
 /// carry the buffer anywhere: binding it to another name, returning it, passing
 /// it to a function, capturing it, or calling any method on it. What survives
 /// is indexing and reading `.length`, and neither moves nor grows anything.
 ///
-/// That costs real promotions — `TABLE.map(...)` cannot move or reallocate
-/// `TABLE`, and is refused anyway — and buys not having to prove, arm by arm,
+/// That costs real promotions, `TABLE.map(...)` cannot move or reallocate
+/// `TABLE`, and is refused anyway, and buys not having to prove, arm by arm,
 /// which of fifty-three expression shapes can reach a `realloc`. The trade is
 /// the same one the module header describes: being wrong in the permissive
 /// direction hands a `.rodata` pointer to `free` or `realloc`.
@@ -362,7 +362,7 @@ impl ConstantGlobalArrays {
 ///
 /// It permits `name[i]` on the left of an assignment, because writing an
 /// element does not move a local's buffer. Writing into `.rodata` is a fault,
-/// not a write — but it cannot occur: the declaration is `const`, and `const`
+/// not a write, but it cannot occur: the declaration is `const`, and `const`
 /// in tyrus is deep immutability the checker enforces, rejecting `TABLE[0] = x`
 /// with `E0384`/`E0500` before code generation is reached. Verified against the
 /// compiler rather than assumed, along with `push`, a mutating method through a
@@ -372,7 +372,7 @@ pub fn analyze_constant_global_arrays(program: &Program) -> ConstantGlobalArrays
     // Top-level statements are one body for the purpose of the walk: a global
     // is mentioned across items, so every item has to be searched, not just the
     // one that declares it. This is the difference from `analyze`, which
-    // deliberately refuses to judge a top-level declaration at all — there the
+    // deliberately refuses to judge a top-level declaration at all, there the
     // narrow search would answer "never leaves" by not looking.
     let top_level: Vec<Stmt> = program
         .items
@@ -462,8 +462,8 @@ pub fn analyze(program: &Program) -> ContainedArrays {
             // A top-level declaration is never contained, and asking would give
             // the wrong answer rather than no answer: `escapes` searches the
             // body it is handed, and here that body is the single statement
-            // being judged. Every other mention of the name — the function that
-            // reads it, the one that returns it — lives in a *different* item,
+            // being judged. Every other mention of the name, the function that
+            // reads it, the one that returns it, lives in a *different* item,
             // so the search would find nothing and conclude the array never
             // leaves, when a global is exactly the thing that outlives every
             // frame.
@@ -476,7 +476,7 @@ pub fn analyze(program: &Program) -> ContainedArrays {
             // use-after-return.
             //
             // The recursion still descends, because a function in this language
-            // is a `const` bound to an arrow — `const main = (): void => {...}`
+            // is a `const` bound to an arrow, `const main = (): void => {...}`
             // is an `Item::Stmt`, and its body is where the optimization is
             // actually worth something.
             Item::Stmt(stmt) => analyze_nested_bodies(stmt, &mut contained, false),
@@ -490,15 +490,15 @@ pub fn analyze(program: &Program) -> ContainedArrays {
 }
 
 /// Considers every array declaration in `body`, and recurses into the bodies of
-/// any closures it contains — a closure is its own frame, so an array declared
+/// any closures it contains, a closure is its own frame, so an array declared
 /// inside one is contained by *it*, not by the function around it.
 fn analyze_body(body: &[Stmt], contained: &mut ContainedArrays, in_async: bool) {
     // An `async` function has no single native frame to be contained by: its
     // locals live in a heap frame that survives every suspension, while the
     // stack the poll ran on is gone by the time the next poll resumes. A slot
     // reserved in that stack would be read back through the frame after the
-    // function returned to the executor — the exact use-after-return this
-    // optimization exists to avoid — so an async body never contains anything.
+    // function returned to the executor, the exact use-after-return this
+    // optimization exists to avoid, so an async body never contains anything.
     if !in_async {
         for stmt in body {
             if let StmtKind::VarDecl {
@@ -519,8 +519,8 @@ fn analyze_body(body: &[Stmt], contained: &mut ContainedArrays, in_async: bool) 
 
 /// Descends into every body hanging off `stmt` without judging `stmt` itself.
 ///
-/// Blocks also hang off *expressions* in this AST — `if` is one, and so is a
-/// closure — so descending only through statements misses every declaration
+/// Blocks also hang off *expressions* in this AST, `if` is one, and so is a
+/// closure, so descending only through statements misses every declaration
 /// inside them. That was two of the holes the tests found.
 fn analyze_nested_bodies(stmt: &Stmt, contained: &mut ContainedArrays, in_async: bool) {
     for nested in nested_bodies(stmt) {
@@ -528,7 +528,7 @@ fn analyze_nested_bodies(stmt: &Stmt, contained: &mut ContainedArrays, in_async:
     }
     // A closure declared inside an async body keeps the async answer even when
     // it is synchronous itself. Its own frame would in fact be a real stack
-    // frame, so this gives up an optimization that would have been valid — the
+    // frame, so this gives up an optimization that would have been valid, the
     // trade the whole analysis is built on, since being wrong costs a
     // use-after-return and being conservative costs an allocation.
     for (nested, is_async) in expression_bodies(stmt) {
@@ -581,7 +581,7 @@ struct Walker<'a> {
     escaped: bool,
     /// Whether the walk is currently inside a closure body.
     ///
-    /// Inside one, *every* mention escapes — indexing included. A closure can
+    /// Inside one, *every* mention escapes, indexing included. A closure can
     /// outlive the frame that declared the array, so reading an element from
     /// within it is a read that may happen after the stack slot is gone. This
     /// is the hole the tests found: the walk descends into closure bodies, and
@@ -678,7 +678,7 @@ impl Walker<'_> {
             ExprKind::Try(inner) | ExprKind::Comptime(inner) => self.expr(inner),
 
             // A `loop` is a block, and `break <value>` inside it can carry a
-            // binding out of the function — so its body is walked in full.
+            // binding out of the function, so its body is walked in full.
             ExprKind::Loop { body } => self.statements(body),
 
             // Everything else is walked in full: any `Ident` reached from here
@@ -814,8 +814,8 @@ impl Walker<'_> {
             }
             // The target is a name, not an expression, so no arm below would
             // see it. Assigning to the binding replaces the value the walk is
-            // reasoning about — for an array that is a different buffer, for a
-            // counter a different number — so it ends the proof either way.
+            // reasoning about, for an array that is a different buffer, for a
+            // counter a different number, so it ends the proof either way.
             StmtKind::Assign { name, value, .. } => {
                 if name == self.name {
                     self.escaped = true;

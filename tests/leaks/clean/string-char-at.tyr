@@ -1,5 +1,5 @@
 // `charAt` builds a fresh single-character string but was missing from
-// `string_method_allocates`, so nothing ever claimed it — 2 bytes leaked per
+// `string_method_allocates`, so nothing ever claimed it, 2 bytes leaked per
 // call regardless of whether the result was bound, discarded, or rebound.
 // Closed by adding it to the allow-list; no new release logic was needed,
 // since the existing `record_owned_native_result` call site already covers

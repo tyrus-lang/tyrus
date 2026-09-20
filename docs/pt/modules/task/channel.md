@@ -17,4 +17,4 @@ Um `Sender<T>`/`Receiver<T>` movido para dentro de uma tarefa `spawn` é consumi
 
 <!-- @include: ../../../.fragments/modules/task/channel.md -->
 
-Uma capacidade de `0` é erro de compilação (`tasks-invalid-capacity`): um canal sem espaço não guarda nada, então todo `send` esperaria por um `recv` que não tem de onde tirar o valor. Omita o argumento para usar a capacidade padrão.
+Uma capacidade de `0` é erro de compilação (`E3035`): um canal sem espaço não guarda nada, então todo `send` esperaria por um `recv` que não tem de onde tirar o valor. Omita o argumento para usar a capacidade padrão.

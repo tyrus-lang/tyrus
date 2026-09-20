@@ -124,6 +124,31 @@ pub extern "C" fn tyrus_validation_issue_add(
     });
 }
 
+/// Drains the collected issues as `(target, validator, message)` triples.
+///
+/// The HTTP runtime reports them in a rejected request's body, which is what
+/// tells a client which field failed which rule instead of only that something
+/// did. Reading them here, rather than through a second collector of its own,
+/// is what keeps route validation and Validator Decorations one mechanism.
+// This module is shared with the WASM runtime through `#[path]`, and the only
+// caller is the HTTP server, which has no counterpart there: the sandbox has no
+// network. So the function is unused in that crate however it is built, which
+// is a fact about which runtime includes a server rather than dead code.
+#[allow(dead_code)]
+pub(crate) fn take_validation_issues() -> Vec<(String, String, String)> {
+    VALIDATION_ISSUES.with(|issues| {
+        std::mem::take(&mut *issues.borrow_mut())
+            .into_iter()
+            .filter_map(|issue| {
+                let target = crate::types::text(&issue.target).ok()?;
+                let validator = crate::types::text(&issue.validator).ok()?;
+                let message = crate::types::text(&issue.message).ok()?;
+                Some((target, validator, message))
+            })
+            .collect()
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn tyrus_validation_issues_count() -> usize {
     VALIDATION_ISSUES.with(|issues| issues.borrow().len())
@@ -164,7 +189,7 @@ pub unsafe extern "C" fn tyrus_validation_issues_free(
 ///
 /// # Safety
 ///
-/// `message` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
+/// `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_panic_validation(message: TyrusString) -> ! {
     abort_with(message, "tyrus validation error")

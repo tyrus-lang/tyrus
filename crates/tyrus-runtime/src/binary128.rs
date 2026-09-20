@@ -5,8 +5,8 @@
 //! number this crate can do arithmetic on. It arrives as its two raw 64-bit
 //! halves instead and is decoded here.
 //!
-//! The digits are produced exactly. The obvious approach — peel one digit at a
-//! time by multiplying the remainder by ten in `f128` arithmetic — drifts,
+//! The digits are produced exactly. The obvious approach, peel one digit at a
+//! time by multiplying the remainder by ten in `f128` arithmetic, drifts,
 //! because every multiply rounds: `0.000025` came out as
 //! `2.499999999999999999e-5` even though the stored value was the correctly
 //! rounded one. This module works in exact integers instead, and emits the
@@ -22,7 +22,7 @@ const FRACTION_BITS: u32 = 112;
 
 /// A minimal arbitrary-precision unsigned integer, little-endian `u32` limbs.
 ///
-/// Only the operations the digit generator needs are implemented — no
+/// Only the operations the digit generator needs are implemented, no
 /// division by another big value, because the algorithm keeps every quotient
 /// digit in `0..=9` and reaches it by repeated subtraction. A dedicated type
 /// avoids taking on a bignum dependency in the runtime that generated
@@ -220,7 +220,7 @@ fn decode(low: u64, high: u64) -> Decoded {
         )
     };
     // The gap below a value is half the gap above it when the significand sits
-    // exactly on a power of two — unless this is already the smallest
+    // exactly on a power of two, unless this is already the smallest
     // exponent, where the spacing stays uniform.
     let uneven_gaps = fraction == 0 && biased > 1;
     let (digits, exponent) = shortest_digits(significand, exponent, uneven_gaps);
@@ -451,7 +451,7 @@ mod tests {
     #[test]
     fn picks_the_shortest_text_that_still_identifies_the_value() {
         // The nearest binary128 to 0.1 is not 0.1 exactly, but 0.1 is the
-        // shortest decimal that rounds back to it — the drift this module
+        // shortest decimal that rounds back to it, the drift this module
         // replaced printed nineteen digits here.
         let tenth = nearest_decimal(1, 1);
         assert_eq!(format(tenth.0, tenth.1), "0.1");
@@ -569,7 +569,7 @@ mod tests {
         }
     }
 
-    /// Reparse the text this module produced — fixed or scientific — back to
+    /// Reparse the text this module produced (fixed or scientific) back to
     /// the nearest binary128.
     fn parse_shortest(text: &str) -> (u64, u64) {
         let text = text.strip_prefix('-').unwrap_or(text);

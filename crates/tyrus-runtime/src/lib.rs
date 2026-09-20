@@ -9,10 +9,10 @@
     reason = "the exported functions form an internal compiler/runtime C ABI whose pointer invariants are enforced by generated code"
 )]
 
-use axum::body::{to_bytes, Body};
+use axum::body::{to_bytes, Body, Bytes};
 use axum::extract::Request;
 use axum::http::{HeaderName, HeaderValue, Method, Response, StatusCode};
-use axum::routing::{any, connect, delete, get, head, options, patch, post, put, trace};
+use axum::routing::{connect, delete, get, head, options, patch, post, put, trace, MethodRouter};
 use axum::Router;
 use std::ffi::c_void;
 use std::ffi::CString;
@@ -31,7 +31,7 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 // The `system-allocator` feature opts back out, and `scripts/leak-check*` build with it for a
 // reason: valgrind's memcheck cannot see through mimalloc. mimalloc serves allocations from its own
 // mmap'd arena, which memcheck never records, while the `free` calls still land on memcheck's
-// interposed symbol — every release then reports `Invalid free()` against an address memcheck
+// interposed symbol, every release then reports `Invalid free()` against an address memcheck
 // believes was never allocated. A leak corpus run that way is not merely noisy, it is blind: real
 // leaks cannot be distinguished from that noise. Linking the crate without registering it here is
 // enough to restore a clean memcheck run (verified: 0 errors), so the feature only gates this
@@ -67,12 +67,19 @@ mod encoding;
 mod env;
 mod executor;
 mod fenwick_tree;
+mod fetch_policy;
 mod figlet;
 mod flow;
 mod fs;
 mod graph;
 mod hld;
 mod http;
+mod http_client;
+mod http_dev_tls;
+mod http_docs;
+mod http_multipart;
+mod http_tls;
+mod http_websocket;
 mod json;
 mod lca;
 mod linked_list;
@@ -110,6 +117,7 @@ mod sorted_set;
 mod sorting;
 mod sparse_table;
 mod splay_tree;
+mod stream;
 mod string_search;
 mod strings;
 mod strings_core;

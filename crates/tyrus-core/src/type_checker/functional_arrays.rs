@@ -362,6 +362,7 @@ impl TypeChecker {
                     &Type::Named("ZipError".to_string()),
                     "call to `zip`",
                     object.span,
+                    true,
                 );
                 ValueType::Known(Type::Array(Box::new(Type::Tuple(vec![
                     element.clone(),

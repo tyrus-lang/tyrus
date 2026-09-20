@@ -1,11 +1,11 @@
 # Tyrus for Neovim
 
-Neovim support for **tyrus** reuses the same `tyrus lsp` language server as the VS Code extension, so diagnostics, hover, completion, go to definition, find references, rename, signature help, inlay hints, formatting, and semantic-token highlighting all come from the compiler — nothing is reimplemented here.
+Neovim support for **tyrus** reuses the same `tyrus lsp` language server as the VS Code extension, so diagnostics, hover, completion, go to definition, find references, rename, signature help, inlay hints, formatting, and semantic-token highlighting all come from the compiler, nothing is reimplemented here.
 
 This directory provides only the editor glue:
 
-- `ftdetect/tyrus.vim` — associates `*.tyr` with the `tyrus` filetype;
-- `syntax/tyrus.vim` — base keyword/type/string highlighting. It is **generated** from the compiler lexicon by `cargo run -p xtask`; do not edit it by hand.
+- `ftdetect/tyrus.vim`, associates `*.tyr` with the `tyrus` filetype;
+- `syntax/tyrus.vim`, base keyword/type/string highlighting. It is **generated** from the compiler lexicon by `cargo run -p xtask`; do not edit it by hand.
 
 ## Requirements
 

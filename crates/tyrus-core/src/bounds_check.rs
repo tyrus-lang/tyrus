@@ -19,7 +19,7 @@
 //!
 //! Being wrong in the safe direction costs a comparison the CPU predicts
 //! perfectly. Being wrong in the other direction removes the only thing
-//! standing between a bad index and a read outside the buffer — memory
+//! standing between a bad index and a read outside the buffer, memory
 //! corruption, silently, with no diagnostic anywhere. So a loop qualifies only
 //! in a shape that can be checked syntactically end to end:
 //!
@@ -28,7 +28,7 @@
 //! * the condition is exactly `counter < array.length`, with `array` a plain
 //!   name;
 //! * the update only increases the counter by a positive constant;
-//! * `array` is a binding of the enclosing function — a parameter or a local —
+//! * `array` is a binding of the enclosing function, a parameter or a local,
 //!   never a global, which another function could `push` to while the loop
 //!   runs;
 //! * inside the body, `array` is only ever indexed or asked for its length,
@@ -42,7 +42,7 @@
 //!
 //! # Why the counter's type carries half the proof
 //!
-//! `length` is a `usize`, so the counter compared against it is a `usize` too —
+//! `length` is a `usize`, so the counter compared against it is a `usize` too,
 //! the type checker rejects the loop otherwise. An unsigned counter cannot be
 //! negative, which is the other half of "in range" and the half that a
 //! signed counter would have needed a separate argument for.
@@ -59,8 +59,8 @@
 //! console.log(PRIMES[2]);
 //! ```
 //!
-//! The type checker already performs exactly this arithmetic — it rejects
-//! `PRIMES[7]` with `E0606` — so the check the code generator emitted for the
+//! The type checker already performs exactly this arithmetic, it rejects
+//! `PRIMES[7]` with `E0606`, so the check the code generator emitted for the
 //! accepted indexes was comparing two numbers the compiler had already
 //! compared. This module finds those accesses too.
 //!
@@ -68,7 +68,7 @@
 //! binding cannot be reassigned, and a mutating method on it is rejected
 //! (`E0384`, and `E2540` as well when the type is `readonly`). `readonly const`
 //! is the shape this exists for because it is how a fixed table is written, but
-//! nothing here reads the qualifier — a plain `const` array literal proves the
+//! nothing here reads the qualifier, a plain `const` array literal proves the
 //! same thing.
 //!
 //! # How much of this rule is load-bearing
@@ -77,7 +77,7 @@
 //! range: none of them produced one, because the type checker gets there first
 //! and with better information. It tracks an array's length through `push` and
 //! `pop`, so `TABLE[3]` after two `pop`s is `E0606` even when this analysis
-//! still believes the initializer's count — and this analysis refuses any
+//! still believes the initializer's count, and this analysis refuses any
 //! binding that is mutated at all. For the constant-index rule the proof here
 //! is a strict subset of one the compiler had already made, which is exactly
 //! why the check it removes was redundant.
@@ -95,7 +95,7 @@
 //! [`crate::escape_analysis::analyze_constant_global_arrays`] uses to decide
 //! `.rodata` eligibility proves it: every mention in every function body and at
 //! top level has to be an indexing or a `.length`. A global that passes that is
-//! fixed-length for the life of the process, which is what both rules needed —
+//! fixed-length for the life of the process, which is what both rules needed,
 //! so a counting loop over one qualifies as well.
 
 use crate::ast::{
@@ -123,7 +123,7 @@ impl CheckedIndexes {
     ///
     /// A dummy span answers `false`. Spans are only real in the compiler's own
     /// pipeline, so a caller that lost them gets bounds checks rather than
-    /// silence — the safe direction.
+    /// silence, the safe direction.
     pub fn contains(&self, span: Span) -> bool {
         !span.is_dummy() && self.spans.contains(&span)
     }
@@ -187,7 +187,7 @@ pub fn analyze(program: &Program) -> CheckedIndexes {
 /// program does anything with it but index it or ask for its length, so nothing
 /// can move or grow the buffer. The second condition is the same whole-program
 /// walk `escape_analysis` runs for `.rodata` eligibility, and it is stricter
-/// than this rule needs — reading `TABLE.map(f)` cannot change `TABLE.length`
+/// than this rule needs, reading `TABLE.map(f)` cannot change `TABLE.length`
 /// and is refused anyway. Being over-strict here costs a comparison the branch
 /// predictor gets right every time; being under-strict removes the last thing
 /// between a bad index and a read past the end of the buffer.
@@ -288,8 +288,8 @@ fn analyze_body(
                 collect_indexes(loop_body, array, counter, checked);
             }
         }
-        // Anything `stmt` binds — its own name, a `for...of` variable, a
-        // `catch` binding, a match pattern — is a different variable from the
+        // Anything `stmt` binds, its own name, a `for...of` variable, a
+        // `catch` binding, a match pattern, is a different variable from the
         // one an outer table's count is about, everywhere inside `stmt`.
         let mut inner_lengths = lengths.clone();
         for name in names_bound_within(stmt) {
@@ -352,7 +352,7 @@ fn declare(stmt: &Stmt, locals: &mut HashSet<String>) {
     }
 }
 
-/// Records — or, when the name is bound to something else, forgets — the fixed
+/// Records (or, when the name is bound to something else, forgets) the fixed
 /// element count `stmt` establishes for the scope around it.
 ///
 /// `enclosing` is the block the declaration lives in, and is what decides
@@ -565,7 +565,7 @@ fn increments_counter(update: &Stmt, counter: &str) -> bool {
 
 /// Whether anything inside `body` binds `name` again.
 ///
-/// A rebinding is not itself unsafe — the inner name is a different variable —
+/// A rebinding is not itself unsafe, the inner name is a different variable,
 /// but it makes the *names* stop meaning what the loop condition proved, and
 /// this analysis reasons about names. Bindings only come from statements, so
 /// walking statement blocks is enough; a closure parameter that shadows either
@@ -590,7 +590,7 @@ fn statement_binds_name(stmt: &Stmt, name: &str) -> bool {
 /// Every name bound anywhere inside `stmt`, including by `stmt` itself.
 ///
 /// A shadowed name means something else from here down, so an outer table's
-/// element count — or an outer array's identity — stops applying to it. This
+/// element count (or an outer array's identity) stops applying to it. This
 /// collects the names rather than asking about one so the caller can strip a
 /// whole map at once.
 fn names_bound_within(stmt: &Stmt) -> HashSet<String> {

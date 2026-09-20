@@ -1,7 +1,7 @@
 //! Every name an AST node mentions.
 //!
-//! Two passes need the same question answered — "does this piece of code name
-//! `x` anywhere inside it?" — and both are unsound if the answer is ever a
+//! Two passes need the same question answered, "does this piece of code name
+//! `x` anywhere inside it?", and both are unsound if the answer is ever a
 //! false negative. The non-lexical lifetimes in [`crate::borrow_checker`] end a
 //! borrow at its borrower's last mention, so a missed mention releases a live
 //! borrow. The push fusion in [`crate::array_literal_fusion`] moves element
@@ -87,7 +87,7 @@ pub(crate) fn mention_stmt(stmt: &Stmt, visit: &mut dyn FnMut(&str)) {
         }
         StmtKind::Continue => {}
         // A deferred block runs on the way out of the scope, so a name it uses
-        // is live all the way to the closing brace — the one shape where a
+        // is live all the way to the closing brace, the one shape where a
         // mention deliberately reaches further than where it is written.
         StmtKind::Defer { body, .. } => mention_stmts(body, visit),
         StmtKind::Throw(value) | StmtKind::Expr(value) => mention_expr(value, visit),
@@ -192,7 +192,7 @@ pub(crate) fn mention_pattern(pattern: &MatchPattern, visit: &mut dyn FnMut(&str
             }
         }
         // The enum's own name is counted too. It names a type rather than a
-        // value, so this can only over-count — which is the safe direction here
+        // value, so this can only over-count, which is the safe direction here
         // and cheaper than reasoning about whether a binding could ever shadow
         // it.
         MatchPattern::EnumVariant {

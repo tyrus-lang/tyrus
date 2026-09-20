@@ -6,7 +6,7 @@
 #
 # The local checks here previously ran `tyrus build` without ever placing the
 # snippet under test, then declared success if the output merely *contained*
-# the word "error" — which "error: no tyrus.json found" satisfies. The suite
+# the word "error", which "error: no tyrus.json found" satisfies. The suite
 # reported "All tests passed!" from an empty directory. Every local check now
 # builds a real project around the snippet and asserts on the specific
 # rejection, so a pass means the rule held.
@@ -105,7 +105,7 @@ expect_local_rejection() {
     if grep -qi -- "$needle" <<< "$out"; then
         log_pass "$label"
     else
-        log_fail "$label — expected a rejection mentioning '$needle', got: ${out//$'\n'/ }"
+        log_fail "$label, expected a rejection mentioning '$needle', got: ${out//$'\n'/ }"
     fi
 }
 
@@ -228,7 +228,7 @@ if [ -n "$BACKEND_URL" ]; then
     if [ "$RESULT" = "403" ] || [ "$RESULT" = "422" ]; then
         log_pass "Backend refused the disguised import (HTTP $RESULT)"
     else
-        log_fail "Backend returned $RESULT — the comment defeated the check again"
+        log_fail "Backend returned $RESULT, the comment defeated the check again"
     fi
 else
     expect_local_rejection \
@@ -258,7 +258,7 @@ if [ -n "$BACKEND_URL" ]; then
     if [ "$RESULT" = "400" ]; then
         log_pass "Backend rejected 1 MB of source hidden in a 4 KB payload"
     else
-        log_fail "Backend returned $RESULT, expected 400 — the limit measures the wrong thing"
+        log_fail "Backend returned $RESULT, expected 400, the limit measures the wrong thing"
     fi
 else
     log_skip "Compressed size test requires backend (no backend URL provided)"
@@ -274,7 +274,7 @@ if [ -n "$BACKEND_URL" ]; then
     if [ "$ELAPSED" -le 15 ]; then
         log_pass "Compilation returned in ${ELAPSED}s (HTTP $RESULT)"
     else
-        log_fail "Compilation took ${ELAPSED}s — the compile timeout is not holding"
+        log_fail "Compilation took ${ELAPSED}s, the compile timeout is not holding"
     fi
 else
     log_skip "Comptime bound test requires backend (no backend URL provided)"

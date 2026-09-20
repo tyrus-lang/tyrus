@@ -661,7 +661,7 @@ pub fn validate_decorator(
 ) -> Vec<ValidatorDiagnostic> {
     let Some(spec) = find_spec(&decorator.name) else {
         return vec![ValidatorDiagnostic {
-            code: "validator-decorations-unknown",
+            code: "E3160",
             severity: ValidatorDiagnosticSeverity::Error,
             message: format!("unknown validator `@{}`", decorator.name),
             subject: Some(format!("@{}", decorator.name)),
@@ -675,7 +675,7 @@ pub fn validate_decorator(
     let mut diagnostics = Vec::new();
     if !target_matches(spec.target, target_type) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "validator-decorations-invalid-target",
+            code: "E3161",
             severity: ValidatorDiagnosticSeverity::Error,
             message: format!(
                 "`@{}` cannot be used with `{}`",
@@ -688,7 +688,7 @@ pub fn validate_decorator(
     }
     if let Some(message) = validate_args(spec, &decorator.args) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "validator-decorations-invalid-argument",
+            code: "E3162",
             severity: ValidatorDiagnosticSeverity::Error,
             message,
             subject: Some(format!("@{}", decorator.name)),
@@ -697,7 +697,7 @@ pub fn validate_decorator(
         });
     } else if let Some(message) = validate_regex_pattern(decorator) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "validator-decorations-invalid-argument",
+            code: "E3162",
             severity: ValidatorDiagnosticSeverity::Error,
             message,
             subject: Some(format!("@{}", decorator.name)),
@@ -709,7 +709,7 @@ pub fn validate_decorator(
     }
     if let Some(message) = validate_membership_argument(decorator, target_type) {
         diagnostics.push(ValidatorDiagnostic {
-            code: "validator-decorations-invalid-argument",
+            code: "E3162",
             severity: ValidatorDiagnosticSeverity::Error,
             message,
             subject: Some(format!("@{}", decorator.name)),
@@ -842,7 +842,7 @@ pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<Validato
                 })
         }) {
             diagnostics.push(ValidatorDiagnostic {
-                code: "validator-decorations-redundant",
+                code: "E3164",
                 severity: ValidatorDiagnosticSeverity::Error,
                 message: format!(
                     "`@{}` is redundant because the same validator is already applied",
@@ -1255,7 +1255,7 @@ fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
         };
         for (occurrence, _, span) in entries.iter().filter(|(o, _, _)| *o != binding_occurrence) {
             diagnostics.push(ValidatorDiagnostic {
-                code: "validator-decorations-redundant",
+                code: "E3164",
                 severity: ValidatorDiagnosticSeverity::Error,
                 message: format!(
                     "`@{name}` is redundant because another `@{name}` already applies a stricter bound"
@@ -1431,7 +1431,7 @@ fn contradiction(
         .find(|decorator| decorator.name == subject)
         .map_or(Span::DUMMY, |decorator| decorator.span);
     ValidatorDiagnostic {
-        code: "validator-decorations-contradictory",
+        code: "E3163",
         severity: ValidatorDiagnosticSeverity::Error,
         message,
         subject: Some(format!("@{subject}")),
@@ -1512,23 +1512,23 @@ fn integer_literal(expr: &Expr) -> Option<i64> {
     }
 }
 
-fn primitive_arg_expr(args: &[Expr], index: usize) -> Option<Expr> {
+pub(crate) fn primitive_arg_expr(args: &[Expr], index: usize) -> Option<Expr> {
     primitive_value(args.get(index)?)
 }
 
-fn numeric_arg_value(args: &[Expr], index: usize) -> Option<f64> {
+pub(crate) fn numeric_arg_value(args: &[Expr], index: usize) -> Option<f64> {
     numeric_value(args.get(index)?)
 }
 
-fn integer_arg_value(args: &[Expr], index: usize) -> Option<i64> {
+pub(crate) fn integer_arg_value(args: &[Expr], index: usize) -> Option<i64> {
     integer_value(args.get(index)?)
 }
 
-fn string_arg_value(args: &[Expr], index: usize) -> Option<&str> {
+pub(crate) fn string_arg_value(args: &[Expr], index: usize) -> Option<&str> {
     string_value(args.get(index)?)
 }
 
-fn literal_array_arg(args: &[Expr], index: usize) -> Option<Vec<Expr>> {
+pub(crate) fn literal_array_arg(args: &[Expr], index: usize) -> Option<Vec<Expr>> {
     literal_array_value(args.get(index)?)
 }
 
@@ -1772,8 +1772,8 @@ fn is_integer(ty: &Type) -> bool {
 /// check must use the same one: reducing every value to `f64`, as this module
 /// once did, silently rounds any `i64`/`u64` past 2^53, so the compiler ends up
 /// answering about a number the program never mentions. That broke the
-/// invariant the whole feature rests on — a literal proven valid at compile
-/// time must never fail at runtime — and let `@min(9007199254740993)` accept
+/// invariant the whole feature rests on, a literal proven valid at compile
+/// time must never fail at runtime, and let `@min(9007199254740993)` accept
 /// `9007199254740992`, which is smaller than the minimum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NumericDomain {
@@ -1813,8 +1813,8 @@ fn float_literal(expr: &Expr) -> Option<f64> {
 }
 
 /// Every numeric validator, decided in the target's own arithmetic. `None`
-/// means the literal says nothing about this rule — a non-literal value, or a
-/// value that does not belong to the domain — and the caller stays silent.
+/// means the literal says nothing about this rule, a non-literal value, or a
+/// value that does not belong to the domain, and the caller stays silent.
 fn validate_numeric_literal(
     name: &str,
     args: &[Expr],

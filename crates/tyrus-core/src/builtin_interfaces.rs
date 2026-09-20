@@ -6,24 +6,24 @@
 //! `Type::Named` interface to an LLVM struct whose field order must match
 //! what the runtime's `#[repr(C)]` FFI structs (or, for `HttpRequest`, the
 //! native HTTP server) actually produce. A single source keeps the two from
-//! drifting out of sync — see `crates/tyrus-core/src/type_checker.rs` and
+//! drifting out of sync, see `crates/tyrus-core/src/type_checker.rs` and
 //! `crates/tyrus-codegen/src/core.rs`.
 //!
 //! An interface whose fields are themselves parameterized by another native
 //! module (e.g. crypto's namespace interfaces, CLI's prompt option
-//! interfaces) is not here — each of those already has its own dedicated,
+//! interfaces) is not here, each of those already has its own dedicated,
 //! already-shared function (`crypto::crypto_namespace_interface_fields`,
 //! `cli::option_interfaces`) that both consumers call directly.
 //!
 //! Codegen calls [`builtin_interfaces`] and always gets every interface
 //! here: it needs a native call's full struct layout to generate correct IR
 //! regardless of which type names the file being compiled happens to
-//! import. The type checker calls [`ambient_builtin_interfaces`] instead —
+//! import. The type checker calls [`ambient_builtin_interfaces`] instead,
 //! a deliberately smaller set. An interface tied to a language feature
 //! (`@validate`'s `ValidationIssue`/`ValidationError`) or an ambient
 //! namespace (`process`'s `MemoryInfo`/`CpuUsage`) has nothing to import, so
 //! it stays ambient; `tyrus:os`'s own interfaces (`UserInfo`, `CpuInfo`,
-//! `BatteryInfo`, `NetworkInterface`) do not — the checker only accepts
+//! `BatteryInfo`, `NetworkInterface`) do not, the checker only accepts
 //! those by name once the file imports them, registered as importable
 //! exports in `os_builtins` (`os.rs`), which calls the same per-interface
 //! field functions below to avoid a second, divergent field list.
@@ -51,7 +51,7 @@ fn readonly_field(name: &str, ty: Type) -> Field {
 }
 
 /// An omittable field in an options-style object literal (`NotifyOptions`'s
-/// `icon`/`urgency`/`timeout`): `ty` is the plain, present-value type — the
+/// `icon`/`urgency`/`timeout`): `ty` is the plain, present-value type, the
 /// `optional` flag alone is what lets a literal leave it out, and codegen's
 /// `field_storage_type` derives the boxed `Optional<ty>` storage from it
 /// (the same convention `tyrus:cli`'s prompt options already use).
@@ -60,6 +60,29 @@ fn optional_field(name: &str, ty: Type) -> Field {
         optional: true,
         ..field(name, ty)
     }
+}
+
+fn string_literal_union(values: &[&str]) -> Type {
+    Type::Union(
+        values
+            .iter()
+            .map(|value| {
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    (*value).to_string(),
+                ))))
+            })
+            .collect(),
+    )
+}
+
+pub fn cors_method_type() -> Type {
+    string_literal_union(&[
+        "CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "QUERY", "TRACE",
+    ])
+}
+
+pub fn cookie_same_site_type() -> Type {
+    string_literal_union(&["lax", "strict", "none"])
 }
 
 pub fn user_info_fields() -> Vec<Field> {
@@ -106,6 +129,55 @@ pub fn zip_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
         readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn http_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn stream_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn process_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn child_process_fields() -> Vec<Field> {
+    let bytes = Type::Array(Box::new(Type::U8));
+    vec![
+        readonly_field("pid", Type::U32),
+        readonly_field(
+            "stdin",
+            Type::Apply {
+                name: "WritableStream".to_string(),
+                args: vec![bytes.clone()],
+            },
+        ),
+        readonly_field(
+            "stdout",
+            Type::Apply {
+                name: "ReadableStream".to_string(),
+                args: vec![bytes.clone()],
+            },
+        ),
+        readonly_field(
+            "stderr",
+            Type::Apply {
+                name: "ReadableStream".to_string(),
+                args: vec![bytes],
+            },
+        ),
     ]
 }
 
@@ -658,6 +730,30 @@ pub fn steiner_tree_info_fields() -> Vec<Field> {
 /// Whether one import-required native interface extends another. Native
 /// interfaces have no source `Item::InterfaceDecl`, so their inheritance must
 /// travel with the same shared metadata as their fields.
+/// The recoverable errors of native modules that are `Error`s: each carries a
+/// stable `code` and a readable `message`, so `catch (error)` handles it.
+///
+/// Kept apart from [`interface_extends`] on purpose: that relation makes a value
+/// assignable anywhere, and these layouts are not `Error`'s (`code` comes
+/// first), so the relation is applied only where a `catch` projects the fields
+/// by name.
+pub fn native_error_extends_error(name: &str) -> bool {
+    matches!(
+        name,
+        "AlgorithmError"
+            | "EncodingError"
+            | "FsError"
+            | "HttpError"
+            | "JsonError"
+            | "MemoryError"
+            | "NetError"
+            | "OsError"
+            | "ProcessError"
+            | "StreamError"
+            | "TemporalError"
+    )
+}
+
 pub fn interface_extends(interface: &str, base: &str) -> bool {
     matches!(
         (interface, base),
@@ -716,6 +812,17 @@ pub fn udp_packet_fields() -> Vec<Field> {
     vec![
         field("data", Type::Array(Box::new(Type::U8))),
         field("address", Type::Str),
+    ]
+}
+
+/// One whole WebSocket message. `binary` says which payload carries it: `text`
+/// for a text message (and `bytes` empty), `bytes` for a binary one (and `text`
+/// empty). A message is never split across two of these.
+pub fn websocket_message_fields() -> Vec<Field> {
+    vec![
+        readonly_field("binary", Type::Bool),
+        readonly_field("text", Type::Str),
+        readonly_field("bytes", Type::Array(Box::new(Type::U8))),
     ]
 }
 
@@ -926,51 +1033,386 @@ pub fn fs_watcher_event_fields() -> Vec<Field> {
     ]
 }
 
+/// A marker for an HTTP body carried by `ReadableStream<u8[]>`.
+pub fn stream_body_fields() -> Vec<Field> {
+    vec![]
+}
+
+pub fn http_request_fields() -> Vec<Field> {
+    vec![
+        readonly_field("id", Type::Str),
+        field("method", Type::Str),
+        field("path", Type::Str),
+        field("body", Type::Str),
+        field("params", Type::Str),
+        field("query", Type::Str),
+        field("headers", Type::Str),
+        field("cookies", Type::Str),
+    ]
+}
+
+/// Immutable metadata passed to a server-wide HTTP response hook.
+pub fn http_access_log_fields() -> Vec<Field> {
+    vec![
+        readonly_field("requestId", Type::Str),
+        readonly_field("method", Type::Str),
+        readonly_field("path", Type::Str),
+        readonly_field("status", Type::Named("HttpStatus".to_string())),
+        readonly_field("duration", Type::Named("Duration".to_string())),
+    ]
+}
+
+/// What code generation lays an `HttpRequest` out from.
+///
+/// Two fields more than the public interface: the body as it arrived, which a
+/// route declaring `BytesBody` reads instead of the `string`. They are not part
+/// of the public type because a program has no use for a loose pointer and a
+/// length, and the route already says which of the two forms it wants. See
+/// `cors_options_abi_fields` for the same split.
+pub fn http_request_abi_fields() -> Vec<Field> {
+    let mut fields = http_request_fields();
+    // An optional scalar is a nullable pointer to it, which is exactly the
+    // borrowed `*const u8` the runtime fills, and a length beside it. Not a
+    // `u8[]`: an array value carries a capacity and would be cloned and
+    // released along with the request, and this buffer belongs to the request
+    // the server read, not to the handler.
+    fields.push(optional_field("rawBody", Type::U8));
+    fields.push(field("rawBodyLength", Type::Usize));
+    // The same shape again for the parsed parts of a multipart body: a
+    // borrowed pointer to the first one and how many follow.
+    fields.push(optional_field(
+        "parts",
+        Type::Named("MultipartPart".to_string()),
+    ));
+    fields.push(field("partsLength", Type::Usize));
+    // `StreamBody` receives an owned capability rather than a borrowed byte
+    // buffer. Generated handlers retain it before their call can outlive this
+    // request task, and the task drops its own reference immediately after.
+    fields.push(field(
+        "bodyStream",
+        Type::Apply {
+            name: "ReadableStream".to_string(),
+            args: vec![Type::Array(Box::new(Type::U8))],
+        },
+    ));
+    fields
+}
+
+pub fn http_response_fields() -> Vec<Field> {
+    vec![
+        field("statusCode", Type::Named("HttpStatus".to_string())),
+        field(
+            "body",
+            Type::Union(vec![Type::Str, Type::Array(Box::new(Type::U8))]),
+        ),
+        optional_field("contentType", Type::Str),
+        field("cookies", Type::Str),
+    ]
+}
+
+/// Cache metadata applied atomically when a reply is sent. `etag` is the
+/// opaque validator value: the HTTP runtime supplies the required quotes.
+pub fn http_cache_options_fields() -> Vec<Field> {
+    vec![
+        field("etag", Type::Str),
+        optional_field("weak", Type::Bool),
+        optional_field("lastModified", Type::Named("Instant".to_string())),
+        optional_field("control", Type::Str),
+    ]
+}
+
+/// Optional metadata passed as the second argument of `reply.send`.
+pub fn http_reply_options_fields() -> Vec<Field> {
+    vec![optional_field(
+        "cache",
+        Type::Named("HttpCacheOptions".to_string()),
+    )]
+}
+
+/// The policy `fetch` enforces on where a request may go.
+///
+/// Both fields are required, as in `CorsOptions`: a security setting whose
+/// halves can be left out is one a reader has to remember the defaults of, and
+/// the point of writing it down is that the enforcement is visible.
+///
+/// `allow` is an exemption list, not an allowlist. It names hosts that may be
+/// reached even though `denyPrivate` refuses their address, so adding one can
+/// only widen what the program reaches, never narrow it: a policy that started
+/// restricting public hosts the moment someone named an internal one would be a
+/// trap for whoever writes the second entry.
+pub fn fetch_policy_options_fields() -> Vec<Field> {
+    vec![
+        field("allow", Type::Array(Box::new(Type::Str))),
+        field("denyPrivate", Type::Bool),
+    ]
+}
+
+pub fn cors_options_fields() -> Vec<Field> {
+    vec![
+        field("origin", Type::Array(Box::new(Type::Str))),
+        field("methods", Type::Array(Box::new(cors_method_type()))),
+        field("allowedHeaders", Type::Array(Box::new(Type::Str))),
+        field("exposedHeaders", Type::Array(Box::new(Type::Str))),
+        field("credentials", Type::Bool),
+        field("maxAge", Type::I32),
+    ]
+}
+
+/// The two independently delivered values a double-submit CSRF check compares.
+///
+/// Neither value has a safe implicit default: naming both makes the cookie
+/// contract visible at the router setup, and lets an application use its own
+/// established header convention.
+pub fn csrf_options_fields() -> Vec<Field> {
+    vec![field("cookie", Type::Str), field("header", Type::Str)]
+}
+
+/// The same interface as the runtime lays it out.
+///
+/// A union of string literals is not a string in memory: codegen gives it the
+/// payload-free representation, a single tag byte naming the variant, because
+/// the tag already says which literal it is. That is the right representation
+/// for a value the program keeps, and the wrong one for a value crossing into a
+/// native call, where the runtime reads a `TyrusString`. Reading a tag byte as a
+/// string array is what made `app.cors` fault on `methods: ["GET"]` and made a
+/// cookie with `sameSite` vanish.
+///
+/// So the two sides describe the field differently on purpose. The type checker
+/// keeps the union, which is what restricts the value, drives completion and
+/// names the alternatives on hover. Code generation, which is what decides the
+/// layout of the struct handed to the runtime, sees the type those literals
+/// belong to.
+pub fn cors_options_abi_fields() -> Vec<Field> {
+    vec![
+        field("origin", Type::Array(Box::new(Type::Str))),
+        field("methods", Type::Array(Box::new(Type::Str))),
+        field("allowedHeaders", Type::Array(Box::new(Type::Str))),
+        field("exposedHeaders", Type::Array(Box::new(Type::Str))),
+        field("credentials", Type::Bool),
+        field("maxAge", Type::I32),
+    ]
+}
+
+/// Settings a server is started with. Every field is optional: the defaults are
+/// every interface, no request clock, and no concurrency limit.
+pub fn server_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("host", Type::Str),
+        optional_field("requestTimeout", Type::Str),
+        optional_field("maxConcurrentRequests", Type::I32),
+        optional_field("shutdownTimeout", Type::Str),
+        optional_field("headerTimeout", Type::Str),
+        optional_field("maxHeaderSize", Type::Str),
+        optional_field("maxConnections", Type::I32),
+        optional_field("keepAlive", Type::Bool),
+        optional_field("logger", Type::Bool),
+        optional_field("tls", Type::Named("TlsOptions".to_string())),
+    ]
+}
+
+/// A response whose body is the text the handler sends, not a JSON object.
+///
+/// Declared as a type rather than as a method on the reply so the route keeps
+/// saying what each status answers with: `response` is the contract a reader
+/// consults, and a `send` that quietly stopped producing JSON because of the
+/// value's type would leave that contract silent about it.
+///
+/// It has no fields on purpose. There is nothing to describe: the body is the
+/// string, and what shapes it is the application, not a schema.
+pub fn text_body_fields() -> Vec<Field> {
+    Vec::new()
+}
+
+/// A response whose body is the bytes the handler sends, unchanged.
+///
+/// The companion of [`text_body_fields`], declared the same way and for the
+/// same reason: the route says what each status answers with, so a reader of
+/// the route knows an image or an archive comes back rather than JSON. `send`
+/// takes a `u8[]`, the body is exactly those bytes, and the default content
+/// type is `application/octet-stream`, which `reply.type(...)` overrides for a
+/// format that has a name of its own.
+///
+/// It has no fields for the same reason: bytes have no shape a schema could
+/// describe.
+pub fn bytes_body_fields() -> Vec<Field> {
+    Vec::new()
+}
+
+/// One request header, as `fetch` options carry it.
+///
+/// A pair rather than an object keyed by name, because the language has no map
+/// literal and a header may legitimately appear more than once.
+pub fn http_header_fields() -> Vec<Field> {
+    vec![field("name", Type::Str), field("value", Type::Str)]
+}
+
+/// What a `fetch` was asked to do, beyond the URL.
+///
+/// `timeout` and `maxBodySize` are written the way every other duration and
+/// byte size in this module is, and read during compilation for the same
+/// reason: the runtime must not carry a second parser that could disagree with
+/// the checker. That is what makes the options a literal at the call.
+///
+/// The ABI shape still carries a method, because the verb fills it; see
+/// [`fetch_options_abi_fields`].
+pub fn fetch_options_fields() -> Vec<Field> {
+    vec![
+        // No `method`. The verb is what names it: `fetch.post(url, options)`,
+        // and a plain `fetch(url)` sends `GET`. An option beside the verb would
+        // be a second place saying what the request is, and two places saying
+        // one thing eventually disagree.
+        optional_field(
+            "headers",
+            Type::Array(Box::new(Type::Named("HttpHeader".to_string()))),
+        ),
+        optional_field("body", Type::Str),
+        optional_field(
+            "bodyStream",
+            Type::Apply {
+                name: "ReadableStream".to_string(),
+                args: vec![Type::Array(Box::new(Type::U8))],
+            },
+        ),
+        optional_field("timeout", Type::Str),
+        optional_field("maxBodySize", Type::Str),
+        // Zero follows none. Absent is the default, which follows a few: a
+        // caller expects a redirect to be followed, and a server that redirects
+        // to itself must still end.
+        optional_field("redirects", Type::I32),
+    ]
+}
+
+/// What code generation lays the `fetch` options out as.
+///
+/// The two text sizes are already numbers here: `timeout` and `maxBodySize`
+/// are read during compilation, like `bodyLimit` and every duration in this
+/// module, so the runtime never carries a second parser. `-1` is an option the
+/// program did not write. See `cors_options_abi_fields` for the same split.
+pub fn fetch_options_abi_fields() -> Vec<Field> {
+    vec![
+        optional_field("method", Type::Str),
+        optional_field(
+            "headers",
+            Type::Array(Box::new(Type::Named("HttpHeader".to_string()))),
+        ),
+        optional_field("body", Type::Str),
+        field("timeoutMillis", Type::I64),
+        field("maxBodyBytes", Type::I64),
+        field("redirects", Type::I64),
+        optional_field(
+            "bodyStream",
+            Type::Apply {
+                name: "ReadableStream".to_string(),
+                args: vec![Type::Array(Box::new(Type::U8))],
+            },
+        ),
+    ]
+}
+
+/// A request body read as `multipart/form-data` parts.
+///
+/// Declared like [`text_body_fields`] and [`bytes_body_fields`], and only on a
+/// route's `body`: there is no response counterpart, because a server that
+/// answers with multipart is a rare enough thing that guessing at its contract
+/// would be worse than not having one.
+///
+/// It has no fields of its own. What the route hands the handler is a
+/// `MultipartPart[]`, and that is where the shape lives.
+pub fn multipart_body_fields() -> Vec<Field> {
+    Vec::new()
+}
+
+/// One part of a `multipart/form-data` body.
+///
+/// `fileName` and `contentType` are optional because absence is a real state
+/// here, not an empty value: a plain text field of a form genuinely has no file
+/// name, and a sender is allowed not to say what a part contains. The file name
+/// is reduced to its last segment before the program sees it, so it can never
+/// name a directory.
+pub fn multipart_part_fields() -> Vec<Field> {
+    vec![
+        readonly_field("name", Type::Str),
+        // `string?`, not an `optional` flag: the flag lets a literal leave a
+        // field out, and nothing constructs one of these. What the program
+        // needs is a type it narrows.
+        readonly_field("fileName", Type::Optional(Box::new(Type::Str))),
+        readonly_field("contentType", Type::Optional(Box::new(Type::Str))),
+        readonly_field("bytes", Type::Array(Box::new(Type::U8))),
+    ]
+}
+
+/// The certificate and key a server serves HTTPS with.
+///
+/// Both are file paths rather than the PEM text itself: a key pasted into the
+/// source is a key committed to version control, and reading from a path is
+/// what lets the file carry permissions the program cannot weaken. Both are
+/// required, because a certificate without its key proves nothing and a key
+/// without its certificate names nobody.
+pub fn tls_options_fields() -> Vec<Field> {
+    vec![field("cert", Type::Str), field("key", Type::Str)]
+}
+
+/// The shape of a server or route rate limit.
+///
+/// `max` and `timeWindow` are required: a `max` with no window has no window to
+/// count in, and a window with no `max` has nothing to count to. `globalMax`
+/// optionally adds one shared cap across client identities. `ban` optionally
+/// turns repeated identity-limit exceedances into a temporary 403. The window is a
+/// string rather than a number of milliseconds because it is read during
+/// compilation, which is what makes a malformed one a compiler error instead
+/// of a server that starts without the limit the program asked for.
+pub fn rate_limit_fields() -> Vec<Field> {
+    vec![
+        field("max", Type::I32),
+        field("timeWindow", Type::Str),
+        optional_field("globalMax", Type::I32),
+        optional_field("ban", Type::I32),
+        optional_field("banWindow", Type::Str),
+    ]
+}
+
+pub fn cookie_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("domain", Type::Str),
+        optional_field("path", Type::Str),
+        optional_field("maxAge", Type::I64),
+        optional_field("secure", Type::Bool),
+        optional_field("httpOnly", Type::Bool),
+        optional_field("sameSite", cookie_same_site_type()),
+    ]
+}
+
+/// One element of `reply.setCookies([...])`. `options` names `CookieOptions`,
+/// which resolves to the checker's or the runtime's layout of it, so one list
+/// of fields serves both.
+pub fn http_cookie_fields() -> Vec<Field> {
+    vec![
+        field("name", Type::Str),
+        field("value", Type::Str),
+        optional_field("options", Type::Named("CookieOptions".to_string())),
+    ]
+}
+
+/// The same interface as the runtime lays it out. See
+/// [`cors_options_abi_fields`] for why `sameSite` is a `string` here and a
+/// union of literals for the type checker.
+pub fn cookie_options_abi_fields() -> Vec<Field> {
+    vec![
+        optional_field("domain", Type::Str),
+        optional_field("path", Type::Str),
+        optional_field("maxAge", Type::I64),
+        optional_field("secure", Type::Bool),
+        optional_field("httpOnly", Type::Bool),
+        optional_field("sameSite", Type::Str),
+    ]
+}
+
 /// The interfaces the type checker registers in every file, whether or not
 /// it imports anything: each is tied to a language feature or an ambient
 /// namespace, not to an explicit `tyrus:x` module import, so there is
 /// nothing to require importing.
 pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
     HashMap::from([
-        (
-            "HttpRequest".to_string(),
-            vec![
-                field("method", Type::Str),
-                field("path", Type::Str),
-                field("body", Type::Str),
-                field("params", Type::Str),
-                field("query", Type::Str),
-                field("headers", Type::Str),
-                field("cookies", Type::Str),
-            ],
-        ),
-        (
-            "HttpResponse".to_string(),
-            vec![
-                field("status", Type::I32),
-                field("body", Type::Str),
-                field("cookies", Type::Str),
-            ],
-        ),
-        (
-            "HttpError".to_string(),
-            vec![
-                readonly_field("status", Type::I32),
-                readonly_field("error", Type::Str),
-                readonly_field("message", Type::Str),
-            ],
-        ),
-        (
-            "CorsOptions".to_string(),
-            vec![
-                field("origin", Type::Array(Box::new(Type::Str))),
-                field("methods", Type::Array(Box::new(Type::Str))),
-                field("allowedHeaders", Type::Array(Box::new(Type::Str))),
-                field("exposedHeaders", Type::Array(Box::new(Type::Str))),
-                field("credentials", Type::Bool),
-                field("maxAge", Type::I32),
-            ],
-        ),
         (
             "ValidationIssue".to_string(),
             vec![
@@ -986,7 +1428,7 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
                 // statically known to always be `"ValidationError"`. Codegen
                 // resolves `Type::Lit` to its underlying primitive's LLVM
                 // type before laying out the struct, so this does not change
-                // the struct layout — it just gives the checker narrower
+                // the struct layout, it just gives the checker narrower
                 // information than `Str` would.
                 readonly_field(
                     "name",
@@ -1027,13 +1469,43 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
 }
 
 /// Every built-in interface, ambient or import-required. Codegen is the only
-/// caller — see the module docs for why it needs the full set unconditionally.
+/// caller, see the module docs for why it needs the full set unconditionally.
 pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     let mut interfaces = ambient_builtin_interfaces();
+    interfaces.insert("HttpRequest".to_string(), http_request_abi_fields());
+    interfaces.insert("HttpAccessLog".to_string(), http_access_log_fields());
+    interfaces.insert("HttpResponse".to_string(), http_response_fields());
+    interfaces.insert("HttpCacheOptions".to_string(), http_cache_options_fields());
+    interfaces.insert("HttpReplyOptions".to_string(), http_reply_options_fields());
+    // The ABI variants: this map is what code generation lays structs out
+    // from, and a struct crossing into the runtime must match what the runtime
+    // reads. See `cors_options_abi_fields`.
+    interfaces.insert("ServerOptions".to_string(), server_options_fields());
+    interfaces.insert("RateLimit".to_string(), rate_limit_fields());
+    interfaces.insert("TlsOptions".to_string(), tls_options_fields());
+    interfaces.insert("TextBody".to_string(), text_body_fields());
+    interfaces.insert("BytesBody".to_string(), bytes_body_fields());
+    interfaces.insert("StreamBody".to_string(), stream_body_fields());
+    interfaces.insert("MultipartBody".to_string(), multipart_body_fields());
+    interfaces.insert("MultipartPart".to_string(), multipart_part_fields());
+    interfaces.insert("HttpHeader".to_string(), http_header_fields());
+    interfaces.insert("FetchOptions".to_string(), fetch_options_abi_fields());
+    interfaces.insert("CorsOptions".to_string(), cors_options_abi_fields());
+    interfaces.insert("CsrfOptions".to_string(), csrf_options_fields());
+    interfaces.insert(
+        "FetchPolicyOptions".to_string(),
+        fetch_policy_options_fields(),
+    );
+    interfaces.insert("CookieOptions".to_string(), cookie_options_abi_fields());
+    interfaces.insert("HttpCookie".to_string(), http_cookie_fields());
     interfaces.insert("UserInfo".to_string(), user_info_fields());
+    interfaces.insert("ProcessError".to_string(), process_error_fields());
+    interfaces.insert("ChildProcess".to_string(), child_process_fields());
     interfaces.insert("CpuInfo".to_string(), cpu_info_fields());
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
     interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
+    interfaces.insert("HttpError".to_string(), http_error_fields());
+    interfaces.insert("StreamError".to_string(), stream_error_fields());
     interfaces.insert("OsError".to_string(), os_error_fields());
     interfaces.insert("EncodingError".to_string(), encoding_error_fields());
     interfaces.insert("MemoryError".to_string(), memory_error_fields());
@@ -1127,6 +1599,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("IpAddress".to_string(), ip_address_fields());
     interfaces.insert("SocketAddress".to_string(), socket_address_fields());
     interfaces.insert("UdpPacket".to_string(), udp_packet_fields());
+    interfaces.insert("WebSocketMessage".to_string(), websocket_message_fields());
     interfaces.insert("TemporalError".to_string(), temporal_error_fields());
     interfaces.insert("Instant".to_string(), instant_fields());
     interfaces.insert("ZonedDateTime".to_string(), zoned_date_time_fields());
@@ -1164,18 +1637,18 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces
 }
 
-/// Every built-in `ResolvedEnum`, regardless of import — the enum-typed
+/// Every built-in `ResolvedEnum`, regardless of import, the enum-typed
 /// sibling of [`builtin_interfaces`], for the same reason: codegen's
 /// `async_owned_value_supported`/`is_copy_for_async` (`crates/tyrus-codegen/
 /// src/core.rs`) needs to know a field like `DirEntry.type: DirEntryType` is
 /// a plain integer repr, not a heap-owning value, to decide whether an
 /// aggregate containing it needs drop glue at all. That lookup used to go
 /// through `Codegen::enums`, populated only from `Item::EnumDecl` nodes the
-/// *user's own source* declares — so a native enum the type checker already
+/// *user's own source* declares, so a native enum the type checker already
 /// knew about (registered as `ResolvedEnum` in each module's `ExportInfo`,
 /// per `AGENTS.md`'s convention) was invisible to it unless the file
 /// happened to import that exact enum by name. `readdir()`'s result leaked
-/// its whole `Array<DirEntry>` — buffer and every entry's `name` — whenever
+/// its whole `Array<DirEntry>` (buffer and every entry's `name`) whenever
 /// the file imported `readdir`/`DirEntry` without also importing the
 /// `DirEntryType` it never spells out by name, because `is_copy_for_async`
 /// answered "not Copy, not supported" for a field it did not recognize.
@@ -1205,4 +1678,68 @@ pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
         ),
         ("TimeZone".to_string(), crate::temporal::time_zone_enum()),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A union whose variants are all literals: codegen represents it as the
+    /// tag alone, because the tag names the variant and the variant is the
+    /// value. A union with a payload (`string | u8[]`, which the runtime reads
+    /// as a tagged `HttpBody`) is a different shape and is fine here.
+    fn contains_literal_union(ty: &Type) -> bool {
+        match ty {
+            Type::Union(variants) => {
+                !variants.is_empty()
+                    && variants
+                        .iter()
+                        .all(|variant| matches!(variant, Type::Lit(_)))
+            }
+            Type::Array(element) | Type::Optional(element) => contains_literal_union(element),
+            Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => {
+                contains_literal_union(inner)
+            }
+            _ => false,
+        }
+    }
+
+    /// A struct handed to a native call has the layout the runtime reads, and
+    /// codegen derives that layout from this map. A union of string literals is
+    /// a tag byte there, not a `TyrusString`, so leaving one in a field the
+    /// runtime reads as text makes it read past the value: `app.cors` faulted on
+    /// `methods: ["GET"]` and a cookie carrying `sameSite` was dropped without a
+    /// word. The union belongs to the type checker's view of the same interface.
+    #[test]
+    fn no_interface_codegen_lays_out_carries_a_literal_union() {
+        for (name, fields) in builtin_interfaces() {
+            for field in fields {
+                assert!(
+                    !contains_literal_union(&field.ty),
+                    "`{name}.{}` reaches codegen as a union; give the interface an ABI \
+                     variant whose field uses the type the union's literals belong to",
+                    field.name
+                );
+            }
+        }
+    }
+
+    /// The two views of an interface differ only in how a field is spelled, so
+    /// they must still describe the same fields, in the same order, with the
+    /// same optionality. Anything else is a layout mismatch waiting to happen.
+    #[test]
+    fn abi_interface_variants_match_their_checker_fields() {
+        for (checker, abi) in [
+            (cors_options_fields(), cors_options_abi_fields()),
+            (cookie_options_fields(), cookie_options_abi_fields()),
+        ] {
+            let names = |fields: &[Field]| {
+                fields
+                    .iter()
+                    .map(|field| (field.name.clone(), field.optional, field.readonly))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(names(&checker), names(&abi));
+        }
+    }
 }

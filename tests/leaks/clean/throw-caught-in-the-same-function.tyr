@@ -1,11 +1,11 @@
 // A `throw` caught by a `try` in the same function released every owned
-// binding in the function, including the ones declared *outside* that `try` —
+// binding in the function, including the ones declared *outside* that `try`,
 // which the code after the `catch` then released a second time.
 //
 // `free(): double free` is the polite outcome; under mimalloc it spins at 100%
 // CPU instead, which is how this was found: a probe that should have printed
 // two lines hung forever. The window between the two releases is also a plain
-// use-after-free — `console.log(items.length)` after the `catch` reads a buffer
+// use-after-free, `console.log(items.length)` after the `catch` reads a buffer
 // the throw path already freed.
 //
 // The minimal shape has no loop and no native collection in it at all. The
@@ -18,8 +18,8 @@
 // leaves the scope for good". That is true of a throw that leaves the
 // *function*, and false of one caught here: control resumes in the `catch` and
 // keeps going, with every outer binding still live and still owned. The fix
-// reads the innermost active `try`'s scope depth from `catch_context_restores`
-// — the same source of truth `emit_recoverable_runtime_error_cleanups` already
+// reads the innermost active `try`'s scope depth from `catch_context_restores`,
+// the same source of truth `emit_recoverable_runtime_error_cleanups` already
 // used for a native recoverable error, which a `throw` statement simply never
 // asked. With no enclosing `try` in this function the depth is zero and the old
 // behavior stands, which is what keeps `boom` below from leaking.

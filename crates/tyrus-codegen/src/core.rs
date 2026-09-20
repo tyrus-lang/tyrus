@@ -6,6 +6,7 @@
 )]
 
 use super::*;
+use crate::statements::ErrorSubtypeStorage;
 use tyrus_core::ast::{Expr, ExprKind, OnFailHandler, Stmt, StmtKind};
 use tyrus_core::async_shapes::{
     async_expression_children, async_prefix_requires_storage, collect_await_expressions,
@@ -17,6 +18,8 @@ use tyrus_core::async_types::{
     static_string_array_frame_literal,
 };
 use tyrus_core::span::Span;
+
+pub(crate) mod throw_regions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AsyncLocalStorage {
@@ -49,6 +52,33 @@ impl<'ctx> Codegen<'ctx> {
             inkwell::targets::TargetTriple::create(target.triple())
         };
         module.set_triple(&triple);
+        // Without a data layout LLVM falls back to defaults that disagree with
+        // the platform ABI the runtime is compiled for: `i128` gets alignment
+        // 8, so a `decimal` slot handed to a runtime function that writes a
+        // 16-aligned `TyrusDecimal` through it is misaligned. That is undefined
+        // behaviour, and the debug runtime aborts on it.
+        // `Target::from_triple` answers only for a target that has been
+        // registered, and nothing else in the compiler registers one: native
+        // code is produced by handing the `.ll` file to clang, so no
+        // `TargetMachine` was ever needed.
+        let _ = inkwell::targets::Target::initialize_native(
+            &inkwell::targets::InitializationConfig::default(),
+        );
+        inkwell::targets::Target::initialize_webassembly(
+            &inkwell::targets::InitializationConfig::default(),
+        );
+        if let Ok(resolved) = Target::from_triple(&triple) {
+            if let Some(machine) = resolved.create_target_machine(
+                &triple,
+                "",
+                "",
+                inkwell::OptimizationLevel::None,
+                RelocMode::Default,
+                CodeModel::Default,
+            ) {
+                module.set_data_layout(&machine.get_target_data().get_data_layout());
+            }
+        }
 
         let mut interfaces = tyrus_core::builtin_interfaces::builtin_interfaces();
         for interface in tyrus_core::cli::option_interfaces() {
@@ -68,6 +98,7 @@ impl<'ctx> Codegen<'ctx> {
             vars: vec![HashMap::new()],
             var_concrete_types: vec![HashMap::new()],
             non_zero_vars: vec![HashSet::new()],
+            narrowed_paths: vec![HashSet::new()],
             owned_closure_vars: vec![HashSet::new()],
             owned_closure_drop_fns: vec![HashMap::new()],
             owned_native_vars: vec![HashMap::new()],
@@ -99,6 +130,9 @@ impl<'ctx> Codegen<'ctx> {
             interned_strings: std::cell::RefCell::new(HashMap::new()),
             fn_conditionally_owned_returns: HashSet::new(),
             fn_throws: HashMap::new(),
+            throw_frames: Vec::new(),
+            error_subtypes: std::collections::HashSet::new(),
+            catch_error_subtypes: Vec::new(),
             next_assert_throws_id: 0,
             async_functions: HashSet::new(),
             fn_param_metadata: HashMap::new(),
@@ -133,11 +167,13 @@ impl<'ctx> Codegen<'ctx> {
             async_catch_cleanup_scopes: Vec::new(),
             catch_context_restores: Vec::new(),
             catch_binding_types: Vec::new(),
+            async_throw_regions: Vec::new(),
             catch_error_owned_slots: Vec::new(),
             catch_binding_releases: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
             env_startup: None,
             worker_threads: None,
+            development_https: false,
             env_var_types: HashMap::new(),
             env_validation_mode: false,
             validation_target_path: Vec::new(),
@@ -162,6 +198,10 @@ impl<'ctx> Codegen<'ctx> {
     /// its project directory next to it.
     pub fn set_worker_threads(&mut self, threads: u32) {
         self.worker_threads = Some(threads);
+    }
+
+    pub fn set_development_https(&mut self) {
+        self.development_https = true;
     }
 
     pub fn set_sealed_env_schema(
@@ -209,6 +249,7 @@ impl<'ctx> Codegen<'ctx> {
         self.vars.push(HashMap::new());
         self.var_concrete_types.push(HashMap::new());
         self.non_zero_vars.push(HashSet::new());
+        self.narrowed_paths.push(HashSet::new());
         self.owned_closure_vars.push(HashSet::new());
         self.owned_closure_drop_fns.push(HashMap::new());
         self.owned_native_vars.push(HashMap::new());
@@ -238,8 +279,12 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
         self.vars.pop();
+        let depth = self.vars.len();
+        self.catch_error_subtypes
+            .retain(|storage| storage.scope_depth <= depth);
         self.var_concrete_types.pop();
         self.non_zero_vars.pop();
+        self.narrowed_paths.pop();
         self.owned_closure_vars.pop();
         self.owned_closure_drop_fns.pop();
         self.owned_native_vars.pop();
@@ -268,7 +313,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Marks a closure received from a call (not built here) as owned by this
     /// scope, with no static destructor: its destructor is not known at this
-    /// site — the call could return any of several closures — so cleanup reads
+    /// site (the call could return any of several closures) so cleanup reads
     /// it from the environment header instead. Only used for a binding the
     /// escape analysis proved is never aliased or escapes, so this is its one
     /// owner and it is dropped exactly once.
@@ -279,15 +324,15 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Whether `name` is a closure this scope, or an enclosing one, owns a
-    /// reference to — as opposed to a parameter or other borrow.
+    /// reference to, as opposed to a parameter or other borrow.
     pub(super) fn is_owned_closure_binding(&self, name: &str) -> bool {
         self.owned_closure_vars
             .iter()
             .any(|scope| scope.contains(name))
     }
 
-    /// Whether an argument is a closure produced only to be passed — an inline
-    /// arrow or a call result — as opposed to a name that some binding owns. A
+    /// Whether an argument is a closure produced only to be passed, an inline
+    /// arrow or a call result, as opposed to a name that some binding owns. A
     /// temporary carries a reference the callee will not release, so the caller
     /// releases it after the call; a named closure is left to its owner.
     pub(super) fn is_temporary_closure_argument(&self, argument: &Expr, param_type: &Type) -> bool {
@@ -303,7 +348,7 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
-    /// A closure value's environment pointer — the field the runtime's
+    /// A closure value's environment pointer, the field the runtime's
     /// retain and release act on.
     fn closure_environment(&self, value: BasicValueEnum<'ctx>) -> PointerValue<'ctx> {
         self.builder
@@ -314,7 +359,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Drops one owner's reference to a closure's environment. The runtime
     /// decrements the count and tears the environment down only when the last
-    /// owner releases it; a null environment — a closure with no captures — is a
+    /// owner releases it; a null environment (a closure with no captures) is a
     /// no-op there, so no guard is emitted here.
     pub(super) fn emit_closure_release(
         &mut self,
@@ -330,7 +375,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Records another owner of a closure's environment. Emitted where a closure
-    /// value is copied into a second owner — an alias, a capture, a store — so
+    /// value is copied into a second owner (an alias, a capture, a store) so
     /// that owner's later release does not free an environment the original
     /// still holds.
     pub(super) fn emit_closure_retain(&mut self, value: BasicValueEnum<'ctx>) {
@@ -343,7 +388,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Frees the `string` a `catch` binding holds, but only when the bit the
-    /// thrower set says the value is an allocation — see `thrown_value_is_owned`.
+    /// thrower set says the value is an allocation, see `thrown_value_is_owned`.
     /// A catch site can be reached by several `throw`s up the call stack, not
     /// all of them owned, so this is a runtime branch rather than a static
     /// decision.
@@ -368,7 +413,7 @@ impl<'ctx> Codegen<'ctx> {
         // The whole value, not its pointer: a thrown message's allocation
         // begins before its text, and how many references are left is recorded
         // there. The bit loaded above still decides *whether* this catch owns
-        // what it caught — that question is genuinely dynamic here, since a
+        // what it caught, that question is genuinely dynamic here, since a
         // catch site can be reached by several `throw`s, not all of them owned.
         let value = self
             .builder
@@ -426,8 +471,8 @@ impl<'ctx> Codegen<'ctx> {
                 .build_load(self.llvm_type(&ty), slot, "closure.cleanup")
                 .map_err(|error| error.to_string())?;
             if let Some(drop) = self.owned_closure_drop_fns[scope_index].get(&name).copied() {
-                // An async closure's environment has no reference-count header —
-                // its lifetime is managed by the async machinery — so its
+                // An async closure's environment has no reference-count header,
+                // its lifetime is managed by the async machinery, so its
                 // destructor is called directly, as it was before reference
                 // counting.
                 let environment = self.closure_environment(value);
@@ -475,8 +520,8 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// A `return` or a `throw` leaves every scope, so they unwind to zero. A
     /// `break` or a `continue` leaves only the scopes inside its loop: unwinding
-    /// further would release the loop's own bindings — a `for` counter among
-    /// them — while the loop is still running.
+    /// further would release the loop's own bindings, a `for` counter among
+    /// them, while the loop is still running.
     pub(super) fn emit_owned_value_cleanups_to_depth(
         &mut self,
         depth: usize,
@@ -484,7 +529,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         // Scope 0 is the module-global scope: the `main` function owns and
         // releases the module globals there (via `finish_main`). Any other
-        // function must only release what its own scopes hold — unwinding to
+        // function must only release what its own scopes hold, unwinding to
         // scope 0 from a helper would free module globals it does not own,
         // leaving them dangling for `main` (double-free), and in the REPL
         // that also frees globals the persistent session still needs.
@@ -529,7 +574,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// `catch_context_restores` is not swapped at a function boundary, so a
     /// closure body emitted inside a `try` still sees the enclosing function's
-    /// entry — but `owned_native_vars` *is* swapped, so that depth is past the
+    /// entry, but `owned_native_vars` *is* swapped, so that depth is past the
     /// end of this function's scopes. A depth that cannot name a scope here
     /// cannot be describing this function, and the throw is treated as leaving
     /// it.
@@ -693,7 +738,7 @@ impl<'ctx> Codegen<'ctx> {
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                 let source = value.into_pointer_value();
                 // An absent `Optional` box is a null pointer (e.g. `.exec()` finding no
-                // match), not an empty allocation — loading through it or freeing it
+                // match), not an empty allocation, loading through it or freeing it
                 // unconditionally is a null-pointer dereference, not a no-op.
                 let is_null = self
                     .builder
@@ -732,7 +777,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Frees a raw pointer directly, with no regard for what it points to. For
-    /// releasing a header — a box, an environment — whose contents a caller has
+    /// releasing a header (a box, an environment) whose contents a caller has
     /// already accounted for on its own terms; not for a value whose type
     /// should decide how it is released, which is what `ReleasePlan` is for.
     pub(super) fn emit_pointer_free(&mut self, pointer_value: PointerValue<'ctx>) {
@@ -746,7 +791,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Frees an array's data buffer and nothing else.
     ///
     /// The elements are left untouched, which is what makes this correct for a
-    /// literal of static strings and wrong for one of allocated strings — the
+    /// literal of static strings and wrong for one of allocated strings, the
     /// caller's [`ReleasePlan`] is what tells the two apart.
     pub(super) fn emit_owned_native_buffer_free(&mut self, value: BasicValueEnum<'ctx>) {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -839,8 +884,8 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         let allocation = match transparent_codegen_type(ty) {
-            // `Type::Regex` is represented identically to `Type::Str` — its
-            // own formatted `/pattern/flags` string — so a `Regex` binding
+            // `Type::Regex` is represented identically to `Type::Str`, its
+            // own formatted `/pattern/flags` string, so a `Regex` binding
             // frees exactly the same way, through the ownership bit.
             Type::Str | Type::Regex => {
                 self.emit_string_release(value.into_struct_value())
@@ -852,6 +897,21 @@ impl<'ctx> Codegen<'ctx> {
                 .build_extract_value(value.into_struct_value(), 0, "native.cleanup.data")
                 .unwrap()
                 .into_pointer_value(),
+            // The synchronous half of what the async frame's drop glue does for
+            // a router. It is the same missing release, and the synchronous
+            // form only looked healthy: a router built in `main` sits in a
+            // stack slot still live at `exit`, so the pointer stays reachable
+            // and no detector calls it a leak. Build one in a function that
+            // returns something else and the frame goes away with the only
+            // pointer to it, which is when the same missing release starts
+            // being reported.
+            Type::Named(name) if name == "HttpRouter" => {
+                let free = self.declare_libc_fn("tyrus_http_router_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "http.router.drop")
+                    .unwrap();
+                return;
+            }
             Type::Named(name) if name == "DigestStream" => {
                 let free = self.declare_libc_fn(
                     "tyrus_crypto_digest_stream_free",
@@ -860,6 +920,21 @@ impl<'ctx> Codegen<'ctx> {
                 );
                 self.builder
                     .build_call(free, &[value.into()], "digest.stream.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Named(name) if name == "ChildProcess" => {
+                let free =
+                    self.declare_libc_fn("tyrus_child_process_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "process.child.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Named(name) if name == "WebSocket" => {
+                let free = self.declare_libc_fn("tyrus_websocket_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "websocket.drop")
                     .unwrap();
                 return;
             }
@@ -1139,7 +1214,7 @@ impl<'ctx> Codegen<'ctx> {
     /// The `Type::Map`/`Type::Set` sibling of `emit_owned_native_cleanups_in_
     /// scope`, for a binding whose ownership was not decided at compile time.
     /// The bit was loaded from `tyrus.return.owned` right after the call that
-    /// produced it — see `record_conditionally_owned_result` — and is branched
+    /// produced it (see `record_conditionally_owned_result`) and is branched
     /// on here, at release, rather than at registration: whether to free is a
     /// fact about *which return statement ran in the callee*, unknowable until
     /// the callee has actually run.
@@ -1202,7 +1277,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Frees the string currently in `slot` if `bit_slot`'s runtime bit says
-    /// it is owned — the release half of the mutable-string-ownership bit
+    /// it is owned, the release half of the mutable-string-ownership bit
     /// mechanism, shared between scope exit and reassignment.
     fn emit_mutable_string_release_if_owned(
         &mut self,
@@ -1250,7 +1325,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// The stack slot holding a mutable `string` local's runtime ownership
-    /// bit, if `name` is tracked this way — searched innermost scope first,
+    /// bit, if `name` is tracked this way, searched innermost scope first,
     /// like `load_var`.
     pub(super) fn mutable_string_ownership_slot(&self, name: &str) -> Option<PointerValue<'ctx>> {
         self.mutable_string_ownership
@@ -1443,7 +1518,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// The clone happens only on the mode-`1` path, so a static array that is
     /// never mutated never allocates, and one that is mutated pays for the
-    /// promotion exactly once — every later mutation reads mode `2` and skips
+    /// promotion exactly once, every later mutation reads mode `2` and skips
     /// straight through. Promoting before the mutation is what makes `fill`,
     /// `splice` and `copyWithin` safe to run in their owned-string forms: those
     /// free whatever element they overwrite, which is only ever correct once
@@ -1539,7 +1614,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// The stack slot holding a `string[]` local's runtime ownership mode, if
-    /// `name` is tracked this way — searched innermost scope first, like
+    /// `name` is tracked this way, searched innermost scope first, like
     /// `load_var`.
     pub(super) fn string_array_ownership_slot(&self, name: &str) -> Option<PointerValue<'ctx>> {
         self.string_array_ownership
@@ -1579,8 +1654,8 @@ impl<'ctx> Codegen<'ctx> {
                 self.pending_owned_native_results.remove(index);
                 2
             }
-            // A plan this mode cannot describe — a mixed literal's
-            // `ArrayElements`, say — is left registered so the value keeps
+            // A plan this mode cannot describe, a mixed literal's
+            // `ArrayElements`, say, is left registered so the value keeps
             // being released the way it already was, and the binding claims
             // nothing.
             _ => 0,
@@ -1643,7 +1718,7 @@ impl<'ctx> Codegen<'ctx> {
         Some(plan)
     }
 
-    /// Like [`Self::take_owned_native_result`], but also returns the type —
+    /// Like [`Self::take_owned_native_result`], but also returns the type,
     /// needed by a caller (a ternary's merge point) that re-records ownership
     /// against a different value (a phi) than the one that was recorded.
     pub(super) fn take_owned_native_result_with_type(
@@ -1682,7 +1757,7 @@ impl<'ctx> Codegen<'ctx> {
         // The entry leaves the pending list either way: this value now belongs
         // to a binding, and the statement-end sweep must not free it. Only
         // where it goes differs. Synchronously it becomes an `owned_native_vars`
-        // entry, so scope exit releases it — the plan travels with the binding,
+        // entry, so scope exit releases it, the plan travels with the binding,
         // since scope cleanup looks the value up by name and reads its declared
         // type, which cannot say whether the parts were allocated. Inside an
         // async function the heap frame's own drop glue already owns the slot,
@@ -1701,7 +1776,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// A call result from a function in `fn_conditionally_owned_returns`,
-    /// awaiting transfer or end-of-expression cleanup — the runtime-bit
+    /// awaiting transfer or end-of-expression cleanup, the runtime-bit
     /// sibling of `record_owned_native_result_with`. `bit` is the value
     /// already loaded from `tyrus.return.owned` right after the call, so it
     /// dominates the same way that call's own result does.
@@ -1743,7 +1818,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Releases a conditionally-owned value directly, guarded by its bit —
+    /// Releases a conditionally-owned value directly, guarded by its bit,
     /// the runtime-bit sibling of `emit_owned_native_release`'s `Deep` arm.
     /// Used both for an unbound temporary (`discard_owned_native_result`) and,
     /// loaded from a binding's slot, at scope exit.
@@ -1816,7 +1891,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// Only one of the two names may release that buffer, and after a move the
     /// checker rejects every later use of `source` (`E0382`), so the survivor
-    /// has to be the destination — the source's pointer can go stale the moment
+    /// has to be the destination, the source's pointer can go stale the moment
     /// the destination reallocates.
     ///
     /// Silent when `source` owns nothing: a borrowed parameter and a `Copy`
@@ -1835,7 +1910,7 @@ impl<'ctx> Codegen<'ctx> {
         // depending on how its ownership is described: a static plan, a runtime
         // mode byte for a `string[]`, a runtime bit for a `string`, or a
         // conditional bit from a call. Whichever holds `source`, the entry moves
-        // to `name` unchanged — for the two runtime forms that means sharing the
+        // to `name` unchanged, for the two runtime forms that means sharing the
         // very slot the source read, since the slot is what answers "release
         // what?" and the answer does not change by being renamed.
         if let Some(plan) = self.owned_native_vars[scope_index].remove(source) {
@@ -1895,8 +1970,8 @@ impl<'ctx> Codegen<'ctx> {
             return;
         }
         // A mutable `string` local reassigned through a loop is tracked by
-        // its own runtime ownership bit instead (`mutable_string_ownership`)
-        // — a static plan here cannot see what a *previous runtime
+        // its own runtime ownership bit instead (`mutable_string_ownership`),
+        // a static plan here cannot see what a *previous runtime
         // iteration* of the same `Assign` produced, only what compiling it
         // once could prove, so entering it here too would either miss the
         // release the bit already handles or, worse, claim the same pointer
@@ -1918,7 +1993,7 @@ impl<'ctx> Codegen<'ctx> {
             return;
         };
         // The binding is about to point somewhere else, so what it owned now
-        // has to go — under the plan it was taken with, not the new one.
+        // has to go, under the plan it was taken with, not the new one.
         if let Some(previous_plan) = self.owned_native_vars[scope_index].get(name).cloned() {
             let previous = self
                 .builder
@@ -1935,7 +2010,7 @@ impl<'ctx> Codegen<'ctx> {
     /// individually proven to be allocations at construction (e.g. a
     /// `string[]` literal with at least one computed element); `Buffer`
     /// means only the array's own buffer is owned and its elements are
-    /// static — freeing one would be the same class of bug
+    /// static, freeing one would be the same class of bug
     /// `range-slicing-owned-strings` closed for `.slice()`.
     pub(super) fn owned_native_plan_for(&self, name: &str) -> Option<ReleasePlan> {
         let scope_index = (0..self.vars.len())
@@ -2011,8 +2086,8 @@ impl<'ctx> Codegen<'ctx> {
         for (value, ty, plan) in pending {
             self.emit_owned_native_release(value, &ty, &plan);
         }
-        // A conditionally-owned result used as a temporary — never bound to a
-        // name, so never reaching `transfer_conditionally_owned_result` — is
+        // A conditionally-owned result used as a temporary, never bound to a
+        // name, so never reaching `transfer_conditionally_owned_result`, is
         // discarded here the same way: released under its own runtime bit,
         // never unconditionally.
         let conditional_guard = guard.min(self.pending_conditionally_owned_results.len());
@@ -2037,7 +2112,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Emitted on each `return` inside such a loop: that path never reaches
     /// the loop's exit block, where the release otherwise lives. The entries
     /// survive the call because every other `return`, and the exit block
-    /// itself, is a separate block that needs its own release — releasing the
+    /// itself, is a separate block that needs its own release, releasing the
     /// same value in two blocks neither of which reaches the other is one
     /// release at run time.
     pub(super) fn emit_for_of_iterable_cleanups(&mut self) {
@@ -2177,13 +2252,18 @@ impl<'ctx> Codegen<'ctx> {
         self.mark_async_frame_slot_initialized(slot, false);
     }
 
-    fn mark_async_frame_slot_initialized(&mut self, slot: PointerValue<'ctx>, initialized: bool) {
-        let name = self.async_frame_slots.last().and_then(|slots| {
+    /// The name of the async frame local `slot` points at, if it is one.
+    fn async_frame_slot_name(&self, slot: PointerValue<'ctx>) -> Option<String> {
+        self.async_frame_slots.last().and_then(|slots| {
             slots
                 .iter()
                 .find(|(_, (candidate, _))| candidate.as_value_ref() == slot.as_value_ref())
                 .map(|(name, _)| name.clone())
-        });
+        })
+    }
+
+    fn mark_async_frame_slot_initialized(&mut self, slot: PointerValue<'ctx>, initialized: bool) {
+        let name = self.async_frame_slot_name(slot);
         if let Some(name) = name {
             self.mark_async_frame_value_initialized(&name, initialized);
         }
@@ -2384,6 +2464,27 @@ impl<'ctx> Codegen<'ctx> {
         if self.owned_user_function_call(expression) {
             return true;
         }
+        // A native call the synchronous dispatch already claims with
+        // `record_owned_native_result(result, Type::Str)`. Without the same
+        // proof here, `const text: string = readFileSync(path);` inside an
+        // `async` function refused to compile at all.
+        if let ExprKind::FnCall { callee, .. } = expression.kind() {
+            if callee == "__tyrus_fs_readFileSync" {
+                return true;
+            }
+        }
+        // `join` is listed in `array_method_allocates` because it builds a
+        // fresh string, but its receiver is an array, so the `Str`-receiver
+        // branch below never reaches it.
+        if let ExprKind::MethodCall { object, method, .. } = expression.kind() {
+            if method == "join"
+                && self
+                    .expr_type_hint(object)
+                    .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Array(_)))
+            {
+                return true;
+            }
+        }
         if matches!(expression.kind(), ExprKind::BinOp { op: BinOp::Add, .. })
             && self
                 .expr_type_hint(expression)
@@ -2396,14 +2497,14 @@ impl<'ctx> Codegen<'ctx> {
         }
         // `??` on an optional whose payload is owned-supported always returns a
         // value `emit_null_coalesce` itself claims (`record_owned_native_result`,
-        // unconditionally whenever this same check is true there) — mirrored
+        // unconditionally whenever this same check is true there), mirrored
         // here rather than shared, since that one runs mid-codegen and this one
         // is a read-only predicate over the expression alone.
         //
         // Missing this left the claimed value with nobody to actually free it:
         // the caller above only *forgets* the pending registration by SSA
         // identity, which stops it from being double-counted but does not free
-        // anything — the actual `free()` call in `emit_async_cleanup_source_
+        // anything, the actual `free()` call in `emit_async_cleanup_source_
         // expression` is gated on this predicate recognizing the expression
         // shape, and `BinOp::NullCoalesce` was not one it recognized.
         if let ExprKind::BinOp {
@@ -2434,12 +2535,37 @@ impl<'ctx> Codegen<'ctx> {
         {
             return true;
         }
+        // The automatic data methods that render a value as text. Each builds a
+        // fresh string, and the synchronous side already claims it
+        // (`record_owned_native_result`); the frame needs the same proof stated
+        // as a shape, because inside an `async` function that registration is
+        // never made and the release is reconstructed from the initializer
+        // alone. Their receiver is an interface value, so the `Str`-receiver
+        // branch above never sees them: without this, serializing a value and
+        // then awaiting the send of it did not compile.
+        if matches!(
+            tyrus_core::automatic_data_methods::AutomaticDataMethod::instance(method),
+            Some(
+                tyrus_core::automatic_data_methods::AutomaticDataMethod::JsonEncode
+                    | tyrus_core::automatic_data_methods::AutomaticDataMethod::Debug
+            )
+        ) && self.automatic_data_method_for(object, method).is_some()
+        {
+            return true;
+        }
+        if tyrus_core::async_types::owned_string_handle_method(method)
+            && self.expr_type_hint(object).is_some_and(|ty| {
+                tyrus_core::native_handles::is_handle_type(transparent_codegen_type(&ty))
+            })
+        {
+            return true;
+        }
         if self.numeric_to_string_allocates(object, method, args) {
             return true;
         }
         // A native crypto namespace call (`jwt.sign(...)`,
         // `cipher.aes.decryptText(...)`) is not a string-instance method, so
-        // the check above never applies to it — `object` is a namespace, not
+        // the check above never applies to it, `object` is a namespace, not
         // a `Str`. Its runtime binding is a separate, syntactic ownership
         // proof: `method_returns_owned_string` only admits targets whose
         // codegen returns the call result directly with no borrowed-argument
@@ -2453,9 +2579,9 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// This is the one ownership proof the async side cannot borrow from the
     /// synchronous side. Inside an `async` function
-    /// `record_owned_native_result_with` returns without registering anything —
+    /// `record_owned_native_result_with` returns without registering anything,
     /// the frame reconstructs every release from the *shape* of the initializer
-    /// instead — so an allocation whose shape no predicate recognizes is never
+    /// instead, so an allocation whose shape no predicate recognizes is never
     /// freed at all. `x.toString()` on an integer or a float was exactly that:
     /// `owned_string_frame_method` covers the string-instance methods and asks
     /// for a `Str` receiver, so a numeric one fell straight through, and
@@ -2483,7 +2609,7 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
-    /// Whether `expression` is `receiver.tryRecv()` — a call that hands the
+    /// Whether `expression` is `receiver.tryRecv()`, a call that hands the
     /// caller the message box the sender allocated, rather than borrowing it.
     pub(super) fn owned_channel_receive_expression(&self, expression: &Expr) -> bool {
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
@@ -2526,7 +2652,7 @@ impl<'ctx> Codegen<'ctx> {
         // call's result as unprovable, so nothing ever claimed what it
         // returned. `expr_type_hint` does not resolve a generic call's
         // concrete return type either (confirmed empirically: it answers
-        // `None` here), so the substitution is re-derived directly —
+        // `None` here), so the substitution is re-derived directly,
         // read-only, mirroring exactly what `specialize_generic_function`
         // computes, without creating or caching a specialization.
         if let Some(ty) = self.generic_call_return_type(callee, type_args, args) {
@@ -2535,7 +2661,7 @@ impl<'ctx> Codegen<'ctx> {
         false
     }
 
-    /// The concrete, substituted return type a generic call would produce —
+    /// The concrete, substituted return type a generic call would produce,
     /// the read-only half of `specialize_generic_function`'s inference, used
     /// by ownership predicates that only need the type, never the codegen'd
     /// function.
@@ -2567,7 +2693,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Whether `expression` is a call to an array method proven to build a
-    /// fresh, independently-owned allocation (`array_method_allocates`) — the
+    /// fresh, independently-owned allocation (`array_method_allocates`), the
     /// array-receiver sibling of `owned_user_function_call`. Needed so a
     /// chained allocating call (`arr.slice(a, b).slice(c, d)`,
     /// `arr.splitAt(i)[j].splitAt(k)`) is recognized as an owned source too:
@@ -2575,19 +2701,19 @@ impl<'ctx> Codegen<'ctx> {
     /// receiver's own call result is *also* still separately pending) cloned
     /// the bound value correctly but never freed the original it cloned
     /// from, because nothing here recognized a `MethodCall` as a provable
-    /// allocation — only a plain user function call was.
+    /// allocation, only a plain user function call was.
     pub(super) fn owned_array_method_call(&self, expression: &Expr) -> bool {
         matches!(
             expression.kind(),
-            ExprKind::MethodCall { method, .. } if crate::methods::array_method_allocates(method)
+            ExprKind::MethodCall { method, .. } if tyrus_core::async_types::array_method_allocates(method)
         )
     }
 
     /// Whether `expression` is an algorithm method that hands back a freshly
     /// allocated value (currently `getSuffixArray`), on an algorithm-typed
     /// receiver. The async-cleanup path needs this to know the source is
-    /// owned when a chained receiver — a constructor call registering its own
-    /// pending result — pushes a `SuffixTree`-bound binding onto the nested
+    /// owned when a chained receiver, a constructor call registering its own
+    /// pending result, pushes a `SuffixTree`-bound binding onto the nested
     /// clone path: `emit_async_cleanup_source_expression` otherwise drops the
     /// source's pending entry without freeing its buffer.
     pub(super) fn owned_algorithm_method_call(&self, expression: &Expr) -> bool {
@@ -2602,6 +2728,15 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn async_owned_copy_array_expression(&self, expression: &Expr) -> bool {
+        if let ExprKind::MethodCall { object, method, .. } = expression.kind() {
+            if tyrus_core::async_types::owned_array_handle_method(method)
+                && self.expr_type_hint(object).is_some_and(|ty| {
+                    tyrus_core::native_handles::is_handle_type(transparent_codegen_type(&ty))
+                })
+            {
+                return true;
+            }
+        }
         self.owned_user_function_call(expression)
             || matches!(expression.kind(), ExprKind::ArrayLit(_))
             || matches!(expression.kind(), ExprKind::ArrayRepeat { .. })
@@ -2629,8 +2764,8 @@ impl<'ctx> Codegen<'ctx> {
     /// full drop as a method call that returns an owned array: each element
     /// is a fresh string of its own, not shared with anything static the way
     /// `static_string_array_frame_literal`'s all-`StrLit` shape is. Missing
-    /// this left a `string[]` field built this way — inside an object
-    /// literal returned by a plain function, say — leaking both its buffer
+    /// this left a `string[]` field built this way, inside an object
+    /// literal returned by a plain function, say, leaking both its buffer
     /// and every element, since neither existing mode recognized it.
     fn owned_string_array_literal_expression(&self, expression: &Expr) -> bool {
         matches!(
@@ -2651,7 +2786,7 @@ impl<'ctx> Codegen<'ctx> {
             || matches!(expression.kind(), ExprKind::ArrayRepeat { .. })
         {
             // An array literal whose elements are neither all-static nor all
-            // provably fresh allocations — `[value]` wrapping a bare
+            // provably fresh allocations, `[value]` wrapping a bare
             // parameter reference, most commonly, whose own provenance is a
             // separate question this local check cannot answer. The literal
             // still built its own buffer fresh, unconditionally, so freeing
@@ -2786,6 +2921,20 @@ impl<'ctx> Codegen<'ctx> {
             .map(|variant| self.type_layout(variant).0)
             .max()
             .unwrap_or(8);
+        let largest_align = variants
+            .iter()
+            .map(|variant| self.type_layout(variant).1)
+            .max()
+            .unwrap_or(8);
+        // The payload is a byte bag, but a bag of `i64` is only 8-aligned, and
+        // a variant holding a `decimal` needs 16. Storing one through a cast
+        // pointer into an under-aligned bag is undefined behaviour, and it
+        // reads back as garbage rather than failing: the value simply is not
+        // where the load looks for it.
+        if largest_align >= 16 {
+            let words = largest_size.div_ceil(16).max(1) as u32;
+            return self.context.i128_type().array_type(words).into();
+        }
         let words = largest_size.div_ceil(8).max(1) as u32;
         self.context.i64_type().array_type(words).into()
     }
@@ -2795,7 +2944,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// A union of literal types is the case: in `"active" | "inactive" |
     /// "pending"` a tag of `1` does not merely say *which* variant is live, it
-    /// says the text is `"inactive"` — the value is written in the type. Every
+    /// says the text is `"inactive"`, the value is written in the type. Every
     /// variant being a literal is what makes that true, so a single non-literal
     /// variant (`i32 | "none"`) puts the payload back.
     ///
@@ -2931,7 +3080,7 @@ impl<'ctx> Codegen<'ctx> {
             ]);
             return Ok((phi.as_basic_value(), Type::Union(variants.to_vec())));
         }
-        // The expression is already a value of this union — a binding, a call
+        // The expression is already a value of this union, a binding, a call
         // result. Re-tagging it would ask which variant it *is*, which is a
         // run-time fact; it already carries the answer.
         if self
@@ -3015,8 +3164,8 @@ impl<'ctx> Codegen<'ctx> {
 
     /// The value a literal type names, as a constant.
     ///
-    /// A literal type carries its own value — `Type::Lit` wraps the very
-    /// expression that was written — so this needs no memory and no context.
+    /// A literal type carries its own value, `Type::Lit` wraps the very
+    /// expression that was written, so this needs no memory and no context.
     /// It is what lets a union of literals drop its payload: the tag says which
     /// variant, and the variant says the rest.
     fn const_literal_type_value(
@@ -3098,6 +3247,101 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|e| format!("union tag load: {e}"))
     }
 
+    /// Reads a field every variant of a union declares, whichever variant is
+    /// live.
+    ///
+    /// The checker accepts `failure.code` on `ReadError | WriteError` (or on a
+    /// union of object types) when every variant has `code` with a common type,
+    /// but each variant may place it at a different index. So the tag picks the
+    /// variant, that variant's own layout picks the index, and the results meet
+    /// in a phi. The value is extracted exactly as the non-union field access
+    /// extracts it, so ownership is decided by the same caller.
+    pub(super) fn emit_union_common_field(
+        &mut self,
+        variants: &[Type],
+        union_ptr: PointerValue<'ctx>,
+        field: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if Self::union_is_payload_free(variants) {
+            return Err("error: field access requires an object value".to_string());
+        }
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: union field access outside a function")?;
+        let tag = self.load_union_tag(variants, union_ptr)?;
+        let merge = self
+            .context
+            .append_basic_block(function, "union.field.merge");
+        let unknown = self
+            .context
+            .append_basic_block(function, "union.field.unknown");
+        let mut cases = Vec::with_capacity(variants.len());
+        let mut blocks = Vec::with_capacity(variants.len());
+        for index in 0..variants.len() {
+            let block = self
+                .context
+                .append_basic_block(function, &format!("union.field.variant.{index}"));
+            cases.push((self.context.i8_type().const_int(index as u64, false), block));
+            blocks.push(block);
+        }
+        self.builder
+            .build_switch(tag, unknown, &cases)
+            .map_err(|error| format!("union field switch: {error}"))?;
+        self.builder.position_at_end(unknown);
+        self.builder
+            .build_unreachable()
+            .map_err(|error| format!("union field unreachable: {error}"))?;
+
+        let mut incoming = Vec::with_capacity(variants.len());
+        for (variant, block) in variants.iter().zip(blocks) {
+            self.builder.position_at_end(block);
+            let resolved = self.resolve_type(variant);
+            let index = match transparent_codegen_type(&resolved) {
+                Type::Named(name) => self
+                    .interfaces
+                    .get(name)
+                    .and_then(|fields| fields.iter().position(|candidate| candidate.name == field))
+                    .map(|index| index as u32)
+                    .ok_or_else(|| format!("error: interface `{name}` has no field `{field}`"))?,
+                Type::Object(_) => self
+                    .struct_field_index(&resolved, field)
+                    .ok_or_else(|| format!("error: object has no field `{field}`"))?,
+                _ => return Err("error: field access requires an object value".to_string()),
+            };
+            let payload = self
+                .load_union_payload(variants, union_ptr, variant, "union.field.payload")?
+                .into_struct_value();
+            let value = self
+                .builder
+                .build_extract_value(payload, index, field)
+                .map_err(|error| error.to_string())?;
+            let end = self
+                .builder
+                .get_insert_block()
+                .ok_or("internal: union field access lost its block")?;
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|error| error.to_string())?;
+            incoming.push((value, end));
+        }
+
+        self.builder.position_at_end(merge);
+        let first = incoming
+            .first()
+            .map(|(value, _)| value.get_type())
+            .ok_or("internal: union field access on a union with no variants")?;
+        let phi = self
+            .builder
+            .build_phi(first, field)
+            .map_err(|error| error.to_string())?;
+        for (value, block) in &incoming {
+            phi.add_incoming(&[(value, *block)]);
+        }
+        Ok(phi.as_basic_value())
+    }
+
     /// The common underlying type of a payload-free union, when it has one.
     ///
     /// `"active" | "inactive" | "pending"` is a `string` whichever variant is
@@ -3135,7 +3379,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Built as a chain of `select`s rather than blocks: every arm is a
     /// constant, so there is nothing to guard against evaluating and no reason
     /// to branch. The last variant is the base of the chain, which is why no
-    /// arm is needed for "the tag matches nothing" — it cannot.
+    /// arm is needed for "the tag matches nothing", it cannot.
     pub(super) fn emit_union_underlying_value(
         &mut self,
         union_value: BasicValueEnum<'ctx>,
@@ -3180,7 +3424,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// An interface the runtime also knows is left exactly as declared: its
     /// field order is an ABI contract with a `#[repr(C)]` struct on the other
-    /// side of the call, and permuting it would not fail — it would read the
+    /// side of the call, and permuting it would not fail, it would read the
     /// neighbouring field and carry on.
     pub(super) fn register_interface(&mut self, name: String, fields: Vec<Field>) {
         if self.native_layout_interfaces.contains(&name) {
@@ -3194,7 +3438,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// The fields of a struct type in the order the source declared them.
     ///
-    /// Falls back to the stored order for a type that was never permuted — a
+    /// Falls back to the stored order for a type that was never permuted, a
     /// native interface, or a structural `Type::Object`, whose declared order
     /// *is* its storage order.
     pub(super) fn declared_fields(&self, ty: &Type) -> Option<Vec<Field>> {
@@ -3280,7 +3524,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Object(fields) => self.aggregate_weight(&fields.clone(), seen),
             Type::Named(name) => {
                 // A cycle can only run through a pointer, and a pointer is where
-                // the recursion stops anyway — but guard it so a malformed
+                // the recursion stops anyway, but guard it so a malformed
                 // program cannot spin here.
                 if !seen.insert(name.clone()) {
                     return pointer;
@@ -3309,7 +3553,7 @@ impl<'ctx> Codegen<'ctx> {
     /// type is a struct that has that field.
     ///
     /// Shared by the dot form and the literal-index form so the two cannot
-    /// disagree about where a field lives — `row.name` and `row["name"]` are
+    /// disagree about where a field lives, `row.name` and `row["name"]` are
     /// the same access written two ways, and both are a fixed offset.
     pub(super) fn struct_field_index(&self, ty: &Type, field: &str) -> Option<u32> {
         let resolved = self.resolve_type(ty);
@@ -3515,10 +3759,8 @@ impl<'ctx> Codegen<'ctx> {
 
             // Store block: put type string into alloca, go to merge
             self.builder.position_at_end(store_bb);
-            let str_val = self.const_string_named(
-                Self::type_string_for_variant(&variants[i]),
-                &format!("typeof.str.{}", i),
-            );
+            let name = Self::type_string_for_variant(&variants[i]);
+            let str_val = self.const_string_named(&name, &format!("typeof.str.{}", i));
             self.builder.build_store(result_alloca, str_val).unwrap();
             self.builder.build_unconditional_branch(merge_bb).unwrap();
 
@@ -3560,7 +3802,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// Lengths and capacities are stored pointer-sized inside the array struct,
     /// so every read has to come back through here before being combined with
-    /// an `i64` index or constant — otherwise the emitted IR mixes widths and
+    /// an `i64` index or constant, otherwise the emitted IR mixes widths and
     /// fails verification (which is what happened to every functional array
     /// method on the wasm target).
     pub(super) fn extend_to_i64(&self, val: IntValue<'ctx>) -> IntValue<'ctx> {
@@ -3610,7 +3852,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// An `alloca` is a stack allocation *when it runs*, and the stack it takes
     /// is not given back until the function returns. One emitted inside a loop
-    /// therefore allocates on every iteration — and a loop that runs two
+    /// therefore allocates on every iteration, and a loop that runs two
     /// hundred thousand times overflows the stack, crashing inside the
     /// allocator with a backtrace that names neither the loop nor the `alloca`.
     ///
@@ -3669,6 +3911,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         match ty {
             Type::Infer => unreachable!("contextual type reached LLVM code generation"),
+            Type::Throws { function, .. } => self.llvm_type(function),
             Type::I8 => self.context.i8_type().into(),
             Type::I16 => self.context.i16_type().into(),
             Type::I32 => self.context.i32_type().into(),
@@ -3709,7 +3952,17 @@ impl<'ctx> Codegen<'ctx> {
                         | "RwLock"
                         | "RwReadGuard"
                         | "RwWriteGuard"
+                        | "ReadableStream"
+                        | "WritableStream"
                 ) && args.len() == 1 =>
+            {
+                self.context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .into()
+            }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "DuplexStream" | "TransformStream")
+                    && args.len() == 2 =>
             {
                 self.context
                     .ptr_type(inkwell::AddressSpace::default())
@@ -3739,15 +3992,7 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .into(),
             Type::Named(name) => {
-                if name == "HttpRouter"
-                    || name == "DigestStream"
-                    || name == "FSWatcher"
-                    || name == "TcpStream"
-                    || name == "TcpListener"
-                    || name == "UdpSocket"
-                    || name == "Semaphore"
-                    || name == "SemaphorePermit"
-                {
+                if tyrus_core::native_handles::is_opaque_handle_name(name) {
                     return self
                         .context
                         .ptr_type(inkwell::AddressSpace::default())
@@ -3833,7 +4078,7 @@ impl<'ctx> Codegen<'ctx> {
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
-            // A Range is a Copy, stack-only `{ start, end, inclusive }` struct —
+            // A Range is a Copy, stack-only `{ start, end, inclusive }` struct,
             // no heap, no ownership, no runtime handle.
             Type::Range(element) => {
                 let element = self.llvm_type(element);
@@ -3953,6 +4198,7 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn type_layout(&self, ty: &Type) -> (usize, usize) {
         match transparent_codegen_type(&self.resolve_type(ty)) {
+            Type::Throws { function, .. } => self.type_layout(function),
             Type::Bool => (1, 1),
             Type::I8 | Type::U8 => (1, 1),
             Type::I16 | Type::U16 => (2, 2),
@@ -4013,7 +4259,7 @@ impl<'ctx> Codegen<'ctx> {
                     .iter(),
             ),
             Type::Named(name) => {
-                if name == "HttpRouter" || name == "DigestStream" {
+                if name == "HttpRouter" || name == "HttpServer" || name == "DigestStream" {
                     return (8, 8);
                 }
                 let Some(fields) = self.interfaces.get(name) else {
@@ -4068,6 +4314,9 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn resolve_type(&self, ty: &Type) -> Type {
+        if let Type::Throws { function, .. } = ty {
+            return self.resolve_type(function);
+        }
         let substituted = match self.type_substitutions.last() {
             Some(substitutions) => substitute_type(ty, substitutions),
             None => ty.clone(),
@@ -4145,7 +4394,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Resolves a `tyrus:*` native constant (a plain value export, not a
     /// function) to its LLVM value. Each constant is known at codegen-build
-    /// time, so it is embedded directly — no runtime call. Add a new arm here
+    /// time, so it is embedded directly, no runtime call. Add a new arm here
     /// for every native constant registered in a module's `*_builtins()` in
     /// `tyrus-core` (`crate::module_loader::ExportInfo` whose `ty` is not
     /// `Type::Function`), keyed by the same mangled `target` name.
@@ -4200,12 +4449,34 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
 
+        // A native `string` argument travels in two integer registers. When
+        // one starts with a single register left, the runtime's C ABI puts the
+        // whole value on the stack while this call splits it, and every
+        // argument after it is read from the wrong place. `app.docs()` died on
+        // exactly that; pass such options behind a `#[repr(C)]` pointer.
+        if cfg!(debug_assertions) && self.target == CompileTarget::Native {
+            let mut integer_registers = 0usize;
+            for parameter in &params {
+                match parameter {
+                    BasicMetadataTypeEnum::FloatType(_) => {}
+                    BasicMetadataTypeEnum::StructType(kind) if *kind == string_type => {
+                        debug_assert!(
+                            integer_registers != 5,
+                            "`{name}` passes a `string` by value starting at the last integer argument register; pass it behind a `#[repr(C)]` pointer"
+                        );
+                        integer_registers += 2;
+                    }
+                    _ => integer_registers += 1,
+                }
+            }
+        }
+
         if let Some(function) = self.module.get_function(name) {
             // The cache is keyed by name alone, so the *first* declaration of a
             // runtime function decides its signature and every later one is
             // discarded. Several functions are declared from more than one site,
             // and two sites that disagree used to mean the second was silently
-            // ignored — the call would be emitted against the first spelling and
+            // ignored, the call would be emitted against the first spelling and
             // the mismatch would surface, if at all, as a corrupt argument.
             //
             // This is checked rather than trusted because the string
@@ -4237,7 +4508,7 @@ impl<'ctx> Codegen<'ctx> {
     /// inside the loop in a release build, three million times over. Neither
     /// common-subexpression elimination nor loop-invariant code motion could
     /// touch them, because a `declare` with no attributes might read or write
-    /// anything, might not return, and might unwind — so LLVM has to assume it
+    /// anything, might not return, and might unwind, so LLVM has to assume it
     /// does all three.
     ///
     /// Cross-language LTO does not rescue this. It gives LLVM the Rust bodies,
@@ -4251,10 +4522,10 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// `willreturn` is a promise, and a function that aborts the process breaks
     /// it. So the split below is not cosmetic: everything that can reach
-    /// `tyrus_panic` on overflow — `factorial`, `permutation`, `combination`,
-    /// `fibonacci` — and everything whose own integer arithmetic can trap under
-    /// a debug runtime's overflow checks — `lcm` (`a / gcd * b`), `is_prime`
-    /// and `next_prime` (`i * i`, `n + 1`) — gets `nounwind` and nothing more.
+    /// `tyrus_panic` on overflow, `factorial`, `permutation`, `combination`,
+    /// `fibonacci`, and everything whose own integer arithmetic can trap under
+    /// a debug runtime's overflow checks, `lcm` (`a / gcd * b`), `is_prime`
+    /// and `next_prime` (`i * i`, `n + 1`), gets `nounwind` and nothing more.
     /// `nounwind` stays true for them because an `extern "C"` function aborts
     /// rather than unwinding.
     ///
@@ -4273,7 +4544,7 @@ impl<'ctx> Codegen<'ctx> {
             // touch; zero is every location set to NoModRef, which prints as
             // `memory(none)`. It replaced the function-level `readnone`, which
             // this LLVM still knows as a *parameter* attribute and rejects on a
-            // function — a rename that fails loudly at IR verification rather
+            // function, a rename that fails loudly at IR verification rather
             // than silently doing nothing, which is the good kind of change.
             function.add_attribute(AttributeLoc::Function, enum_attribute("memory", 0));
             for key in ["nounwind", "willreturn"] {
@@ -4286,7 +4557,7 @@ impl<'ctx> Codegen<'ctx> {
             // whose arguments do not change out of a loop that writes nothing it
             // could read.
             //
-            // The mask is two bits per location and this LLVM has six of them —
+            // The mask is two bits per location and this LLVM has six of them,
             // `argmem`, `inaccessiblemem`, `errnomem`, everything else, and two
             // target-specific ones. A mask sized to the locations one *expects*
             // silently claims the rest are untouched, which is a stronger
@@ -4317,7 +4588,7 @@ impl<'ctx> Codegen<'ctx> {
     /// the code reaching them is cold.
     ///
     /// All three are `-> !` on the Rust side, and the generated IR already puts
-    /// an `unreachable` after each call — which is where LLVM was getting the
+    /// an `unreachable` after each call, which is where LLVM was getting the
     /// information from, by inference, one call site at a time. Saying it on
     /// the declaration says it once, for the *function*: a branch into a `cold`
     /// callee is weighted against, so the safety check the compiler inserts
@@ -4547,8 +4818,8 @@ impl<'ctx> Codegen<'ctx> {
     /// Emitting `malloc` directly used to give this away for free: LLVM knows
     /// that function by name, so it could delete an allocation whose result is
     /// never read and pair it with the `free` that followed. Routing both
-    /// through the runtime — which the reference count required, so the layout
-    /// of a buffer has one definition — turned them into opaque calls, and the
+    /// through the runtime, which the reference count required, so the layout
+    /// of a buffer has one definition, turned them into opaque calls, and the
     /// optimizer stopped being able to say anything about them. A loop whose
     /// concatenation is dead went from 5,2 ms to 38,4 ms on that alone.
     ///
@@ -4768,7 +5039,7 @@ impl<'ctx> Codegen<'ctx> {
                         // A binding is one string doing two jobs: the symbol to
                         // call, and the method name written at the call site
                         // (`value.ownerText()`). The module loader renames the
-                        // symbol, so outside the entry file the two diverge —
+                        // symbol, so outside the entry file the two diverge,
                         // registering the renamed symbol as the method name
                         // made every call through a module-declared binding
                         // fail to resolve.
@@ -4824,14 +5095,14 @@ impl<'ctx> Codegen<'ctx> {
                         }) =>
                     {
                         // Some paths allocate or forward another conditionally-
-                        // owned call's result, some hand back a parameter — the
+                        // owned call's result, some hand back a parameter, the
                         // shape the all-or-nothing check above leaves leaking.
                         // The caller cannot know which ran; the callee does, so
                         // it tells the caller through the `tyrus.return.owned`
                         // TLS bit, written at each `return` and read back right
                         // after the call. A `Forwarded` return re-reads the bit
                         // the inner call already set rather than writing a
-                        // fresh constant — see `emit_conditional_return_owned_bit`.
+                        // fresh constant, see `emit_conditional_return_owned_bit`.
                         self.fn_conditionally_owned_returns.insert(name.clone());
                     }
                     _ => {}
@@ -4858,6 +5129,9 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     fields.clone()
                 };
+                if type_params.is_empty() && generic_defs.interface_extends(name, "Error") {
+                    self.error_subtypes.insert(name.clone());
+                }
                 self.register_interface(name.clone(), merged);
             }
             if let Item::EnumDecl {
@@ -4897,6 +5171,23 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+        }
+        // A `catch` tells thrown types apart by their tag, so two types of one
+        // program with the same tag would be taken for each other.
+        let mut thrown_spellings = self
+            .interfaces
+            .keys()
+            .chain(self.enums.keys())
+            .cloned()
+            .collect::<Vec<_>>();
+        thrown_spellings.sort();
+        if let Some((first, second)) = crate::statements::first_thrown_tag_collision(
+            thrown_spellings.iter().map(String::as_str),
+            crate::statements::thrown_type_tag_of,
+        ) {
+            return Err(format!(
+                "error: `{first}` and `{second}` have the same thrown type tag, so a `catch` could not tell them apart; rename one of them"
+            ));
         }
         for item in &program.items {
             let Item::BehaviorInterfaceDecl {
@@ -5141,7 +5432,7 @@ impl<'ctx> Codegen<'ctx> {
         // passing to MCJIT. Without these passes, MCJIT crashed with SIGSEGV on
         // functions that use local variables (alloca) or have cross-function
         // calls within the same module. That was observed on LLVM 17 and has
-        // not been re-tested since the move to 22 — the passes stay because
+        // not been re-tested since the move to 22, the passes stay because
         // they are cheap and the failure they avoided was a hard crash, not
         // because the crash is known to still be there.
         Self::optimize_module(&module);
@@ -5205,7 +5496,7 @@ impl<'ctx> Codegen<'ctx> {
                 // names this flag as the remedy.
                 //
                 // Left as a hard `LLVM ERROR`, it took down the whole REPL
-                // process — not the evaluation — on a second array declaration.
+                // process (not the evaluation) on a second array declaration.
                 let _ = module.run_passes(
                     "mem2reg,instcombine<no-verify-fixpoint>",
                     &target_machine,
@@ -5412,13 +5703,14 @@ impl<'ctx> Codegen<'ctx> {
         let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
         // A `for...of` in the *caller* must not be released from inside this
         // body: its array is a value in another LLVM function, and emitting
-        // that release here is a cross-function reference — invalid IR, the
+        // that release here is a cross-function reference, invalid IR, the
         // same reason every stack above is swapped.
         let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         let previous_non_zero_vars =
             std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
         self.type_substitutions.push(substitutions);
         self.return_types.push(ret_type.clone());
+        self.push_throw_frame(self.fn_throws.get(name).cloned().unwrap_or_default());
         self.push_scope();
 
         let result = (|| -> Result<(), String> {
@@ -5577,6 +5869,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.pop_scope();
         self.return_types.pop();
+        self.pop_throw_frame();
         self.type_substitutions.pop();
         self.vars = previous_vars;
         self.owned_closure_vars = previous_owned_closures;
@@ -5673,6 +5966,12 @@ impl<'ctx> Codegen<'ctx> {
 
                 self.push_scope();
                 self.return_types.push(ret_type.clone());
+                self.push_throw_frame(
+                    self.fn_throws
+                        .get(name.as_str())
+                        .cloned()
+                        .unwrap_or_default(),
+                );
 
                 // Allocate and store each parameter.
                 // Default values are resolved at the call site, so the function
@@ -5687,7 +5986,7 @@ impl<'ctx> Codegen<'ctx> {
                 for param in params.iter() {
                     // A rest parameter is received as an ordinary array argument,
                     // so it flows through the `Name` case below like any array
-                    // parameter — no special collection is needed.
+                    // parameter, no special collection is needed.
                     let storage_type = if param.optional && param.default_value.is_none() {
                         Type::Optional(Box::new(param.ty.clone()))
                     } else {
@@ -5837,7 +6136,7 @@ impl<'ctx> Codegen<'ctx> {
                     // and has to run the finalizers, exactly like a `return`
                     // does. It cannot be left to `pop_scope` below, because the
                     // terminator built here is what makes the block terminated,
-                    // and `pop_scope` skips a terminated block — so a `defer`
+                    // and `pop_scope` skips a terminated block, so a `defer`
                     // in a `void` function without an explicit `return;` used
                     // to be dropped silently. Before the cleanups for the same
                     // reason `pop_scope` orders them that way: the finalizer is
@@ -5858,6 +6157,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.pending_owned_native_results.clear();
                 self.pop_scope();
                 self.return_types.pop();
+                self.pop_throw_frame();
                 Ok(())
             }
 
@@ -6185,9 +6485,19 @@ impl<'ctx> Codegen<'ctx> {
                 .get(path_index + 1)
                 .map(|(index, _)| *index)
                 .unwrap_or(body.len());
+            // The statements between two suspending statements belong to the
+            // `before` of the next path only. Giving them to the `after` of this
+            // path as well ran them twice, once when this path left the block
+            // and again when the next one entered it. Only the last path keeps
+            // an `after`: the rest of the block, like the top-level lowering.
+            let after = if path_index + 1 == nested.len() {
+                body[index + 1..next].to_vec()
+            } else {
+                Vec::new()
+            };
             contexts.push(AsyncControlContext::Block {
                 before: body[previous..*index].to_vec(),
-                after: body[index + 1..next].to_vec(),
+                after,
             });
             paths.extend(self.async_descend_control_statement(outer_index, statement, contexts)?);
             contexts.pop();
@@ -6677,7 +6987,7 @@ impl<'ctx> Codegen<'ctx> {
                 } => {
                     // `let [tx, rx] = channel<T>();` needs `tx`/`rx`'s element
                     // types available before the destructure statement itself
-                    // runs, the same way a plain `VarDecl` above does — an
+                    // runs, the same way a plain `VarDecl` above does, an
                     // `await` on `tx`/`rx` later in the body would otherwise
                     // reach `emit_expr` as a bare, unrecognized `Await`.
                     if let Some(tuple_ty) =
@@ -7715,8 +8025,8 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     // Each suspension in the try body carries what to do with the value
                     // it resumes with: discard it, bind it (`const value = await p;`) or
-                    // assign it. A suspension anywhere else in the statement — nested in
-                    // an expression, say — has no lowering, and the analyzer reports it.
+                    // assign it. A suspension anywhere else in the statement, nested in
+                    // an expression, say, has no lowering, and the analyzer reports it.
                     let sites = direct_awaits_in_block(try_body).filter(|sites| !sites.is_empty());
                     let Some(sites) = sites else {
                         // A try body whose only suspension is a single `if` reuses the
@@ -7765,6 +8075,21 @@ impl<'ctx> Codegen<'ctx> {
                                         );
                                     }
                                 }
+                            }
+                        }
+                        // Any other shape whose suspensions sit deeper in the try body,
+                        // most importantly a `try` nested in this one, goes through the
+                        // general control-flow descent, which stacks one `Try` context
+                        // per level. Returning no sites here left the inner `await`
+                        // unregistered, and codegen failed with "await codegen is not
+                        // implemented for continuation value".
+                        if lowerable_handlers {
+                            if let Some(sites) = self.async_descend_control_statement(
+                                outer_index,
+                                stmt,
+                                &mut Vec::new(),
+                            ) {
+                                return sites;
                             }
                         }
                         return Vec::new();
@@ -8127,6 +8452,154 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Whether *this task* was told to stop.
+    ///
+    /// Deliberately not "was the promise I awaited cancelled". The two look
+    /// alike at the failure site and mean opposite things. A task that was told
+    /// to stop must not run its `catch`; a task that merely awaited something
+    /// someone else cancelled has not been told anything, and its `catch` is
+    /// the only place it can learn what happened.
+    ///
+    /// Conflating them makes `cancel(work, "stop"); await work;` impossible to
+    /// write, and that pattern is the whole point of a cancelled promise
+    /// settling only once its cleanup has run: the caller stops the work and
+    /// then waits to see it finish.
+    fn emit_async_cancelled_flag(
+        &mut self,
+        async_result: PointerValue<'ctx>,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let requested = self.declare_libc_fn(
+            "tyrus_promise_cancel_requested",
+            &[pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let state = self
+            .builder
+            .build_call(requested, &[async_result.into()], "async.cancel.requested")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: cancel request query did not return a value")?
+            .into_int_value();
+        let cancelled = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                state,
+                self.context.i32_type().const_int(1, false),
+                "async.cancel.is_cancelled",
+            )
+            .map_err(|error| error.to_string())?;
+        let slot = self.entry_alloca(self.context.bool_type(), "async.cancelled")?;
+        self.builder
+            .build_store(slot, cancelled)
+            .map_err(|error| error.to_string())?;
+        Ok(slot)
+    }
+
+    /// Open the block a catch body belongs in, which a cancellation skips.
+    ///
+    /// Cancellation unwinds rather than fails: it runs `finally` and leaves. A
+    /// `catch` is written for the failures the program expects from its own
+    /// work, and letting "you were told to stop" arrive as one of them means a
+    /// handler that logs and carries on, or retries, starts fresh work on a task
+    /// that is already ending. The `finally` after this join still runs, which
+    /// is what releases what the task held.
+    ///
+    /// Returns the block to continue in once the body is done.
+    fn emit_async_catch_body_entry(
+        &mut self,
+        poll: FunctionValue<'ctx>,
+        cancelled_flag: PointerValue<'ctx>,
+    ) -> Result<BasicBlock<'ctx>, String> {
+        let cancelled = self
+            .builder
+            .build_load(
+                self.context.bool_type(),
+                cancelled_flag,
+                "async.cancel.flag",
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let body = self.context.append_basic_block(poll, "async.catch.body");
+        let join = self.context.append_basic_block(poll, "async.catch.join");
+        self.builder
+            .build_conditional_branch(cancelled, join, body)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(body);
+        Ok(join)
+    }
+
+    /// Leave the function once a cancelled task has finished its cleanup.
+    ///
+    /// A cancellation unwinds: it runs `finally` and goes. Without this the
+    /// frame carries straight on into whatever follows the `try`, which is
+    /// ordinary work on a task that was already told to stop. The final outcome
+    /// would still be a cancellation, because settling honours the request that
+    /// is already recorded, but every statement after the block would have run
+    /// first, and one of them starting new work is exactly what cancelling was
+    /// meant to prevent.
+    fn emit_async_cancelled_exit(
+        &mut self,
+        poll: FunctionValue<'ctx>,
+        cancelled_flag: PointerValue<'ctx>,
+        async_result: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let cancelled = self
+            .builder
+            .build_load(
+                self.context.bool_type(),
+                cancelled_flag,
+                "async.cancel.exit",
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let leave = self.context.append_basic_block(poll, "async.cancel.leave");
+        let carry_on = self
+            .context
+            .append_basic_block(poll, "async.cancel.carry_on");
+        self.builder
+            .build_conditional_branch(cancelled, leave, carry_on)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(leave);
+        // Settling honours the cancellation already recorded on this promise,
+        // so this hands back the caller's own reason rather than a value.
+        let fulfill = self.declare_libc_fn(
+            "tyrus_promise_fulfill",
+            &[pointer.into(), pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                fulfill,
+                &[
+                    async_result.into(),
+                    pointer.const_null().into(),
+                    pointer.const_null().into(),
+                ],
+                "async.cancel.settle",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_return(Some(&self.context.i32_type().const_int(1, false)))
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(carry_on);
+        Ok(())
+    }
+
+    /// Close the block opened by [`Self::emit_async_catch_body_entry`].
+    fn emit_async_catch_body_exit(&mut self, join: BasicBlock<'ctx>) -> Result<(), String> {
+        if !self.current_block_terminated() {
+            self.builder
+                .build_unconditional_branch(join)
+                .map_err(|error| error.to_string())?;
+        }
+        self.builder.position_at_end(join);
+        Ok(())
+    }
+
     fn emit_async_failure_recovery(
         &mut self,
         await_site: &AsyncAwaitSite,
@@ -8148,6 +8621,7 @@ impl<'ctx> Codegen<'ctx> {
         promise_free: FunctionValue<'ctx>,
     ) -> Result<Option<BasicBlock<'ctx>>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let cancelled_flag = self.emit_async_cancelled_flag(async_result)?;
         if let AsyncAwaitKind::SwitchCaseExpression {
             subject_storage,
             subject_type,
@@ -8163,192 +8637,32 @@ impl<'ctx> Codegen<'ctx> {
                     .any(|context| matches!(context, AsyncControlContext::Try { .. }))
             }) =>
             {
-                let contexts = control_flow_contexts(await_site)
-                    .ok_or_else(|| "internal: recursive async contexts are missing".to_string())?;
-                let (depth, context) = contexts
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find(|(_, context)| matches!(context, AsyncControlContext::Try { .. }))
+                let depth = control_flow_contexts(await_site)
+                    .and_then(|contexts| {
+                        contexts
+                            .iter()
+                            .rposition(|context| matches!(context, AsyncControlContext::Try { .. }))
+                    })
                     .ok_or_else(|| {
                         "internal: recursive async try context is missing".to_string()
                     })?;
-                let AsyncControlContext::Try {
-                    try_id,
-                    catch_binding,
-                    catch_type,
-                    catch_body,
-                    finally_body,
-                    ..
-                } = context
-                else {
-                    unreachable!()
+                let recovery = AsyncTryRecovery {
+                    await_site,
+                    await_sites,
+                    catch_await_groups,
+                    finally_await_groups,
+                    recursive_control_blocks,
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                    async_result,
+                    dependency,
+                    dependency_pointer,
+                    promise_free,
+                    cancelled_flag,
                 };
-                let recursive_finally = finally_await_groups
-                    .iter()
-                    .find(|group| group.recursive_try_id == Some(*try_id));
-                if let Some(group) = catch_await_groups.iter().find(|group| {
-                    group.outer_index == await_site.outer_index
-                        && group.recursive_try_id == Some(*try_id)
-                }) {
-                    let (error_slot, _) =
-                        self.async_frame_slot(&group.storage_name).ok_or_else(|| {
-                            "internal: recursive async catch error has no frame slot".to_string()
-                        })?;
-                    if !group.finally_body.is_empty() {
-                        let recursive_loop_depth = contexts[..depth]
-                            .iter()
-                            .filter(|context| {
-                                matches!(
-                                    context,
-                                    AsyncControlContext::While { .. }
-                                        | AsyncControlContext::DoWhile { .. }
-                                        | AsyncControlContext::For { .. }
-                                        | AsyncControlContext::ForOf { .. }
-                                )
-                            })
-                            .count();
-                        self.finally_scopes.push(FinallyScope {
-                            body: group.finally_body.clone(),
-                            catches_throw: true,
-                            loop_depth: self.loop_stack.len() + recursive_loop_depth,
-                        });
-                    }
-                    self.push_scope();
-                    self.emit_async_error_binding(
-                        dependency,
-                        &group.catch_binding,
-                        &group.catch_type,
-                        Some(error_slot),
-                    )?;
-                    self.builder
-                        .build_call(promise_free, &[dependency.into()], "")
-                        .unwrap();
-                    self.builder
-                        .build_store(dependency_pointer, pointer.const_null())
-                        .unwrap();
-                    for statement in &group.sites[0].before {
-                        if self.current_block_terminated() {
-                            break;
-                        }
-                        self.emit_stmt(statement, poll)?;
-                    }
-                    self.pop_scope();
-                    if !group.finally_body.is_empty() {
-                        self.finally_scopes.pop();
-                    }
-                    if !self.current_block_terminated() {
-                        let preceding = catch_await_groups
-                            .iter()
-                            .take_while(|candidate| candidate.storage_name != group.storage_name)
-                            .map(|candidate| candidate.sites.len())
-                            .sum::<usize>();
-                        let catch_state = await_sites.len() + preceding + 1;
-                        self.emit_async_suspend_dependency(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            catch_state as u64,
-                            &group.sites[0].dependency,
-                        )?;
-                    }
-                    return Ok(None);
-                }
-                if !finally_body.is_empty() && recursive_finally.is_none() {
-                    let recursive_loop_depth = contexts[..depth]
-                        .iter()
-                        .filter(|context| {
-                            matches!(
-                                context,
-                                AsyncControlContext::While { .. }
-                                    | AsyncControlContext::DoWhile { .. }
-                                    | AsyncControlContext::For { .. }
-                                    | AsyncControlContext::ForOf { .. }
-                            )
-                        })
-                        .count();
-                    self.finally_scopes.push(FinallyScope {
-                        body: finally_body.clone(),
-                        catches_throw: true,
-                        loop_depth: self.loop_stack.len() + recursive_loop_depth,
-                    });
-                }
-                self.push_scope();
-                let error_cleanup =
-                    self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
-                self.builder
-                    .build_call(promise_free, &[dependency.into()], "")
-                    .unwrap();
-                self.builder
-                    .build_store(dependency_pointer, pointer.const_null())
-                    .unwrap();
-                for statement in catch_body {
-                    if matches!(
-                        statement.kind(),
-                        StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
-                    ) {
-                        self.emit_async_error_cleanup(&error_cleanup);
-                    }
-                    self.emit_stmt(statement, poll)?;
-                    if self.current_block_terminated() {
-                        break;
-                    }
-                }
-                if !self.current_block_terminated() {
-                    self.emit_async_error_cleanup(&error_cleanup);
-                }
-                self.pop_scope();
-                if !finally_body.is_empty() && recursive_finally.is_none() {
-                    self.finally_scopes.pop();
-                }
-                if !self.current_block_terminated() && recursive_finally.is_none() {
-                    for statement in finally_body {
-                        self.emit_stmt(statement, poll)?;
-                        if self.current_block_terminated() {
-                            break;
-                        }
-                    }
-                }
-                if !self.current_block_terminated() {
-                    let AsyncRecursiveControlBlocks::Try { join } = recursive_control_blocks
-                        .get(&(await_site.outer_index, depth))
-                        .copied()
-                        .ok_or_else(|| {
-                            "internal: recursive async try recovery block is missing".to_string()
-                        })?
-                    else {
-                        return Err(
-                            "internal: recursive async try recovery block kind is invalid"
-                                .to_string(),
-                        );
-                    };
-                    if let Some(group) = recursive_finally {
-                        let preceding = finally_await_groups
-                            .iter()
-                            .take_while(|candidate| candidate.mode_storage != group.mode_storage)
-                            .map(|candidate| candidate.sites.len())
-                            .sum::<usize>();
-                        let state = await_sites.len()
-                            + catch_await_groups
-                                .iter()
-                                .map(|candidate| candidate.sites.len())
-                                .sum::<usize>()
-                            + preceding
-                            + 1;
-                        self.emit_async_begin_finally(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            state as u64,
-                            group,
-                            None,
-                        )?;
-                    } else {
-                        self.builder.build_unconditional_branch(join).unwrap();
-                    }
-                }
+                self.emit_async_recursive_try_recovery(depth, &recovery)?;
                 None
             }
             AsyncAwaitKind::Try {
@@ -8368,6 +8682,24 @@ impl<'ctx> Codegen<'ctx> {
                             "internal: async catch error has no frame slot".to_string()
                         })?;
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        &group.catch_type,
+                        &group.finally_body,
+                        self.async_pending_finally(
+                            await_site.outer_index,
+                            None,
+                            await_sites,
+                            catch_await_groups,
+                            finally_await_groups,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                        ),
+                    )?;
                     self.emit_async_error_binding(
                         dependency,
                         &group.catch_binding,
@@ -8422,6 +8754,24 @@ impl<'ctx> Codegen<'ctx> {
                         });
                     }
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        catch_type,
+                        finally_body,
+                        self.async_pending_finally(
+                            await_site.outer_index,
+                            None,
+                            await_sites,
+                            catch_await_groups,
+                            finally_await_groups,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                        ),
+                    )?;
                     let error_cleanup =
                         self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
                     // A direct async catch binding owns the clone materialized
@@ -8444,12 +8794,41 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_store(dependency_pointer, pointer.const_null())
                         .unwrap();
+                    let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
                     for statement in catch_body {
-                        if matches!(statement.kind(), StmtKind::Return(_)) {
+                        // Every way out of the handler releases the clone this
+                        // binding owns, and `throw` was missing from all three
+                        // emitters of this handler: it leaves by a branch that
+                        // never reaches the release at the end of the block, so
+                        // the clone stayed behind. Measured at 19 bytes an
+                        // iteration for a `catch (error: string)` whose body
+                        // throws a value of its own.
+                        //
+                        // Rethrowing the binding is the exception, and only for
+                        // `throw`: the value travels on to the next catch, and
+                        // releasing it here hands that reader freed memory while
+                        // it is still copying the strings out. `return error;`
+                        // is not an exception, because an async return clones
+                        // into storage of its own before this runs.
+                        let rethrows_binding = matches!(
+                            statement.kind(),
+                            StmtKind::Throw(expression)
+                                if matches!(
+                                    expression.kind(),
+                                    ExprKind::Ident(name) if name == catch_binding
+                                )
+                        );
+                        if matches!(
+                            statement.kind(),
+                            StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
+                        ) || (!rethrows_binding
+                            && matches!(statement.kind(), StmtKind::Throw(_)))
+                        {
                             self.emit_async_error_cleanup(&error_cleanup);
                         }
                         self.emit_stmt(statement, poll)?;
                     }
+                    self.emit_async_catch_body_exit(catch_join)?;
                     if !self.current_block_terminated() {
                         self.emit_async_error_cleanup(&error_cleanup);
                     }
@@ -8462,6 +8841,15 @@ impl<'ctx> Codegen<'ctx> {
                         for statement in finally_body {
                             self.emit_stmt(statement, poll)?;
                         }
+                    }
+                    // Same reasoning as above: an awaiting `finally` runs as
+                    // its own states just below.
+                    if !self.current_block_terminated()
+                        && !finally_await_groups
+                            .iter()
+                            .any(|group| group.outer_index == await_site.outer_index)
+                    {
+                        self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
                     }
                     if self.current_block_terminated() {
                         None
@@ -8542,6 +8930,24 @@ impl<'ctx> Codegen<'ctx> {
                             "internal: async switch catch error has no frame slot".to_string()
                         })?;
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        &group.catch_type,
+                        &group.finally_body,
+                        self.async_pending_finally(
+                            await_site.outer_index,
+                            None,
+                            await_sites,
+                            catch_await_groups,
+                            finally_await_groups,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                        ),
+                    )?;
                     self.emit_async_error_binding(
                         dependency,
                         &group.catch_binding,
@@ -8588,7 +8994,11 @@ impl<'ctx> Codegen<'ctx> {
                         None
                     }
                 } else {
-                    if !finally_body.is_empty() {
+                    let awaiting_finally = finally_await_groups.iter().find(|group| {
+                        group.outer_index == await_site.outer_index
+                            && group.recursive_try_id.is_none()
+                    });
+                    if awaiting_finally.is_none() && !finally_body.is_empty() {
                         self.finally_scopes.push(FinallyScope {
                             body: finally_body.clone(),
                             catches_throw: true,
@@ -8596,6 +9006,24 @@ impl<'ctx> Codegen<'ctx> {
                         });
                     }
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        catch_type,
+                        finally_body,
+                        self.async_pending_finally(
+                            await_site.outer_index,
+                            None,
+                            await_sites,
+                            catch_await_groups,
+                            finally_await_groups,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                        ),
+                    )?;
                     let error_cleanup =
                         self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
                     self.builder
@@ -8604,23 +9032,80 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_store(dependency_pointer, pointer.const_null())
                         .unwrap();
+                    let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
                     for statement in catch_body {
-                        if matches!(statement.kind(), StmtKind::Return(_)) {
+                        // Every way out of the handler releases the clone this
+                        // binding owns, and `throw` was missing from all three
+                        // emitters of this handler: it leaves by a branch that
+                        // never reaches the release at the end of the block, so
+                        // the clone stayed behind. Measured at 19 bytes an
+                        // iteration for a `catch (error: string)` whose body
+                        // throws a value of its own.
+                        //
+                        // Rethrowing the binding is the exception, and only for
+                        // `throw`: the value travels on to the next catch, and
+                        // releasing it here hands that reader freed memory while
+                        // it is still copying the strings out. `return error;`
+                        // is not an exception, because an async return clones
+                        // into storage of its own before this runs.
+                        let rethrows_binding = matches!(
+                            statement.kind(),
+                            StmtKind::Throw(expression)
+                                if matches!(
+                                    expression.kind(),
+                                    ExprKind::Ident(name) if name == catch_binding
+                                )
+                        );
+                        if matches!(
+                            statement.kind(),
+                            StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
+                        ) || (!rethrows_binding
+                            && matches!(statement.kind(), StmtKind::Throw(_)))
+                        {
                             self.emit_async_error_cleanup(&error_cleanup);
                         }
                         self.emit_stmt(statement, poll)?;
                     }
+                    self.emit_async_catch_body_exit(catch_join)?;
                     if !self.current_block_terminated() {
                         self.emit_async_error_cleanup(&error_cleanup);
                     }
                     self.pop_scope();
-                    if !finally_body.is_empty() {
+                    if awaiting_finally.is_none() && !finally_body.is_empty() {
                         self.finally_scopes.pop();
+                    }
+                    // A `finally` that awaits runs as its own states; running
+                    // it here left its `await` without a continuation.
+                    if let Some(finally_group) = awaiting_finally {
+                        if !self.current_block_terminated() {
+                            let preceding = finally_await_groups
+                                .iter()
+                                .take_while(|candidate| {
+                                    candidate.mode_storage != finally_group.mode_storage
+                                })
+                                .map(|candidate| candidate.sites.len())
+                                .sum::<usize>();
+                            let finally_state =
+                                await_sites.len() + catch_resume_blocks.len() + preceding + 1;
+                            self.emit_async_begin_finally(
+                                poll,
+                                frame_type,
+                                frame,
+                                state_pointer,
+                                finally_state as u64,
+                                finally_group,
+                                None,
+                            )?;
+                        }
+                        return Ok(None);
                     }
                     if !self.current_block_terminated() {
                         for statement in finally_body {
                             self.emit_stmt(statement, poll)?;
                         }
+                    }
+                    if !self.current_block_terminated() {
+                        self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
                     }
                     if !self.current_block_terminated() {
                         let join = async_try_blocks
@@ -8652,6 +9137,24 @@ impl<'ctx> Codegen<'ctx> {
                             "internal: async catch error has no frame slot".to_string()
                         })?;
                     self.push_scope();
+                    self.emit_async_forward_unhandled_rejection(
+                        dependency,
+                        dependency_pointer,
+                        async_result,
+                        &group.catch_type,
+                        &group.finally_body,
+                        self.async_pending_finally(
+                            await_site.outer_index,
+                            None,
+                            await_sites,
+                            catch_await_groups,
+                            finally_await_groups,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                        ),
+                    )?;
                     self.emit_async_error_binding(
                         dependency,
                         &group.catch_binding,
@@ -8707,6 +9210,24 @@ impl<'ctx> Codegen<'ctx> {
                     });
                 }
                 self.push_scope();
+                self.emit_async_forward_unhandled_rejection(
+                    dependency,
+                    dependency_pointer,
+                    async_result,
+                    &context.catch_type,
+                    &context.finally_body,
+                    self.async_pending_finally(
+                        await_site.outer_index,
+                        None,
+                        await_sites,
+                        catch_await_groups,
+                        finally_await_groups,
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                    ),
+                )?;
                 let error_cleanup = self.emit_async_error_binding(
                     dependency,
                     &context.catch_binding,
@@ -9499,12 +10020,21 @@ impl<'ctx> Codegen<'ctx> {
         }
         if let AsyncAwaitKind::Try {
             after,
+            catch_binding,
+            catch_type,
+            catch_body,
             finally_body,
             final_in_try,
             ..
         } = &await_site.kind
         {
             if *final_in_try {
+                // The stretch after the suspension runs on this poll call, so
+                // it gets a jump target of its own, exactly like the stretch
+                // before it. Without one, a throw here walked past a `catch`
+                // written directly around it.
+                let synchronous_catch =
+                    self.emit_async_synchronous_catch_entry(await_site, catch_await_groups, poll)?;
                 if !finally_body.is_empty() {
                     self.finally_scopes.push(FinallyScope {
                         body: finally_body.clone(),
@@ -9513,18 +10043,36 @@ impl<'ctx> Codegen<'ctx> {
                     });
                 }
                 for statement in after {
+                    if self.current_block_terminated() {
+                        break;
+                    }
                     self.emit_stmt(statement, poll)?;
                 }
                 if !finally_body.is_empty() {
                     self.finally_scopes.pop();
                 }
+                if let Some(entry) = &synchronous_catch {
+                    self.end_async_synchronous_catch_stretch(entry);
+                }
                 if !self.current_block_terminated() {
                     for statement in finally_body {
+                        if self.current_block_terminated() {
+                            break;
+                        }
                         self.emit_stmt(statement, poll)?;
                     }
                 }
+                let pending_handler = synchronous_catch.map(|entry| {
+                    (
+                        entry,
+                        catch_binding.clone(),
+                        catch_type.clone(),
+                        catch_body.clone(),
+                        finally_body.clone(),
+                    )
+                });
                 // The merge block exists as soon as the try has a suspension,
-                // so the success path always joins it — including when the
+                // so the success path always joins it, including when the
                 // catch ends in `return` and nothing else branches there.
                 // Skipping it would leave the block empty and unterminated.
                 if let Some(recovered) = blocks
@@ -9559,6 +10107,18 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             self.builder.build_unconditional_branch(recovered).unwrap();
                         }
+                    }
+                    if let Some((entry, binding, ty, body, finally)) = &pending_handler {
+                        self.emit_async_synchronous_catch_handler(
+                            entry,
+                            binding,
+                            ty,
+                            body,
+                            finally,
+                            await_site.outer_index,
+                            blocks,
+                            poll,
+                        )?;
                     }
                     self.builder.position_at_end(recovered);
                 }
@@ -9879,7 +10439,7 @@ impl<'ctx> Codegen<'ctx> {
                         AsyncControlContext::While { .. } => {}
                         AsyncControlContext::DoWhile { condition, .. } => {
                             self.builder.position_at_end(continue_target);
-                            let value = self.emit_expr(condition)?.into_int_value();
+                            let value = self.emit_condition_value(condition)?;
                             self.builder
                                 .build_conditional_branch(value, loop_body, loop_after)
                                 .unwrap();
@@ -10251,7 +10811,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.build_unconditional_branch(condition).unwrap();
                 }
                 self.builder.position_at_end(condition);
-                let condition_value = self.emit_expr(cond)?.into_int_value();
+                let condition_value = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(condition_value, loop_body, loop_after)
                     .unwrap();
@@ -10355,6 +10915,309 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Installs a jump target for the synchronous stretch of a suspending
+    /// `try`, when its `catch` can run without suspending.
+    ///
+    /// Returns the pieces the catch block needs, or `None` when the catch
+    /// itself awaits: a suspending catch has to resume on a later poll call and
+    /// cannot be reached by a jump inside this one, so that combination stays
+    /// refused by the checker instead of being miscompiled here.
+    fn emit_async_synchronous_catch_entry(
+        &mut self,
+        await_site: &AsyncAwaitSite,
+        catch_await_groups: &[AsyncCatchAwaitGroup],
+        poll: FunctionValue<'ctx>,
+    ) -> Result<Option<AsyncSynchronousCatch<'ctx>>, String> {
+        let catch_suspends = catch_await_groups
+            .iter()
+            .any(|group| group.outer_index == await_site.outer_index);
+        if catch_suspends {
+            return Ok(None);
+        }
+        // A binding whose type has no layout here is one the asynchronous
+        // machinery already refuses, with a message that says so. Installing a
+        // target for it would replace that refusal with a panic while asking
+        // for the layout.
+        let AsyncAwaitKind::Try { catch_type, .. } = &await_site.kind else {
+            return Ok(None);
+        };
+        if !self.catch_binding_has_a_layout(catch_type) {
+            return Ok(None);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let context_type = self.catch_ctx_type();
+        let error_slot = self
+            .builder
+            .build_alloca(context_type, "async.sync.try.error.storage")
+            .unwrap();
+        let context_slot = self
+            .builder
+            .build_alloca(context_type, "async.sync.try.context")
+            .unwrap();
+        // Every throw writes the ownership bit of the context it reaches, so
+        // the field has to point at a real slot even on a path whose catch does
+        // not read it back.
+        let owned_slot = self
+            .builder
+            .build_alloca(self.context.bool_type(), "async.sync.try.error.owned")
+            .unwrap();
+        self.builder
+            .build_store(owned_slot, self.context.bool_type().const_zero())
+            .unwrap();
+        let owned_field = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 3, "async.sync.try.owned")
+            .unwrap();
+        self.builder.build_store(owned_field, owned_slot).unwrap();
+        let catch_top = self.get_or_declare_catch_top().as_pointer_value();
+        let previous = self
+            .builder
+            .build_load(pointer, catch_top, "async.sync.try.previous")
+            .unwrap()
+            .into_pointer_value();
+        let previous_field = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 2, "async.sync.try.previous")
+            .unwrap();
+        self.builder.build_store(previous_field, previous).unwrap();
+        let error_field = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 1, "async.sync.try.error")
+            .unwrap();
+        self.builder.build_store(error_field, error_slot).unwrap();
+        self.builder.build_store(catch_top, context_slot).unwrap();
+        let jump_buffer = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 0, "async.sync.try.jump")
+            .unwrap();
+        let jumped = self
+            .builder
+            .build_call(
+                self.declare_setjmp(),
+                &[jump_buffer.into()],
+                "async.sync.try.setjmp",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let caught = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::NE,
+                jumped,
+                self.context.i32_type().const_zero(),
+                "async.sync.try.caught",
+            )
+            .unwrap();
+        let body_block = self.context.append_basic_block(poll, "async.sync.try.body");
+        let catch_block = self
+            .context
+            .append_basic_block(poll, "async.sync.try.catch");
+        self.builder
+            .build_conditional_branch(caught, catch_block, body_block)
+            .unwrap();
+        self.builder.position_at_end(body_block);
+        // Anything that leaves the stretch early, a `return`, a `throw` this
+        // `catch` does not handle, has to put the previous target back before
+        // it goes, or a later throw would jump into a frame that is gone.
+        let scope_depth = self.owned_native_vars.len().saturating_sub(1);
+        self.catch_context_restores
+            .push((catch_top, previous, scope_depth));
+        // A throw in this stretch is caught as this `catch` type.
+        self.push_throw_catch_target(catch_type);
+        Ok(Some(AsyncSynchronousCatch {
+            context_slot,
+            catch_top,
+            previous,
+            error_slot,
+            owned_slot,
+            catch_block,
+        }))
+    }
+
+    /// Whether a catch binding's type is one this module can lay out.
+    ///
+    /// An interface that is not registered here belongs to the refusal path in
+    /// `emit_async_error_binding`, which names it; asking `llvm_type` for it
+    /// panics instead.
+    fn catch_binding_has_a_layout(&self, ty: &Type) -> bool {
+        let resolved = self.resolve_type(ty);
+        match transparent_codegen_type(&resolved) {
+            Type::Named(name) => {
+                self.interfaces.contains_key(name.as_str())
+                    || self.declared_interfaces.contains_key(name.as_str())
+                    || self.enums.contains_key(name.as_str())
+            }
+            _ => true,
+        }
+    }
+
+    /// Emits the `catch` reached by a synchronous throw in a stretch that
+    /// installed a jump target, and rejoins the try's continuation.
+    ///
+    /// The caller owns the success path: it restores the previous target and
+    /// goes wherever that stretch was heading. This only fills in the block the
+    /// jump lands on, and leaves the builder there, so the caller decides where
+    /// emission continues.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_async_synchronous_catch_handler(
+        &mut self,
+        entry: &AsyncSynchronousCatch<'ctx>,
+        catch_binding: &str,
+        catch_type: &Type,
+        catch_body: &[Stmt],
+        finally_body: &[Stmt],
+        outer_index: usize,
+        blocks: &mut AsyncBlockRegistry<'ctx>,
+        poll: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        self.builder.position_at_end(entry.catch_block);
+        self.builder
+            .build_store(entry.catch_top, entry.previous)
+            .unwrap();
+        // A `finally` that suspends cannot run on this jump; the value is
+        // passed on without it.
+        let forward_finally: &[Stmt] = if first_await_in_block(finally_body).is_some() {
+            &[]
+        } else {
+            finally_body
+        };
+        let subtype_storage = self.error_subtype_storage(catch_binding, catch_type)?;
+        self.emit_receive_thrown_cell(
+            entry.context_slot,
+            catch_type,
+            entry.error_slot,
+            forward_finally,
+            poll,
+            subtype_storage.as_ref(),
+        )?;
+        // The value stays where the throw left it: that storage belongs to this
+        // poll frame, which is the same frame the handler runs on. Binding it
+        // directly is what the synchronous `catch` does, and it keeps one
+        // owner, so the release below is the only one.
+        self.push_scope();
+        self.store_var(catch_binding, entry.error_slot, catch_type.clone());
+        let kept_subtypes = subtype_storage.map(|mut storage| {
+            storage.scope_depth = self.vars.len();
+            self.catch_error_subtypes.push(storage.clone());
+            storage
+        });
+        let tracks_owned_error = matches!(catch_type, Type::Str)
+            || matches!(catch_type, Type::Named(name) if name == "Error");
+        if tracks_owned_error {
+            self.catch_error_owned_slots
+                .push((catch_binding.to_string(), entry.owned_slot));
+        }
+        for statement in catch_body {
+            if self.current_block_terminated() {
+                break;
+            }
+            // A statement that leaves the handler releases first, unless it is
+            // handing the caught value onward: `return error;` and
+            // `throw error;` transfer it, everything else abandons it here.
+            let transfers_binding = match statement.kind() {
+                StmtKind::Return(Some(expression)) | StmtKind::Throw(expression) => {
+                    matches!(expression.kind(), ExprKind::Ident(name) if name == catch_binding)
+                }
+                _ => false,
+            };
+            if tracks_owned_error
+                && !transfers_binding
+                && matches!(
+                    statement.kind(),
+                    StmtKind::Return(_)
+                        | StmtKind::Throw(_)
+                        | StmtKind::Break(_)
+                        | StmtKind::Continue
+                )
+            {
+                if matches!(catch_type, Type::Str) {
+                    self.emit_conditional_catch_string_release(
+                        poll,
+                        entry.owned_slot,
+                        entry.error_slot,
+                    )?;
+                } else {
+                    self.emit_conditional_catch_error_release(
+                        poll,
+                        entry.owned_slot,
+                        entry.error_slot,
+                    )?;
+                }
+            }
+            if let Some(storage) = kept_subtypes.as_ref().filter(|_| {
+                matches!(
+                    statement.kind(),
+                    StmtKind::Return(_)
+                        | StmtKind::Throw(_)
+                        | StmtKind::Break(_)
+                        | StmtKind::Continue
+                )
+            }) {
+                self.emit_error_subtype_storage_release(poll, storage, Some(entry.owned_slot))?;
+            }
+            self.emit_stmt(statement, poll)?;
+        }
+        if let Some(storage) = kept_subtypes.as_ref() {
+            if !self.current_block_terminated() {
+                self.emit_error_subtype_storage_release(poll, storage, Some(entry.owned_slot))?;
+            }
+        }
+        if !self.current_block_terminated() && tracks_owned_error {
+            // Only when the handler falls out of its own end. A `return` or a
+            // rethrow carries the value onward, and releasing it here would
+            // free what the caller is about to read.
+            if matches!(catch_type, Type::Str) {
+                self.emit_conditional_catch_string_release(
+                    poll,
+                    entry.owned_slot,
+                    entry.error_slot,
+                )?;
+            } else {
+                self.emit_conditional_catch_error_release(
+                    poll,
+                    entry.owned_slot,
+                    entry.error_slot,
+                )?;
+            }
+        }
+        if tracks_owned_error {
+            self.catch_error_owned_slots.pop();
+        }
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            for statement in finally_body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(statement, poll)?;
+            }
+        }
+        if !self.current_block_terminated() {
+            let recovered = blocks
+                .try_blocks
+                .get(&outer_index)
+                .copied()
+                .ok_or_else(|| "internal: async try continuation is missing".to_string())?;
+            self.builder.build_unconditional_branch(recovered).unwrap();
+        }
+        Ok(())
+    }
+
+    /// Restores the jump target the stretch replaced, on the path where nothing
+    /// was thrown.
+    fn end_async_synchronous_catch_stretch(&mut self, entry: &AsyncSynchronousCatch<'ctx>) {
+        self.catch_context_restores.pop();
+        self.pop_throw_catch_target();
+        if !self.current_block_terminated() {
+            self.builder
+                .build_store(entry.catch_top, entry.previous)
+                .unwrap();
+        }
+    }
+
     fn emit_async_catch_only_try(
         &mut self,
         group: &AsyncCatchAwaitGroup,
@@ -10463,6 +11326,7 @@ impl<'ctx> Codegen<'ctx> {
         self.catch_context_restores
             .push((catch_top, previous, catch_scope_depth));
         self.catch_binding_types.push(error_type.clone());
+        self.push_throw_catch_target(&group.catch_type);
         for statement in try_body {
             if self.current_block_terminated() {
                 break;
@@ -10471,6 +11335,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.catch_binding_types.pop();
         self.catch_context_restores.pop();
+        self.pop_throw_catch_target();
         self.pop_scope();
         if !group.finally_body.is_empty() {
             self.finally_scopes.pop();
@@ -10490,6 +11355,20 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(catch_block);
         self.builder.build_store(catch_top, previous).unwrap();
+        let forward_finally = if first_await_in_block(&group.finally_body).is_some() {
+            Vec::new()
+        } else {
+            group.finally_body.clone()
+        };
+        let stack_subtypes = self.error_subtype_storage(&group.catch_binding, &error_type)?;
+        self.emit_receive_thrown_cell(
+            context_slot,
+            &error_type,
+            error_slot,
+            &forward_finally,
+            poll,
+            stack_subtypes.as_ref(),
+        )?;
         let error = self
             .builder
             .build_load(
@@ -10503,6 +11382,23 @@ impl<'ctx> Codegen<'ctx> {
         // clone the value deeply instead of treating borrowed fields as owned.
         self.emit_async_clone_value_into(error_frame_slot, error, &error_type)?;
         self.mark_async_frame_slot_initialized(error_frame_slot, true);
+        let frame_subtypes = match stack_subtypes.as_ref() {
+            Some(kept) => {
+                match self.frame_error_subtype_storage(&group.storage_name, &group.catch_binding) {
+                    Some(frame_kept) => {
+                        self.emit_keep_thrown_error_subtype_in_frame(
+                            poll,
+                            context_slot,
+                            kept,
+                            &frame_kept,
+                        )?;
+                        Some(frame_kept)
+                    }
+                    None => None,
+                }
+            }
+            None => None,
+        };
         if !group.finally_body.is_empty() {
             self.finally_scopes.push(FinallyScope {
                 body: group.finally_body.clone(),
@@ -10516,6 +11412,10 @@ impl<'ctx> Codegen<'ctx> {
             error_frame_slot,
             group.catch_type.clone(),
         );
+        if let Some(mut storage) = frame_subtypes {
+            storage.scope_depth = self.vars.len();
+            self.catch_error_subtypes.push(storage);
+        }
         for statement in &group.sites[0].before {
             if self.current_block_terminated() {
                 break;
@@ -10658,7 +11558,7 @@ impl<'ctx> Codegen<'ctx> {
                 let join = self
                     .context
                     .append_basic_block(poll, "async.switch.context.if.join");
-                let condition = self.emit_expr(cond)?.into_int_value();
+                let condition = self.emit_condition_value(cond)?;
                 let (then_block, else_block) = if *switch_in_then {
                     (selected, alternative)
                 } else {
@@ -10705,7 +11605,7 @@ impl<'ctx> Codegen<'ctx> {
                     .append_basic_block(poll, "async.switch.context.while.after");
                 self.builder.build_unconditional_branch(condition).unwrap();
                 self.builder.position_at_end(condition);
-                let tested = self.emit_expr(cond)?.into_int_value();
+                let tested = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(tested, body, after)
                     .unwrap();
@@ -10772,7 +11672,7 @@ impl<'ctx> Codegen<'ctx> {
                     .append_basic_block(poll, "async.switch.context.for.after");
                 self.builder.build_unconditional_branch(condition).unwrap();
                 self.builder.position_at_end(condition);
-                let tested = self.emit_expr(cond)?.into_int_value();
+                let tested = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(tested, body, after)
                     .unwrap();
@@ -11061,7 +11961,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.build_unconditional_branch(condition).unwrap();
                 }
                 self.builder.position_at_end(condition);
-                let tested = self.emit_expr(cond)?.into_int_value();
+                let tested = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(tested, body, loop_after)
                     .unwrap();
@@ -11295,6 +12195,26 @@ impl<'ctx> Codegen<'ctx> {
                                     catch_group.catch_binding
                                 ));
                             }
+                        };
+                        // A preserved throw keeps only its text, so an `Error` bound
+                        // here gets the code a rejection that named none has.
+                        let catch_message = if matches!(&resolved_catch_type, Type::Named(name) if name == "Error")
+                        {
+                            self.builder
+                                .build_insert_value(
+                                    catch_message.into_struct_value(),
+                                    self.const_string_abi(
+                                        "ERR_RUNTIME",
+                                        "async.switch.catch.error.code",
+                                    ),
+                                    1,
+                                    "async.switch.catch.error.code",
+                                )
+                                .map_err(|error| error.to_string())?
+                                .into_struct_value()
+                                .into()
+                        } else {
+                            catch_message
                         };
                         self.builder.build_store(error_slot, catch_message).unwrap();
                         self.mark_async_frame_value_initialized(&catch_group.storage_name, true);
@@ -12720,7 +13640,7 @@ impl<'ctx> Codegen<'ctx> {
                         (outer_index, depth),
                         AsyncRecursiveControlBlocks::If { join },
                     );
-                    let value = self.emit_expr(condition)?.into_int_value();
+                    let value = self.emit_condition_value(condition)?;
                     let (then_block, else_block) = if *selected_in_then {
                         (selected, alternative)
                     } else {
@@ -12731,6 +13651,10 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     self.builder.position_at_end(alternative);
                     self.push_scope();
+                    // The same narrowing the non-recursive lowering applies: the
+                    // branch without the suspension is the `else` when the
+                    // `await` is in the `then`, and the `then` otherwise.
+                    self.apply_condition_narrowing(condition, !*selected_in_then);
                     self.emit_recursive_control_statements(
                         other,
                         outer_index,
@@ -12744,6 +13668,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     self.builder.position_at_end(selected);
                     self.push_scope();
+                    self.apply_condition_narrowing(condition, *selected_in_then);
                     self.emit_recursive_control_statements(
                         before,
                         outer_index,
@@ -12915,7 +13840,7 @@ impl<'ctx> Codegen<'ctx> {
                         .build_unconditional_branch(loop_condition)
                         .unwrap();
                     self.builder.position_at_end(loop_condition);
-                    let value = self.emit_expr(condition)?.into_int_value();
+                    let value = self.emit_condition_value(condition)?;
                     self.builder
                         .build_conditional_branch(value, loop_body, loop_after)
                         .unwrap();
@@ -12997,7 +13922,7 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                     }
                     self.builder.position_at_end(loop_condition);
-                    let value = self.emit_expr(condition)?.into_int_value();
+                    let value = self.emit_condition_value(condition)?;
                     self.builder
                         .build_conditional_branch(value, loop_body, loop_after)
                         .unwrap();
@@ -13802,6 +14727,9 @@ impl<'ctx> Codegen<'ctx> {
         }
         if let AsyncAwaitKind::Try {
             before,
+            catch_binding,
+            catch_type,
+            catch_body,
             finally_body,
             ..
         } = &await_site.kind
@@ -13810,6 +14738,19 @@ impl<'ctx> Codegen<'ctx> {
                 .try_blocks
                 .entry(await_site.outer_index)
                 .or_insert_with(|| self.context.append_basic_block(poll, "async.try.recovered"));
+            // The statements before the suspension run inside this poll call,
+            // so a jump target captured here is still valid when one of them
+            // throws. Installing it is what makes the `catch` of a suspending
+            // `try` reachable from its synchronous stretch: without it the
+            // throw walked past the handler and became an unhandled rejection,
+            // with the `catch` sitting right there in the source.
+            //
+            // The context lives only until the suspension, which is exactly as
+            // long as this stack frame does. A later poll call resumes on a
+            // different frame, and the rejection of the awaited value is what
+            // reaches the `catch` from there.
+            let synchronous_catch =
+                self.emit_async_synchronous_catch_entry(await_site, catch_await_groups, poll)?;
             if !finally_body.is_empty() {
                 self.finally_scopes.push(FinallyScope {
                     body: finally_body.clone(),
@@ -13818,10 +14759,33 @@ impl<'ctx> Codegen<'ctx> {
                 });
             }
             for statement in before {
+                if self.current_block_terminated() {
+                    break;
+                }
                 self.emit_stmt(statement, poll)?;
             }
             if !finally_body.is_empty() {
                 self.finally_scopes.pop();
+            }
+            if let Some(entry) = &synchronous_catch {
+                let resume = self
+                    .context
+                    .append_basic_block(poll, "async.sync.try.continue");
+                self.end_async_synchronous_catch_stretch(entry);
+                if !self.current_block_terminated() {
+                    self.builder.build_unconditional_branch(resume).unwrap();
+                }
+                self.emit_async_synchronous_catch_handler(
+                    entry,
+                    catch_binding,
+                    catch_type,
+                    catch_body,
+                    finally_body,
+                    await_site.outer_index,
+                    blocks,
+                    poll,
+                )?;
+                self.builder.position_at_end(resume);
             }
             if self.current_block_terminated() {
                 return Ok(());
@@ -13984,7 +14948,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.build_unconditional_branch(condition).unwrap();
                 self.builder.position_at_end(condition);
-                let condition_value = self.emit_expr(cond)?.into_int_value();
+                let condition_value = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(condition_value, loop_body, after)
                     .unwrap();
@@ -14081,7 +15045,7 @@ impl<'ctx> Codegen<'ctx> {
                     .insert(await_site.outer_index, (condition, after));
                 self.builder.build_unconditional_branch(condition).unwrap();
                 self.builder.position_at_end(condition);
-                let condition_value = self.emit_expr(cond)?.into_int_value();
+                let condition_value = self.emit_condition_value(cond)?;
                 self.builder
                     .build_conditional_branch(condition_value, selected, after)
                     .unwrap();
@@ -14145,7 +15109,7 @@ impl<'ctx> Codegen<'ctx> {
                                 .build_unconditional_branch(loop_condition)
                                 .unwrap();
                             self.builder.position_at_end(loop_condition);
-                            let value = self.emit_expr(condition)?.into_int_value();
+                            let value = self.emit_condition_value(condition)?;
                             self.builder
                                 .build_conditional_branch(value, loop_body, loop_after)
                                 .unwrap();
@@ -14165,7 +15129,7 @@ impl<'ctx> Codegen<'ctx> {
                                 .build_unconditional_branch(loop_condition)
                                 .unwrap();
                             self.builder.position_at_end(loop_condition);
-                            let value = self.emit_expr(condition)?.into_int_value();
+                            let value = self.emit_condition_value(condition)?;
                             self.builder
                                 .build_conditional_branch(value, loop_body, loop_after)
                                 .unwrap();
@@ -14309,7 +15273,7 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap_or(join);
                     blocks.try_blocks.insert(await_site.outer_index, recovered);
                 }
-                let condition = self.emit_expr(cond)?.into_int_value();
+                let condition = self.emit_condition_value(cond)?;
                 let (then_block, else_block) = if *await_in_then {
                     (selected, alternative)
                 } else {
@@ -14320,6 +15284,9 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.position_at_end(alternative);
                 self.push_scope();
+                // The branch without the suspension is the `else` when the
+                // `await` is in the `then`, and the `then` otherwise.
+                self.apply_condition_narrowing(cond, !*await_in_then);
                 if control_context.is_some() {
                     let (_, condition, _, after) = blocks
                         .control_body_blocks
@@ -14348,6 +15315,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             if *first_in_branch {
                 self.push_scope();
+                // The branch that suspends: the `then` when the `await` is
+                // there, the `else` otherwise.
+                self.apply_condition_narrowing(cond, *await_in_then);
             }
             if control_context.is_some() {
                 let (_, condition, _, after) = blocks
@@ -14415,7 +15385,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap_or(join);
                 blocks.try_blocks.insert(await_site.outer_index, recovered);
             }
-            let condition = self.emit_expr(cond)?.into_int_value();
+            let condition = self.emit_condition_value(cond)?;
             self.builder
                 .build_conditional_branch(condition, then_entry, else_entry)
                 .unwrap();
@@ -14713,6 +15683,11 @@ impl<'ctx> Codegen<'ctx> {
                     );
                 }
                 self.store_var(&group.catch_binding, error_slot, group.catch_type.clone());
+                if let Some(storage) =
+                    self.frame_error_subtype_storage(&group.storage_name, &group.catch_binding)
+                {
+                    self.catch_error_subtypes.push(storage);
+                }
                 let dependency_pointer = self
                     .builder
                     .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
@@ -14793,6 +15768,21 @@ impl<'ctx> Codegen<'ctx> {
                             finally_group,
                             Some(dependency),
                         )?;
+                    } else if self.emit_async_route_rejection_outward(
+                        group.recursive_try_id,
+                        group.outer_index,
+                        dependency,
+                        await_sites,
+                        catch_await_groups,
+                        finally_await_groups,
+                        blocks,
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        async_result,
+                    )? {
+                        // Handled by the next `try` out.
                     } else {
                         let propagate = self.declare_libc_fn(
                             "tyrus_promise_propagate_failure",
@@ -15047,6 +16037,7 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_async_finally_resume(
         &mut self,
         await_sites: &[AsyncAwaitSite],
+        catch_await_groups: &[AsyncCatchAwaitGroup],
         finally_await_groups: &[AsyncFinallyAwaitGroup],
         catch_resume_blocks: &[BasicBlock<'ctx>],
         finally_resume_blocks: &[BasicBlock<'ctx>],
@@ -15166,22 +16157,39 @@ impl<'ctx> Codegen<'ctx> {
                     &[pointer.into(), pointer.into()],
                     Some(self.context.i32_type().into()),
                 );
-                self.builder
-                    .build_call(
-                        propagate,
-                        &[dependency.into(), async_result.into()],
-                        "async.finally.propagate",
-                    )
-                    .unwrap();
-                self.builder
-                    .build_call(promise_free, &[dependency.into()], "")
-                    .unwrap();
-                self.builder
-                    .build_store(dependency_pointer, pointer.const_null())
-                    .unwrap();
-                self.builder
-                    .build_return(Some(&self.context.i32_type().const_int(1, false)))
-                    .unwrap();
+                // A rejection from the `finally` itself replaces the pending one
+                // and goes on like any other.
+                if !self.emit_async_route_rejection_outward(
+                    group.recursive_try_id,
+                    group.outer_index,
+                    dependency,
+                    await_sites,
+                    catch_await_groups,
+                    finally_await_groups,
+                    blocks,
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                    async_result,
+                )? {
+                    self.builder
+                        .build_call(
+                            propagate,
+                            &[dependency.into(), async_result.into()],
+                            "async.finally.propagate",
+                        )
+                        .unwrap();
+                    self.builder
+                        .build_call(promise_free, &[dependency.into()], "")
+                        .unwrap();
+                    self.builder
+                        .build_store(dependency_pointer, pointer.const_null())
+                        .unwrap();
+                    self.builder
+                        .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                        .unwrap();
+                }
 
                 self.builder.position_at_end(fulfilled);
                 let payload_type = self
@@ -15293,21 +16301,39 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into_pointer_value();
                     self.builder
-                        .build_call(
-                            propagate,
-                            &[pending_failure.into(), async_result.into()],
-                            "async.finally.propagate.pending",
-                        )
-                        .unwrap();
-                    self.builder
-                        .build_call(promise_free, &[pending_failure.into()], "")
-                        .unwrap();
-                    self.builder
                         .build_store(failure_slot, pointer.const_null())
                         .unwrap();
-                    self.builder
-                        .build_return(Some(&self.context.i32_type().const_int(1, false)))
-                        .unwrap();
+                    // The failure the `finally` held goes on once it ends: to
+                    // the next `try` out when there is one.
+                    let routed = self.emit_async_route_rejection_outward(
+                        group.recursive_try_id,
+                        group.outer_index,
+                        pending_failure,
+                        await_sites,
+                        catch_await_groups,
+                        finally_await_groups,
+                        blocks,
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        async_result,
+                    )?;
+                    if !routed {
+                        self.builder
+                            .build_call(
+                                propagate,
+                                &[pending_failure.into(), async_result.into()],
+                                "async.finally.propagate.pending",
+                            )
+                            .unwrap();
+                        self.builder
+                            .build_call(promise_free, &[pending_failure.into()], "")
+                            .unwrap();
+                        self.builder
+                            .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                            .unwrap();
+                    }
                     if let (Some(completion), Some(completed)) = (&group.completion, completed) {
                         self.builder.position_at_end(completed);
                         let (completion_mode_slot, _) = self
@@ -15581,6 +16607,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(poll_entry);
         self.push_scope();
         self.return_types.push(payload_type.clone());
+        self.push_throw_frame(self.fn_throws.get(name).cloned().unwrap_or_default());
         let async_result = poll.get_nth_param(1).unwrap().into_pointer_value();
         self.async_results.push(async_result);
         self.async_await_values.push(HashMap::new());
@@ -15597,6 +16624,7 @@ impl<'ctx> Codegen<'ctx> {
             if let StmtKind::TryCatch {
                 catch_binding,
                 catch_type,
+                catch_type_span: _,
                 ..
             } = statement.kind()
             {
@@ -15607,6 +16635,16 @@ impl<'ctx> Codegen<'ctx> {
         let await_sites = self.collect_async_await_sites(body);
         let catch_await_groups = self.collect_async_catch_await_groups(body, &await_sites);
         let finally_await_groups = self.collect_async_finally_await_groups(body, &await_sites);
+        let throw_regions = self.collect_async_throw_regions(
+            body,
+            &await_sites,
+            &catch_await_groups,
+            &finally_await_groups,
+        );
+        let guards_throws = !throw_regions.is_empty();
+        if guards_throws {
+            self.begin_async_throw_regions(poll, throw_regions);
+        }
         let mut frame_locals = Vec::new();
         let last_suspending_outer = await_sites
             .last()
@@ -15653,7 +16691,7 @@ impl<'ctx> Codegen<'ctx> {
                             .as_ref()
                             .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
                     // `Sender<T>`/`Receiver<T>`/`Mutex<T>`/`MutexGuard<T>`
-                    // deliberately do not join this bypass — see the doc
+                    // deliberately do not join this bypass, see the doc
                     // comment on `async_promise_handle` in `type_checker.rs`
                     // for why only `Promise`/`JoinHandle` belong here. They
                     // still need a working *frame slot* though (unlike the
@@ -15665,22 +16703,11 @@ impl<'ctx> Codegen<'ctx> {
                         Type::Apply { name, args }
                             if matches!(name.as_str(), "Promise" | "JoinHandle") && args.len() == 1
                     );
-                    let channel_endpoint = matches!(
+                    // One pointer, whether it is written `HttpServer` or
+                    // `HttpServer?`: the frame stores the pointer and absence
+                    // is the null one.
+                    let channel_endpoint = tyrus_core::native_handles::is_handle_type(
                         transparent_codegen_type(&resolved),
-                        Type::Apply { name, args }
-                            if matches!(
-                                name.as_str(),
-                                "Sender"
-                                    | "Receiver"
-                                    | "Mutex"
-                                    | "MutexGuard"
-                                    | "RwLock"
-                                    | "RwReadGuard"
-                                    | "RwWriteGuard"
-                            ) && args.len() == 1
-                    ) || matches!(
-                        transparent_codegen_type(&resolved),
-                        Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
                     );
                     // A borrow owns nothing, so the frame stores its bytes and
                     // releases none of them. This arm comes first for that
@@ -15750,17 +16777,12 @@ impl<'ctx> Codegen<'ctx> {
                     {
                         AsyncLocalStorage::None
                     } else if ((!*mutable
-                        || matches!(
-                            transparent_codegen_type(&resolved),
-                            Type::Named(_) | Type::Object(_)
-                        ))
+                        || async_frame_ownable_shape(transparent_codegen_type(&resolved)))
                         && value.as_ref().is_some_and(|value| {
                             self.async_owned_local_expression(&resolved, value)
                         }))
-                        || (matches!(
-                            transparent_codegen_type(&resolved),
-                            Type::Named(_) | Type::Object(_)
-                        ) && self.async_owned_value_supported(&resolved))
+                        || (async_frame_ownable_shape(transparent_codegen_type(&resolved))
+                            && self.async_owned_value_supported(&resolved))
                     {
                         AsyncLocalStorage::OwnedValue
                     } else {
@@ -15827,7 +16849,7 @@ impl<'ctx> Codegen<'ctx> {
                 } = stmt.kind()
                 {
                     // `let [tx, rx] = channel<T>();` needs the same real frame
-                    // slot a plain `VarDecl` gets above — otherwise the plain
+                    // slot a plain `VarDecl` gets above, otherwise the plain
                     // stack `alloca` this destructure emits (`statements.rs`)
                     // does not dominate a later use reached across a suspend
                     // point, an LLVM verifier error. Only `Sender`/`Receiver`
@@ -15857,7 +16879,7 @@ impl<'ctx> Codegen<'ctx> {
                             {
                                 // `Sender`/`Receiver` own a refcounted runtime
                                 // handle that must be released exactly once
-                                // when the async task's frame is torn down —
+                                // when the async task's frame is torn down,
                                 // unlike `Promise`/`JoinHandle`'s consumed-
                                 // once bypass, so this needs the same
                                 // `OwnedValue` storage (and its "initialized"
@@ -15976,11 +16998,29 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         for group in &catch_await_groups {
+            let catch_type = self.resolve_type(&group.catch_type);
+            let binds_error = matches!(&catch_type, Type::Named(name) if name == "Error");
             frame_locals.push((
                 group.storage_name.clone(),
-                self.resolve_type(&group.catch_type),
+                catch_type,
                 AsyncLocalStorage::OwnedValue,
             ));
+            // A handler that suspends reads the kept subtype on a later poll
+            // call, so it lives in the frame and the frame releases it.
+            if binds_error {
+                frame_locals.push((
+                    Self::kept_error_tag_local(&group.storage_name),
+                    Type::I64,
+                    AsyncLocalStorage::None,
+                ));
+                for name in self.kept_error_subtype_names() {
+                    frame_locals.push((
+                        Self::kept_error_subtype_local(&group.storage_name, &name),
+                        Type::Named(name),
+                        AsyncLocalStorage::OwnedValue,
+                    ));
+                }
+            }
         }
         for group in &finally_await_groups {
             frame_locals.push((
@@ -16103,7 +17143,7 @@ impl<'ctx> Codegen<'ctx> {
         // A local that owns something needs the teardown a frame provides, even
         // in a function that never actually suspends. Without this clause an
         // `async` function with no `await` got no frame, so no drop glue was
-        // emitted and `tyrus_async_task_new` was handed a null one — every
+        // emitted and `tyrus_async_task_new` was handed a null one, every
         // owned local it declared leaked, with nothing anywhere to release it.
         // `const [tx, rx] = channel<T>(1);` in an `async main` with no
         // suspension leaked the sender, the receiver and tokio's own buffer;
@@ -16356,8 +17396,14 @@ impl<'ctx> Codegen<'ctx> {
                     ));
                 }
             }
-            let dispatch_count =
+            let resumable_count =
                 await_sites.len() + catch_resume_blocks.len() + finally_resume_blocks.len();
+            let outward_routes = self.assign_async_throw_outward_states(poll, resumable_count + 1);
+            let outward_blocks = outward_routes
+                .iter()
+                .map(|_| self.context.append_basic_block(poll, "async.throw.outward"))
+                .collect::<Vec<_>>();
+            let dispatch_count = resumable_count + outward_routes.len();
             if dispatch_count == 0 {
                 self.builder
                     .build_unconditional_branch(segments[0])
@@ -16377,9 +17423,11 @@ impl<'ctx> Codegen<'ctx> {
                     segments[next_state]
                 } else if next_state <= await_sites.len() + catch_resume_blocks.len() {
                     catch_resume_blocks[next_state - await_sites.len() - 1]
-                } else {
+                } else if next_state <= resumable_count {
                     finally_resume_blocks
                         [next_state - await_sites.len() - catch_resume_blocks.len() - 1]
+                } else {
+                    outward_blocks[next_state - resumable_count - 1]
                 };
                 let fallback = if next_state == dispatch_count {
                     segments[0]
@@ -16517,9 +17565,23 @@ impl<'ctx> Codegen<'ctx> {
             )?;
             self.emit_async_finally_resume(
                 &await_sites,
+                &catch_await_groups,
                 &finally_await_groups,
                 &catch_resume_blocks,
                 &finally_resume_blocks,
+                &blocks,
+                poll,
+                frame_type,
+                frame,
+                state_pointer,
+                async_result,
+            )?;
+            self.emit_async_throw_outward_routes(
+                &outward_routes,
+                &outward_blocks,
+                &await_sites,
+                &catch_await_groups,
+                &finally_await_groups,
                 &blocks,
                 poll,
                 frame_type,
@@ -16557,7 +17619,17 @@ impl<'ctx> Codegen<'ctx> {
         self.async_results.pop();
         self.async_await_values.pop();
         self.return_types.pop();
+        self.pop_throw_frame();
         self.pop_scope();
+        let guarded = guards_throws
+            .then(|| self.end_async_throw_regions())
+            .flatten();
+        let task_poll = match (guarded, frame_type) {
+            (Some(guarded), Some(frame_type)) => {
+                self.emit_async_guarded_poll(name, poll, frame_type, &guarded)?
+            }
+            _ => poll,
+        };
 
         let function = *self
             .fns
@@ -16627,13 +17699,7 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .unwrap();
                 let value = function.get_nth_param(index as u32).unwrap();
-                self.store_async_frame_parameter(
-                    function,
-                    parameter,
-                    slot,
-                    value,
-                    index < self.async_capture_param_count,
-                )?;
+                self.store_async_frame_parameter(function, parameter, slot, value)?;
             }
             frame
         } else {
@@ -16659,7 +17725,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_call(
                 task_new,
                 &[
-                    poll.as_global_value().as_pointer_value().into(),
+                    task_poll.as_global_value().as_pointer_value().into(),
                     drop_frame.into(),
                     frame.into(),
                     promise.into(),
@@ -16710,7 +17776,6 @@ impl<'ctx> Codegen<'ctx> {
         parameter: &AsyncFrameParam,
         slot: PointerValue<'ctx>,
         mut value: BasicValueEnum<'ctx>,
-        is_capture: bool,
     ) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         if async_promise_handle(&parameter.ty) {
@@ -16732,7 +17797,7 @@ impl<'ctx> Codegen<'ctx> {
         } else if let Type::Array(element) = transparent_codegen_type(&parameter.ty) {
             let string_elements = matches!(transparent_codegen_type(element), Type::Str);
             // A rest parameter of Copy elements used to be adopted by pointer
-            // here — stored without cloning — while every other array
+            // here (stored without cloning) while every other array
             // parameter below clones. That made two owners of one buffer: the
             // caller synthesizes the rest array as a temporary and releases it
             // right after the call (`async_argument_cleanups`), and the frame's
@@ -16808,8 +17873,16 @@ impl<'ctx> Codegen<'ctx> {
             };
             self.emit_abort_if_negative(status, "async parameter", "async.param.array")?;
             return Ok(());
-        } else if is_capture && async_ref_counted_native_handle(&parameter.ty)
-            || matches!(transparent_codegen_type(&parameter.ty), Type::Optional(_))
+        } else if async_ref_counted_native_handle(&parameter.ty) {
+            // A call borrows its arguments (`docs/language/ownership.md`), so
+            // the frame takes a reference of its own for every parameter, not
+            // only for captures. The caller keeps the one it passed and the
+            // frame's drop glue releases this one. Adopting the caller's
+            // reference instead made the call a hidden move: the caller's slot
+            // had to be zeroed, and its next use read a null handle.
+            self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
+            return Ok(());
+        } else if matches!(transparent_codegen_type(&parameter.ty), Type::Optional(_))
             || self.async_object_fields(&parameter.ty).is_some()
         {
             // A reference-counted native handle captured by the frame, an
@@ -16907,7 +17980,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `Type::is_copy()` has no case for `Type::Named` at all — it cannot see
+    /// `Type::is_copy()` has no case for `Type::Named` at all, it cannot see
     /// past the name to know whether it is a `ResolvedEnum` (a plain integer
     /// repr, genuinely `Copy`, e.g. `DirEntryType`) or a heap-owning
     /// interface/class, since that distinction lives in the codegen's own
@@ -16917,7 +17990,7 @@ impl<'ctx> Codegen<'ctx> {
     /// Copy" does not just skip an optimization, it makes `async_frame_object`
     /// answer "not supported" for the whole enclosing struct (its `.all(...)`
     /// over fields), so a struct with an enum field never gets the owned-drop
-    /// path — and the fallback in `emit_owned_native_value_free` is a no-op
+    /// path, and the fallback in `emit_owned_native_value_free` is a no-op
     /// for named non-interface types, so no field, array buffer, or nested
     /// allocation is ever freed. `DirEntry { name: string, type: DirEntryType
     /// }` hit exactly this: `type` sank the whole struct's "supported" check,
@@ -16945,9 +18018,10 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if matches!(name.as_str(), "TcpListener" | "UdpSocket") => true,
             Type::Named(name) if name == "Error" => true,
             // `Semaphore`/`SemaphorePermit` carry no type parameter, unlike
-            // `Mutex<T>`/`RwLock<T>` below, so they are `Type::Named` — same
+            // `Mutex<T>`/`RwLock<T>` below, so they are `Type::Named`, same
             // "needs real scope-exit cleanup" rationale otherwise.
             Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
+            Type::Named(name) if name == "WebSocket" => true,
             // Unlike `Promise`/`JoinHandle` (see `async_promise_handle`'s doc
             // comment in `type_checker.rs`), a channel endpoint has no single
             // consuming operation, so it needs the same real scope-exit
@@ -16966,9 +18040,16 @@ impl<'ctx> Codegen<'ctx> {
                         | "RwLock"
                         | "RwReadGuard"
                         | "RwWriteGuard"
+                        | "ReadableStream"
+                        | "WritableStream"
                 ) =>
             {
                 args.len() == 1
+            }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "DuplexStream" | "TransformStream") =>
+            {
+                args.len() == 2
             }
             Type::Lit(_) => true,
             Type::Str => true,
@@ -16986,7 +18067,7 @@ impl<'ctx> Codegen<'ctx> {
             // no buffer, nothing to clone and nothing to drop. Saying it is an
             // *owned* value made every call returning one register a cleanup,
             // and a call inside a ternary branch then had its cleanup emitted
-            // after the merge — `Instruction does not dominate all uses`.
+            // after the merge, `Instruction does not dominate all uses`.
             // `Type::is_copy` agrees, so an async frame still stores one, by
             // copy, which is what a byte wants.
             Type::Union(variants) if Self::union_is_payload_free(variants) => false,
@@ -17644,14 +18725,18 @@ impl<'ctx> Codegen<'ctx> {
                     ) && args.len() == 1
             ) || matches!(
                 transparent_codegen_type(&parameter.ty),
-                Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit")
+                Type::Apply { name, args }
+                    if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2
+            ) || matches!(
+                transparent_codegen_type(&parameter.ty),
+                Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit" | "ChildProcess" | "WebSocket")
             ) || self.async_object_fields(&parameter.ty).is_some();
             if !generic_owned {
                 continue;
             }
             // A capture is borrowed, not owned: the closure's environment drop
             // releases it. Releasing it here as well frees a reference nobody
-            // took — measured as a double free of `Arc<TyrusMutex>` that valgrind
+            // took, measured as a double free of `Arc<TyrusMutex>` that valgrind
             // caught in `__tyrus_async_drop_*` and that showed up as heap
             // corruption far from here.
             if parameter_index < capture_param_count
@@ -17720,7 +18805,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Fulfils a `Promise<T?>` with an empty optional. A bare `return;` in such a
-    /// function means "no value", which is an optional holding null — not a void
+    /// function means "no value", which is an optional holding null, not a void
     /// payload. Fulfilling with a null payload box instead would leave the awaiting
     /// side dereferencing null when it reads the value out of the box.
     pub(super) fn emit_async_empty_optional_ready(
@@ -17735,6 +18820,723 @@ impl<'ctx> Codegen<'ctx> {
             payload_type,
             None,
         );
+    }
+
+    /// Fails this async function with an awaited rejection whose thrown value
+    /// is not a type the `catch` takes, instead of running the handler with it:
+    /// the same path an `await` outside any `try` takes. A rejection that carries
+    /// no value (only text, as native operations and `Error` produce) is handled
+    /// as before, since there is no type to compare.
+    /// Recovers from a rejection into the recursive async `try` at `depth` of
+    /// the await site's contexts. A rejection its `catch` does not name goes on
+    /// to the next `try` out, and past the outermost one fails the function.
+    fn emit_async_recursive_try_recovery(
+        &mut self,
+        depth: usize,
+        recovery: &AsyncTryRecovery<'_, 'ctx>,
+    ) -> Result<(), String> {
+        let AsyncTryRecovery {
+            await_site,
+            await_sites,
+            catch_await_groups,
+            finally_await_groups,
+            recursive_control_blocks,
+            poll,
+            frame_type,
+            frame,
+            state_pointer,
+            async_result,
+            dependency,
+            dependency_pointer,
+            promise_free,
+            cancelled_flag,
+        } = *recovery;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let contexts = control_flow_contexts(await_site)
+            .ok_or_else(|| "internal: recursive async contexts are missing".to_string())?;
+        let context = contexts
+            .get(depth)
+            .ok_or_else(|| "internal: recursive async try context is missing".to_string())?;
+        let AsyncControlContext::Try {
+            try_id,
+            catch_binding,
+            catch_type,
+            catch_body,
+            finally_body,
+            ..
+        } = context
+        else {
+            unreachable!()
+        };
+        let recursive_finally = finally_await_groups
+            .iter()
+            .find(|group| group.recursive_try_id == Some(*try_id));
+        if let Some(group) = catch_await_groups.iter().find(|group| {
+            group.outer_index == await_site.outer_index && group.recursive_try_id == Some(*try_id)
+        }) {
+            let (error_slot, _) = self.async_frame_slot(&group.storage_name).ok_or_else(|| {
+                "internal: recursive async catch error has no frame slot".to_string()
+            })?;
+            // The site may already have this `finally` open; a second copy ran
+            // it twice when the `catch` threw.
+            let pushed_finally = !group.finally_body.is_empty()
+                && !self
+                    .finally_scopes
+                    .last()
+                    .is_some_and(|scope| Self::same_statements(&scope.body, &group.finally_body));
+            if pushed_finally {
+                let recursive_loop_depth = contexts[..depth]
+                    .iter()
+                    .filter(|context| {
+                        matches!(
+                            context,
+                            AsyncControlContext::While { .. }
+                                | AsyncControlContext::DoWhile { .. }
+                                | AsyncControlContext::For { .. }
+                                | AsyncControlContext::ForOf { .. }
+                        )
+                    })
+                    .count();
+                self.finally_scopes.push(FinallyScope {
+                    body: group.finally_body.clone(),
+                    catches_throw: true,
+                    loop_depth: self.loop_stack.len() + recursive_loop_depth,
+                });
+            }
+            self.push_scope();
+            self.emit_async_recursive_rejection_filter(
+                depth,
+                &group.catch_type,
+                &group.finally_body,
+                recovery,
+            )?;
+            self.emit_async_error_binding(
+                dependency,
+                &group.catch_binding,
+                &group.catch_type,
+                Some(error_slot),
+            )?;
+            self.builder
+                .build_call(promise_free, &[dependency.into()], "")
+                .unwrap();
+            self.builder
+                .build_store(dependency_pointer, pointer.const_null())
+                .unwrap();
+            for statement in &group.sites[0].before {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(statement, poll)?;
+            }
+            self.pop_scope();
+            if pushed_finally {
+                self.finally_scopes.pop();
+            }
+            if !self.current_block_terminated() {
+                let preceding = catch_await_groups
+                    .iter()
+                    .take_while(|candidate| candidate.storage_name != group.storage_name)
+                    .map(|candidate| candidate.sites.len())
+                    .sum::<usize>();
+                let catch_state = await_sites.len() + preceding + 1;
+                self.emit_async_suspend_dependency(
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                    catch_state as u64,
+                    &group.sites[0].dependency,
+                )?;
+            }
+            return Ok(());
+        }
+        let pushed_finally = !finally_body.is_empty()
+            && recursive_finally.is_none()
+            && !self
+                .finally_scopes
+                .last()
+                .is_some_and(|scope| Self::same_statements(&scope.body, finally_body));
+        if pushed_finally {
+            let recursive_loop_depth = contexts[..depth]
+                .iter()
+                .filter(|context| {
+                    matches!(
+                        context,
+                        AsyncControlContext::While { .. }
+                            | AsyncControlContext::DoWhile { .. }
+                            | AsyncControlContext::For { .. }
+                            | AsyncControlContext::ForOf { .. }
+                    )
+                })
+                .count();
+            self.finally_scopes.push(FinallyScope {
+                body: finally_body.clone(),
+                catches_throw: true,
+                loop_depth: self.loop_stack.len() + recursive_loop_depth,
+            });
+        }
+        self.push_scope();
+        self.emit_async_recursive_rejection_filter(depth, catch_type, finally_body, recovery)?;
+        let error_cleanup =
+            self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
+        self.builder
+            .build_call(promise_free, &[dependency.into()], "")
+            .unwrap();
+        self.builder
+            .build_store(dependency_pointer, pointer.const_null())
+            .unwrap();
+        let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
+        for statement in catch_body {
+            // Every way out of the handler releases the clone this
+            // binding owns, and `throw` was missing from all three
+            // emitters of this handler: it leaves by a branch that
+            // never reaches the release at the end of the block, so
+            // the clone stayed behind. Measured at 19 bytes an
+            // iteration for a `catch (error: string)` whose body
+            // throws a value of its own.
+            //
+            // Rethrowing the binding is the exception, and only for
+            // `throw`: the value travels on to the next catch, and
+            // releasing it here hands that reader freed memory while
+            // it is still copying the strings out. `return error;`
+            // is not an exception, because an async return clones
+            // into storage of its own before this runs.
+            let rethrows_binding = matches!(
+                statement.kind(),
+                StmtKind::Throw(expression)
+                    if matches!(
+                        expression.kind(),
+                        ExprKind::Ident(name) if name == catch_binding
+                    )
+            );
+            if matches!(
+                statement.kind(),
+                StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
+            ) || (!rethrows_binding && matches!(statement.kind(), StmtKind::Throw(_)))
+            {
+                self.emit_async_error_cleanup(&error_cleanup);
+            }
+            self.emit_stmt(statement, poll)?;
+            if self.current_block_terminated() {
+                break;
+            }
+        }
+        self.emit_async_catch_body_exit(catch_join)?;
+        if !self.current_block_terminated() {
+            self.emit_async_error_cleanup(&error_cleanup);
+        }
+        self.pop_scope();
+        if pushed_finally {
+            self.finally_scopes.pop();
+        }
+        if !self.current_block_terminated() && recursive_finally.is_none() {
+            for statement in finally_body {
+                self.emit_stmt(statement, poll)?;
+                if self.current_block_terminated() {
+                    break;
+                }
+            }
+        }
+        // Only where the `finally` has just run inline. When it has
+        // awaits of its own it runs as its own states, further down,
+        // and leaving here would leave before it.
+        if !self.current_block_terminated() && recursive_finally.is_none() {
+            self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
+        }
+        if !self.current_block_terminated() {
+            let AsyncRecursiveControlBlocks::Try { join } = recursive_control_blocks
+                .get(&(await_site.outer_index, depth))
+                .copied()
+                .ok_or_else(|| {
+                    "internal: recursive async try recovery block is missing".to_string()
+                })?
+            else {
+                return Err(
+                    "internal: recursive async try recovery block kind is invalid".to_string(),
+                );
+            };
+            if let Some(group) = recursive_finally {
+                let preceding = finally_await_groups
+                    .iter()
+                    .take_while(|candidate| candidate.mode_storage != group.mode_storage)
+                    .map(|candidate| candidate.sites.len())
+                    .sum::<usize>();
+                let state = await_sites.len()
+                    + catch_await_groups
+                        .iter()
+                        .map(|candidate| candidate.sites.len())
+                        .sum::<usize>()
+                    + preceding
+                    + 1;
+                self.emit_async_begin_finally(
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                    state as u64,
+                    group,
+                    None,
+                )?;
+            } else {
+                self.builder.build_unconditional_branch(join).unwrap();
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets a rejection into the recursive `try` at `depth` only when its
+    /// `catch` names it. Any other one runs that `try`'s `finally` and goes on
+    /// to the next `try` out, the way a synchronous throw does, or fails the
+    /// function when no `try` is left.
+    fn emit_async_recursive_rejection_filter(
+        &mut self,
+        depth: usize,
+        catch_type: &Type,
+        finally_body: &[Stmt],
+        recovery: &AsyncTryRecovery<'_, 'ctx>,
+    ) -> Result<(), String> {
+        let Some(forward) =
+            self.emit_async_rejection_filter(recovery.dependency, catch_type, finally_body)?
+        else {
+            return Ok(());
+        };
+        let handle = self
+            .builder
+            .get_insert_block()
+            .ok_or("internal: async catch has no insertion block")?;
+        self.builder.position_at_end(forward);
+        let try_id = control_flow_contexts(recovery.await_site).and_then(|contexts| match contexts
+            .get(depth)
+        {
+            Some(AsyncControlContext::Try { try_id, .. }) => Some(*try_id),
+            _ => None,
+        });
+        // A `finally` that awaits runs as its own states and, when it ends,
+        // hands the failure outward (`emit_async_finally_resume`).
+        if let Some(pending) = try_id.and_then(|try_id| {
+            self.async_pending_finally(
+                recovery.await_site.outer_index,
+                Some(try_id),
+                recovery.await_sites,
+                recovery.catch_await_groups,
+                recovery.finally_await_groups,
+                recovery.poll,
+                recovery.frame_type,
+                recovery.frame,
+                recovery.state_pointer,
+            )
+        }) {
+            pending.begin(self, recovery.dependency)?;
+            self.builder.position_at_end(handle);
+            return Ok(());
+        }
+        let outer = control_flow_contexts(recovery.await_site).and_then(|contexts| {
+            contexts[..depth]
+                .iter()
+                .rposition(|context| matches!(context, AsyncControlContext::Try { .. }))
+        });
+        match outer {
+            Some(outer) => {
+                // This `try` is already left on this path and its `finally` has
+                // run, so what the outer handler emits must not run it again.
+                let saved = self.finally_scopes.clone();
+                if self
+                    .finally_scopes
+                    .last()
+                    .is_some_and(|scope| Self::same_statements(&scope.body, finally_body))
+                {
+                    self.finally_scopes.pop();
+                }
+                let result = self.emit_async_recursive_try_recovery(outer, recovery);
+                self.finally_scopes = saved;
+                result?;
+            }
+            None => self.emit_async_propagate_rejection(
+                recovery.dependency,
+                recovery.dependency_pointer,
+                recovery.async_result,
+            ),
+        }
+        self.builder.position_at_end(handle);
+        Ok(())
+    }
+
+    /// Whether two statement lists are the same statements of the source.
+    fn same_statements(left: &[Stmt], right: &[Stmt]) -> bool {
+        left.len() == right.len()
+            && left
+                .iter()
+                .zip(right)
+                .all(|(left, right)| left.span == right.span)
+    }
+
+    fn emit_async_forward_unhandled_rejection(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        dependency_pointer: PointerValue<'ctx>,
+        async_result: PointerValue<'ctx>,
+        catch_type: &Type,
+        finally_body: &[Stmt],
+        pending_finally: Option<AsyncPendingFinally<'_, 'ctx>>,
+    ) -> Result<(), String> {
+        if let Some(forward) =
+            self.emit_async_rejection_filter(dependency, catch_type, finally_body)?
+        {
+            let handle = self
+                .builder
+                .get_insert_block()
+                .ok_or("internal: async catch has no insertion block")?;
+            self.builder.position_at_end(forward);
+            match pending_finally {
+                // A `finally` that awaits runs as its own states, holding the
+                // failure until it ends.
+                Some(pending) => pending.begin(self, dependency)?,
+                None => self.emit_async_propagate_rejection(
+                    dependency,
+                    dependency_pointer,
+                    async_result,
+                ),
+            }
+            self.builder.position_at_end(handle);
+        }
+        Ok(())
+    }
+
+    /// The `finally` that awaits of the `try` `try_id` (or, without one, of the
+    /// single-level `try` at `outer_index`), with the state its first await
+    /// resumes in.
+    #[allow(clippy::too_many_arguments)]
+    fn async_pending_finally<'a>(
+        &self,
+        outer_index: usize,
+        try_id: Option<Span>,
+        await_sites: &[AsyncAwaitSite],
+        catch_await_groups: &[AsyncCatchAwaitGroup],
+        finally_await_groups: &'a [AsyncFinallyAwaitGroup],
+        poll: FunctionValue<'ctx>,
+        frame_type: inkwell::types::StructType<'ctx>,
+        frame: PointerValue<'ctx>,
+        state_pointer: PointerValue<'ctx>,
+    ) -> Option<AsyncPendingFinally<'a, 'ctx>> {
+        let group = finally_await_groups.iter().find(|group| {
+            group.recursive_try_id == try_id
+                && (try_id.is_some() || group.outer_index == outer_index)
+        })?;
+        let preceding = finally_await_groups
+            .iter()
+            .take_while(|candidate| candidate.mode_storage != group.mode_storage)
+            .map(|candidate| candidate.sites.len())
+            .sum::<usize>();
+        let state = await_sites.len()
+            + catch_await_groups
+                .iter()
+                .map(|candidate| candidate.sites.len())
+                .sum::<usize>()
+            + preceding
+            + 1;
+        Some(AsyncPendingFinally {
+            group,
+            state: state as u64,
+            poll,
+            frame_type,
+            frame,
+            state_pointer,
+        })
+    }
+
+    /// Hands a rejection that leaves the recursive `try` `try_id` to the next
+    /// `try` out in the same function. Answers whether there was one; when
+    /// there is not, the caller fails the function.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_async_route_rejection_outward(
+        &mut self,
+        try_id: Option<Span>,
+        outer_index: usize,
+        failure: PointerValue<'ctx>,
+        await_sites: &[AsyncAwaitSite],
+        catch_await_groups: &[AsyncCatchAwaitGroup],
+        finally_await_groups: &[AsyncFinallyAwaitGroup],
+        blocks: &AsyncBlockRegistry<'ctx>,
+        poll: FunctionValue<'ctx>,
+        frame_type: inkwell::types::StructType<'ctx>,
+        frame: PointerValue<'ctx>,
+        state_pointer: PointerValue<'ctx>,
+        async_result: PointerValue<'ctx>,
+    ) -> Result<bool, String> {
+        let Some(try_id) = try_id else {
+            return Ok(false);
+        };
+        let located = await_sites.iter().find_map(|site| {
+            if site.outer_index != outer_index {
+                return None;
+            }
+            let contexts = control_flow_contexts(site)?;
+            let depth = contexts.iter().position(|context| {
+                matches!(context, AsyncControlContext::Try { try_id: id, .. } if *id == try_id)
+            })?;
+            let outer = contexts[..depth]
+                .iter()
+                .rposition(|context| matches!(context, AsyncControlContext::Try { .. }))?;
+            Some((site, outer))
+        });
+        let Some((site, outer)) = located else {
+            return Ok(false);
+        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let dependency_pointer = self
+            .builder
+            .build_struct_gep(frame_type, frame, 1, "async.frame.dependency")
+            .unwrap();
+        self.builder
+            .build_store(dependency_pointer, failure)
+            .unwrap();
+        let cancelled_flag = self.emit_async_cancelled_flag(async_result)?;
+        let promise_free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+        let recovery = AsyncTryRecovery {
+            await_site: site,
+            await_sites,
+            catch_await_groups,
+            finally_await_groups,
+            recursive_control_blocks: &blocks.recursive_control_blocks,
+            poll,
+            frame_type,
+            frame,
+            state_pointer,
+            async_result,
+            dependency: failure,
+            dependency_pointer,
+            promise_free,
+            cancelled_flag,
+        };
+        self.emit_async_recursive_try_recovery(outer, &recovery)?;
+        Ok(true)
+    }
+
+    /// Lets only a rejection the `catch` names reach the code that follows,
+    /// where the builder is left. Any other one runs `finally_body` and the
+    /// answer is the block it goes on from, or `None` when that `finally` left
+    /// the function on its own.
+    fn emit_async_rejection_filter(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        catch_type: &Type,
+        finally_body: &[Stmt],
+    ) -> Result<Option<BasicBlock<'ctx>>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: async catch outside a function")?;
+        let thrown_tag = self.declare_libc_fn(
+            "tyrus_promise_error_thrown_tag",
+            &[pointer.into()],
+            Some(i64_type.into()),
+        );
+        let tag = self
+            .builder
+            .build_call(thrown_tag, &[dependency.into()], "async.catch.forward.tag")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let resolved = self.resolve_type(catch_type);
+        let variants = match &resolved {
+            Type::Union(variants) => variants.clone(),
+            other => vec![other.clone()],
+        };
+        let mut accepted = Vec::new();
+        for variant in &variants {
+            accepted.push(self.thrown_type_tag(variant));
+            if matches!(variant, Type::Named(name) if name == "Error") {
+                let mut subtypes = self
+                    .interfaces
+                    .keys()
+                    .filter(|name| self.interface_extends_error(name))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                subtypes.sort();
+                for subtype in subtypes {
+                    accepted.push(self.thrown_type_tag(&Type::Named(subtype)));
+                }
+            }
+        }
+        let untyped = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                tag,
+                i64_type.const_zero(),
+                "async.catch.forward.untyped",
+            )
+            .unwrap();
+        // A rejection without a value is one a native operation produced, with
+        // only a code and a message. A `catch` that can hold that pair (text, an
+        // `Error`, or an interface shaped `{ code, message }`) receives it; any
+        // other `catch` receives it only when its code names a module error the
+        // `catch` names, and passes on one whose code names another module.
+        let receives_any_untyped = variants.iter().any(|variant| match variant {
+            Type::Str => true,
+            Type::Named(name) if name == "Error" || name == "AggregateError" => true,
+            Type::Named(name) => {
+                Self::native_error_code_prefix(name).is_none()
+                    && self.is_structured_error_binding(variant)
+            }
+            _ => false,
+        });
+        let mut handled = if receives_any_untyped {
+            untyped
+        } else {
+            let accepted_prefixes = variants
+                .iter()
+                .filter_map(|variant| match variant {
+                    Type::Named(name) => Self::native_error_code_prefix(name),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let error_code = self.declare_libc_fn(
+                "tyrus_promise_error_code",
+                &[pointer.into()],
+                Some(self.string_abi_type()),
+            );
+            let code = self
+                .builder
+                .build_call(error_code, &[dependency.into()], "async.catch.forward.code")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_struct_value();
+            let absent = self.string_is_null(code)?;
+            let code = self
+                .builder
+                .build_select(
+                    absent,
+                    self.const_string_abi("", "async.catch.forward.code.empty")
+                        .into_struct_value(),
+                    code,
+                    "async.catch.forward.code.or.empty",
+                )
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+            let mut other_prefixes = self
+                .interfaces
+                .keys()
+                .filter_map(|name| Self::native_error_code_prefix(name))
+                .filter(|prefix| !accepted_prefixes.contains(prefix))
+                .collect::<Vec<_>>();
+            other_prefixes.sort();
+            other_prefixes.dedup();
+            let mut foreign = self.context.bool_type().const_zero();
+            for prefix in other_prefixes {
+                let has_prefix = self.emit_code_has_prefix(code, &prefix);
+                foreign = self
+                    .builder
+                    .build_or(foreign, has_prefix, "async.catch.forward.foreign")
+                    .unwrap();
+            }
+            let keeps = self
+                .builder
+                .build_not(foreign, "async.catch.forward.keeps")
+                .unwrap();
+            self.builder
+                .build_and(untyped, keeps, "async.catch.forward.untyped.kept")
+                .unwrap()
+        };
+        for tag_value in accepted {
+            let matches = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    tag,
+                    i64_type.const_int(tag_value, false),
+                    "async.catch.forward.accepted",
+                )
+                .unwrap();
+            handled = self
+                .builder
+                .build_or(handled, matches, "async.catch.forward.handled")
+                .unwrap();
+        }
+        let handle = self
+            .context
+            .append_basic_block(function, "async.catch.handle");
+        let forward = self
+            .context
+            .append_basic_block(function, "async.catch.forward");
+        self.builder
+            .build_conditional_branch(handled, handle, forward)
+            .unwrap();
+        self.builder.position_at_end(forward);
+        // This `try`'s `finally` runs before the failure leaves the function,
+        // as it does for any other way out. One that awaits cannot run on this
+        // path, which ends the poll call.
+        if !finally_body.is_empty() && first_await_in_block(finally_body).is_none() {
+            let saved = self.finally_scopes.clone();
+            // Already open when the site pushed it: a `return` inside the
+            // `finally` would otherwise run it a second time.
+            if self
+                .finally_scopes
+                .last()
+                .is_some_and(|scope| Self::same_statements(&scope.body, finally_body))
+            {
+                self.finally_scopes.pop();
+            }
+            self.push_scope();
+            for statement in finally_body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(statement, function)?;
+            }
+            self.pop_scope();
+            self.finally_scopes = saved;
+            if self.current_block_terminated() {
+                self.builder.position_at_end(handle);
+                return Ok(None);
+            }
+        }
+        let forward_end = self
+            .builder
+            .get_insert_block()
+            .ok_or("internal: async catch has no insertion block")?;
+        self.builder.position_at_end(handle);
+        Ok(Some(forward_end))
+    }
+
+    /// Fails the function's Promise with the rejection `dependency` holds and
+    /// ends the poll call.
+    fn emit_async_propagate_rejection(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        dependency_pointer: PointerValue<'ctx>,
+        async_result: PointerValue<'ctx>,
+    ) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let propagate = self.declare_libc_fn(
+            "tyrus_promise_propagate_failure",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(
+                propagate,
+                &[dependency.into(), async_result.into()],
+                "async.catch.forward.propagate",
+            )
+            .unwrap();
+        let promise_free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
+        self.builder
+            .build_call(promise_free, &[dependency.into()], "")
+            .unwrap();
+        self.builder
+            .build_store(dependency_pointer, pointer.const_null())
+            .unwrap();
+        self.builder
+            .build_return(Some(&self.context.i32_type().const_int(1, false)))
+            .unwrap();
     }
 
     fn emit_async_error_binding(
@@ -17780,6 +19582,14 @@ impl<'ctx> Codegen<'ctx> {
             self.store_var(binding, slot, resolved);
             return Ok(AsyncErrorCleanup::Aggregate(aggregate));
         }
+        if self.catch_binding_reads_thrown_cell(&resolved) {
+            return self.emit_async_error_binding_from_cell(
+                dependency,
+                binding,
+                &resolved,
+                destination,
+            );
+        }
         let error_message = self.declare_libc_fn(
             "tyrus_promise_error_message",
             &[pointer.into()],
@@ -17794,7 +19604,15 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         let owned_message = self.emit_string_clone(message, "async.error.message.clone")?;
-        let net_code = if matches!(&resolved, Type::Named(name) if name == "NetError") {
+        // Whether this binding is a structured `code`/`message` error is
+        // decided by the shape the interface actually declares, not by its
+        // name. Materializing on a naming convention was tried and reverted:
+        // it accepted any `<Module>Error`, including one whose fields were not
+        // two strings, and filled it with whatever happened to be there. The
+        // layout is the only thing that says this code can fill it correctly.
+        let structured = self.is_structured_error_binding(&resolved);
+        let binds_error = matches!(&resolved, Type::Named(name) if name == "Error");
+        let net_code = if structured || binds_error {
             let error_code = self.declare_libc_fn(
                 "tyrus_promise_error_code",
                 &[pointer.into()],
@@ -17808,6 +19626,24 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .unwrap()
                 .into_struct_value();
+            // A rejection that named no code answers null, which is absence and
+            // not text; an `Error` gets the code the runtime gives such a
+            // rejection. Chosen before the clone, so a null is never shared.
+            let code = if binds_error {
+                let absent = self.string_is_null(code)?;
+                self.builder
+                    .build_select(
+                        absent,
+                        self.const_string_abi("ERR_RUNTIME", "async.error.code.default")
+                            .into_struct_value(),
+                        code,
+                        "async.error.code.or.default",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value()
+            } else {
+                code
+            };
             // Lent by the runtime, like the message: cloned here because the
             // frame outlives the promise it came from.
             Some(
@@ -17818,30 +19654,37 @@ impl<'ctx> Codegen<'ctx> {
             None
         };
         let value: BasicValueEnum<'ctx> = match &resolved {
-            Type::Named(name) if name == "Error" => self
-                .builder
-                .build_insert_value(
-                    self.llvm_type(&resolved).into_struct_type().const_zero(),
-                    owned_message,
-                    0,
-                    "async.error",
-                )
-                .map_err(|error| {
-                    format!("error: failed to construct async `Error` binding: {error}")
-                })?
-                .into_struct_value()
-                .into(),
-            Type::Str => owned_message,
-            Type::Named(name) if name == "NetError" => {
+            Type::Named(name) if name == "Error" => {
+                let error = self
+                    .builder
+                    .build_insert_value(
+                        self.llvm_type(&resolved).into_struct_type().const_zero(),
+                        owned_message,
+                        0,
+                        "async.error",
+                    )
+                    .map_err(|error| {
+                        format!("error: failed to construct async `Error` binding: {error}")
+                    })?;
                 let code =
-                    net_code.ok_or_else(|| "error: missing network error code".to_string())?;
+                    net_code.ok_or_else(|| "error: missing async `Error` code".to_string())?;
+                self.builder
+                    .build_insert_value(error, code, 1, "async.error.code")
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value()
+                    .into()
+            }
+            Type::Str => owned_message,
+            Type::Named(_) if structured => {
+                let code =
+                    net_code.ok_or_else(|| "error: missing structured error code".to_string())?;
                 let error_type = self.llvm_type(&resolved).into_struct_type();
                 let error = self
                     .builder
-                    .build_insert_value(error_type.const_zero(), code, 0, "async.net.error.code")
+                    .build_insert_value(error_type.const_zero(), code, 0, "async.error.code")
                     .map_err(|error| error.to_string())?;
                 self.builder
-                    .build_insert_value(error, owned_message, 1, "async.net.error.message")
+                    .build_insert_value(error, owned_message, 1, "async.error.message")
                     .map_err(|error| error.to_string())?
                     .into_struct_value()
                     .into()
@@ -17861,7 +19704,27 @@ impl<'ctx> Codegen<'ctx> {
         if destination.is_some() {
             self.mark_async_frame_slot_initialized(slot, true);
         }
-        self.store_var(binding, slot, resolved);
+        self.store_var(binding, slot, resolved.clone());
+        // A handler that suspends keeps the subtype in the async frame, next to
+        // the binding, so `is` still reads it after the handler resumes.
+        if binds_error {
+            if let Some(storage) = destination
+                .and_then(|slot| self.async_frame_slot_name(slot))
+                .and_then(|storage_name| self.frame_error_subtype_storage(&storage_name, binding))
+            {
+                self.emit_async_keep_error_subtype(dependency, slot, &storage)?;
+                self.catch_error_subtypes.push(storage);
+            }
+        }
+        // A handler that runs within this poll call keeps it on the stack.
+        if binds_error && destination.is_none() {
+            if let Some(mut storage) = self.error_subtype_storage(binding, &resolved)? {
+                storage.scope_depth = self.vars.len();
+                self.emit_async_keep_error_subtype(dependency, slot, &storage)?;
+                self.catch_error_subtypes.push(storage.clone());
+                return Ok(AsyncErrorCleanup::KeptError { slot, storage });
+            }
+        }
         let owned_message = owned_message.into_struct_value();
         Ok(match net_code {
             Some(code) => AsyncErrorCleanup::NetError {
@@ -17870,6 +19733,555 @@ impl<'ctx> Codegen<'ctx> {
             },
             None => AsyncErrorCleanup::Message(owned_message),
         })
+    }
+
+    /// Copies the subtype a synchronous `catch` kept on the stack into the async
+    /// frame, where a handler that suspends still finds it, then releases what
+    /// the projection to `Error` dropped from the thrown value.
+    fn emit_keep_thrown_error_subtype_in_frame(
+        &mut self,
+        poll: FunctionValue<'ctx>,
+        context_slot: PointerValue<'ctx>,
+        kept: &ErrorSubtypeStorage<'ctx>,
+        frame: &ErrorSubtypeStorage<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let tag = self
+            .builder
+            .build_load(i64_type, kept.tag_slot, "async.catch.frame.tag")
+            .unwrap()
+            .into_int_value();
+        self.builder.build_store(frame.tag_slot, tag).unwrap();
+        for ((name, stack_slot), (_, frame_slot)) in kept.slots.iter().zip(frame.slots.iter()) {
+            let subtype = Type::Named(name.clone());
+            if let Some(local) = self.async_frame_slot_name(*frame_slot) {
+                self.clear_async_frame_local_before_store(poll, &local, *frame_slot, &subtype)?;
+                self.mark_async_frame_value_initialized(&local, false);
+            }
+            let matched = self
+                .context
+                .append_basic_block(poll, "async.catch.frame.subtype");
+            let next = self
+                .context
+                .append_basic_block(poll, "async.catch.frame.subtype.next");
+            let is_subtype = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    tag,
+                    i64_type.const_int(self.thrown_type_tag(&subtype), false),
+                    "async.catch.frame.is",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_subtype, matched, next)
+                .unwrap();
+            self.builder.position_at_end(matched);
+            let value = self
+                .builder
+                .build_load(
+                    self.llvm_type(&subtype),
+                    *stack_slot,
+                    "async.catch.frame.value",
+                )
+                .unwrap();
+            self.emit_async_clone_value_into(*frame_slot, value, &subtype)?;
+            self.mark_async_frame_slot_initialized(*frame_slot, true);
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(next);
+        }
+        let owned_field = self
+            .builder
+            .build_struct_gep(
+                self.catch_ctx_type(),
+                context_slot,
+                3,
+                "async.catch.frame.owned_field",
+            )
+            .unwrap();
+        let owned = self
+            .builder
+            .build_load(pointer, owned_field, "async.catch.frame.owned")
+            .unwrap()
+            .into_pointer_value();
+        self.emit_error_subtype_storage_release(poll, kept, Some(owned))
+    }
+
+    /// Keeps, for `is`, the `Error` subtype an awaited rejection carries: a copy
+    /// of the thrown value when there is one, or for a native module error,
+    /// which carries only its code and message, that pair shaped as the module
+    /// error its code names. A thrown value also gives the `Error` binding its
+    /// `code`, which the rejection's text does not have.
+    fn emit_async_keep_error_subtype(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        error_slot: PointerValue<'ctx>,
+        storage: &ErrorSubtypeStorage<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: async catch outside a function")?;
+        let thrown_tag = self.declare_libc_fn(
+            "tyrus_promise_error_thrown_tag",
+            &[pointer.into()],
+            Some(i64_type.into()),
+        );
+        let tag = self
+            .builder
+            .build_call(thrown_tag, &[dependency.into()], "async.catch.kept.tag")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let thrown_data = self.declare_libc_fn(
+            "tyrus_promise_error_thrown_data",
+            &[pointer.into()],
+            Some(pointer.into()),
+        );
+        let data = self
+            .builder
+            .build_call(thrown_data, &[dependency.into()], "async.catch.kept.data")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.builder
+            .build_store(storage.tag_slot, i64_type.const_zero())
+            .unwrap();
+        // A frame slot may still hold what an earlier run of this `catch` kept.
+        for (name, slot) in storage.slots.clone() {
+            if let Some(local) = self.async_frame_slot_name(slot) {
+                self.clear_async_frame_local_before_store(
+                    function,
+                    &local,
+                    slot,
+                    &Type::Named(name),
+                )?;
+                self.mark_async_frame_value_initialized(&local, false);
+            }
+        }
+        let untyped = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                tag,
+                i64_type.const_zero(),
+                "async.catch.kept.untyped",
+            )
+            .unwrap();
+        let error_type = Type::Named("Error".to_string());
+        let error_struct = self.llvm_type(&error_type).into_struct_type();
+        let done = self
+            .context
+            .append_basic_block(function, "async.catch.kept.done");
+        for (name, slot) in storage.slots.clone() {
+            let subtype = Type::Named(name.clone());
+            let subtype_tag = self.thrown_type_tag(&subtype);
+            let thrown = self
+                .context
+                .append_basic_block(function, "async.catch.kept.thrown");
+            let next = self
+                .context
+                .append_basic_block(function, "async.catch.kept.next");
+            let is_subtype = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    tag,
+                    i64_type.const_int(subtype_tag, false),
+                    "async.catch.kept.is",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_subtype, thrown, next)
+                .unwrap();
+            self.builder.position_at_end(thrown);
+            self.builder.build_store(storage.tag_slot, tag).unwrap();
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&subtype), data, "async.catch.kept.value")
+                .unwrap();
+            self.emit_async_clone_value_into(slot, value, &subtype)?;
+            self.mark_async_frame_slot_initialized(slot, true);
+            if let Some(code_index) = self.struct_field_index(&subtype, "code") {
+                let kept = self
+                    .builder
+                    .build_load(self.llvm_type(&subtype), slot, "async.catch.kept.whole")
+                    .unwrap()
+                    .into_struct_value();
+                let code = self
+                    .builder
+                    .build_extract_value(kept, code_index, "async.catch.kept.code")
+                    .unwrap()
+                    .into_struct_value();
+                let code = self
+                    .emit_string_clone(code, "async.catch.kept.code.clone")?
+                    .into_struct_value();
+                let binding_code = self
+                    .builder
+                    .build_struct_gep(error_struct, error_slot, 1, "async.catch.binding.code")
+                    .unwrap();
+                let previous = self
+                    .builder
+                    .build_load(
+                        self.string_abi_type(),
+                        binding_code,
+                        "async.catch.binding.code.old",
+                    )
+                    .unwrap()
+                    .into_struct_value();
+                self.emit_string_release(previous)?;
+                self.builder.build_store(binding_code, code).unwrap();
+            }
+            self.builder.build_unconditional_branch(done).unwrap();
+            self.builder.position_at_end(next);
+            let (Some(prefix), Some(code_index), Some(message_index)) = (
+                Self::native_error_code_prefix(&name),
+                self.struct_field_index(&subtype, "code"),
+                self.struct_field_index(&subtype, "message"),
+            ) else {
+                continue;
+            };
+            if !self.is_structured_error_binding(&subtype) {
+                continue;
+            }
+            let binding = self
+                .builder
+                .build_load(error_struct, error_slot, "async.catch.kept.binding")
+                .unwrap()
+                .into_struct_value();
+            let message = self
+                .builder
+                .build_extract_value(binding, 0, "async.catch.kept.binding.message")
+                .unwrap()
+                .into_struct_value();
+            let code = self
+                .builder
+                .build_extract_value(binding, 1, "async.catch.kept.binding.code")
+                .unwrap()
+                .into_struct_value();
+            let has_prefix = self.emit_code_has_prefix(code, &prefix);
+            let names_module = self
+                .builder
+                .build_and(untyped, has_prefix, "async.catch.kept.names_module")
+                .unwrap();
+            let shaped = self
+                .context
+                .append_basic_block(function, "async.catch.kept.native");
+            let after = self
+                .context
+                .append_basic_block(function, "async.catch.kept.native.next");
+            self.builder
+                .build_conditional_branch(names_module, shaped, after)
+                .unwrap();
+            self.builder.position_at_end(shaped);
+            self.builder
+                .build_store(storage.tag_slot, i64_type.const_int(subtype_tag, false))
+                .unwrap();
+            let code = self
+                .emit_string_clone(code, "async.catch.kept.native.code")?
+                .into_struct_value();
+            let message = self
+                .emit_string_clone(message, "async.catch.kept.native.message")?
+                .into_struct_value();
+            let value = self
+                .builder
+                .build_insert_value(
+                    self.llvm_type(&subtype).into_struct_type().const_zero(),
+                    code,
+                    code_index,
+                    "async.catch.kept.native.with_code",
+                )
+                .map_err(|error| error.to_string())?;
+            let value = self
+                .builder
+                .build_insert_value(
+                    value,
+                    message,
+                    message_index,
+                    "async.catch.kept.native.with_message",
+                )
+                .map_err(|error| error.to_string())?
+                .into_struct_value();
+            self.builder.build_store(slot, value).unwrap();
+            self.mark_async_frame_slot_initialized(slot, true);
+            self.builder.build_unconditional_branch(done).unwrap();
+            self.builder.position_at_end(after);
+        }
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        Ok(())
+    }
+
+    /// Whether an awaiting `catch` binds from the thrown value a rejection
+    /// carries: every type the rejection's text cannot express.
+    fn catch_binding_reads_thrown_cell(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Str => false,
+            Type::Named(name) if name == "Error" || name == "AggregateError" => false,
+            Type::Union(variants) => !Self::union_is_payload_free(variants),
+            other => !self.is_structured_error_binding(other),
+        }
+    }
+
+    /// Binds an awaiting `catch` from the value the rejection carries, chosen by
+    /// its type tag; a variant of the union receives the copy.
+    ///
+    /// A rejection without a value, such as one a native operation produced
+    /// with only a code and a message, fills the first variant shaped like
+    /// that. Anything else is a value this `catch` was never going to be able to
+    /// hold, and the program stops saying so.
+    fn emit_async_error_binding_from_cell(
+        &mut self,
+        dependency: PointerValue<'ctx>,
+        binding: &str,
+        resolved: &Type,
+        destination: Option<PointerValue<'ctx>>,
+    ) -> Result<AsyncErrorCleanup<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: async catch outside a function")?;
+        let slot = destination.unwrap_or_else(|| {
+            self.builder
+                .build_alloca(self.llvm_type(resolved), binding)
+                .unwrap()
+        });
+        let thrown_tag = self.declare_libc_fn(
+            "tyrus_promise_error_thrown_tag",
+            &[pointer.into()],
+            Some(i64_type.into()),
+        );
+        let tag = self
+            .builder
+            .build_call(thrown_tag, &[dependency.into()], "async.catch.tag")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let thrown_data = self.declare_libc_fn(
+            "tyrus_promise_error_thrown_data",
+            &[pointer.into()],
+            Some(pointer.into()),
+        );
+        let data = self
+            .builder
+            .build_call(thrown_data, &[dependency.into()], "async.catch.data")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let variants = match resolved {
+            Type::Union(variants) => Some(variants.clone()),
+            _ => None,
+        };
+        let candidates = variants.clone().unwrap_or_else(|| vec![resolved.clone()]);
+        let done = self
+            .context
+            .append_basic_block(function, "async.catch.bound");
+        for (index, candidate) in candidates.iter().enumerate() {
+            let matched = self
+                .context
+                .append_basic_block(function, "async.catch.thrown");
+            let next = self
+                .context
+                .append_basic_block(function, "async.catch.thrown.next");
+            let is_candidate = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    tag,
+                    i64_type.const_int(self.thrown_type_tag(candidate), false),
+                    "async.catch.is_thrown",
+                )
+                .unwrap();
+            self.builder
+                .build_conditional_branch(is_candidate, matched, next)
+                .unwrap();
+            self.builder.position_at_end(matched);
+            let value = self
+                .builder
+                .build_load(self.llvm_type(candidate), data, "async.catch.thrown.value")
+                .unwrap();
+            match &variants {
+                Some(variants) => {
+                    let copy = self
+                        .builder
+                        .build_alloca(self.llvm_type(candidate), "async.catch.thrown.copy")
+                        .unwrap();
+                    self.emit_async_clone_value_into(copy, value, candidate)?;
+                    let copied = self
+                        .builder
+                        .build_load(self.llvm_type(candidate), copy, "async.catch.thrown.copied")
+                        .unwrap();
+                    self.store_union_variant(variants, slot, index as u8, copied)?;
+                }
+                None => self.emit_async_clone_value_into(slot, value, candidate)?,
+            }
+            self.builder.build_unconditional_branch(done).unwrap();
+            self.builder.position_at_end(next);
+        }
+        let structured = candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| self.is_structured_error_binding(candidate))
+            .map(|(index, candidate)| (index, candidate.clone()))
+            .collect::<Vec<_>>();
+        match structured.first().cloned() {
+            Some((default_index, default_candidate)) => {
+                let error_message = self.declare_libc_fn(
+                    "tyrus_promise_error_message",
+                    &[pointer.into()],
+                    Some(self.string_abi_type()),
+                );
+                let message = self
+                    .builder
+                    .build_call(error_message, &[dependency.into()], "async.catch.message")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_struct_value();
+                let message = self
+                    .emit_string_clone(message, "async.catch.message.clone")?
+                    .into_struct_value();
+                let error_code = self.declare_libc_fn(
+                    "tyrus_promise_error_code",
+                    &[pointer.into()],
+                    Some(self.string_abi_type()),
+                );
+                let code = self
+                    .builder
+                    .build_call(error_code, &[dependency.into()], "async.catch.code")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_struct_value();
+                let absent = self.string_is_null(code)?;
+                let code = self
+                    .builder
+                    .build_select(
+                        absent,
+                        self.const_string_abi("ERR_RUNTIME", "async.catch.code.default")
+                            .into_struct_value(),
+                        code,
+                        "async.catch.code.or.default",
+                    )
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value();
+                // The code names the module a native rejection came from, so a
+                // union of module errors receives the variant it names; the
+                // first variant of that shape takes any other code.
+                let code = self
+                    .emit_string_clone(code, "async.catch.code.clone")?
+                    .into_struct_value();
+                let mut choices = Vec::new();
+                if structured.len() > 1 {
+                    for (index, candidate) in &structured {
+                        let Type::Named(name) = candidate else {
+                            continue;
+                        };
+                        if let Some(prefix) = Self::native_error_code_prefix(name) {
+                            let has_prefix = self.emit_code_has_prefix(code, &prefix);
+                            let chosen = self
+                                .context
+                                .append_basic_block(function, "async.catch.shaped.named");
+                            let next = self
+                                .context
+                                .append_basic_block(function, "async.catch.shaped.next");
+                            self.builder
+                                .build_conditional_branch(has_prefix, chosen, next)
+                                .unwrap();
+                            choices.push((chosen, *index, candidate.clone()));
+                            self.builder.position_at_end(next);
+                        }
+                    }
+                }
+                let fallback = self
+                    .builder
+                    .get_insert_block()
+                    .ok_or("internal: async catch has no insertion block")?;
+                choices.push((fallback, default_index, default_candidate));
+                for (block, index, candidate) in choices {
+                    self.builder.position_at_end(block);
+                    let shaped = self
+                        .builder
+                        .build_insert_value(
+                            self.llvm_type(&candidate).into_struct_type().const_zero(),
+                            code,
+                            0,
+                            "async.catch.shaped.code",
+                        )
+                        .map_err(|error| error.to_string())?;
+                    let shaped = self
+                        .builder
+                        .build_insert_value(shaped, message, 1, "async.catch.shaped.message")
+                        .map_err(|error| error.to_string())?
+                        .into_struct_value();
+                    match &variants {
+                        Some(variants) => {
+                            self.store_union_variant(variants, slot, index as u8, shaped.into())?
+                        }
+                        None => {
+                            self.builder.build_store(slot, shaped).unwrap();
+                        }
+                    }
+                    self.builder.build_unconditional_branch(done).unwrap();
+                }
+            }
+            None => {
+                self.emit_runtime_panic(
+                    "tyrus runtime error: a rejected value reached a `catch` that does not handle its type",
+                );
+                if !self.current_block_terminated() {
+                    self.builder.build_unreachable().unwrap();
+                }
+            }
+        }
+        self.builder.position_at_end(done);
+        if destination.is_some() {
+            self.mark_async_frame_slot_initialized(slot, true);
+        }
+        self.store_var(binding, slot, resolved.clone());
+        Ok(AsyncErrorCleanup::Value {
+            slot,
+            ty: resolved.clone(),
+        })
+    }
+
+    /// Whether an async `catch` binding is a structured error this code can
+    /// fill: exactly a `code` string followed by a `message` string.
+    ///
+    /// The rejected promise carries those two and nothing else, so a type with
+    /// any other shape cannot be materialized from it. Refusing at compile time
+    /// is the point: the alternative that was tried filled whatever fields
+    /// existed and produced a caught error holding garbage, which is worse than
+    /// not compiling.
+    pub(super) fn is_structured_error_binding(&self, ty: &Type) -> bool {
+        let Type::Named(name) = ty else {
+            return false;
+        };
+        let Some(fields) = self.interfaces.get(name) else {
+            return false;
+        };
+        fields.len() == 2
+            && fields[0].name == "code"
+            && matches!(fields[0].ty, Type::Str)
+            && fields[1].name == "message"
+            && matches!(fields[1].ty, Type::Str)
     }
 
     fn emit_async_error_cleanup(&mut self, cleanup: &AsyncErrorCleanup<'ctx>) {
@@ -17896,6 +20308,32 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_call(drop, &[(*aggregate).into()], "")
                     .unwrap();
+            }
+            AsyncErrorCleanup::Value { slot, ty } => {
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .expect("a caught value is released inside a function");
+                let ty = ty.clone();
+                self.emit_async_drop_value_in_place(function, *slot, &ty)
+                    .expect("releasing a caught value is always emittable");
+            }
+            AsyncErrorCleanup::KeptError { slot, storage } => {
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .expect("a caught error is released inside a function");
+                self.emit_async_drop_value_in_place(
+                    function,
+                    *slot,
+                    &Type::Named("Error".to_string()),
+                )
+                .expect("releasing a caught error is always emittable");
+                let storage = storage.clone();
+                self.emit_error_subtype_storage_release(function, &storage, None)
+                    .expect("releasing a kept error subtype is always emittable");
             }
         }
     }
@@ -17966,8 +20404,8 @@ impl<'ctx> Codegen<'ctx> {
                 // `_owned`, not the plain `tyrus_promise_fulfill`: a task
                 // cancelled at the exact moment it settles (`race`/`timeout`
                 // cancelling the loser right as it finishes, confirmed with
-                // valgrind) makes `fulfill` a no-op — the promise is no
-                // longer `Pending` — and the box built just above it would
+                // valgrind) makes `fulfill` a no-op, the promise is no
+                // longer `Pending`, and the box built just above it would
                 // otherwise never be freed. `_owned` frees it itself whenever
                 // the transition does not go through.
                 let fulfill = self.declare_libc_fn(
@@ -18052,8 +20490,8 @@ impl<'ctx> Codegen<'ctx> {
             Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
                 // Unlike the plain-store handles above, `Sender`/`Receiver`
                 // are `Arc`-refcounted (`tyrus_channel_sender_retain` exists
-                // for exactly this): retaining here — rather than aliasing
-                // the same reference the source binding still owns — is what
+                // for exactly this): retaining here, rather than aliasing
+                // the same reference the source binding still owns, is what
                 // lets the source and this clone each be freed independently
                 // at their own scope exit instead of double-freeing the one
                 // reference they'd otherwise share.
@@ -18087,6 +20525,52 @@ impl<'ctx> Codegen<'ctx> {
                         retain,
                         &[value.into()],
                         "async.closure.capture.receiver.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "ReadableStream" | "WritableStream")
+                    && args.len() == 1 =>
+            {
+                let (symbol, label) = if name == "ReadableStream" {
+                    ("tyrus_readable_stream_retain", "readable")
+                } else {
+                    ("tyrus_writable_stream_retain", "writable")
+                };
+                let retain = self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        &format!("async.stream.{label}.retain"),
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "DuplexStream" | "TransformStream")
+                    && args.len() == 2 =>
+            {
+                let (symbol, label) = if name == "DuplexStream" {
+                    ("tyrus_duplex_stream_retain", "duplex")
+                } else {
+                    ("tyrus_transform_stream_retain", "transform")
+                };
+                let retain = self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        &format!("async.stream.{label}.retain"),
                     )
                     .unwrap()
                     .try_as_basic_value()
@@ -18181,9 +20665,77 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.build_store(destination, retained).unwrap();
             }
+            Type::Named(name) if name == "HttpServer" => {
+                // Refcounted like `Semaphore`: the frame takes its own
+                // reference so releasing it later cannot free a handle the
+                // caller still holds.
+                let retain = self.declare_libc_fn(
+                    "tyrus_http_server_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.http_server.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Named(name) if name == "ChildProcess" => {
+                let retain = self.declare_libc_fn(
+                    "tyrus_child_process_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.child_process.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
+            Type::Named(name) if name == "WebSocket" => {
+                let retain = self.declare_libc_fn(
+                    "tyrus_websocket_retain",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let retained = self
+                    .builder
+                    .build_call(
+                        retain,
+                        &[value.into()],
+                        "async.closure.capture.websocket.retain",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.builder.build_store(destination, retained).unwrap();
+            }
             Type::Named(name) if name == "SemaphorePermit" => {
                 // Unique, move-only resource, like `MutexGuard<T>` above.
                 self.builder.build_store(destination, value).unwrap();
+            }
+            // The clone walker's half of what the drop walker now does for a
+            // literal type: stored as whatever the literal is, so a literal
+            // `string` has to be shared like any other rather than copied as
+            // bytes that two values would then both consider theirs.
+            Type::Lit(expr) => {
+                let underlying = self.lit_underlying_type(expr);
+                self.emit_async_clone_value_into(destination, value, &underlying)?;
             }
             Type::Str => {
                 let cloned: BasicValueEnum<'ctx> = self
@@ -18376,6 +20928,14 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.position_at_end(merge);
             }
+            // A handle is a pointer to something the runtime owns, with no
+            // fields to walk. Copying the pointer is the whole clone, which is
+            // what the frame already did for a handle it stored directly.
+            Type::Named(ref name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {
+                self.builder
+                    .build_store(destination, value)
+                    .map_err(|error| error.to_string())?;
+            }
             Type::Named(_) | Type::Object(_) => {
                 let fields = self.async_object_fields(&ty).ok_or_else(|| {
                     format!("internal: async object payload `{ty}` has no fields")
@@ -18407,7 +20967,7 @@ impl<'ctx> Codegen<'ctx> {
             // Same shape as `Named`/`Object` just above, positional rather than
             // named: without this, a tuple carrying an owned element (a
             // `string`) fell through to the catch-all below, which stores the
-            // struct as-is — the literal/borrowed pointer inside it, never
+            // struct as-is, the literal/borrowed pointer inside it, never
             // cloned. The caller then believes it owns a fresh allocation
             // (this function's whole point) and frees that pointer at scope
             // exit, which is a `free` on a `@str`-style global constant, not a
@@ -18532,6 +21092,57 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         let ty = self.resolve_type(ty);
+        // Widening a bare value into `T?` registers a plan describing the *box*
+        // that widening allocated, and the shortcut below releases the source
+        // under it: the box, and nothing reachable through it. That is right
+        // for a payload the clone moved into the destination and wrong for one
+        // the clone retained. `HttpServer` is the second case, because the
+        // frame slot takes a reference of its own, so the source box is left
+        // holding a reference nothing will ever drop. Ninety-six bytes per server
+        // started, hidden behind the box's own plan, which is why this runs
+        // ahead of it and why the non-optional form was already correct.
+        // Only the reference is released here; the box stays for the plan.
+        if self.owned_http_server_expression(expression)
+            && matches!(
+                transparent_codegen_type(&ty),
+                Type::Optional(inner)
+                    if matches!(
+                        transparent_codegen_type(inner),
+                        Type::Named(name) if name == "HttpServer"
+                    )
+            )
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let function = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+                .ok_or("internal: optional server cleanup outside function")?;
+            let box_pointer = value.into_pointer_value();
+            let release = self
+                .context
+                .append_basic_block(function, "async.source.http_server.release");
+            let next = self
+                .context
+                .append_basic_block(function, "async.source.http_server.next");
+            let present = self
+                .builder
+                .build_is_not_null(box_pointer, "async.source.http_server.present")
+                .unwrap();
+            self.builder
+                .build_conditional_branch(present, release, next)
+                .unwrap();
+            self.builder.position_at_end(release);
+            let server = self
+                .builder
+                .build_load(pointer, box_pointer, "async.source.http_server")
+                .map_err(|error| error.to_string())?
+                .into_pointer_value();
+            let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
+            self.builder.build_call(free, &[server.into()], "").unwrap();
+            self.builder.build_unconditional_branch(next).unwrap();
+            self.builder.position_at_end(next);
+        }
         // An exact pending entry is the authoritative ownership description of
         // this source. The clone now owns an independent copy, so release the
         // source under its recorded plan and stop: reconstructing the release
@@ -18542,25 +21153,14 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         // Reference-counted native handles cross an async function boundary
-        // by move. The callee's frame adopts the reference passed in, so an
-        // identifier source must stop owning that same reference immediately.
-        // Zeroing the caller's slot also makes unconditional frame/scope drop
-        // glue harmless; for an owned async local, clear its initialization
-        // bit as well. Without this transfer, `producer(tx)` left both frames
-        // dropping one Sender reference and raced into Arc use-after-free.
+        // by borrow, like any other argument. The callee's frame retained a
+        // reference of its own in `store_async_frame_parameter`, so an
+        // identifier source keeps owning the reference it already had and
+        // nothing is released here. This used to be a move that zeroed the
+        // caller's slot, which the checker never enforced: `await
+        // produce(tx); await tx.send(2);` compiled and dereferenced null.
         if async_ref_counted_native_handle(&ty) {
-            if let ExprKind::Ident(name) = expression.kind() {
-                if let Some((slot, _)) = self.load_var(name) {
-                    self.mark_async_frame_slot_uninitialized(slot);
-                    self.builder
-                        .build_store(
-                            slot,
-                            self.context
-                                .ptr_type(inkwell::AddressSpace::default())
-                                .const_null(),
-                        )
-                        .unwrap();
-                }
+            if let ExprKind::Ident(_) = expression.kind() {
                 return Ok(());
             }
             // Only an identifier transfers an existing binding's reference
@@ -18576,7 +21176,7 @@ impl<'ctx> Codegen<'ctx> {
         // arm below, for a bare value boxed into `T?`) or out of a `??`'s
         // phi, it is a different register holding the same runtime pointer,
         // so the direct forget above never matches it by identity. The
-        // pending entry then survives to be swept and freed a second time —
+        // pending entry then survives to be swept and freed a second time,
         // this once double-freed `const label: string? = "a".toUpperCase();`
         // for exactly that reason. Falling back to a type-keyed removal, the
         // same way `owned_user_function_call` already does for a user
@@ -18623,6 +21223,7 @@ impl<'ctx> Codegen<'ctx> {
                         | "UdpSocket"
                         | "Semaphore"
                         | "SemaphorePermit"
+                        | "WebSocket"
                 ) =>
             {
                 true
@@ -18644,14 +21245,31 @@ impl<'ctx> Codegen<'ctx> {
                     // independent reference instead of trying to transfer a
                     // capture slot the environment itself owns.
                     let retain = match transparent_codegen_type(&ty) {
-                        Type::Apply { name, args } if args.len() == 1 => match name.as_str() {
-                            "Sender" => Some("tyrus_channel_sender_retain"),
-                            "Receiver" => Some("tyrus_channel_receiver_retain"),
-                            "Mutex" => Some("tyrus_mutex_retain"),
-                            "RwLock" => Some("tyrus_rwlock_retain"),
-                            _ => None,
-                        },
+                        Type::Apply { name, args }
+                            if args.len() == 1
+                                || (args.len() == 2
+                                    && matches!(
+                                        name.as_str(),
+                                        "DuplexStream" | "TransformStream"
+                                    )) =>
+                        {
+                            match name.as_str() {
+                                "Sender" => Some("tyrus_channel_sender_retain"),
+                                "Receiver" => Some("tyrus_channel_receiver_retain"),
+                                "ReadableStream" => Some("tyrus_readable_stream_retain"),
+                                "WritableStream" => Some("tyrus_writable_stream_retain"),
+                                "DuplexStream" => Some("tyrus_duplex_stream_retain"),
+                                "TransformStream" => Some("tyrus_transform_stream_retain"),
+                                "Mutex" => Some("tyrus_mutex_retain"),
+                                "RwLock" => Some("tyrus_rwlock_retain"),
+                                _ => None,
+                            }
+                        }
                         Type::Named(name) if name == "Semaphore" => Some("tyrus_semaphore_retain"),
+                        Type::Named(name) if name == "ChildProcess" => {
+                            Some("tyrus_child_process_retain")
+                        }
+                        Type::Named(name) if name == "WebSocket" => Some("tyrus_websocket_retain"),
                         _ => None,
                     };
                     if let Some(retain) = retain {
@@ -18684,7 +21302,7 @@ impl<'ctx> Codegen<'ctx> {
             // `Mutex<T>` clone, which is correct for capturing an *existing*
             // binding into a `spawn`ed closure (source and clone each need
             // their own reference) but leaves a fresh constructor call's
-            // pre-retain reference — this `value` — with nowhere left to go
+            // pre-retain reference (this `value`) with nowhere left to go
             // when the destination is a plain local instead. Freeing it here
             // turns that case back into a plain move.
             Type::Apply { name, args }
@@ -18718,9 +21336,24 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
+            // `HttpServer` mirrors `Semaphore` above for the same reason. The
+            // frame retains the handle on its way into a slot, which is what a
+            // capture of an existing binding needs, and leaves a fresh
+            // `app.start(...)`'s own reference (this `value`) with nowhere
+            // left to go when the destination is a local instead. Freeing it
+            // here turns that case back into a plain move. Ninety-six bytes per
+            // server started, which is what `spawn_http_server`'s `Arc` costs.
+            Type::Named(name)
+                if name == "HttpServer" && self.owned_http_server_expression(expression) =>
+            {
+                let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
+            }
             // `removed_direct` alone already proves this exact value was
             // independently registered as an owned allocation elsewhere
-            // (identity-matched above) — a source expression this predicate
+            // (identity-matched above), a source expression this predicate
             // does not otherwise recognize, such as a template literal
             // (`` `Hello, ${name}!` ``, which registers its own result at
             // construction but whose shape `async_owned_string_expression`
@@ -18736,8 +21369,8 @@ impl<'ctx> Codegen<'ctx> {
             // leaves a pending registration to identity-match: inside an async
             // function `record_owned_native_result` is a no-op by design,
             // because a value *moved* into the frame must not be freed at its
-            // source. This aggregate is not moved — `emit_async_clone_value_
-            // into` `strdup`s each string field — so the original buffers from
+            // source. This aggregate is not moved, `emit_async_clone_value_
+            // into` `strdup`s each string field, so the original buffers from
             // `tyrus_json_document_get_string` leak unless freed right here.
             _ if (self.owned_user_function_call(expression)
                 || self.owned_array_method_call(expression)
@@ -18750,7 +21383,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_owned_native_value_free(value, &ty);
             }
             // `Receiver.tryRecv()` hands back the very box `trySend` allocated
-            // for the message — a real `T?`, which is why the arm below (for a
+            // for the message, a real `T?`, which is why the arm below (for a
             // bare value boxed *here*) skips it, and why nothing was freeing
             // it: the frame clones the box and releases the clone, leaving the
             // original with no owner. Eight bytes per receive.
@@ -18761,7 +21394,7 @@ impl<'ctx> Codegen<'ctx> {
             // value inside under its own type, then frees the box.
             //
             // Balanced because this runs only *after* the destination has been
-            // cloned — that is what this function is for — and cloning a
+            // cloned (that is what this function is for) and cloning a
             // `string` shares its buffer, taking a reference of its own. The
             // source's reference is then this one's to drop. A payload that
             // owns nothing (a literal over `.rodata`, any number) makes the
@@ -18834,7 +21467,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Array(element) if element.is_copy() => {
                 // `removed_direct` alone already proves this exact value was
                 // independently registered as an owned allocation elsewhere
-                // (identity-matched above) — a native call this predicate
+                // (identity-matched above), a native call this predicate
                 // does not otherwise recognize, such as a `tyrus:crypto`
                 // namespace method (`hmac.sha256(...)`, `digest.sha256(...)`),
                 // still needs its buffer freed here, not silently forgotten.
@@ -18949,14 +21582,14 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Named(_) | Type::Object(_) => {
                 // An `ObjectUpdate` (`{ ...base, field: value }`) only owns
-                // its *overridden* fields — the base's own fields are
-                // aliased through it, not owned by this expression — which
+                // its *overridden* fields, the base's own fields are
+                // aliased through it, not owned by this expression, which
                 // `values.iter().find` below already expresses correctly: a
                 // field absent from `values` finds nothing and is skipped.
                 // Recognizing the shape at all is what was missing: this
                 // walk only ever matched `ObjectLit`, so an update's own
-                // override — most commonly a `T?` field boxed here, since
-                // `emit_optional_box` never registers its own release —
+                // override, most commonly a `T?` field boxed here, since
+                // `emit_optional_box` never registers its own release,
                 // reached no recursive cleanup and leaked.
                 let values = match expression.kind() {
                     ExprKind::ObjectLit(values) => values,
@@ -19018,7 +21651,10 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
-    fn emit_async_object_payload_drop(&mut self, ty: &Type) -> Result<FunctionValue<'ctx>, String> {
+    pub(super) fn emit_async_object_payload_drop(
+        &mut self,
+        ty: &Type,
+    ) -> Result<FunctionValue<'ctx>, String> {
         let symbol = format!(
             "__tyrus_drop_async_payload_{}",
             mangle_type(&self.resolve_type(ty))
@@ -19142,6 +21778,40 @@ impl<'ctx> Codegen<'ctx> {
                     self.declare_libc_fn("tyrus_channel_receiver_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
             }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "ReadableStream" | "WritableStream")
+                    && args.len() == 1 =>
+            {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.stream")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let symbol = if name == "ReadableStream" {
+                    "tyrus_readable_stream_free"
+                } else {
+                    "tyrus_writable_stream_free"
+                };
+                let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Apply { name, args }
+                if matches!(name.as_str(), "DuplexStream" | "TransformStream")
+                    && args.len() == 2 =>
+            {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.composite_stream")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let symbol = if name == "DuplexStream" {
+                    "tyrus_duplex_stream_free"
+                } else {
+                    "tyrus_transform_stream_free"
+                };
+                let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
             Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
                 let value = self
                     .builder
@@ -19208,6 +21878,77 @@ impl<'ctx> Codegen<'ctx> {
                 let free = self.declare_libc_fn("tyrus_semaphore_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
             }
+            Type::Named(name) if name == "HttpServer" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.http_server")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                // Releasing the handle does not stop the server: it drops one
+                // reference, and a program that wanted the server stopped says
+                // so with `close()`.
+                let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Named(name) if name == "ChildProcess" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.child_process")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free =
+                    self.declare_libc_fn("tyrus_child_process_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Named(name) if name == "WebSocket" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.websocket")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("tyrus_websocket_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            // Unlike the router below, a response is a handle the program
+            // *can* give up, with `close()`. The two cannot both free it, so
+            // `close()` gives its ownership up where it stands: it writes a
+            // null back into the slot and clears the initialization bit, which
+            // is what keeps this arm from running at all on that path, and
+            // `tyrus_http_client_response_free` ignores a null besides.
+            // Without this arm, every response a program read and did not
+            // explicitly close leaked, which is every response in the
+            // documentation, since `close()` appears nowhere in it.
+            Type::Named(name)
+                if matches!(
+                    name.as_str(),
+                    "HttpClientResponse" | "HttpClientStreamResponse"
+                ) =>
+            {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.http_response")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn(
+                    if name == "HttpClientResponse" {
+                        "tyrus_http_client_response_free"
+                    } else {
+                        "tyrus_http_client_stream_response_free"
+                    },
+                    &[pointer.into()],
+                    None,
+                );
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
+            Type::Named(name) if name == "HttpRouter" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.http_router")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let free = self.declare_libc_fn("tyrus_http_router_free", &[pointer.into()], None);
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+            }
             Type::Named(name) if name == "SemaphorePermit" => {
                 let value = self
                     .builder
@@ -19269,6 +22010,18 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_call(free, &[value.into()], "").unwrap();
                 self.builder.build_unconditional_branch(next).unwrap();
                 self.builder.position_at_end(next);
+            }
+            // A literal type is stored as whatever its literal is, which
+            // `llvm_type` and `type_layout` have always resolved through
+            // `lit_underlying_type` while the two walkers here did not. So a
+            // `kind: "failed"` field was laid out as a `string`, decoded into an
+            // allocated one, and then released by nobody: one string per
+            // discriminated union read back from JSON. `async_owned_value_
+            // supported` already answers `true` for `Type::Lit`, which is what
+            // made the omission a leak rather than a refusal.
+            Type::Lit(expr) => {
+                let underlying = self.lit_underlying_type(expr);
+                self.emit_async_drop_value_in_place(function, slot, &underlying)?;
             }
             Type::Str => {
                 // Loads the whole string and releases it through its ownership
@@ -19404,6 +22157,18 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.position_at_end(merge);
             }
+            // Dropping a handle frees nothing here: what it points at belongs
+            // to the runtime, and the program releases it explicitly, the way
+            // `server.close()` does. This mirrors the frame that stores a bare
+            // handle and releases none of it.
+            //
+            // Only for a handle the program can actually give up. The arms
+            // above are the handles with no such call, and `HttpRouter` is the
+            // one that taught the difference: it has no `close()`, so falling
+            // through to here left it with no owner at all, which cost a leak
+            // per router created in an `async` function. Reaching this arm is a
+            // claim that some other call releases the handle, not a default.
+            Type::Named(ref name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {}
             Type::Named(_) | Type::Object(_) => {
                 let fields = self.async_object_fields(&ty).ok_or_else(|| {
                     format!("internal: async object payload `{ty}` has no fields")
@@ -19428,7 +22193,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             // Same shape as `Named`/`Object` just above, positional rather
             // than named: a tuple built by `Map.entries()` (a `string` key
-            // paired with a `Copy` value, say) is the first caller of this —
+            // paired with a `Copy` value, say) is the first caller of this,
             // nothing walked a `Type::Tuple` to release an owned element
             // before.
             Type::Tuple(elements) => {
@@ -19466,7 +22231,7 @@ impl<'ctx> Codegen<'ctx> {
     /// carries on from there.
     ///
     /// This is *not* the last block appended to `main`. A top-level declaration
-    /// with a validator appends its failure block — which ends in a `throw` —
+    /// with a validator appends its failure block, which ends in a `throw`,
     /// after the block that carries on, so resuming at "the last block" resumes
     /// inside code that has already left the function. That is why a module-level
     /// `const` of a decorated interface used to fail to compile.
@@ -19545,7 +22310,7 @@ impl<'ctx> Codegen<'ctx> {
     ///
     /// Returns `Ok(false)` rather than failing when any element does not emit
     /// to an LLVM constant. The analysis that selected this declaration is
-    /// syntactic — it recognizes literal shapes — and this is the check that
+    /// syntactic (it recognizes literal shapes) and this is the check that
     /// the shapes actually produced constants, so the two disagreeing costs the
     /// optimization and never correctness.
     fn emit_constant_global_array(
@@ -19831,7 +22596,7 @@ fn merged_union_fields(variants: &[Type]) -> Vec<Field> {
 /// release, or `None` if the body has a shape this pass does not understand.
 ///
 /// A `Map` and a `Set` are shared handles rather than copied values, so the
-/// caller may release one only when the callee allocated it — answering yes
+/// caller may release one only when the callee allocated it, answering yes
 /// for a function that returns a *borrowed* one, `(m) => m`, frees a container
 /// its caller still owns. `returns_owned_container` (every bit true) and
 /// `returns_conditionally_owned_container` (a genuine mix) are both built on
@@ -19843,13 +22608,13 @@ fn merged_union_fields(variants: &[Type]) -> Vec<Field> {
 /// automatically instead of silently mishandled. Second, an `if`'s two
 /// branches are walked with their *own* copy of what is owned so far, so a
 /// name that allocates in one branch and does not in a sibling can never be
-/// conflated — each `return` is classified against the bindings actually in
+/// conflated, each `return` is classified against the bindings actually in
 /// scope at that exact point, not a set merged across branches that never
 /// execute together.
 /// A `return`'s provenance, classified per branch by
 /// `returns_owned_container_analysis`. `Forwarded` is distinct from `Owned`:
 /// its ownership is only known at runtime, through the `tyrus.return.owned`
-/// bit the forwarded-from call itself already carries — see
+/// bit the forwarded-from call itself already carries, see
 /// `emit_conditional_return_owned_bit`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReturnOwnership {
@@ -19936,7 +22701,7 @@ fn returns_owned_container_analysis(
                         owned.remove(name.as_str());
                     } else {
                         // Reusing a name that was owned from an enclosing scope
-                        // for something that is not must drop it — a later
+                        // for something that is not must drop it, a later
                         // `return` using that name must not inherit an outer
                         // binding's ownership through a same-named local that
                         // shadows it without allocating.
@@ -19951,7 +22716,7 @@ fn returns_owned_container_analysis(
                 | StmtKind::ArrayDestructure { .. }
                 | StmtKind::ObjectDestructure { .. } => {}
                 // An `if` is an *expression* here, so a statement-expression can
-                // carry a whole branch — and a `return` inside it belongs to
+                // carry a whole branch, and a `return` inside it belongs to
                 // this function. Descending with a *clone* of `owned` per
                 // branch, rather than sharing one set, is what keeps a
                 // fresh-in-one-branch, borrowed-in-the-other name from being
@@ -20245,16 +23010,16 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                     validate_codegen_expr(default_value)?;
                 }
             }
-            if !*is_async {
-                validate_codegen_type(ret_type)?;
-            }
-            // An `async` arrow's body is validated by the async emitter, the
-            // same as an `async` function's. Applying the synchronous rules here
-            // rejected `const value = await f();` in any `async` arrow nested in
-            // a synchronous closure, such as an `async` test inside `describe`.
+            // The same split `Item::FnDecl` makes, for the same reason: an
+            // `async` body is checked by the async walk, which allows `await`,
+            // and a synchronous one by the walk that refuses it. Without the
+            // branch an async arrow that stayed an expression, rather than
+            // being a named declaration, had its body read as synchronous, and
+            // every `await` in it was reported as unimplemented codegen.
             if *is_async {
                 validate_async_codegen_stmts(body)?;
             } else {
+                validate_codegen_type(ret_type)?;
                 validate_codegen_stmts(body)?;
             }
         }
@@ -20418,6 +23183,13 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
 
 fn validate_codegen_type(ty: &Type) -> Result<(), String> {
     match ty {
+        Type::Throws { function, effects } => {
+            validate_codegen_type(function)?;
+            for effect in effects {
+                validate_codegen_type(effect)?;
+            }
+            Ok(())
+        }
         Type::Apply { name, args }
             if matches!(
                 name.as_str(),
@@ -21849,6 +24621,55 @@ struct AsyncFrameParam {
     pattern: ParamPattern,
 }
 
+/// A `finally` that awaits, entered with a failure it holds until it ends.
+#[derive(Clone, Copy)]
+struct AsyncPendingFinally<'a, 'ctx> {
+    group: &'a AsyncFinallyAwaitGroup,
+    state: u64,
+    poll: FunctionValue<'ctx>,
+    frame_type: inkwell::types::StructType<'ctx>,
+    frame: PointerValue<'ctx>,
+    state_pointer: PointerValue<'ctx>,
+}
+
+impl<'ctx> AsyncPendingFinally<'_, 'ctx> {
+    fn begin(
+        &self,
+        codegen: &mut Codegen<'ctx>,
+        failure: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        codegen.emit_async_begin_finally(
+            self.poll,
+            self.frame_type,
+            self.frame,
+            self.state_pointer,
+            self.state,
+            self.group,
+            Some(failure),
+        )
+    }
+}
+
+/// What recovering from a rejection in a recursive async `try` needs, shared by
+/// every level of `try` the rejection may be passed on to.
+#[derive(Clone, Copy)]
+struct AsyncTryRecovery<'a, 'ctx> {
+    await_site: &'a AsyncAwaitSite,
+    await_sites: &'a [AsyncAwaitSite],
+    catch_await_groups: &'a [AsyncCatchAwaitGroup],
+    finally_await_groups: &'a [AsyncFinallyAwaitGroup],
+    recursive_control_blocks: &'a HashMap<(usize, usize), AsyncRecursiveControlBlocks<'ctx>>,
+    poll: FunctionValue<'ctx>,
+    frame_type: inkwell::types::StructType<'ctx>,
+    frame: PointerValue<'ctx>,
+    state_pointer: PointerValue<'ctx>,
+    async_result: PointerValue<'ctx>,
+    dependency: PointerValue<'ctx>,
+    dependency_pointer: PointerValue<'ctx>,
+    promise_free: FunctionValue<'ctx>,
+    cancelled_flag: PointerValue<'ctx>,
+}
+
 /// What an async `catch` binding has to release when its scope ends. The cases
 /// release through different mechanisms, so the value says which one it is
 /// rather than pairing a pointer with a flag that reinterprets it.
@@ -21864,6 +24685,15 @@ enum AsyncErrorCleanup<'ctx> {
     },
     /// An aggregate error, owned by the runtime that built it.
     Aggregate(PointerValue<'ctx>),
+    /// A value copied out of the thrown cell a rejection carries, released
+    /// through the drop glue of its type.
+    Value { slot: PointerValue<'ctx>, ty: Type },
+    /// An `Error` binding and the subtype kept beside it for `is`, both copies
+    /// of their own, released by type.
+    KeptError {
+        slot: PointerValue<'ctx>,
+        storage: ErrorSubtypeStorage<'ctx>,
+    },
 }
 
 enum AsyncSegmentFlow {
@@ -21998,6 +24828,20 @@ struct AsyncCatchAwaitSite {
 }
 
 #[derive(Clone)]
+/// The jump target installed for the synchronous stretch of a suspending
+/// `try`, and what the catch block needs to read the thrown value back.
+struct AsyncSynchronousCatch<'ctx> {
+    context_slot: PointerValue<'ctx>,
+    catch_top: PointerValue<'ctx>,
+    previous: PointerValue<'ctx>,
+    error_slot: PointerValue<'ctx>,
+    /// The byte the thrower sets to say whether the caught value owns its
+    /// buffer. A catch site can be reached by several throws, not all of them
+    /// owned, so whether to release is a runtime question.
+    owned_slot: PointerValue<'ctx>,
+    catch_block: BasicBlock<'ctx>,
+}
+
 struct AsyncCatchAwaitGroup {
     outer_index: usize,
     recursive_try_depth: Option<usize>,
@@ -22054,13 +24898,60 @@ fn async_optional_copy(ty: &Type) -> bool {
     matches!(transparent_codegen_type(ty), Type::Optional(inner) if inner.is_copy())
 }
 
+/// A handle whose bytes in a slot are the whole of it: there is no reference
+/// count to raise, so copying the pointer makes a second *owner* rather than a
+/// second reference.
+///
+/// `emit_async_clone_value_into` hands `HttpServer`, `Semaphore`, `Mutex<T>`
+/// and the other counted handles a reference of their own on the way into a
+/// frame slot, which is what lets the source keep its own release. These get no
+/// such reference: the destination name and the source name are two names for
+/// one allocation, and exactly one of them may release it.
+pub(super) fn async_move_only_native_handle(ty: &Type) -> bool {
+    match transparent_codegen_type(ty) {
+        // `HttpServer` and `Semaphore` are the two opaque handles with a retain
+        // arm in `emit_async_clone_value_into`; the rest reach its plain-store
+        // arm for opaque handles.
+        Type::Named(name) => {
+            tyrus_core::native_handles::is_opaque_handle_name(name)
+                && !matches!(name.as_str(), "HttpServer" | "Semaphore" | "WebSocket")
+        }
+        // The guards are unique, move-only resources, and their clone arms say
+        // so in as many words.
+        Type::Apply { name, args } => {
+            matches!(name.as_str(), "MutexGuard" | "RwReadGuard" | "RwWriteGuard")
+                && args.len() == 1
+        }
+        _ => false,
+    }
+}
+
 fn async_ref_counted_native_handle(ty: &Type) -> bool {
     matches!(
         transparent_codegen_type(ty),
         Type::Apply { name, args }
             if matches!(name.as_str(), "Sender" | "Receiver" | "Mutex" | "RwLock")
                 && args.len() == 1
-    ) || matches!(transparent_codegen_type(ty), Type::Named(name) if name == "Semaphore")
+    ) || matches!(
+        transparent_codegen_type(ty),
+        Type::Apply { name, args }
+            if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2
+    ) || matches!(transparent_codegen_type(ty), Type::Named(name) if matches!(name.as_str(), "Semaphore" | "ChildProcess" | "WebSocket"))
+}
+
+/// Which shapes the frame will ask `async_owned_value_supported` about.
+///
+/// This used to be a two-name list, `Named | Object`, while the predicate it
+/// gates already answered for `Result`, `Union` and `Tuple` as well. So a
+/// `Type.fromJson(...)` read into a local could not cross an `await` at all:
+/// decoding a document and then waiting on anything did not compile, though
+/// every piece needed to store it existed. The clone and the drop walkers both
+/// dispatch these three explicitly; only the question was not being asked.
+fn async_frame_ownable_shape(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Named(_) | Type::Object(_) | Type::Result { .. } | Type::Union(_) | Type::Tuple(_)
+    )
 }
 
 fn async_copy_array(ty: &Type) -> bool {
@@ -22078,7 +24969,7 @@ fn async_string_array(ty: &Type) -> bool {
 ///
 /// The lock lives next to the mechanism rather than at the call sites. It used
 /// to live only in the REPL's test helper, which meant the guarantee held for
-/// as long as every caller remembered to ask for it — and a caller that forgot
+/// as long as every caller remembered to ask for it, and a caller that forgot
 /// did not fail loudly, it produced a test that passes alone and fails under a
 /// parallel run, with output belonging to some other test mixed into its own.
 static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -22105,18 +24996,18 @@ static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 ///
 /// The lock above serializes captures against each other. The `io::stdout()`
 /// handle held inside serializes them against anything that *prints* through
-/// Rust — which covers the offender that actually showed up, the test harness
+/// Rust, which covers the offender that actually showed up, the test harness
 /// writing `test <name> ... ok` from its own thread as each test finishes.
 ///
 /// What is left is a writer that reaches the descriptor without going through
 /// Rust's handle: another library's `printf`, or a `write(1, ...)` of its own.
 /// Nothing here can serialize against that, so a caller that needs its own
-/// output exactly still filters what it did not print — see `program_output`
+/// output exactly still filters what it did not print, see `program_output`
 /// in the JIT tests, which drops the harness's progress lines and keeps the
 /// comparison exact afterwards.
 pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
     // A panic inside `run` leaves the descriptor restored by the guard below,
-    // so a poisoned lock says nothing useful about this capture's own state —
+    // so a poisoned lock says nothing useful about this capture's own state,
     // recover it rather than propagating.
     let _serialized = STDOUT_CAPTURE_LOCK
         .lock()
@@ -22158,7 +25049,7 @@ pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
     // The reader runs *while* the program does, which is what keeps a pipe
     // from being a deadlock. A pipe holds about 64 KB; draining it only after
     // `run` returned meant a program printing more than that filled the buffer
-    // and blocked forever on its next write, with nobody left to read — the
+    // and blocked forever on its next write, with nobody left to read, the
     // REPL hung permanently on any evaluation with enough output, and no
     // amount of waiting recovered it. Confirmed against this function before
     // the change: 128 KB never came back.
@@ -22280,7 +25171,7 @@ pub(crate) fn is_pure_total_runtime_fn(name: &str) -> bool {
 /// Membership is the same kind of claim as [`PURE_TOTAL_RUNTIME_FNS`], with one
 /// extra question: does the body allocate. An allocation is a write, so a
 /// helper that copies its input to sort it does not belong here however
-/// obviously read-only it looks from the signature — which is why `median`,
+/// obviously read-only it looks from the signature, which is why `median`,
 /// `mode` and `percentile` are absent (`to_vec`, `HashMap`) while `mean`,
 /// `variance` and `std_dev`, which fold the slice in place, are present.
 pub(crate) const READING_TOTAL_RUNTIME_FNS: &[&str] = &[

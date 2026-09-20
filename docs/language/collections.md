@@ -5,7 +5,7 @@ description: Arrays, tuples, Record, Set, Map, functional methods, sorting, flat
 
 # Collections
 
-tyrus collections keep TypeScript-like syntax while using native memory layouts and static types.
+Tyrus collections keep TypeScript-like syntax while using native memory layouts and static types.
 
 ## Arrays
 
@@ -19,7 +19,7 @@ A local array that starts empty and is filled by a straight run of `push` is com
 
 <!-- @include: ../.fragments/language/collections/push-run.md -->
 
-The rewrite is exact — same elements, same order, same length — and the array still grows afterwards. It applies only while nothing can have observed the array in between: the run stops at the first statement that is not a `push` onto that array, an element that reads the array being built is never moved ahead of it, and a spread element disqualifies the run because it contributes an unknown number of elements. Element types are limited to those copied by value.
+The rewrite is exact, same elements, same order, same length, and the array still grows afterwards. It applies only while nothing can have observed the array in between: the run stops at the first statement that is not a `push` onto that array, an element that reads the array being built is never moved ahead of it, and a spread element disqualifies the run because it contributes an unknown number of elements. Element types are limited to those copied by value.
 
 Nothing about this is visible in behaviour, only in how much the program allocates. Growing an array otherwise allocates even in a release build, since the growth is a call the optimizer cannot look inside.
 

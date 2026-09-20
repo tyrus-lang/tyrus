@@ -22,6 +22,8 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | [`tyrus:encoding`](./encoding/) | Explicit UTF-8, UTF-16, hexadecimal, Base64, Base32, and radix conversion. |
 | [`tyrus:memory`](./memory/) | Explicit ownership, secure erasure, and compile-time layout queries. |
 | [`tyrus:task`](./task/) | Cooperative async task management: cancellation and timed suspension. |
+| [`tyrus:stream`](./stream/) | Bounded progressive transport with capability-separated reading and writing. |
+| [`tyrus:process`](./process/) | Shell-free subprocesses with bounded standard byte streams. |
 | [`tyrus:math`](./math/) | Mathematical constants and functions. |
 | [`tyrus:temporal`](./temporal/) | Native instants, calendar values, durations, and IANA time zones. |
 | [`tyrus:test`](./test/) | Test suites, assertions, hooks, and modifiers run by `tyrus test`. |

@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { getCollection } from "./models.js";
 // Rate limiting is handled by @fastify/rate-limit (registered globally with
 // global: false in index.ts, applied per-route via `config.rateLimit` below).
-// It correctly uses Fastify's own `request.ip` — which only honors
-// X-Forwarded-For when `trustProxy` matches (see index.ts) — instead of a
+// It correctly uses Fastify's own `request.ip`, which only honors
+// X-Forwarded-For when `trustProxy` matches (see index.ts), instead of a
 // hand-rolled IP parse, and its store does not leak memory the way an
 // unbounded Map with no eviction would.
 // ── Compilation Cache (LRU) ───────────────────────────────────────────────
@@ -71,7 +71,7 @@ const MAX_CODE_SIZE = 8192;
 // tyrus:tasks are stubbed to fail in tyrus-runtime-wasm right now, but this
 // filter is defense-in-depth independent of the runtime's current state: if
 // either module ever grows a real (non-stub) implementation, this list must
-// not have to be remembered and updated in lockstep — it blocks the whole
+// not have to be remembered and updated in lockstep, it blocks the whole
 // capability surface up front. tyrus:crypto is blocked too even though it
 // cannot reach the network or disk, since hashing/signing primitives running
 // inside a public, anonymous sandbox invite abuse (e.g. as a free compute
@@ -98,10 +98,10 @@ async function detectNsjail(log) {
         nsjailAvailable = false;
         // This is a silent, significant weakening of the sandbox (ulimit alone
         // instead of nsjail's namespace isolation, no-network, and no-/proc
-        // guarantees) — it must be loud, not just a code comment, so an operator
+        // guarantees), it must be loud, not just a code comment, so an operator
         // notices before "the playground compiles user code with a much weaker
         // sandbox than intended" becomes a surprise in production.
-        log.warn({ nsjailBin: getNsjailBin() }, "nsjail not found — falling back to degraded ulimit-only sandboxing for " +
+        log.warn({ nsjailBin: getNsjailBin() }, "nsjail not found, falling back to degraded ulimit-only sandboxing for " +
             "compilation. Install nsjail and set NSJAIL_BIN before deploying to production.");
     }
     return nsjailAvailable;
@@ -210,7 +210,7 @@ class CompilationError extends Error {
 }
 // Security headers (CSP, X-Content-Type-Options, X-Frame-Options,
 // Referrer-Policy, HSTS, etc.) are set globally by @fastify/helmet, registered
-// once in index.ts — not duplicated per-route here.
+// once in index.ts, not duplicated per-route here.
 function codeSizeExceeded(code) {
     // MAX_CODE_SIZE is a byte budget; comparing `.length` (UTF-16 code units)
     // lets a string full of multi-byte characters slip past with more actual
@@ -220,7 +220,7 @@ function codeSizeExceeded(code) {
 // Parses the compiler's rustc-style diagnostic text (see AGENTS.md: "code
 // frame with ^^^^", `at <path>:<line>:<col>`, optional `help:`) into
 // structured, client-safe diagnostics. Deliberately drops the `at <path>...`
-// line's path component — that path is the server's temp directory
+// line's path component, that path is the server's temp directory
 // (playground/backend `mkdtemp`), and must never reach the client.
 function parseDiagnostics(stderr) {
     const blocks = stderr.split(/(?=^error\[E\d+\]:)/m).filter((block) => block.trim());
@@ -370,7 +370,7 @@ export async function playgroundRoutes(app) {
             if (err instanceof CompilationError) {
                 // Full stderr (which may include the server's temp directory path)
                 // is logged server-side only. The client gets structured
-                // diagnostics with no path component — see parseDiagnostics.
+                // diagnostics with no path component, see parseDiagnostics.
                 app.log.warn({ ip, stderr: err.message }, "Compilation failed");
                 const diagnostics = parseDiagnostics(err.message);
                 return reply.status(422).send({

@@ -11,7 +11,7 @@ fn diagnostics(source: &str) -> Vec<CheckDiagnostic> {
 /// Diagnostics with real spans.
 ///
 /// The span-less `diagnostics` above is enough for almost everything here, but
-/// not for anything the checker records *by span* — exhaustive `match`
+/// not for anything the checker records *by span*, exhaustive `match`
 /// statements, for one. Every statement would share the dummy span, and the
 /// recording is skipped for those on purpose, so the span-less harness reports
 /// a false `E0310` for a `match` that covers every variant.
@@ -41,6 +41,33 @@ fn accepts_well_typed_program() {
         console.log(result);
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn credentialed_wildcard_cors_anchors_the_wildcard_with_actionable_help() {
+    let source = "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.cors({ origin: [\"*\"], methods: [\"GET\"], allowedHeaders: [], exposedHeaders: [], credentials: true, maxAge: 0 });";
+    let diagnostic = spanned_diagnostics(source)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E2742")
+        .expect("expected credentialed wildcard CORS diagnostic");
+    let wildcard = source.rfind("\"*\"").expect("wildcard origin is present");
+    assert_eq!(diagnostic.span, Some(Span::new(wildcard, wildcard + 3)));
+    assert_eq!(
+        diagnostic.help,
+        vec![
+            "a browser refuses this pair, so every credentialed request would fail; list the exact origins instead, or set `credentials: false`"
+        ]
+    );
+
+    // The named form is the one a program usually writes, and the check has to
+    // reach it too: it used to be anchored to the `cors(...)` call site alone.
+    let named = "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }\nconst cors: CorsOptions = { origin: [\"*\"], methods: [\"GET\"], allowedHeaders: [], exposedHeaders: [], credentials: true, maxAge: 0 };";
+    let diagnostic = spanned_diagnostics(named)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E2742")
+        .expect("a named `CorsOptions` value is checked too");
+    let wildcard = named.rfind("\"*\"").expect("wildcard origin is present");
+    assert_eq!(diagnostic.span, Some(Span::new(wildcard, wildcard + 3)));
 }
 
 #[test]
@@ -247,7 +274,7 @@ fn requires_decorated_call_to_be_caught_or_propagated() {
         const acceptAge = (@min(18) age: i32): void => {};
         const run = (age: i32): void => { acceptAge(age); };
     "#;
-    assert_error(source, "unhandled-throw");
+    assert_error(source, "E3011");
 }
 
 #[test]
@@ -266,7 +293,7 @@ fn accepts_validation_error_propagation_and_catch() {
 fn rejects_throws_on_main() {
     assert_error(
         "const main = (): void throws ValidationError => {};",
-        "throws-on-main",
+        "E3012",
     );
 }
 
@@ -277,7 +304,7 @@ fn requires_dynamic_decorated_objects_to_handle_validation_error() {
         const readAge = (): i32 => 16;
         const main = (): void => { const input: Input = { age: readAge() }; console.log(input.age); };
     "#;
-    assert_error(source, "unhandled-throw");
+    assert_error(source, "E3011");
 }
 
 #[test]
@@ -536,23 +563,20 @@ fn validates_validator_decorators() {
     );
     assert_error(
         "interface UserInput { @doesNotExist() name: string; }",
-        "validator-decorations-unknown",
+        "E3160",
     );
-    assert_error(
-        "interface UserInput { @min(3) name: string; }",
-        "validator-decorations-invalid-target",
-    );
+    assert_error("interface UserInput { @min(3) name: string; }", "E3161");
     assert_error(
         "interface UserInput { @minLength(\"3\") name: string; }",
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
     assert_error(
         "interface UserInput { @regex(\"^[a-z]+$\") name: string; }",
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
     assert_error(
         "interface UserInput { @regex(/(?=admin).*/) name: string; }",
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
 }
 
@@ -587,20 +611,20 @@ fn rejects_runtime_and_heterogeneous_membership_validator_values() {
         let allowedRoles: string[] = ["admin", "user"];
         const authorize = (@in(allowedRoles) role: string): void => {};
         "#,
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
     assert_error(
         r#"
         const authorize = (@in(["admin", true]) role: string): void => {};
         "#,
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
     assert_error(
         r#"
         interface Account { id: string; }
         const authorize = (@in(["admin"]) account: Account): void => {};
         "#,
-        "validator-decorations-invalid-argument",
+        "E3162",
     );
 }
 
@@ -613,7 +637,7 @@ fn validates_decorated_call_arguments_when_literal() {
         };
         console.log(divideWithMessage(12, 0));
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
     assert_error(
         r#"
@@ -623,7 +647,7 @@ fn validates_decorated_call_arguments_when_literal() {
             const divisor: i32 = 0;
             console.log(divideWithMessage(12, divisor));
             "#,
-        "unhandled-throw",
+        "E3011",
     );
 }
 
@@ -635,10 +659,7 @@ fn validates_optional_validator() {
         Vec::<CheckDiagnostic>::new()
     );
     // It is rejected on a non-nullable target, like `@notNull`.
-    assert_error(
-        "interface Bad { @optional() name: string; }",
-        "validator-decorations-invalid-target",
-    );
+    assert_error("interface Bad { @optional() name: string; }", "E3161");
 }
 
 #[test]
@@ -648,7 +669,7 @@ fn validates_port_validator() {
     for port in ["80", "1023", "49152", "70000"] {
         assert_error(
             &format!("interface Env {{ @port() PORT: i32; }} const e: Env = {{ PORT: {port} }};"),
-            "validator-decorations-failed",
+            "E3165",
         );
     }
     // Values inside the range (including the boundaries) pass.
@@ -662,10 +683,7 @@ fn validates_port_validator() {
         );
     }
     // `@port` requires a numeric target.
-    assert_error(
-        "interface Env { @port() PORT: string; }",
-        "validator-decorations-invalid-target",
-    );
+    assert_error("interface Env { @port() PORT: string; }", "E3161");
 }
 
 #[test]
@@ -676,12 +694,12 @@ fn a_numeric_validator_is_checked_in_the_arithmetic_of_its_target() {
     // `9007199254740992` is smaller than the minimum, so it must be rejected.
     assert_error(
         "interface B { @min(9007199254740993) value: i64; } const b: B = { value: 9007199254740992 };",
-        "validator-decorations-failed",
+        "E3165",
     );
     // `9007199254740993` is odd, so it is not a multiple of two.
     assert_error(
         "interface E { @multipleOf(2) value: i64; } const e: E = { value: 9007199254740993 };",
-        "validator-decorations-failed",
+        "E3165",
     );
     // Still exact one below the limit, where `f64` and `i64` agree.
     assert_eq!(
@@ -703,7 +721,7 @@ fn an_integral_float_literal_satisfies_the_integer_validator() {
     );
     assert_error(
         "interface M { @integer() value: f64; } const m: M = { value: 3.5 };",
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -717,7 +735,7 @@ fn a_whole_number_validator_rejects_a_float_target() {
         "interface C { @powerOfTwo() value: f64; }",
         "interface C { @statusCode() value: f64; }",
     ] {
-        assert_error(source, "validator-decorations-invalid-target");
+        assert_error(source, "E3161");
     }
     // The same validators on an integer target stay valid.
     assert_eq!(
@@ -739,7 +757,7 @@ fn a_negative_literal_is_proven_at_compile_time_like_any_other() {
     // And it is still checked: a negative literal that breaks the rule fails.
     assert_error(
         "interface T { @positive() value: i32; } const t: T = { value: -1 };",
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -748,10 +766,7 @@ fn unique_rejects_an_element_that_is_not_compared_by_value() {
     // `@unique` fell back to a byte compare for an element it could not take
     // apart. An array element is a `{ data, len, cap }` triple, so that compare
     // read the pointers and `[[1, 2], [1, 2]]` passed as unique.
-    assert_error(
-        "interface G { @unique() rows: i32[][]; }",
-        "validator-decorations-invalid-target",
-    );
+    assert_error("interface G { @unique() rows: i32[][]; }", "E3161");
     // An interface whose fields are all comparable by value is still fine, and
     // so are the scalar element types.
     assert_eq!(
@@ -763,14 +778,11 @@ fn unique_rejects_an_element_that_is_not_compared_by_value() {
 #[test]
 fn flags_repeated_bound_validators_as_redundant() {
     // Two `@min` on the same field: the looser one is redundant.
-    assert_error(
-        "interface F { @min(1) @min(5) pageSize: i32; }",
-        "validator-decorations-redundant",
-    );
+    assert_error("interface F { @min(1) @min(5) pageSize: i32; }", "E3164");
     // Same for an upper bound on string length.
     assert_error(
         "interface F { @maxLength(80) @maxLength(120) name: string; }",
-        "validator-decorations-redundant",
+        "E3164",
     );
     // A single bound is fine.
     assert_eq!(
@@ -783,19 +795,19 @@ fn flags_repeated_bound_validators_as_redundant() {
 fn validates_validator_redundancy_and_contradictions() {
     assert_error(
         "interface UserInput { @email() @email(\"invalid e-mail\") email: string; }",
-        "validator-decorations-redundant",
+        "E3164",
     );
     assert_error(
         "interface UserInput { @min(10) @max(5) limit: i32; }",
-        "validator-decorations-contradictory",
+        "E3163",
     );
     assert_error(
         "interface UserInput { @minLength(10) @maxLength(5) name: string; }",
-        "validator-decorations-contradictory",
+        "E3163",
     );
     assert_error(
         "interface UserInput { @equal(1) @notEqual(1) value: i32; }",
-        "validator-decorations-contradictory",
+        "E3163",
     );
 }
 
@@ -835,13 +847,11 @@ fn validates_decorated_object_literal_values_when_literal() {
     assert!(
         default_message_diagnostics
             .iter()
-            .any(
-                |diagnostic| diagnostic.code == "validator-decorations-failed"
-                    && diagnostic.message.contains("@min(5)")
-                    && diagnostic
-                        .message
-                        .contains("value must be greater than or equal to 5")
-            ),
+            .any(|diagnostic| diagnostic.code == "E3165"
+                && diagnostic.message.contains("@min(5)")
+                && diagnostic
+                    .message
+                    .contains("value must be greater than or equal to 5")),
         "expected validator label in default message, got {default_message_diagnostics:#?}"
     );
     let custom_message_diagnostics = diagnostics(
@@ -859,11 +869,9 @@ fn validates_decorated_object_literal_values_when_literal() {
     assert!(
         custom_message_diagnostics
             .iter()
-            .any(
-                |diagnostic| diagnostic.code == "validator-decorations-failed"
-                    && diagnostic.message.contains("@min(5")
-                    && diagnostic.message.contains("limit must be at least 5")
-            ),
+            .any(|diagnostic| diagnostic.code == "E3165"
+                && diagnostic.message.contains("@min(5")
+                && diagnostic.message.contains("limit must be at least 5")),
         "expected custom validator message, got {custom_message_diagnostics:#?}"
     );
     let unicode_message_diagnostics = diagnostics(
@@ -881,11 +889,9 @@ fn validates_decorated_object_literal_values_when_literal() {
     assert!(
         unicode_message_diagnostics
             .iter()
-            .any(
-                |diagnostic| diagnostic.code == "validator-decorations-failed"
-                    && diagnostic.message.contains("Valor mínimo permitido é 5")
-                    && !diagnostic.message.contains("\\u{")
-            ),
+            .any(|diagnostic| diagnostic.code == "E3165"
+                && diagnostic.message.contains("Valor mínimo permitido é 5")
+                && !diagnostic.message.contains("\\u{")),
         "expected decoded unicode validator message, got {unicode_message_diagnostics:#?}"
     );
 }
@@ -905,10 +911,10 @@ fn validates_decorated_inferred_object_literal_values() {
         "#,
     );
     assert!(
-        diagnostics.iter().any(
-            |diagnostic| diagnostic.code == "validator-decorations-failed"
-                && diagnostic.message.contains("limit must be at least 5")
-        ),
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E3165"
+                && diagnostic.message.contains("limit must be at least 5")),
         "expected validator error for inferred interface object, got {diagnostics:#?}"
     );
 }
@@ -956,7 +962,7 @@ fn validates_format_decorators_on_string_literals() {
         const input: Input = { cnpj: "AB.CDE.F12/3456-81" };
         "#,
     ] {
-        assert_error(source, "validator-decorations-failed");
+        assert_error(source, "E3165");
     }
 }
 
@@ -1010,7 +1016,7 @@ fn validates_extended_format_decorators_on_string_literals() {
         r#"interface Input { @e164() value: string; } const input: Input = { value: "15551234567" };"#,
         r#"interface Input { @regex(/^[a-z]+$/) value: string; } const input: Input = { value: "abc123" };"#,
     ] {
-        assert_error(source, "validator-decorations-failed");
+        assert_error(source, "E3165");
     }
 }
 
@@ -1057,7 +1063,7 @@ fn validates_safe_integer_literals_with_tyrus_native_semantics() {
             value: 42.5,
         };
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -1077,15 +1083,13 @@ fn reuses_validator_facts_for_impossible_conditions() {
     );
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "validator-decorations-impossible-condition"
-                && diagnostic.message.contains("value === 0")
+            diagnostic.code == "E3166" && diagnostic.message.contains("value === 0")
         }),
         "expected impossible condition warning, got {diagnostics:#?}"
     );
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "validator-decorations-redundant-condition"
-                && diagnostic.message.contains("value !== 0")
+            diagnostic.code == "E3167" && diagnostic.message.contains("value !== 0")
         }),
         "expected redundant condition warning, got {diagnostics:#?}"
     );
@@ -1110,22 +1114,19 @@ fn reuses_validator_bounds_and_length_facts_for_conditions() {
     );
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "validator-decorations-impossible-condition"
-                && diagnostic.message.contains("count < 1")
+            diagnostic.code == "E3166" && diagnostic.message.contains("count < 1")
         }),
         "expected impossible numeric bound warning, got {diagnostics:#?}"
     );
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "validator-decorations-redundant-condition"
-                && diagnostic.message.contains("count <= 10")
+            diagnostic.code == "E3167" && diagnostic.message.contains("count <= 10")
         }),
         "expected redundant numeric bound warning, got {diagnostics:#?}"
     );
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.code == "validator-decorations-impossible-condition"
-                && diagnostic.message.contains("code.length !== 3")
+            diagnostic.code == "E3166" && diagnostic.message.contains("code.length !== 3")
         }),
         "expected impossible length warning, got {diagnostics:#?}"
     );
@@ -1162,21 +1163,21 @@ fn validates_format_decorators_on_literal_call_arguments() {
         const submit = (@email() email: string): void => {};
         submit("ada.example.com");
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
     assert_error(
         r#"
         const submit = (@cpf() cpf: string): void => {};
         submit("111.111.111-11");
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
     assert_error(
         r#"
         const submit = (@cnpj() cnpj: string): void => {};
         submit("AB.CDE.F12/3456-81");
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -1202,10 +1203,10 @@ fn skips_static_validator_diagnostics_for_dynamic_values() {
     );
     assert!(diagnostics
         .iter()
-        .all(|diagnostic| diagnostic.code != "validator-decorations-failed"));
+        .all(|diagnostic| diagnostic.code != "E3165"));
     assert!(diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.code == "unhandled-throw"));
+        .any(|diagnostic| diagnostic.code == "E3011"));
 }
 
 #[test]
@@ -1221,7 +1222,7 @@ fn validates_decorated_inline_object_literal_values() {
             query: "",
         };
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -1239,7 +1240,7 @@ fn validates_decorated_object_literal_arguments_when_literal() {
             tags: ["a", "b", "c"],
         });
         "#,
-        "validator-decorations-failed",
+        "E3165",
     );
 }
 
@@ -1319,7 +1320,7 @@ fn reports_async_closure_captures_before_codegen() {
     let diagnostics = diagnostics(source);
     let diagnostic = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "async-unsupported-capture")
+        .find(|diagnostic| diagnostic.code == "E3085")
         .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
     assert!(diagnostic.message.contains("`values`"));
     assert_eq!(diagnostic.subject.as_deref(), Some("values"));
@@ -1724,7 +1725,7 @@ fn accepts_abrupt_completions_through_suspending_finally() {
             return total;
         }
         async function throwsThroughFinally(): Promise<void> throws Error {
-            try { throw { message: "boom" }; } catch (error: Error) { throw error; } finally { await pause(); }
+            try { throw { message: "boom", code: "ERR_BOOM" }; } catch (error: Error) { throw error; } finally { await pause(); }
         }
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
@@ -1752,7 +1753,7 @@ fn accepts_recursive_async_try_with_synchronous_handlers() {
 fn accepts_recursive_async_try_with_a_suspending_catch() {
     let source = r#"
         async function step(shouldFail: boolean): Promise<void> throws Error {
-            if (shouldFail) { const failure: Error = { message: "boom" }; throw failure; }
+            if (shouldFail) { const failure: Error = { message: "boom", code: "ERR_BOOM" }; throw failure; }
         }
         async function pause(): Promise<void> {}
         async function run(): Promise<i32> {
@@ -1803,7 +1804,7 @@ fn accepts_recursive_async_try_with_a_suspending_finally() {
 fn accepts_switches_inside_recursive_async_control_flow() {
     let source = r#"
         async function step(shouldFail: boolean): Promise<void> throws Error {
-            if (shouldFail) { const failure: Error = { message: "boom" }; throw failure; }
+            if (shouldFail) { const failure: Error = { message: "boom", code: "ERR_BOOM" }; throw failure; }
         }
         async function run(shouldFail: boolean): Promise<i32> {
             let result: i32 = 0;
@@ -1895,12 +1896,12 @@ fn accepts_recursive_owned_async_parameter_frames() {
     assert!(
         !diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "async-parameter-frame-unsupported"),
+            .any(|diagnostic| diagnostic.code == "E3086"),
         "{diagnostics:#?}"
     );
     assert!(!diagnostics
         .iter()
-        .any(|diagnostic| diagnostic.code == "async-owned-parameter-unsupported"));
+        .any(|diagnostic| diagnostic.code == "E3087"));
 }
 
 #[test]
@@ -1943,58 +1944,46 @@ fn narrows_optional_and_union_payloads_before_the_owned_local_codegen_boundary()
 
 #[test]
 fn rejects_promise_with_wrong_arity() {
-    assert_error(
-        "const value: Promise<i32, string> = 1;",
-        "promise-unknown-type",
-    );
+    assert_error("const value: Promise<i32, string> = 1;", "E3048");
 }
 
 #[test]
 fn rejects_user_declared_promise_type_name() {
-    assert_error("type Promise<T> = T;", "promise-native-shadow");
-    assert_error(
-        "interface Promise<T> { value: T; }",
-        "promise-native-shadow",
-    );
-    assert_error("const Promise = 1;", "promise-native-shadow");
+    assert_error("type Promise<T> = T;", "E3049");
+    assert_error("interface Promise<T> { value: T; }", "E3049");
+    assert_error("const Promise = 1;", "E3049");
 }
 
 #[test]
 fn reserves_native_async_error_type_names() {
-    assert_error(
-        "interface Error { message: string; }",
-        "async-error-native-shadow",
-    );
-    assert_error("type AggregateError = string;", "async-error-native-shadow");
+    assert_error("interface Error { message: string; }", "E3009");
+    assert_error("type AggregateError = string;", "E3009");
 }
 
 #[test]
 fn rejects_imported_promise_alias() {
     assert_error(
         "import { LocalPromise as Promise } from \"./promise\";\n",
-        "promise-native-shadow",
+        "E3049",
     );
 }
 
 #[test]
 fn rejects_user_declared_join_handle_type_name() {
-    assert_error("type JoinHandle<T> = T;", "join-handle-native-shadow");
-    assert_error(
-        "interface JoinHandle<T> { value: T; }",
-        "join-handle-native-shadow",
-    );
-    assert_error("const JoinHandle = 1;", "join-handle-native-shadow");
+    assert_error("type JoinHandle<T> = T;", "E3042");
+    assert_error("interface JoinHandle<T> { value: T; }", "E3042");
+    assert_error("const JoinHandle = 1;", "E3042");
     assert_error(
         "import { LocalJoinHandle as JoinHandle } from \"./tasks\";\n",
-        "join-handle-native-shadow",
+        "E3042",
     );
 }
 
 // `spawn`, `JoinHandle<T>` payload inference, and `.join()` dispatch are
 // covered end to end in `tests/async_runtime.rs`: `TypeChecker::check_program`
 // in isolation (the `diagnostics` helper above) never resolves native module
-// imports like `tyrus:task` — that wiring lives in `analysis.rs`'s
-// project-level pass — so a unit test here cannot exercise `import { spawn }
+// imports like `tyrus:task`, that wiring lives in `analysis.rs`'s
+// project-level pass, so a unit test here cannot exercise `import { spawn }
 // from "tyrus:task"` meaningfully.
 
 #[test]
@@ -2063,17 +2052,14 @@ fn rejects_panic_redeclaration_as_an_ambient_builtin() {
 
 #[test]
 fn rejects_async_function_without_promise_return() {
-    assert_error(
-        "async function load(): i32 { return 42; }",
-        "async-missing-promise-return",
-    );
+    assert_error("async function load(): i32 { return 42; }", "E3003");
 }
 
 #[test]
 fn rejects_await_outside_async_function() {
     assert_error(
         "const load = (value: Promise<i32>): i32 => await value;",
-        "async-await-outside-async",
+        "E3000",
     );
 }
 
@@ -2081,7 +2067,7 @@ fn rejects_await_outside_async_function() {
 fn rejects_await_in_a_synchronous_function_nested_in_an_async_function() {
     assert_error(
         "async function outer(): Promise<void> { function inner(value: Promise<i32>): i32 { return await value; } }",
-        "async-await-outside-async",
+        "E3000",
     );
 }
 
@@ -2089,7 +2075,7 @@ fn rejects_await_in_a_synchronous_function_nested_in_an_async_function() {
 fn rejects_await_on_non_promise_value() {
     assert_error(
         "async function load(value: i32): Promise<i32> { return await value; }",
-        "async-await-non-promise",
+        "E3001",
     );
 }
 
@@ -2097,7 +2083,7 @@ fn rejects_await_on_non_promise_value() {
 fn rejects_external_thenables_with_a_dedicated_diagnostic() {
     assert_error(
         "interface Thenable { then: (value: i32) => void; } async function load(value: Thenable): Promise<void> { await value; }",
-        "async-external-thenable",
+        "E3008",
     );
 }
 
@@ -2108,7 +2094,7 @@ fn types_native_promise_static_and_instance_methods() {
         function testCapability(): void {
             const capability = Promise.withResolvers<i32>();
             capability.resolve(42);
-            capability.reject({ message: "expected" });
+            capability.reject({ message: "expected", code: "ERR_EXPECTED" });
         }
         async function main(): Promise<void> {
             const direct = Promise.resolve(21);
@@ -2120,7 +2106,7 @@ fn types_native_promise_static_and_instance_methods() {
             const settled = Promise.allSettled([ready(), ready()]);
             const fastest = Promise.race([ready(), ready()]);
             const first = Promise.any([ready(), ready()]);
-            const explicitlyRejected = Promise.reject<i32>({ message: "expected" });
+            const explicitlyRejected = Promise.reject<i32>({ message: "expected", code: "ERR_EXPECTED" });
             await finalized;
             await combined;
             await settled;
@@ -2137,11 +2123,11 @@ fn types_native_promise_static_and_instance_methods() {
 fn reports_async_specific_return_diagnostics() {
     assert_error(
         "async function load(): Promise<i32> { return \"wrong\"; }",
-        "async-return-type-mismatch",
+        "E3296",
     );
     assert_error(
         "async function load(flag: boolean): Promise<i32> { if (flag) { return 42; } }",
-        "async-missing-return",
+        "E3004",
     );
 }
 
@@ -2157,7 +2143,7 @@ fn keeps_sync_return_diagnostics_inside_async_functions() {
 fn rejects_a_discarded_async_function_promise() {
     assert_error(
         "async function load(): Promise<void> {} async function main(): Promise<void> { load(); }",
-        "async-unused-promise",
+        "E3005",
     );
     assert_eq!(
         diagnostics(
@@ -2182,7 +2168,7 @@ fn promise_reject_requires_a_native_error_reason() {
     assert_error("const rejected = Promise.reject(42);", "E0308");
     assert_eq!(
         diagnostics(
-            "const failure: Error = { message: \"boom\" }; const rejected = Promise.reject(failure);"
+            "const failure: Error = { message: \"boom\", code: \"ERR_BOOM\" }; const rejected = Promise.reject(failure);"
         ),
         Vec::<CheckDiagnostic>::new()
     );
@@ -3319,8 +3305,8 @@ fn warns_about_a_loop_in_an_async_function_that_never_yields() {
     let diagnostics = diagnostics(source);
     let warning = diagnostics
         .iter()
-        .find(|diagnostic| diagnostic.code == "tasks-busy-wait-async")
-        .unwrap_or_else(|| panic!("expected tasks-busy-wait-async, got {diagnostics:#?}"));
+        .find(|diagnostic| diagnostic.code == "E3032")
+        .unwrap_or_else(|| panic!("expected E3032, got {diagnostics:#?}"));
     assert_eq!(warning.severity, CheckSeverity::Warning);
     assert!(
         warning.help.iter().any(|help| help.contains("`await`")),
@@ -3340,7 +3326,7 @@ fn accepts_a_loop_that_awaits_inside_its_body() {
             }
         }
     "#;
-    assert_no_diagnostic(source, "tasks-busy-wait-async");
+    assert_no_diagnostic(source, "E3032");
 }
 
 #[test]
@@ -3354,7 +3340,7 @@ fn accepts_a_loop_that_can_break_out_of_itself() {
             }
         }
     "#;
-    assert_no_diagnostic(source, "tasks-busy-wait-async");
+    assert_no_diagnostic(source, "E3032");
 }
 
 #[test]
@@ -3368,7 +3354,7 @@ fn accepts_a_do_while_that_returns_from_its_body() {
             } while (true);
         }
     "#;
-    assert_no_diagnostic(source, "tasks-busy-wait-async");
+    assert_no_diagnostic(source, "E3032");
 }
 
 /// The lint is about starving the executor, which a synchronous function
@@ -3383,7 +3369,7 @@ fn leaves_a_never_ending_loop_in_a_synchronous_function_alone() {
             }
         }
     "#;
-    assert_no_diagnostic(source, "tasks-busy-wait-async");
+    assert_no_diagnostic(source, "E3032");
 }
 
 /// A loop with a real condition usually ends, and a lint that fires on
@@ -3398,11 +3384,11 @@ fn leaves_a_loop_with_a_real_condition_alone() {
             }
         }
     "#;
-    assert_no_diagnostic(source, "tasks-busy-wait-async");
+    assert_no_diagnostic(source, "E3032");
 }
 
 /// A closure that escapes gets a copy of what it captured, so a write inside it
-/// is discarded. The diagnostic has to land on that write — not on the closure,
+/// is discarded. The diagnostic has to land on that write, not on the closure,
 /// and not on some later mention of the same name.
 #[test]
 fn e0436_anchors_on_the_discarded_write() {
@@ -3462,8 +3448,8 @@ fn e0436_leaves_a_confined_closure_alone() {
     );
 }
 
-/// Reading a capture from an escaping closure is well defined — it is the value
-/// at the moment the closure was built — so only writes are reported.
+/// Reading a capture from an escaping closure is well defined, it is the value
+/// at the moment the closure was built, so only writes are reported.
 #[test]
 fn e0436_does_not_fire_on_a_read_only_capture() {
     let source = r#"
@@ -3584,7 +3570,7 @@ fn does_not_infer_a_for_counter_from_an_unrecognised_bound() {
 /// `Readonly<T>` refuses a mutation two levels down, not just at the surface.
 ///
 /// It used to set only each field's flag, so this exact program compiled and
-/// mutated a value the type promised was frozen — with no diagnostic at all.
+/// mutated a value the type promised was frozen, with no diagnostic at all.
 /// The plan for the utility type says in three places that it is recursive, and
 /// warns that TypeScript's is shallow; the implementation was TypeScript's.
 #[test]
@@ -4049,4 +4035,522 @@ fn does_not_use_a_shadowed_constant_to_prove_an_array_reassignment() {
             .any(|diagnostic| diagnostic.code == "E0606"),
         "a parameter may differ from the outer constant"
     );
+}
+
+/// `exec(command, args?)` is documented with an optional argument list, and
+/// the loader declares it as `Type::Optional`, but native arity comes from the
+/// `native_optional_trailing_param_count` table, where `exec` was missing.
+#[test]
+fn exec_accepts_a_call_without_its_optional_argument_list() {
+    let source = r#"
+        const main = (): void => {
+            const child: ChildProcess = __tyrus_process_exec("cat");
+            console.log(child.pid);
+        };
+    "#;
+    let arity: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E0061")
+        .collect();
+    assert!(arity.is_empty(), "unexpected arity diagnostic: {arity:#?}");
+}
+
+/// A synchronous error carries its type and an inner `catch` that does not
+/// name it passes it on, so an outer `catch` that names the effect handles a
+/// call the inner one does not.
+#[test]
+fn an_outer_catch_that_names_the_effect_handles_a_synchronous_call() {
+    let source = r#"
+        interface ReadError { code: string; message: string; }
+        interface WriteError { code: string; message: string; }
+
+        function read(): i32 throws ReadError {
+            return 1;
+        }
+
+        function write(): i32 throws WriteError {
+            return 2;
+        }
+
+        const main = (): void => {
+            try {
+                try {
+                    console.log(read());
+                    console.log(write());
+                } catch (error: ReadError) {
+                    console.log(error.code);
+                }
+            } catch (error: WriteError) {
+                console.log(error.code);
+            }
+        };
+    "#;
+    let unhandled: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E3011")
+        .collect();
+    assert!(
+        unhandled.is_empty(),
+        "the outer catch handles it: {unhandled:#?}"
+    );
+}
+
+/// A rejected `await` is still bound by the innermost `catch`: the asynchronous
+/// lowering does not pass a rejection on, and the help says so.
+#[test]
+fn an_awaited_rejection_reaches_the_outer_catch_that_names_it() {
+    let source = r#"
+        interface ReadError { code: string; message: string; }
+        interface WriteError { code: string; message: string; }
+
+        async function read(): Promise<i32> throws ReadError {
+            return 1;
+        }
+
+        async function write(): Promise<i32> throws WriteError {
+            return 2;
+        }
+
+        async function main(): Promise<void> {
+            try {
+                try {
+                    console.log(await read());
+                    console.log(await write());
+                } catch (error: ReadError) {
+                    console.log(error.code);
+                }
+            } catch (error: WriteError) {
+                console.log(error.code);
+            }
+        }
+    "#;
+    // The inner `catch` does not name `WriteError`, so the rejection goes on
+    // to the outer `try`, whose `catch` does.
+    let unhandled: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E3011")
+        .collect();
+    assert!(unhandled.is_empty(), "unexpected E3011: {unhandled:#?}");
+}
+
+/// A closure body runs whenever the closure is called, possibly after the
+/// `try` around its declaration has finished, so that `catch` does not cover
+/// what the body throws.
+#[test]
+fn a_try_around_a_closure_declaration_does_not_handle_the_closure_body() {
+    let source = r#"
+        function risky(): i32 throws string {
+            throw "boom";
+        }
+
+        const main = (): void => {
+            try {
+                const run = (): void => {
+                    console.log(risky());
+                };
+                console.log("declared");
+            } catch (error: string) {
+                console.log(error);
+            }
+        };
+    "#;
+    assert_error(source, "E3011");
+}
+
+/// Both interfaces declare `code` and `message` with the same types, so a
+/// union of them has those fields in common.
+#[test]
+fn a_union_of_interfaces_exposes_the_fields_they_share() {
+    let source = r#"
+        interface ReadError { code: string; message: string; }
+        interface WriteError { code: string; message: string; }
+
+        function describe(error: ReadError | WriteError): string {
+            return error.code + error.message;
+        }
+
+        const main = (): void => {
+            console.log("ok");
+        };
+    "#;
+    let missing: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E0609")
+        .collect();
+    assert!(missing.is_empty(), "unexpected E0609: {missing:#?}");
+}
+
+/// A thrown value carries its type, so an outer `catch` that accepts it handles
+/// a `throw` the innermost `catch` does not.
+#[test]
+fn a_throw_an_outer_catch_accepts_is_handled_by_it() {
+    let source = r#"
+        interface ReadError { code: string; message: string; }
+        interface WriteError { code: string; message: string; }
+
+        const main = (): void => {
+            try {
+                try {
+                    const failure: WriteError = { code: "ERR_WRITE", message: "cannot write" };
+                    throw failure;
+                } catch (error: ReadError) {
+                    console.log(error.code);
+                }
+            } catch (error: WriteError) {
+                console.log(error.code);
+            }
+        };
+    "#;
+    let mismatches: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| matches!(diagnostic.code, "E0308" | "E3011"))
+        .collect();
+    assert!(
+        mismatches.is_empty(),
+        "the outer catch accepts it: {mismatches:#?}"
+    );
+}
+
+/// With no `catch` that accepts the value and no `throws` declaring it, the
+/// `throw` is still compared with the innermost `catch`.
+#[test]
+fn a_throw_no_catch_accepts_is_refused() {
+    let source = r#"
+        interface ReadError { code: string; message: string; }
+        interface WriteError { code: string; message: string; }
+
+        const main = (): void => {
+            try {
+                const failure: WriteError = { code: "ERR_WRITE", message: "cannot write" };
+                throw failure;
+            } catch (error: ReadError) {
+                console.log(error.code);
+            }
+        };
+    "#;
+    let mismatches: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E0308")
+        .collect();
+    assert!(!mismatches.is_empty(), "expected the throw to be refused");
+}
+
+const WEBSOCKET_PRELUDE: &str = "interface WebSocket {}\ninterface WebSocketMessage { binary: boolean; text: string; bytes: u8[]; }\ninterface HttpError { code: string; message: string; }\n";
+
+#[test]
+fn a_websocket_route_handler_must_take_the_socket_and_return_a_void_promise() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}function wrong(value: i32): void {{}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: wrong }});"
+    );
+    assert_error(&source, "E0308");
+}
+
+#[test]
+fn a_websocket_route_without_a_handler_is_refused() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}const app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ origins: [\"https://example.com\"] }});"
+    );
+    assert_error(&source, "E2741");
+}
+
+#[test]
+fn a_websocket_route_option_it_does_not_know_is_refused() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: chat, body: 1 }});"
+    );
+    assert_error(&source, "E0609");
+}
+
+#[test]
+fn a_websocket_route_is_refused_without_the_socket_type_in_scope() {
+    let source = "async function chat(socket: i32): Promise<void> {}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", { handler: chat });";
+    assert_error(source, "E0412");
+}
+
+#[test]
+fn a_websocket_receive_that_can_fail_must_be_handled() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{\n    const message: WebSocketMessage? = await socket.receive();\n}}"
+    );
+    assert_error(&source, "E3011");
+}
+
+#[test]
+fn a_websocket_method_that_does_not_exist_is_refused() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{\n    socket.broadcast(\"hello\");\n}}"
+    );
+    assert_error(&source, "E0599");
+}
+
+#[test]
+fn a_well_formed_websocket_route_and_handler_are_accepted() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> throws HttpError {{\n    const message: WebSocketMessage? = await socket.receive();\n    const closeCode: i32? = socket.closeCode();\n    await socket.sendText(socket.protocol());\n    await socket.close();\n}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: chat, origins: [\"https://example.com\"], subprotocols: [\"chat\"], maxMessageBytes: 65536 }});"
+    );
+    let found = diagnostics(&source);
+    assert!(
+        // `HttpRouter` itself is not declared by this harness, which the other
+        // router tests here tolerate as well; everything about the socket must
+        // be accepted.
+        found.iter().all(|diagnostic| {
+            (diagnostic.code == "E0412" && diagnostic.message.contains("HttpRouter"))
+                || !matches!(
+                    diagnostic.code.as_ref(),
+                    "E0308" | "E0412" | "E0599" | "E0609" | "E2741" | "E3011"
+                )
+        }),
+        "unexpected diagnostics: {found:#?}"
+    );
+}
+
+#[test]
+fn a_websocket_route_config_accepts_only_a_rate_limit() {
+    let source = format!(
+        "{WEBSOCKET_PRELUDE}async function chat(socket: WebSocket): Promise<void> {{}}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.ws(\"/chat\", {{ handler: chat, config: {{ bodyLimit: \"1mb\" }} }});"
+    );
+    let found = diagnostics(&source);
+    assert!(
+        found.iter().any(
+            |diagnostic| diagnostic.code == "E0609" && diagnostic.message.contains("bodyLimit")
+        ),
+        "expected the unknown option to be refused: {found:#?}"
+    );
+}
+
+#[test]
+fn docs_options_are_checked_and_an_unknown_one_is_refused() {
+    let accepted = "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ path: \"/reference\", title: \"Users API\", version: \"2.0.0\", description: \"Users\" });\napp.docs();";
+    let found = diagnostics(accepted);
+    assert!(
+        found
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_ref(), "E0308" | "E0609" | "E0061")),
+        "unexpected diagnostics: {found:#?}"
+    );
+    assert_error(
+        "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ roles: [] });",
+        "E0609",
+    );
+    assert_error(
+        "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ title: 1 });",
+        "E0308",
+    );
+}
+
+#[test]
+fn docs_auth_is_a_literal_naming_its_schemes() {
+    let accepted = "const app: HttpRouter = __tyrus_http_createRouter();\napp.docs({ auth: { bearer: true, bearerFormat: \"JWT\", apiKey: { name: \"x-api-key\", in: \"header\" }, oauth2: { authorizationUrl: \"https://auth.example.com/authorize\", tokenUrl: \"https://auth.example.com/token\", scopes: [\"read\"] } }, css: \".topbar { display: none; }\" });";
+    let found = diagnostics(accepted);
+    assert!(
+        found
+            .iter()
+            .all(|diagnostic| !matches!(diagnostic.code.as_ref(), "E0308" | "E0609" | "E2741")),
+        "unexpected diagnostics: {found:#?}"
+    );
+    let router = "const app: HttpRouter = __tyrus_http_createRouter();\n";
+    assert_error(
+        &format!("{router}app.docs({{ auth: {{ bearer: true, basic: true }} }});"),
+        "E0609",
+    );
+    assert_error(
+        &format!(
+            "{router}app.docs({{ auth: {{ bearerFormat: \"JWT\", apiKey: {{ name: \"k\", in: \"header\" }} }} }});"
+        ),
+        "E0308",
+    );
+    assert_error(
+        &format!("{router}app.docs({{ auth: {{ apiKey: {{ name: \"k\", in: \"body\" }} }} }});"),
+        "E0308",
+    );
+    assert_error(
+        &format!(
+            "{router}app.docs({{ auth: {{ oauth2: {{ authorizationUrl: \"https://a\" }} }} }});"
+        ),
+        "E2741",
+    );
+    assert_error(&format!("{router}app.docs({{ auth: {{}} }});"), "E0308");
+    assert_error(&format!("{router}app.docs({{ css: 1 }});"), "E0308");
+}
+
+#[test]
+fn a_catch_without_an_annotation_handles_an_error_and_reads_its_code() {
+    let source = r#"
+        function risky(): void throws Error {
+            const failure: Error = { message: "boom", code: "ERR_BOOM" };
+            throw failure;
+        }
+        function run(): string {
+            try {
+                risky();
+            } catch (error) {
+                return error.code + ": " + error.message;
+            }
+            return "";
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn a_catch_without_an_annotation_does_not_handle_a_thrown_string() {
+    // `catch (error)` binds `Error`; a `string` needs `catch (error: string)`.
+    let source = r#"
+        function risky(): void throws string {
+            throw "boom";
+        }
+        function run(): void {
+            try {
+                risky();
+            } catch (error) {
+                console.log(error.message);
+            }
+        }
+    "#;
+    assert_error(source, "E3011");
+}
+
+#[test]
+fn an_async_return_literal_missing_a_field_names_the_field() {
+    // The same `E2741` a synchronous `return` reports, instead of a bare
+    // mismatch that does not say which field is absent.
+    assert_error(
+        "async function reason(): Promise<Error> { return { message: \"async failure\" }; }",
+        "E2741",
+    );
+}
+
+#[test]
+fn a_catch_without_an_annotation_handles_a_native_module_error() {
+    // A native module error is an `Error`, so `catch (error)` handles the
+    // effect and reads its `code`.
+    let source = r#"
+        interface FsError { code: string; message: string; }
+        function readFileSync(path: string): string throws FsError {
+            return path;
+        }
+        function run(): string {
+            try {
+                return readFileSync("config.json");
+            } catch (error) {
+                return error.code;
+            }
+        }
+    "#;
+    let unhandled: Vec<_> = diagnostics(source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code == "E3011")
+        .collect();
+    assert!(unhandled.is_empty(), "{unhandled:#?}");
+}
+
+#[test]
+fn an_interface_that_extends_error_is_handled_by_a_catch_without_an_annotation() {
+    let source = r#"
+        interface WriteError extends Error { path: string; }
+        function write(): void throws WriteError {
+            const failure: WriteError = { message: "disk is full", code: "ERR_WRITE", path: "a.txt" };
+            throw failure;
+        }
+        function run(): string {
+            try {
+                write();
+            } catch (error) {
+                return error.code;
+            }
+            return "";
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn is_narrows_a_caught_error_to_its_subtype() {
+    let source = r#"
+        interface WriteError extends Error { path: string; }
+        function write(): void throws WriteError {
+            const failure: WriteError = { message: "disk is full", code: "ERR_WRITE", path: "a.txt" };
+            throw failure;
+        }
+        function run(): string {
+            try {
+                write();
+            } catch (error) {
+                if (error is WriteError) {
+                    return error.path;
+                }
+                return error.code;
+            }
+            return "";
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn is_refuses_a_type_an_error_can_never_be() {
+    let source = r#"
+        interface Point { x: i32; y: i32; }
+        function run(): boolean {
+            try {
+                return false;
+            } catch (error) {
+                return error is Point;
+            }
+        }
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn is_on_an_error_that_did_not_come_from_a_catch_is_refused() {
+    let source = r#"
+        interface WriteError extends Error { path: string; }
+        function describe(error: Error): boolean {
+            return error is WriteError;
+        }
+    "#;
+    assert_error(source, "E3297");
+}
+
+#[test]
+fn a_throwing_function_is_refused_where_the_function_type_does_not_declare_it() {
+    let source = r#"
+        function failText(): void throws string {
+            throw "boom";
+        }
+        const run = (action: () => void): void => {
+            action();
+        };
+        const main = (): void => {
+            run(failText);
+        };
+    "#;
+    assert_error(source, "E3298");
+}
+
+#[test]
+fn a_function_type_that_declares_throws_requires_handling_its_call() {
+    let handled = r#"
+        function failText(): void throws string {
+            throw "boom";
+        }
+        const run = (action: () => void throws string): void => {
+            try {
+                action();
+            } catch (error: string) {
+                console.log(error);
+            }
+        };
+        const main = (): void => {
+            run(failText);
+        };
+    "#;
+    assert_eq!(diagnostics(handled), Vec::<CheckDiagnostic>::new());
+    let unhandled = r#"
+        const run = (action: () => void throws string): void => {
+            action();
+        };
+    "#;
+    assert_error(unhandled, "E3011");
 }

@@ -64,7 +64,7 @@ export async function load(shortId: string): Promise<string> {
 /// Read a decompressed snippet, refusing one that expands past the limit.
 ///
 /// The server enforces the same bound on the way in, but a link is opened by
-/// whoever receives it — so the browser does not take the stored size on trust.
+/// whoever receives it, so the browser does not take the stored size on trust.
 /// Aborting mid-stream is what keeps a crafted payload from allocating first
 /// and being measured second.
 async function readBounded(stream: ReadableStream<Uint8Array>): Promise<string> {

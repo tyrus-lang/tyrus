@@ -48,6 +48,8 @@ description: Tipos de handle, pacote, endereço e erro exportados por tyrus:net.
 
 `NetError` é o tipo de erro recuperável das operações assíncronas de rede.
 
+`NetError` é um `Error`: um `catch (error)` sem anotação o recebe, e `error is NetError` estreita o binding para ele, com todos os campos de `NetError`.
+
 | Campo | Tipo | Descrição |
 |-------|------|-----------|
 | `code` | `string` | Código estável legível por máquina, como `"ERR_NET_TIMEOUT"`. |
@@ -81,6 +83,7 @@ description: Tipos de handle, pacote, endereço e erro exportados por tyrus:net.
 | `shutdown` | `() => Promise<void>` | Fecha o lado de escrita mantendo o lado de leitura. |
 | `localAddress` | `() => string` | Retorna o endereço local do socket. |
 | `peerAddress` | `() => string` | Retorna o endereço remoto do socket. |
+| `stream` | `() => Promise<DuplexStream<u8[], u8[]>>` | Entrega a conexão a um duplex de bytes limitado; fechar o lado de escrita encerra só a direção de escrita. Depois disso, `read`, `write` e `shutdown` rejeitam com `ERR_NET_STREAMED`. |
 | `close` | `() => void` | Fecha o stream e interrompe I/O pendente. |
 
 <!-- @include: ../../../.fragments/modules/net/types/tcpstream-methods.md -->

@@ -3,7 +3,7 @@
 #
 # `cargo test` runs one test binary at a time, which left them most of the
 # machine by accident. `cargo nextest` schedules every test in the workspace in
-# a single pool — which is what makes it worth using — and under that load the
+# a single pool (which is what makes it worth using) and under that load the
 # PTY tests stopped reaching their prompt inside the two-second kill timeout:
 # twelve failed at once in the first run, and three in the next, each burning
 # the full 20-second wait. Every one of them passes in isolation in under
@@ -12,7 +12,7 @@
 # Two settings, because the first attempt fixed the wrong half. `max-threads`
 # stops these tests from running against *each other*, which was not the
 # problem: they kept timing out while the rest of the suite saturated the
-# machine around them. `threads-required` is what addresses that — nextest
+# machine around them. `threads-required` is what addresses that, nextest
 # reserves the whole thread budget for one of these at a time, so nothing else
 # is scheduled alongside. They run alone, which is the condition they were
 # written under and which their 20-second prompt timeout assumes.

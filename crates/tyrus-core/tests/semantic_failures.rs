@@ -159,7 +159,7 @@ fn accepts_definitely_assigned_deferred_variables() {
         "const run = (): void => { let x: i32; do { x = 1; } while (false); console.log(x); };",
         // Assigned from a function result (e.g. an API call).
         "const fetch = (): i32 => { return 1; }; const run = (): void => { let x: i32; x = fetch(); console.log(x); };",
-        // Assigned inside a closure — not tracked, so never falsely flagged.
+        // Assigned inside a closure, not tracked, so never falsely flagged.
         "const run = (): void => { let x: i32; const assign = (): void => { x = 5; }; assign(); console.log(x); };",
     ];
     for source in ok {
@@ -192,27 +192,12 @@ fn rejects_semantically_invalid_programs() {
     let cases = [
         ("const value: i32 = \"text\";", "E0308"),
         ("const value: i32 = 1 + false;", "E0369"),
-        (
-            "const f = (x: i32): i32 => x; f();",
-            "E0061",
-        ),
-        (
-            "const f = (x: i32): i32 => x; f(\"x\");",
-            "E0308",
-        ),
-        (
-            "const f = (): i32 => { return \"x\"; };",
-            "E0308",
-        ),
-        (
-            "const f = (): i32 => { const x: i32 = 1; };",
-            "E0310",
-        ),
+        ("const f = (x: i32): i32 => x; f();", "E0061"),
+        ("const f = (x: i32): i32 => x; f(\"x\");", "E0308"),
+        ("const f = (): i32 => { return \"x\"; };", "E0308"),
+        ("const f = (): i32 => { const x: i32 = 1; };", "E0310"),
         ("missing();", "E0425"),
-        (
-            "const id: i32 = 42; const m = `Valor: ${id:.2f}`;",
-            "E0717",
-        ),
+        ("const id: i32 = 42; const m = `Valor: ${id:.2f}`;", "E0717"),
         (
             "const pi: f64 = 3.14; const m = `Valor: ${pi:04d}`;",
             "E0717",
@@ -250,7 +235,7 @@ fn rejects_semantically_invalid_programs() {
             "const value: string? = \"x\"; const forced: string = value!;",
             "E0716",
         ),
-        ("const value: string = null;", "unsupported-null-literal"),
+        ("const value: string = null;", "E3080"),
         (
             "const main = (): void => { let value: boolean = true; value &&= 1; };",
             "E0308",
@@ -289,7 +274,7 @@ fn rejects_semantically_invalid_programs() {
         ),
         (
             "interface Request { name?: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { response: { 200: Response }, handler: handler });",
-            "http-reply-required",
+            "E3108",
         ),
         (
             "interface Request { name: string; } interface Response { ok: boolean; } const handler = (request: &Request): Response => ({ ok: true }); const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { response: { 200: Response } });",
@@ -303,8 +288,12 @@ fn rejects_semantically_invalid_programs() {
             "interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { body: MissingBody, response: { 200: Response }, handler: (request) => ({ ok: true }) });",
             "E0308",
         ),
+        // Reading a channel the route never declared. The handler takes
+        // `(request, reply)` on purpose: written with one parameter it is the
+        // wrong shape outright, and `E3108` says so instead, which is right but
+        // would leave this property untested.
         (
-            "interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { response: { 200: Response }, handler: (request) => ({ ok: request.body.name }) });",
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: request.body.name }); } });",
             "E0609",
         ),
         (
@@ -325,27 +314,235 @@ fn rejects_semantically_invalid_programs() {
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(200).send({ ok: true }); } });",
-            "http-no-raw-status-code",
+            "E3107",
         ),
         (
             "enum HttpStatus { Ok = 200, Created = 201 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Created).send({ ok: true }); } });",
-            "http-undeclared-response-status",
+            "E3106",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send('wrong'); } });",
-            "http-response-type-mismatch",
+            "E3105",
         ),
         (
             "enum HttpStatus { NoContent = 204 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.delete('/users', { response: { 204: Response }, handler: (request, reply) => { reply.status(HttpStatus.NoContent).send({ ok: true }); } });",
-            "http-response-type-mismatch",
+            "E0308",
+        ),
+        (
+            "enum HttpStatus { NoContent = 204 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.delete('/users', { response: { 204: Response }, handler: (request, reply) => { reply.status(HttpStatus.NoContent).send(); } });",
+            "E0308",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: void }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send(); } });",
+            "E0308",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.send({ ok: true }); } });",
+            "E3101",
+        ),
+        (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.trustedProxies(['10.0.0.0/33']);",
+            "E3116",
+        ),
+        // A mutable root can be reassigned between the test and the read, so
+        // the field is not proved present and stays optional.
+        (
+            "interface Q { name?: string; } const take = (value: string): string => value; const main = (): void => { let q: Q = { name: 'Ada' }; if (q.name) { console.log(take(q.name)); } };",
+            "E0308",
+        ),
+        (
+            "interface HttpReply<T> {} interface Tag { name: string; } interface CreateBody { name: string; tags?: Tag[]; } interface Created { name: string; } enum HttpStatus { Created = 201 } const app: HttpRouter = __tyrus_http_createRouter(); app.post('/users', { body: CreateBody, response: { 201: Created }, handler: (request, reply) => { reply.status(HttpStatus.Created).send({ name: 'x' }); } });",
+            "E0308",
+        ),
+        (
+            "interface HttpServer {} const app: HttpRouter = __tyrus_http_createRouter(); const run = (): void => { const server: HttpServer = app.start(3000); server.stop(); };",
+            "E0599",
+        ),
+        // Binding can fail for reasons the environment decides, so a `listen`
+        // whose failure nobody handles is refused before it can start.
+        (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000);",
+            "E3011",
+        ),
+        (
+            "interface HttpError { code: string; message: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(70000);",
+            "E3111",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const options: ServerOptions = { host: '127.0.0.1' }; const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, options);",
+            "E3113",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { requestTimeout: '10 fortnights' });",
+            "E3112",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { host: 'not-an-address' });",
+            "E3112",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxConcurrentRequests: 0 });",
+            "E3112",
+        ),
+        // `copy()` duplicates a value that owns a buffer. A `Copy` scalar has
+        // nothing to duplicate, and offering the method there would suggest
+        // something happens.
+        (
+            "const main = (): void => { const n: i32 = 1; const m: i32 = n.copy(); };",
+            "E0599",
+        ),
+        // It takes no arguments: `copy(2)` is not a partial copy of anything.
+        (
+            "const main = (): void => { const a: i32[] = [1, 2]; const b: i32[] = a.copy(2); };",
+            "E0061",
+        ),
+        // Both slowloris defences have no "off": the value that disables them is
+        // the attack they exist to stop.
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { headerTimeout: '0s' });",
+            "E3112",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { headerTimeout: '2 fortnights' });",
+            "E3112",
+        ),
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxHeaderSize: 'off' });",
+            "E3112",
+        ),
+        // Below the parser's own minimum the server would not start at all, so
+        // the value is refused while the literal is still visible.
+        (
+            "interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxHeaderSize: '1kb' });",
+            "E3112",
+        ),
+        // An enum whose members carry payloads has no single value to be on the
+        // wire, and the refusal names the field rather than only the schema.
+        (
+            "interface HttpReply<T> {} enum Shape { Circle(f64), Square(f64) } interface Body { shape: Shape; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/x', { response: { 200: Body }, handler: (request: Body, reply: HttpReply<Body>): void => {} });",
+            "E0308",
+        ),
+        // A connection limit of zero is a server that accepts nobody, which is
+        // never what a program that wrote a limit meant.
+        (
+            "interface ServerOptions { host?: string; maxConnections?: i32; keepAlive?: boolean; tls?: TlsOptions; } interface TlsOptions { cert: string; key: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { maxConnections: 0 });",
+            "E3112",
+        ),
+        // A certificate has to name a file. An empty path names nothing, and
+        // the failure would otherwise arrive at startup.
+        (
+            "interface ServerOptions { host?: string; maxConnections?: i32; keepAlive?: boolean; tls?: TlsOptions; } interface TlsOptions { cert: string; key: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { tls: { cert: '', key: 'server.key' } });",
+            "E3112",
+        ),
+        // `tls` carries a named type, so writing it without importing that type
+        // names the missing import instead of failing as a shape mismatch.
+        (
+            "interface ServerOptions { host?: string; tls?: TlsOptions; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000, { tls: { cert: 'a.crt', key: 'a.key' } });",
+            "E0412",
+        ),
+        // The server-wide rate limit is checked exactly like a route's own. It
+        // is set on the router rather than in `listen` options, beside `cors`
+        // and `trustedProxies`.
+        (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20 });",
+            "E2741",
+        ),
+        (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 0, timeWindow: '1 minute' });",
+            "E0707",
+        ),
+        (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, globalMax: 0, timeWindow: '1 minute' });",
+            "E0707",
+        ),
+        (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, ban: -1, timeWindow: '1 minute' });",
+            "E0707",
+        ),
+        (
+            "interface RateLimit { max: i32; timeWindow: string; ban?: i32; banWindow?: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, banWindow: '1 minute', timeWindow: '1 minute' });",
+            "E2741",
+        ),
+        (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, timeWindow: '2 fortnights' });",
+            "E3115",
+        ),
+        (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.rateLimit({ max: 20, timeWindow: '1 minute', key: 'authorization' });",
+            "E0609",
+        ),
+        // A route no longer keys its limit by a header either.
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { rateLimit: { max: 20, timeWindow: '1 minute', key: 'authorization' } }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0609",
+        ),
+        (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.trustedProxies(['not-an-address']);",
+            "E3116",
+        ),
+        (
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.trustedProxies(['10.0.0.0/8'], 'x client ip');",
+            "E3117",
+        ),
+        (
+            "interface HttpReply<T> {} interface Response { ok: boolean; } enum HttpStatus { Ok = 200 } const handler = (request: MissingRequest, reply: HttpReply<Response>): void => { reply.status(HttpStatus.Ok).send({ ok: true }); }; const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
+            "E3110",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.header('x demo', 'ok').status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E3117",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.header('set-cookie', 'a=b').status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E3118",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.appendHeader('Content-Length', '1').status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E3118",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.removeHeader('transfer-encoding').status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E3118",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.header('x-demo', 'ok').send({ ok: true }); } });",
+            "E3101",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { return reply.send({ ok: true }); } });",
+            "E3101",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok); } });",
-            "http-missing-send",
+            "E3102",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.setCookie('session', 1).status(HttpStatus.Ok).send({ ok: true }); } });",
             "E0308",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.setCookie('session', 'abc', {}).status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0412",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.setCookies([{ name: 'session', value: 'abc' }]).status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0412",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface HttpCookie { name: string; value: string; } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.setCookies(['session']).status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0308",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.clearCookies('session').status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0061",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.header('x-request-id', 1).status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0308",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).appendHeader('link', 'next').send({ ok: true }); } });",
+            "E0599",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).setCookie('session', 'abc').send({ ok: true }); } });",
@@ -353,55 +550,81 @@ fn rejects_semantically_invalid_programs() {
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.error('wrong'); } });",
-            "E0308",
+            "E0599",
         ),
         (
-            "enum HttpStatus { Conflict = 409 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.error(HttpError.custom(HttpStatus.Conflict, 'Invalid-Code', 'Invalid')); } });",
-            "http-invalid-error-code",
+            "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.cors({ origin: ['*'], methods: ['GET'], allowedHeaders: [], exposedHeaders: [], credentials: true, maxAge: 0 });",
+            "E2742",
+        ),
+        // A wildcard header list is refused for the same reason as a wildcard
+        // origin: a browser rejects the pair outright.
+        (
+            "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.cors({ origin: ['https://example.com'], methods: ['GET'], allowedHeaders: ['*'], exposedHeaders: [], credentials: true, maxAge: 0 });",
+            "E2742",
+        ),
+        // The named form is where a program usually writes this, and it used to
+        // escape the check entirely.
+        (
+            "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; } const cors: CorsOptions = { origin: ['*'], methods: ['GET'], allowedHeaders: [], exposedHeaders: [], credentials: true, maxAge: 0 }; const app: HttpRouter = __tyrus_http_createRouter(); app.cors(cors);",
+            "E2742",
+        ),
+        // An origin carrying a path is compared against a value that never has
+        // one, so it silently matches nothing.
+        (
+            "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.cors({ origin: ['https://example.com/'], methods: ['GET'], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 });",
+            "E2743",
         ),
         (
-            "enum HttpStatus { Conflict = 409 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.error(HttpError.custom(409, 'conflict', 'Invalid')); } });",
-            "http-no-raw-status-code",
+            "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.cors({ origin: ['example.com'], methods: ['GET'], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 });",
+            "E2743",
+        ),
+        (
+            "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.cors({ origin: [], methods: ['GET'], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 });",
+            "E2743",
+        ),
+        (
+            "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; } const app: HttpRouter = __tyrus_http_createRouter(); app.cors({ origin: ['https://example.com'], methods: ['GET'], allowedHeaders: ['Content Type'], exposedHeaders: [], credentials: false, maxAge: 0 });",
+            "E2743",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const ok: boolean = true; } });",
-            "http-missing-response",
+            "E3100",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); reply.status(HttpStatus.Ok).send({ ok: false }); } });",
-            "http-response-already-sent",
+            "E3104",
         ),
         (
-            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } async function handler(request: {}, reply: HttpReply<Response>): Promise<void> { await Promise.resolve(); } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
-            "http-missing-response",
+            "interface HttpReply<T> {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } async function handler(request: {}, reply: HttpReply<Response>): Promise<void> { await Promise.resolve(); } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
+            "E3100",
         ),
         (
-            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } async function handler(request: {}, reply: HttpReply<Response>): Promise<void> { reply.status(HttpStatus.Ok).send({ ok: true }); await Promise.resolve(); reply.status(HttpStatus.Ok).send({ ok: false }); } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
-            "http-response-already-sent",
+            "interface HttpReply<T> {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } async function handler(request: {}, reply: HttpReply<Response>): Promise<void> { reply.status(HttpStatus.Ok).send({ ok: true }); await Promise.resolve(); reply.status(HttpStatus.Ok).send({ ok: false }); } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: handler });",
+            "E3104",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }).send({ ok: false }); } });",
-            "http-response-already-sent",
+            "E3104",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { reply.status(HttpStatus.Ok).status(HttpStatus.Ok).send({ ok: true }); } });",
-            "http-status-already-set",
+            "E3103",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const found: boolean = true; if (found) { reply.status(HttpStatus.Ok).send({ ok: true }); } } });",
-            "http-missing-response",
+            "E3100",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const found: boolean = true; if (found) { reply.status(HttpStatus.Ok).send({ ok: true }); } else { const ok: boolean = false; } } });",
-            "http-missing-response",
+            "E3100",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { return; } });",
-            "http-missing-response",
+            "E3100",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, handler: (request, reply) => { const found: boolean = true; if (found) { reply.status(HttpStatus.Ok).send({ ok: true }); } reply.status(HttpStatus.Ok).send({ ok: false }); } });",
-            "http-response-already-sent",
+            "E3104",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { bogus: 1 }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
@@ -409,7 +632,7 @@ fn rejects_semantically_invalid_programs() {
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { bodyLimit: 'huge' }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
-            "http-config-invalid-body-limit",
+            "E3114",
         ),
         (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { bodyLimit: 5 }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
@@ -424,19 +647,44 @@ fn rejects_semantically_invalid_programs() {
             "E0308",
         ),
         (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { rateLimit: { max: 0, timeWindow: '1 minute' } }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0707",
+        ),
+        (
+            "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { rateLimit: { max: 1, timeWindow: '0ms' } }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0707",
+        ),
+        (
             "enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, config: { rateLimit: { max: 20, timeWindow: '2 fortnights' } }, handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
-            "http-config-invalid-time-window",
+            "E3115",
+        ),
+        (
+            "interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; } interface HttpResponse { statusCode: HttpStatus; body: string; cookies: string; } interface HttpRouter {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, preHandler: [(request: HttpRequest): HttpResponse | true => true], handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0308",
+        ),
+        (
+            "interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; } interface HttpResponse { statusCode: HttpStatus; body: string; cookies: string; } interface HttpRouter {} enum HttpStatus { Ok = 200 } interface Response { ok: boolean; } function guard(request: HttpRequest): true { return true; } const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users', { response: { 200: Response }, preHandler: [guard], handler: (request, reply) => { reply.status(HttpStatus.Ok).send({ ok: true }); } });",
+            "E0308",
         ),
         ("const values: i32[] = [1, 'two'];", "E0308"),
         ("const values: i32[] = [1]; values[0] = 2;", "E0384"),
         ("const values: i32[] = [1]; values.push(2);", "E0384"),
-        ("let values: i32[] = [1]; const found: boolean = values.includes('1');", "E0308"),
+        (
+            "let values: i32[] = [1]; const found: boolean = values.includes('1');",
+            "E0308",
+        ),
         ("const value: boolean = Array.isArray();", "E0061"),
         ("const value: boolean = Array.notArray(\"text\");", "E0599"),
-        ("const values: string[] = ['one']; const value: string = values[1.5];", "E0277"),
+        (
+            "const values: string[] = ['one']; const value: string = values[1.5];",
+            "E0277",
+        ),
         ("const value: i32 = 1; const item: i32 = value[0];", "E0608"),
         // Constant index proven out of bounds on a known-length array.
-        ("const xs: i32[] = [1, 2, 3]; const x: i32 = xs[3];", "E0606"),
+        (
+            "const xs: i32[] = [1, 2, 3]; const x: i32 = xs[3];",
+            "E0606",
+        ),
         ("const x: i32 = [1, 2, 3][7];", "E0606"),
         (
             r#"const matchResult: string[]? = "hello@example.com".match(/^([a-z]+)@([a-z]+)\.([a-z]{2,})$/); if (matchResult) { console.log(matchResult[4]); }"#,
@@ -446,12 +694,21 @@ fn rejects_semantically_invalid_programs() {
             r#"const matchResult: string[]? = "hello@example.com".match(/^([a-z]+)@([a-z]+)\.([a-z]{2,})$/); const matchArr: string[] = matchResult!; console.log(matchArr[4]);"#,
             "E0606",
         ),
-        ("const xs: i32[] = [1, 2, 3]; const x: i32 = xs[-1];", "E0606"),
+        (
+            "const xs: i32[] = [1, 2, 3]; const x: i32 = xs[-1];",
+            "E0606",
+        ),
         ("const xs: i32[] = []; const x: i32 = xs[0];", "E0606"),
         // Length is tracked through straight-line mutations and length-preserving
         // results, so a later constant index can still be proven out of bounds.
-        ("let xs: i32[] = [1, 2, 3]; xs.push(4); const x: i32 = xs[4];", "E0606"),
-        ("let xs: i32[] = [1, 2, 3]; xs.push(4, 5); const x: i32 = xs[5];", "E0606"),
+        (
+            "let xs: i32[] = [1, 2, 3]; xs.push(4); const x: i32 = xs[4];",
+            "E0606",
+        ),
+        (
+            "let xs: i32[] = [1, 2, 3]; xs.push(4, 5); const x: i32 = xs[5];",
+            "E0606",
+        ),
         (
             "const run = (): void => { let xs: i32[] = [1, 2, 3]; const ys: i32[] = xs.toReversed(); console.log(ys[5]); };",
             "E0606",
@@ -468,26 +725,56 @@ fn rejects_semantically_invalid_programs() {
             "const values: i32[] = [1]; const result: i32[] = values.filter(value => value);",
             "E0308",
         ),
-        (
-            "const values: i32[] = [1]; values.sort();",
-            "E0384",
-        ),
+        ("const values: i32[] = [1]; values.sort();", "E0384"),
         (
             "const values: i32[][] = [[1]]; const depth: i64 = 1; const result: i32[] = values.flat(depth);",
             "E0747",
         ),
-        ("const name: string = \"tyrus\"; name.unknownMethod();", "E0599"),
-        ("const name: string = \"tyrus\"; const len: string = name.length;", "E0308"),
-        ("const name: string = \"tyrus\"; name.charAt(0, 1);", "E0061"),
+        (
+            "const name: string = \"tyrus\"; name.unknownMethod();",
+            "E0599",
+        ),
+        (
+            "const name: string = \"tyrus\"; const len: string = name.length;",
+            "E0308",
+        ),
+        (
+            "const name: string = \"tyrus\"; name.charAt(0, 1);",
+            "E0061",
+        ),
         ("const name: string = \"tyrus\"; name.indexOf();", "E0061"),
-        ("const name: string = \"tyrus\"; const neg: string = -name;", "E0308"),
-        ("const value: boolean = true; const r: i32 = value & 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = value | 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = value ^ 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = value << 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = value >> 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = value >>> 1;", "E0369"),
-        ("const value: boolean = true; const r: i32 = ~value;", "E0308"),
+        (
+            "const name: string = \"tyrus\"; const neg: string = -name;",
+            "E0308",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value & 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value | 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value ^ 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value << 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value >> 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = value >>> 1;",
+            "E0369",
+        ),
+        (
+            "const value: boolean = true; const r: i32 = ~value;",
+            "E0308",
+        ),
         ("let x: string = \"a\"; x &= 1;", "E0368"),
         ("let x: i32 = 5; x &= true;", "E0308"),
         ("const x: never = 42;", "E0308"),
@@ -499,10 +786,7 @@ fn rejects_semantically_invalid_programs() {
             "E0609",
         ),
         ("const f = ([a, b]: i32): void => {};", "E0308"),
-        (
-            "const f = ({x, y}: i32): void => {};",
-            "E0308",
-        ),
+        ("const f = ({x, y}: i32): void => {};", "E0308"),
         // Enums: heterogeneous members are rejected.
         ("enum Mix { A = 1, B = \"two\" }", "E0702"),
         // Enums: mixing automatic and valued members is rejected.
@@ -514,13 +798,19 @@ fn rejects_semantically_invalid_programs() {
         // Enums: a member that does not fit the declared representation.
         ("enum Opcode: u8 { Over = 256 }", "E0705"),
         ("enum Signed: i8 { Under = -129 }", "E0705"),
-        // Enums: pointer-sized types cannot back an enum — the same declaration
+        // Enums: pointer-sized types cannot back an enum, the same declaration
         // would mean different things on two machines.
         ("enum Pointer: usize { A = 1 }", "E0701"),
         // Enums: accessing a non-existent member is an error.
-        ("enum Status { Success } const x: i32 = Status.Nope as i32;", "E0609"),
+        (
+            "enum Status { Success } const x: i32 = Status.Nope as i32;",
+            "E0609",
+        ),
         // Enums: no implicit conversion to the underlying primitive.
-        ("enum Role { Admin = \"admin\" } const s: string = Role.Admin;", "E0308"),
+        (
+            "enum Role { Admin = \"admin\" } const s: string = Role.Admin;",
+            "E0308",
+        ),
         // Enums: float representation is not allowed.
         ("enum Bad: f64 { A = 1 }", "E0701"),
         // Tuples: assigning a wrong type to a position.
@@ -530,9 +820,15 @@ fn rejects_semantically_invalid_programs() {
         // Tuples: out-of-bounds index.
         ("let t: [i32, i32] = [1, 2]; t[5] = 9;", "E2493"),
         // Tuples: a non-literal index is rejected (positions are fixed-typed).
-        ("let t: [i32, i32] = [1, 2]; let i: i32 = 0; t[i] = 9;", "E2493"),
+        (
+            "let t: [i32, i32] = [1, 2]; let i: i32 = 0; t[i] = 9;",
+            "E2493",
+        ),
         // `in`/`not in`: left side must match the collection's element type.
-        ("const xs: i32[] = [1, 2, 3]; console.log(\"x\" in xs);", "E0308"),
+        (
+            "const xs: i32[] = [1, 2, 3]; console.log(\"x\" in xs);",
+            "E0308",
+        ),
         ("const r = 0..10; console.log(\"x\" in r);", "E0308"),
         (
             "const s = Set<string>([\"a\"]); console.log(1 in s);",
@@ -594,7 +890,7 @@ fn rejects_at_least_one_with_an_unknown_selected_key() {
     let codes = error_codes(
         "interface Form { email?: string; phone?: string; } type ValidForm = AtLeastOne<Form, \"email\" | \"missing\">; const valid: ValidForm = { email: \"ada@example.com\" };",
     );
-    assert!(codes.contains(&"utility-unknown-key"), "got {codes:?}");
+    assert!(codes.contains(&"E3212"), "got {codes:?}");
 }
 
 #[test]
@@ -602,17 +898,11 @@ fn rejects_at_least_one_with_non_literal_or_non_object_arguments() {
     let non_literal = error_codes(
         "interface Form { email?: string; } type ValidForm = AtLeastOne<Form, string>; const valid: ValidForm = { email: \"ada@example.com\" };",
     );
-    assert!(
-        non_literal.contains(&"utility-key-not-literal"),
-        "got {non_literal:?}"
-    );
+    assert!(non_literal.contains(&"E3209"), "got {non_literal:?}");
 
     let non_object =
         error_codes("type Invalid = AtLeastOne<i32, \"email\">; const value: Invalid = 1;");
-    assert!(
-        non_object.contains(&"utility-non-object"),
-        "got {non_object:?}"
-    );
+    assert!(non_object.contains(&"E3211"), "got {non_object:?}");
 }
 
 fn error_codes_with_env(env_source: &str, source: &str) -> Vec<&'static str> {
@@ -646,7 +936,7 @@ fn flags_undeclared_process_env_variable() {
         "PORT=3000\n",
         "const host: string = process.env.HOST;\nconsole.log(host);",
     );
-    assert_eq!(codes, ["env-undeclared-variable"]);
+    assert_eq!(codes, ["E3141"]);
 }
 
 #[test]
@@ -655,23 +945,23 @@ fn flags_undeclared_process_env_destructuring() {
         "PORT=3000\n",
         "const { HOST } = process.env;\nconsole.log(HOST);",
     );
-    assert_eq!(codes, ["env-undeclared-variable"]);
+    assert_eq!(codes, ["E3141"]);
 }
 
 #[test]
 fn flags_process_env_without_configured_env_file() {
     let codes = error_codes("const port = process.env.PORT;\nconsole.log(port);");
-    assert_eq!(codes, ["env-not-configured"]);
+    assert_eq!(codes, ["E3140"]);
 }
 
 #[test]
 fn flags_invalid_process_use() {
     // `bogus` is not a real `process` member (unlike `pid`/`ppid`/`argv`/`env`).
     let codes = error_codes("const id = process.bogus;\nconsole.log(id);");
-    assert_eq!(codes, ["env-invalid-process-use"]);
+    assert_eq!(codes, ["E3145"]);
 
     let codes = error_codes("console.log(process);");
-    assert!(codes.contains(&"env-invalid-process-use"));
+    assert!(codes.contains(&"E3145"));
 }
 
 #[test]
@@ -689,23 +979,20 @@ fn flags_process_env_index_access() {
         "@type(string)\nKEY=v\n",
         "const x = process.env[\"KEY\"];\nconsole.log(x);",
     );
-    assert_eq!(codes, ["env-index-access"]);
+    assert_eq!(codes, ["E3144"]);
 }
 
 #[test]
 fn flags_non_callable_pipeline_target() {
     assert_eq!(
         error_codes("const r = 5 |> 10;\nconsole.log(r);"),
-        ["pipe-not-callable"]
+        ["E3290"]
     );
 }
 
 #[test]
 fn flags_topic_token_outside_pipeline() {
-    assert_eq!(
-        error_codes("const r = %;\nconsole.log(r);"),
-        ["topic-outside-pipe"]
-    );
+    assert_eq!(error_codes("const r = %;\nconsole.log(r);"), ["E3291"]);
 }
 
 #[test]
@@ -714,7 +1001,7 @@ fn topic_token_does_not_cross_arrow_function_boundary() {
         error_codes(
             "const apply = (seed: i64, f: (i64) => i64): i64 => f(seed);\nconst r = 5 |> apply(%, (n: i64): i64 => n + %);\nconsole.log(r);"
         ),
-        ["topic-outside-pipe"]
+        ["E3291"]
     );
 }
 
@@ -722,7 +1009,7 @@ fn topic_token_does_not_cross_arrow_function_boundary() {
 fn does_not_treat_nested_pipeline_topic_as_outer_topic() {
     assert_eq!(
         error_codes("const f = (n: i64): i64 => n;\nconst r = 1 |> (2 |> f(%));\nconsole.log(r);"),
-        ["pipe-not-callable"]
+        ["E3290"]
     );
 }
 
@@ -772,7 +1059,7 @@ fn figlet_error_codes(body: &str) -> Vec<&'static str> {
 fn flags_unknown_style() {
     assert_eq!(
         style_text_error_codes("const a: string = styleText(\"nope\", \"hi\");\nconsole.log(a);"),
-        ["styletext-unknown-style"]
+        ["E3273"]
     );
 }
 
@@ -781,16 +1068,13 @@ fn flags_non_literal_style() {
     let codes = style_text_error_codes(
         "const fmt: string = \"green\";\nconst a: string = styleText(fmt, \"hi\");\nconsole.log(a);",
     );
-    assert!(
-        codes.contains(&"styletext-non-literal-style"),
-        "got {codes:?}"
-    );
+    assert!(codes.contains(&"E3272"), "got {codes:?}");
 }
 
 #[test]
 fn flags_incomplete_style_text() {
     let codes = style_text_error_codes("const a = styleText.green;\nconsole.log(a);");
-    assert!(codes.contains(&"styletext-incomplete"), "got {codes:?}");
+    assert!(codes.contains(&"E3271"), "got {codes:?}");
 }
 
 #[test]
@@ -804,7 +1088,7 @@ fn flags_non_string_style_text_target() {
 fn flags_unknown_figlet_font() {
     assert_eq!(
         figlet_error_codes("const a: string = figlet(\"hi\", \"banner\");\nconsole.log(a);"),
-        ["figlet-unknown-font"]
+        ["E3277"]
     );
 }
 
@@ -813,7 +1097,7 @@ fn flags_non_literal_figlet_font() {
     let codes = figlet_error_codes(
         "const font: string = \"slant\";\nconst a: string = figlet(\"hi\", font);\nconsole.log(a);",
     );
-    assert!(codes.contains(&"figlet-non-literal-font"), "got {codes:?}");
+    assert!(codes.contains(&"E3276"), "got {codes:?}");
 }
 
 #[test]
@@ -842,7 +1126,7 @@ fn rejects_conflicting_inherited_fields() {
     let codes = error_codes(
         "interface A { x: i32; }\ninterface B { x: string; }\ninterface C extends A, B { }\nconst run = (c: C): void => { console.log(c.x); };",
     );
-    assert!(codes.contains(&"interface-field-conflict"), "got {codes:?}");
+    assert!(codes.contains(&"E3204"), "got {codes:?}");
 }
 
 #[test]
@@ -850,7 +1134,7 @@ fn rejects_pick_of_unknown_key() {
     let codes = error_codes(
         "interface User { name: string; }\ntype Bad = Pick<User, \"missing\">;\nconst run = (u: Bad): void => { console.log(u); };",
     );
-    assert!(codes.contains(&"utility-unknown-key"), "got {codes:?}");
+    assert!(codes.contains(&"E3212"), "got {codes:?}");
 }
 
 #[test]
@@ -858,26 +1142,20 @@ fn rejects_invalid_selective_optional_types() {
     let unknown_key = error_codes(
         "interface User { name: string; }\ntype Bad = Optional<User, \"missing\">;\nconst run = (u: Bad): void => { console.log(u); };",
     );
-    assert!(
-        unknown_key.contains(&"utility-unknown-key"),
-        "got {unknown_key:?}"
-    );
+    assert!(unknown_key.contains(&"E3212"), "got {unknown_key:?}");
 
     let non_literal_key = error_codes(
         "interface User { name: string; }\ntype Bad = Optional<User, string>;\nconst run = (u: Bad): void => { console.log(u); };",
     );
     assert!(
-        non_literal_key.contains(&"utility-key-not-literal"),
+        non_literal_key.contains(&"E3209"),
         "got {non_literal_key:?}"
     );
 
     let non_object = error_codes(
         "type Bad = Optional<i32, \"name\">;\nconst run = (u: Bad): void => { console.log(u); };",
     );
-    assert!(
-        non_object.contains(&"utility-non-object"),
-        "got {non_object:?}"
-    );
+    assert!(non_object.contains(&"E3211"), "got {non_object:?}");
 }
 
 #[test]
@@ -1047,26 +1325,20 @@ fn rejects_comparing_optional_presence_with_none() {
             const check = (value: string?): boolean => value === None;
         "#,
     );
-    assert!(
-        codes.contains(&"optional-presence-comparison"),
-        "unexpected codes: {codes:?}"
-    );
+    assert!(codes.contains(&"E3079"), "unexpected codes: {codes:?}");
 }
 
 #[test]
 fn still_rejects_the_null_literal() {
     // The absence mechanisms never reintroduce a `null` value.
     let codes = error_codes("const f = (): i32? => { return null; };");
-    assert!(
-        codes.contains(&"unsupported-null-literal"),
-        "unexpected codes: {codes:?}"
-    );
+    assert!(codes.contains(&"E3080"), "unexpected codes: {codes:?}");
 }
 
 #[test]
 fn rejects_arithmetic_on_an_uninitialized_optional() {
-    // An empty optional binding is readable, but only through `??`/`?.`/narrowing
-    // — it is not a number, so arithmetic on it is still rejected.
+    // An empty optional binding is readable, but only through `??`/`?.`/narrowing,
+    // it is not a number, so arithmetic on it is still rejected.
     let codes = error_codes(
         "const run = (): void => { let x: i32?; const y: i32 = x + 1; console.log(y); };",
     );
@@ -1197,7 +1469,7 @@ fn type_assertion_rejects_decimal_and_binary_float_conversions() {
 
 /// An interface is nominal, so a plain assignment between two interfaces with
 /// the same fields is already an error. `as` used to permit exactly what that
-/// rule forbids — and when the target's fields carry validators, the value it
+/// rule forbids, and when the target's fields carry validators, the value it
 /// produced had never been checked against them: an `age` of `1` inhabiting a
 /// type whose contract says `@min(18)`. The guarantee that a validated value is
 /// valid holds only while this conversion stays an error.
@@ -1223,8 +1495,8 @@ fn type_assertion_cannot_launder_a_value_into_a_validated_interface() {
 }
 
 /// An enum is its representation, so it reads back as that primitive. Inventing
-/// an enum *from* an arbitrary number is not a conversion — the number need not
-/// be any member — so only this direction is allowed.
+/// an enum *from* an arbitrary number is not a conversion, the number need not
+/// be any member, so only this direction is allowed.
 #[test]
 fn type_assertion_rejects_building_an_enum_from_a_number() {
     assert_eq!(
@@ -1321,7 +1593,7 @@ fn rejects_an_assert_throws_message_when_the_thrown_value_is_not_a_string() {
 #[test]
 fn rejects_an_unknown_process_member() {
     let codes = error_codes("const main = (): void => { console.log(process.nope); };");
-    assert!(codes.contains(&"env-invalid-process-use"), "got: {codes:?}");
+    assert!(codes.contains(&"E3145"), "got: {codes:?}");
 }
 
 #[test]
@@ -1494,8 +1766,7 @@ fn a_module_that_is_not_the_entry_needs_no_main() {
 
 #[test]
 fn rejects_a_chained_comparison_mixing_incompatible_types() {
-    let source =
-        "const main = (): void => { const n: i32 = 1; const s: string = \"x\"; const r = 0 < n < s; };";
+    let source = "const main = (): void => { const n: i32 = 1; const s: string = \"x\"; const r = 0 < n < s; };";
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let diagnostics = TypeChecker::new()
@@ -1516,7 +1787,7 @@ fn rejects_a_chained_comparison_mixing_incompatible_types() {
 #[test]
 fn in_element_type_mismatch_anchors_on_the_left_operand() {
     // The diagnostic must point at `key` (the offending `guest`), not at
-    // `nums` or the whole `in` expression — even though `nums` is referenced
+    // `nums` or the whole `in` expression, even though `nums` is referenced
     // again afterward, which would wrongly satisfy a "last identifier
     // reference" fallback if one were used by mistake.
     let source = r#"const main = (): void => { const nums: i32[] = [1, 2, 3]; const guest: string = "x"; console.log(guest in nums); console.log(nums.length); };"#;
@@ -1554,7 +1825,7 @@ fn range_bound_type_mismatch_anchors_on_the_offending_bound() {
 #[test]
 fn match_range_pattern_type_mismatch_anchors_on_each_offending_bound() {
     // Anchored with `error_at`/a real `Span`, not the subject-name lookup
-    // (which only ever finds a bare identifier) — both `0` and `10` must be
+    // (which only ever finds a bare identifier), both `0` and `10` must be
     // reported independently, each pointing at its own literal, not at the
     // whole `match` statement.
     let source = r#"const main = (): void => { const x: string = "hello"; match (x) { 0..10 => { console.log(1); } _ => { console.log(2); } } };"#;
@@ -1695,10 +1966,7 @@ fn count_implicit_condition_shadowed_by_an_outer_binding_is_a_type_mismatch_with
 fn rejects_unwrapped_ambiguous_result_return_and_offers_explicit_variants() {
     let source = r#"function ambiguous(): Result<string, string> { return "value"; }"#;
     let codes = error_codes(source);
-    assert!(
-        codes.contains(&"result-return-requires-constructor"),
-        "got: {codes:?}"
-    );
+    assert!(codes.contains(&"E3074"), "got: {codes:?}");
     let program = Parser::from_source(source)
         .unwrap()
         .parse_program()
@@ -1706,7 +1974,7 @@ fn rejects_unwrapped_ambiguous_result_return_and_offers_explicit_variants() {
     let diagnostic = TypeChecker::new()
         .check_program(&program)
         .into_iter()
-        .find(|diagnostic| diagnostic.code == "result-return-requires-constructor")
+        .find(|diagnostic| diagnostic.code == "E3074")
         .expect("expected Result constructor diagnostic");
     assert!(diagnostic.help.iter().any(|help| help.contains("Ok")));
     assert!(diagnostic.help.iter().any(|help| help.contains("Err")));
@@ -1722,7 +1990,7 @@ fn rejects_bare_void_result_return_and_requires_ok() {
     let diagnostic = TypeChecker::new()
         .check_program(&program)
         .into_iter()
-        .find(|diagnostic| diagnostic.code == "result-return-requires-ok-void")
+        .find(|diagnostic| diagnostic.code == "E3075")
         .expect("expected bare Result<void, E> return diagnostic");
     assert_eq!(
         diagnostic.span,
@@ -1737,7 +2005,7 @@ fn rejects_bare_void_result_return_and_requires_ok() {
 #[test]
 fn rejects_optional_result_payloads() {
     let codes = error_codes("function invalid(): Result<string?, string> { return Ok(\"x\"); }");
-    assert!(codes.contains(&"result-optional-payload"), "got: {codes:?}");
+    assert!(codes.contains(&"E3072"), "got: {codes:?}");
 }
 
 #[test]
@@ -1746,7 +2014,7 @@ fn rejects_result_propagation_with_a_non_result_enclosing_return() {
         "function load(): Result<i32, string> { return Ok(1); }\nfunction invalid(): i32 {\n    let value = load()?;\n    return value;\n}",
     );
     assert!(
-        codes.contains(&"result-try-return-type") || codes.contains(&"result-try-non-result"),
+        codes.contains(&"E3078") || codes.contains(&"E3076"),
         "got: {codes:?}"
     );
 }
@@ -1756,10 +2024,7 @@ fn rejects_result_propagation_with_a_different_error_type() {
     let codes = error_codes(
         "function load(): Result<i32, string> { return Ok(1); }\nfunction invalid(): Result<i32, boolean> { let value = load()?; return Ok(value); }",
     );
-    assert!(
-        codes.contains(&"result-error-type-mismatch"),
-        "got: {codes:?}"
-    );
+    assert!(codes.contains(&"E3071"), "got: {codes:?}");
 }
 
 #[test]
@@ -1768,7 +2033,7 @@ fn rejects_result_propagation_outside_a_result_function() {
         "function load(): Result<i32, string> { return Ok(1); }\nfunction invalid(): void { let value = load()?; }",
     );
     assert!(
-        codes.contains(&"result-try-return-type") || codes.contains(&"result-try-non-result"),
+        codes.contains(&"E3078") || codes.contains(&"E3076"),
         "got: {codes:?}"
     );
 }
@@ -1889,7 +2154,7 @@ fn overlapping_behavior_interfaces_require_unambiguous_method_names() {
 /// `Map` infers from its entries, but only when the entries agree on one key
 /// type and one value type and every one of them is a pair. Anything else has
 /// no single answer, and guessing one would silently pick a type the author
-/// never wrote — so it stays an error asking for the type arguments.
+/// never wrote, so it stays an error asking for the type arguments.
 #[test]
 fn rejects_map_entries_that_do_not_determine_one_pair_of_types() {
     for entries in [
@@ -1928,8 +2193,55 @@ fn rejects_enum_variant_arity_mismatch() {
             "#,
     );
     assert!(
-        codes.contains(&"E0063"),
-        "must report E0063 for arity mismatch, got: {:?}",
+        codes.contains(&"E3292"),
+        "must report E3292 for arity mismatch, got: {:?}",
+        codes
+    );
+}
+
+#[test]
+fn rejects_a_single_binding_for_a_multi_field_variant() {
+    // One name cannot stand for a two-field payload: there is no way to read
+    // the fields back out of it, and code generation used to bind the enum
+    // value itself under the payload's type.
+    let codes = error_codes(
+        r#"
+            enum Command {
+                Move(i32, i32),
+            }
+            function main(): void {
+                const cmd: Command = Command.Move(10, 20);
+                match (cmd) {
+                    Command.Move(position) => { console.log(1); }
+                }
+            }
+            "#,
+    );
+    assert!(
+        codes.contains(&"E3292"),
+        "must report E3292 for a single binding on a multi-field variant, got: {:?}",
+        codes
+    );
+}
+
+#[test]
+fn accepts_a_single_binding_for_a_one_field_variant() {
+    let codes = error_codes(
+        r#"
+            enum Command {
+                Move(i32),
+            }
+            function main(): void {
+                const cmd: Command = Command.Move(10);
+                match (cmd) {
+                    Command.Move(distance) => { console.log(distance); }
+                }
+            }
+            "#,
+    );
+    assert!(
+        !codes.contains(&"E3292"),
+        "a one-field payload takes a single binding, got: {:?}",
         codes
     );
 }
@@ -1950,8 +2262,8 @@ fn rejects_binding_on_unit_variant() {
             }
             "#
         )
-        .contains(&"E0063"),
-        "must report E0063 for binding on unit variant"
+        .contains(&"E3292"),
+        "must report E3292 for binding on unit variant"
     );
 }
 
@@ -2057,7 +2369,7 @@ fn flags_uncaught_zip_as_unhandled_throw() {
                 };
             "#
         )
-        .contains(&"unhandled-throw"),
+        .contains(&"E3011"),
         "must report unhandled-throw for a zip without catch or throws"
     );
 }

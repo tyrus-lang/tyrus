@@ -3,7 +3,7 @@ async function pause(): Promise<void> {
 }
 
 async function fail(index: i32): Promise<void> throws Error {
-    const failure: Error = { message: "failure" };
+    const failure: Error = { message: "failure", code: "ERR_FAILURE" };
     throw failure;
 }
 

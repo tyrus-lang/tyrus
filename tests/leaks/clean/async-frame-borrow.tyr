@@ -1,7 +1,7 @@
 // A borrow held in an async frame must not be released by the frame.
 //
 // The frame's local classifier looks straight through the `&`, so a `&string`
-// would otherwise be judged by the ownership question asked of a `string` —
+// would otherwise be judged by the ownership question asked of a `string`,
 // and a borrow of an owned value would be classified as owning it, making the
 // frame free a buffer that belongs to the value it borrows. The borrow now
 // takes a storage class of its own: the bytes go in the frame, nothing is

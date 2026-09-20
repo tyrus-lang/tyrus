@@ -5,6 +5,15 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Tells this binary's scratch projects apart. A name built only from a
+/// timestamp collided whenever two tests reached it inside the same tick, and
+/// since `Drop` removes the whole directory, the loser's binary was gone by the
+/// time it tried to run: `NotFound` from a build that had just succeeded. The
+/// process id and this counter make the name unique by construction, and the
+/// timestamp stays to keep a directory left behind by a crashed run, under a
+/// process id the system later reused, from being adopted as if it were ours.
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct AsyncProject {
     root: PathBuf,
     name: String,
@@ -20,10 +29,15 @@ impl AsyncProject {
     /// The section is written verbatim so a test can also cover a value the
     /// configuration rejects, which a typed parameter could not express.
     fn with_runtime_config(source: &str, runtime: &str) -> Self {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let suffix = format!(
+            "{}-{}-{}",
+            std::process::id(),
+            PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
         let name = format!("async-runtime-{suffix}");
         let root = std::env::temp_dir().join(&name);
         fs::create_dir_all(root.join("src")).unwrap();
@@ -81,6 +95,43 @@ impl AsyncProject {
     }
 }
 
+/// The body of one generated function, so an assertion names where it expects
+/// something rather than searching the whole module for it.
+///
+/// A release emitted in the wrong function is a different defect from a release
+/// not emitted at all, and searching the module text cannot tell them apart.
+fn generated_function<'ir>(ir: &'ir str, name: &str) -> &'ir str {
+    // Matched on the definition line rather than on the name alone: every call
+    // site spells the name too, and a match on one of those would hand back
+    // whatever function happens to contain the call.
+    let signature = format!(" @{name}(");
+    let start = ir
+        .match_indices("\ndefine ")
+        .map(|(index, _)| index + 1)
+        .find(|&start| {
+            ir[start..]
+                .lines()
+                .next()
+                .is_some_and(|line| line.contains(&signature))
+        })
+        .unwrap_or_else(|| panic!("`{name}` is missing from the emitted module:\n{ir}"));
+    let body = &ir[start..];
+    let end = body
+        .find("\n}")
+        .unwrap_or_else(|| panic!("`{name}` is never closed in the emitted module:\n{ir}"));
+    &body[..end]
+}
+
+/// The drop glue an async function's frame runs when it is released.
+fn async_drop_function<'ir>(ir: &'ir str, function: &str) -> &'ir str {
+    generated_function(ir, &format!("__tyrus_async_drop_{function}"))
+}
+
+/// The state machine an async function's frame is resumed through.
+fn async_poll_function<'ir>(ir: &'ir str, function: &str) -> &'ir str {
+    generated_function(ir, &format!("__tyrus_async_poll_{function}"))
+}
+
 /// A worker-thread count this machine will certainly consider oversubscribed,
 /// while staying small enough to actually start.
 fn oversubscribed_worker_threads() -> usize {
@@ -100,7 +151,7 @@ fn onfail_handles_an_await_rejection_before_an_outer_finally() {
             console.log(ready.message);
         };
         console.log(ready);
-        const value = await Promise.reject<i32>({ message: "boom" }) onfail {
+        const value = await Promise.reject<i32>({ message: "boom", code: "ERR_BOOM" }) onfail {
             console.log(value.message);
         };
         console.log(value);
@@ -134,7 +185,7 @@ fn onfail_handles_an_await_rejection_before_an_outer_finally() {
 fn onfail_rejects_a_non_void_async_function_after_handling_the_error() {
     let project = AsyncProject::new(
         r#"async function work(): Promise<i32> throws Error {
-    const value = await Promise.reject<i32>({ message: "boom" }) onfail {
+    const value = await Promise.reject<i32>({ message: "boom", code: "ERR_BOOM" }) onfail {
         console.log(value.message);
     };
     return value;
@@ -238,7 +289,7 @@ async function rejectSelectedCase(): Promise<void> {
     switch ("reject") {
         case "reject": {
             await Promise.resolve<void>();
-            await Promise.reject<void>({ message: "switch rejected" });
+            await Promise.reject<void>({ message: "switch rejected", code: "ERR_SWITCH_REJECTED" });
             break;
         }
         default: {
@@ -248,7 +299,7 @@ async function rejectSelectedCase(): Promise<void> {
 }
 
 async function rejectSubject(): Promise<void> {
-    switch (await Promise.reject<string>({ message: "subject rejected" })) {
+    switch (await Promise.reject<string>({ message: "subject rejected", code: "ERR_SUBJECT_REJECTED" })) {
         default: {
             break;
         }
@@ -566,7 +617,7 @@ async function nestedSwitches(): Promise<void> {
     console.log("nested loops");
     try {
         switch ("try") {
-            case await Promise.reject<string>({ message: "nested switch rejected" }): {
+            case await Promise.reject<string>({ message: "nested switch rejected", code: "ERR_NESTED_SWITCH_REJECTED" }): {
                 break;
             }
             default: {
@@ -648,7 +699,7 @@ fn rejected_try_can_suspend_repeatedly_inside_catch_and_run_finally_once() {
     let project = AsyncProject::new(
         r#"async function flow(): Promise<void> {
     try {
-        await Promise.reject<void>({ message: "boom" });
+        await Promise.reject<void>({ message: "boom", code: "ERR_BOOM" });
     } catch (error: Error) {
         const first: string = await Promise.resolve<string>("first");
         const second: string = await Promise.resolve<string>(first);
@@ -691,7 +742,7 @@ async function main(): Promise<void> {
 fn synchronous_try_can_enter_a_suspending_catch_and_run_finally_once() {
     let project = AsyncProject::new(
         r#"function failSynchronously(): void throws Error {
-    const error: Error = { message: "sync failure" };
+    const error: Error = { message: "sync failure", code: "ERR_SYNC_FAILURE" };
     throw error;
 }
 
@@ -701,7 +752,7 @@ async function catchStep(label: string): Promise<string> {
 
 async function maybeReject(shouldReject: boolean): Promise<void> throws Error {
     if (shouldReject) {
-        const error: Error = { message: "catch failure" };
+        const error: Error = { message: "catch failure", code: "ERR_CATCH_FAILURE" };
         throw error;
     }
 }
@@ -781,7 +832,7 @@ fn suspending_if_try_can_enter_a_suspending_catch() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
     if (shouldFail) {
-        const error: Error = { message: "if failure" };
+        const error: Error = { message: "if failure", code: "ERR_IF_FAILURE" };
         throw error;
     }
 }
@@ -843,7 +894,7 @@ fn suspending_switch_try_can_suspend_in_catch_and_finally() {
         r#"async function pause(): Promise<void> { return; }
 
 async function fail(): Promise<void> throws Error {
-    const error: Error = { message: "boom" };
+    const error: Error = { message: "boom", code: "ERR_BOOM" };
     throw error;
 }
 
@@ -893,7 +944,7 @@ fn suspending_switch_try_routes_return_through_suspending_finally() {
         r#"async function pause(): Promise<void> { return; }
 
 async function fail(): Promise<void> throws Error {
-    const error: Error = { message: "boom" };
+    const error: Error = { message: "boom", code: "ERR_BOOM" };
     throw error;
 }
 
@@ -1041,7 +1092,7 @@ fn suspending_if_try_runs_a_suspending_finally_once() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
     if (shouldFail) {
-        const error: Error = { message: "if failure" };
+        const error: Error = { message: "if failure", code: "ERR_IF_FAILURE" };
         throw error;
     }
 }
@@ -1096,9 +1147,9 @@ fn async_finally_preserves_pending_rejection_and_overrides_it_when_finally_rejec
     let project = AsyncProject::new(
         r#"async function preserve(): Promise<void> {
     try {
-        await Promise.reject<void>({ message: "try-failed" });
+        await Promise.reject<void>({ message: "try-failed", code: "ERR_TRY_FAILED" });
     } catch (error: Error) {
-        await Promise.reject<void>({ message: "catch-failed" });
+        await Promise.reject<void>({ message: "catch-failed", code: "ERR_CATCH_FAILED" });
     } finally {
         await Promise.resolve();
         console.log("preserve-cleanup");
@@ -1107,11 +1158,11 @@ fn async_finally_preserves_pending_rejection_and_overrides_it_when_finally_rejec
 
 async function overrideFailure(): Promise<void> {
     try {
-        await Promise.reject<void>({ message: "try-failed" });
+        await Promise.reject<void>({ message: "try-failed", code: "ERR_TRY_FAILED" });
     } catch (error: Error) {
-        await Promise.reject<void>({ message: "catch-failed" });
+        await Promise.reject<void>({ message: "catch-failed", code: "ERR_CATCH_FAILED" });
     } finally {
-        await Promise.reject<void>({ message: "finally-failed" });
+        await Promise.reject<void>({ message: "finally-failed", code: "ERR_FINALLY_FAILED" });
     }
 }
 
@@ -1154,7 +1205,7 @@ async function main(): Promise<void> {
 fn await_inside_an_if_within_a_try_routes_rejection_to_catch_and_runs_finally() {
     let project = AsyncProject::new(
         r#"function step(shouldFail: boolean): Promise<void> {
-    return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+    return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
 }
 
 async function run(shouldFail: boolean): Promise<void> {
@@ -1347,7 +1398,7 @@ async function main(): Promise<void> {
 
     const settled = await Promise.allSettled<Profile>([
         profile("margaret"),
-        Promise.reject<Profile>({ message: "no profile" }),
+        Promise.reject<Profile>({ message: "no profile", code: "ERR_NO_PROFILE" }),
     ]);
     await Promise.resolve<void>();
     console.log(settled.length);
@@ -1586,20 +1637,28 @@ async function main(): Promise<void> {
 
 #[test]
 fn spawn_runs_multiple_tasks_in_parallel_rather_than_sequentially() {
-    // Two tasks each sleeping 200ms, joined one after the other, finish in
-    // close to 200ms total when `spawn` actually schedules them concurrently
+    // Two tasks each sleeping 400ms, joined one after the other, finish in
+    // close to 400ms total when `spawn` actually schedules them concurrently
     // on the executor instead of only starting the second one after the
-    // first has been awaited (which would take close to 400ms).
+    // first has been awaited (which would take close to 800ms).
+    //
+    // The elapsed time covers process startup as well as the tasks, so the
+    // budget has to hold both. At 200ms sleeps and a 350ms limit it did not:
+    // the run under AddressSanitizer, where startup is dearer and the machine
+    // is loaded by the rest of the suite, spent more than the 150ms that left
+    // and failed a concurrency claim that was true. Doubling the sleeps buys
+    // 250ms of headroom while staying 150ms clear of the sequential 800ms, so
+    // the assertion still separates the two schedules it exists to tell apart.
     let project = AsyncProject::new(
         r#"import { spawn, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const first = spawn(async (): Promise<i32> => {
-        await sleepAsync(200);
+        await sleepAsync(400);
         return 1;
     });
     const second = spawn(async (): Promise<i32> => {
-        await sleepAsync(200);
+        await sleepAsync(400);
         return 2;
     });
     const a = await first.join();
@@ -1626,8 +1685,8 @@ async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "3\n");
     assert!(
-        elapsed < std::time::Duration::from_millis(350),
-        "two 200ms tasks took {elapsed:?}; spawn does not appear to run them concurrently"
+        elapsed < std::time::Duration::from_millis(650),
+        "two 400ms tasks took {elapsed:?}; spawn does not appear to run them concurrently"
     );
 }
 
@@ -1649,8 +1708,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-spawn-non-async") || stderr.contains("tasks-spawn-non-async"),
-        "expected `tasks-spawn-non-async` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3030") || stderr.contains("E3030"),
+        "expected `E3030` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1728,7 +1787,7 @@ async function main(): Promise<void> {
 }
 
 // `JoinHandle<T>.join()` consumes the handle in codegen (forwards its single
-// `*mut TyrusPromise` reference instead of retaining a second one — retaining
+// `*mut TyrusPromise` reference instead of retaining a second one, retaining
 // left the original reference from `spawn()` itself leaked, confirmed with
 // `valgrind --leak-check=full` on a 5,000-iteration spawn+join loop before
 // this fix landed: heap usage at exit grew with the iteration count instead
@@ -1758,9 +1817,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-join-handle-already-consumed")
-            || stderr.contains("tasks-join-handle-already-consumed"),
-        "expected `tasks-join-handle-already-consumed` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3033") || stderr.contains("E3033"),
+        "expected `E3033` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1787,9 +1845,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-join-handle-already-consumed")
-            || stderr.contains("tasks-join-handle-already-consumed"),
-        "expected `tasks-join-handle-already-consumed` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3033") || stderr.contains("E3033"),
+        "expected `E3033` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1813,9 +1870,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-await-spawn-immediately")
-            || stderr.contains("tasks-await-spawn-immediately"),
-        "expected `tasks-await-spawn-immediately` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3031") || stderr.contains("E3031"),
+        "expected `E3031` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1840,9 +1896,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-await-spawn-immediately")
-            || stderr.contains("tasks-await-spawn-immediately"),
-        "expected `tasks-await-spawn-immediately` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3031") || stderr.contains("E3031"),
+        "expected `E3031` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1867,8 +1922,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("async-unused-promise") || stderr.contains("async-unused-promise"),
-        "expected `async-unused-promise` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3005") || stderr.contains("E3005"),
+        "expected `E3005` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -1938,9 +1993,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("async-unsupported-capture")
-            || stderr.contains("async-unsupported-capture"),
-        "expected `async-unsupported-capture` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3085") || stderr.contains("E3085"),
+        "expected `E3085` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -2077,7 +2131,7 @@ async function main(): Promise<void> {
 fn await_in_both_branches_of_an_if_selects_the_branch_and_converges() {
     let project = AsyncProject::new(
         r#"function step(shouldFail: boolean): Promise<void> {
-    return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
+    return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
 }
 
 async function run(flag: boolean): Promise<void> {
@@ -2298,7 +2352,7 @@ async function recovered(flag: boolean): Promise<void> {
         try {
             if (flag) {
                 await Promise.resolve();
-                await Promise.reject<void>({ message: "branch failure" });
+                await Promise.reject<void>({ message: "branch failure", code: "ERR_BRANCH_FAILURE" });
             } else {
                 await Promise.resolve<string>("kept separate");
                 await Promise.resolve();
@@ -2356,7 +2410,7 @@ async function value(input: i32): Promise<i32> {
 }
 
 async function rejectedCondition(): Promise<boolean> throws Error {
-    const error: Error = { message: "condition failed" };
+    const error: Error = { message: "condition failed", code: "ERR_CONDITION_FAILED" };
     throw error;
 }
 
@@ -3272,7 +3326,7 @@ fn recursive_async_try_preserves_return_rejection_and_finally_completion() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
     if (shouldFail) {
-        const failure: Error = { message: "boom" };
+        const failure: Error = { message: "boom", code: "ERR_BOOM" };
         throw failure;
     }
 }
@@ -3330,7 +3384,7 @@ fn recursive_async_finally_preserves_all_completion_modes_and_sibling_identity()
         r#"async function pause(): Promise<void> { return; }
 
 async function fail(): Promise<void> throws Error {
-    const failure: Error = { message: "recursive finally failure" };
+    const failure: Error = { message: "recursive finally failure", code: "ERR_RECURSIVE_FINALLY_FAILURE" };
     throw failure;
 }
 
@@ -3473,7 +3527,7 @@ fn recursive_async_catch_resumes_multiple_times_and_runs_finally_once() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
     if (shouldFail) {
-        const failure: Error = { message: "recursive catch failure" };
+        const failure: Error = { message: "recursive catch failure", code: "ERR_RECURSIVE_CATCH_FAILURE" };
         throw failure;
     }
 }
@@ -3654,7 +3708,7 @@ fn recursive_switch_try_preserves_dispatch_rejection_and_loop_control() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
     if (shouldFail) {
-        const failure: Error = { message: "boom" };
+        const failure: Error = { message: "boom", code: "ERR_BOOM" };
         throw failure;
     }
 }
@@ -3814,7 +3868,7 @@ async function transferred(): Promise<i32> {
 
 async function failed(): Promise<void> throws Error {
     try {
-        const failure: Error = { message: "completion failure" };
+        const failure: Error = { message: "completion failure", code: "ERR_COMPLETION_FAILURE" };
         throw failure;
     } catch (error: Error) {
         throw error;
@@ -3904,7 +3958,8 @@ async function main(): Promise<void> {
 #[test]
 fn channel_recv_resolves_to_none_once_every_sender_is_dropped() {
     let project = AsyncProject::new(
-        r#"import { channel } from "tyrus:task";
+        r#"import { Sender, channel } from "tyrus:task";
+import { drop } from "tyrus:memory";
 
 async function producer(tx: Sender<u64>): Promise<void> {
     await tx.send(7);
@@ -3912,7 +3967,9 @@ async function producer(tx: Sender<u64>): Promise<void> {
 
 export async function main(): Promise<void> {
     const [tx, rx] = channel<u64>();
+    // The call borrows `tx`; dropping the last sender is what ends the channel.
     await producer(tx);
+    drop(tx);
     const first = await rx.recv();
     const second = await rx.recv();
     const drainedToNone = !second;
@@ -3935,6 +3992,86 @@ export async function main(): Promise<void> {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "7 true\n");
+}
+
+/// Passing a `Sender` to an `async` function borrows it. The frame used to
+/// adopt the caller's reference and zero the caller's slot without the checker
+/// knowing, so the caller's next `send` dereferenced null and crashed.
+/// `Sender`, `Receiver` and `JoinHandle` are exported by `tyrus:task`. A binding
+/// whose type is only inferred needs no import, but an annotation that names one
+/// does, and the missing import is reported where the type is written, with the
+/// module that exports it.
+#[test]
+fn a_task_handle_type_named_without_its_import_is_refused_with_the_module() {
+    let project = AsyncProject::new(
+        r#"import { channel } from "tyrus:task";
+
+async function produce(tx: Sender<u64>): Promise<void> {
+    await tx.send(1);
+}
+
+export async function main(): Promise<void> {
+    const [tx, rx] = channel<u64>(2);
+    await produce(tx);
+    const value = await rx.recv();
+    console.log(value ?? 0);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "an annotation naming `Sender` without importing it must be refused"
+    );
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    assert!(output.contains("E0412"), "expected E0412:\n{output}");
+    assert!(
+        output.contains("import { Sender } from \"tyrus:task\""),
+        "expected the help to name the import:\n{output}"
+    );
+}
+
+#[test]
+fn channel_sender_stays_usable_after_an_async_call_borrows_it() {
+    let project = AsyncProject::new(
+        r#"import { Sender, channel } from "tyrus:task";
+import { drop } from "tyrus:memory";
+
+async function produce(tx: Sender<u64>): Promise<void> {
+    await tx.send(1);
+}
+
+export async function main(): Promise<void> {
+    const [tx, rx] = channel<u64>(4);
+    await produce(tx);
+    await tx.send(2);
+    drop(tx);
+    const first = await rx.recv();
+    const second = await rx.recv();
+    const third = await rx.recv();
+    console.log(first ?? 0, second ?? 0, !third);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "1 2 true\n");
 }
 
 #[test]
@@ -4007,7 +4144,7 @@ export async function main(): Promise<void> {
 #[test]
 fn channel_moving_a_sender_into_a_spawned_task_delivers_every_value() {
     let project = AsyncProject::new(
-        r#"import { channel, spawn } from "tyrus:task";
+        r#"import { Sender, channel, spawn } from "tyrus:task";
 
 async function producer(tx: Sender<u64>): Promise<void> {
     for (let i: u64 = 0; i < 5; i = i + 1) {
@@ -4074,9 +4211,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-channel-unsupported-payload")
-            || stderr.contains("tasks-channel-unsupported-payload"),
-        "expected `tasks-channel-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3036") || stderr.contains("E3036"),
+        "expected `E3036` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4102,8 +4238,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("channel-native-shadow") || stderr.contains("channel-native-shadow"),
-        "expected `channel-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3040") || stderr.contains("E3040"),
+        "expected `E3040` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4144,7 +4280,7 @@ fn join_all_propagates_the_first_rejection() {
         r#"import { spawn, joinAll } from "tyrus:task";
 
 async function failing(): Promise<i32> throws Error {
-    const error: Error = { message: "task failed" };
+    const error: Error = { message: "task failed", code: "ERR_TASK_FAILED" };
     throw error;
 }
 
@@ -4241,9 +4377,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-join-handle-already-consumed")
-            || stderr.contains("tasks-join-handle-already-consumed"),
-        "expected `tasks-join-handle-already-consumed` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3033") || stderr.contains("E3033"),
+        "expected `E3033` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4301,7 +4436,7 @@ fn timeout_propagates_a_thrown_error_from_the_task() {
         r#"import { timeout } from "tyrus:task";
 
 async function failingTask(): Promise<i32> throws Error {
-    const error: Error = { message: "boom" };
+    const error: Error = { message: "boom", code: "ERR_BOOM" };
     throw error;
 }
 
@@ -4427,8 +4562,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-guard-across-await") || stderr.contains("tasks-guard-across-await"),
-        "expected `tasks-guard-across-await` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3034") || stderr.contains("E3034"),
+        "expected `E3034` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4456,9 +4591,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-mutex-unsupported-payload")
-            || stderr.contains("tasks-mutex-unsupported-payload"),
-        "expected `tasks-mutex-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3037") || stderr.contains("E3037"),
+        "expected `E3037` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4484,8 +4618,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("mutex-native-shadow") || stderr.contains("mutex-native-shadow"),
-        "expected `mutex-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3044") || stderr.contains("E3044"),
+        "expected `E3044` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4608,8 +4742,8 @@ async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-guard-across-await") || stderr.contains("tasks-guard-across-await"),
-        "expected `tasks-guard-across-await` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3034") || stderr.contains("E3034"),
+        "expected `E3034` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4637,9 +4771,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("tasks-rwlock-unsupported-payload")
-            || stderr.contains("tasks-rwlock-unsupported-payload"),
-        "expected `tasks-rwlock-unsupported-payload` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3038") || stderr.contains("E3038"),
+        "expected `E3038` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4665,8 +4798,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("rwlock-native-shadow") || stderr.contains("rwlock-native-shadow"),
-        "expected `rwlock-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3046") || stderr.contains("E3046"),
+        "expected `E3046` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -4816,8 +4949,8 @@ export async function main(): Promise<void> {
     let stdout = String::from_utf8_lossy(&build.stdout);
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(
-        stdout.contains("semaphore-native-shadow") || stderr.contains("semaphore-native-shadow"),
-        "expected `semaphore-native-shadow` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        stdout.contains("E3047") || stderr.contains("E3047"),
+        "expected `E3047` in build output:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
 }
 
@@ -5018,9 +5151,9 @@ async function main(): Promise<void> {
 
 #[test]
 fn accepts_joining_a_handle_inside_an_enclosing_expression() {
-    // Regression: an `await` nested in another expression is checked twice —
+    // Regression: an `await` nested in another expression is checked twice,
     // once while the enclosing expression is inferred and once while it is
-    // checked — and the second visit used to report the very same `.join()`
+    // checked, and the second visit used to report the very same `.join()`
     // call as a second consumption of the handle.
     let project = AsyncProject::new(
         r#"import { spawn } from "tyrus:task";
@@ -5054,7 +5187,7 @@ async function main(): Promise<void> {
 fn keeps_an_array_local_alive_across_a_suspension() {
     // Regression: the contained-array optimization reserved the buffer on the
     // native stack, which an `async` function does not keep across a
-    // suspension — its locals live in a heap frame, so the next poll read the
+    // suspension, its locals live in a heap frame, so the next poll read the
     // array back through a pointer into a stack frame that was already gone
     // and the program died on SIGSEGV.
     let project = AsyncProject::new(
@@ -5115,7 +5248,7 @@ async function main(): Promise<void> {
     const [tx, rx] = channel<i32>(0);
 }
 "#,
-        "tasks-invalid-capacity",
+        "E3035",
     );
 }
 
@@ -5128,7 +5261,7 @@ async function main(): Promise<void> {
     const limit = Semaphore(0);
 }
 "#,
-        "tasks-invalid-capacity",
+        "E3035",
     );
 }
 
@@ -5177,7 +5310,7 @@ async function main(): Promise<void> {
     console.log(first + second);
 }
 "#,
-        "async-promise-already-awaited",
+        "E3006",
     );
 }
 
@@ -5277,8 +5410,8 @@ async function main(): Promise<void> {
 
 /// Inside an `async` function nothing registers an owned allocation: the frame
 /// reconstructs every release from the *shape* of the initializer. A number
-/// rendering itself to a string matched no shape, so its buffer was never freed
-/// — and a `const s: string = n.toString();` local was refused outright, since
+/// rendering itself to a string matched no shape, so its buffer was never freed,
+/// and a `const s: string = n.toString();` local was refused outright, since
 /// the same predicate decides whether the frame can hold it.
 #[test]
 fn an_async_function_owns_a_string_rendered_from_a_number() {
@@ -5310,13 +5443,58 @@ async function main(): Promise<void> {
 
     let output = project.run();
     assert!(output.status.success());
-    // "round0"/"round1"/"round2" is 6, the bare digit 1, "1.5" 3 — ten per round.
+    // "round0"/"round1"/"round2" is 6, the bare digit 1, "1.5" 3, ten per round.
     assert_eq!(String::from_utf8_lossy(&output.stdout), "30\n");
+}
+
+/// `readFileSync` and an array's `join` both hand back a fresh string the
+/// synchronous side already claims, but the frame's shape predicate recognized
+/// neither: a `string` local initialized by one of them made the whole `async`
+/// function refuse to compile with "async frame storage for non-Copy local".
+#[test]
+fn an_async_function_owns_strings_from_read_file_sync_and_array_join() {
+    let project = AsyncProject::new(
+        r#"import { FsError, readFileSync, writeFileSync } from "tyrus:fs";
+import { sleepAsync } from "tyrus:task";
+
+async function main(): Promise<void> {
+    try {
+        writeFileSync("target/async-owned-string.txt", "hello");
+        const text: string = readFileSync("target/async-owned-string.txt");
+        await sleepAsync(1);
+        console.log(text, text.length);
+    } catch (error: FsError) {
+        console.log("fs error", error.code);
+    }
+    let parts: string[] = [];
+    parts.push("a");
+    parts.push("b");
+    const joined: string = parts.join("-");
+    await sleepAsync(1);
+    console.log(joined);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "hello 5\na-b\n");
 }
 
 /// The boundary of the rule above: only a number rendering itself allocates.
 /// A `string` receiver returns an alias of its own buffer and a `boolean` a
-/// static constant, so neither may ever be claimed by the frame — claiming one
+/// static constant, so neither may ever be claimed by the frame, claiming one
 /// would free a buffer the binding does not own. Neither shape has frame
 /// storage at all today, and this test pins that: whoever gives them one has to
 /// answer the ownership question deliberately rather than inherit the numeric
@@ -5351,11 +5529,11 @@ async function main(): Promise<void> {
 /// used to segfault, deterministically, in an ordinary debug build.
 ///
 /// The three runtime entry points hand back the acquired guard's own pointer,
-/// or null — described at the call sites as "exactly the `Optional<Guard>`
+/// or null, described at the call sites as "exactly the `Optional<Guard>`
 /// representation already". It is not one: a `T?` here is a heap box holding
 /// the payload, which is what every consumer of an optional dereferences.
 /// Cloning the bare pointer into an async frame therefore read the guard
-/// struct's *first field* — the lock handle — and stored that as the guard, so
+/// struct's *first field* (the lock handle) and stored that as the guard, so
 /// the frame's drop glue later unlocked a `TyrusRwLock` as a
 /// `TyrusRwLockWriteGuard` and dropped a permit that was never there.
 ///
@@ -5409,7 +5587,7 @@ async function main(): Promise<void> {
 /// The frame has one slot per name and one teardown, so a loop redeclaring
 /// `[tx, rx]` released only the last iteration's endpoints; clearing the slot
 /// before each store is what fixed it. The risk that introduces is the
-/// opposite one — releasing a value the next statement still reads — so this
+/// opposite one (releasing a value the next statement still reads) so this
 /// asserts the received message, not just that the program exits.
 #[test]
 fn channel_endpoints_redeclared_in_a_loop_stay_valid_each_iteration() {
@@ -5451,7 +5629,7 @@ fn an_async_loop_rebinding_an_owned_array_frees_it_exactly_once() {
     // The other half of re-enabling temporary tracking inside async functions.
     // `transfer_owned_native_result` located the pending entry of a value being
     // bound to a name and then, inside an async function, returned without
-    // removing it — harmless only while nothing was ever recorded. With
+    // removing it, harmless only while nothing was ever recorded. With
     // recording on for `await`-free statements it became a use-after-free: the
     // heap frame's drop glue released `numbers` at scope exit and the
     // statement-end sweep released it again at the end of the declaration that
@@ -5618,4 +5796,1323 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "task defined\n4\n");
+}
+
+/// A `throw` from the synchronous part of a suspending `try` reaches the
+/// handler written around it.
+///
+/// This used to walk past the `catch` and become an unhandled rejection: the
+/// handler was in the source, was read as covering the call, and never ran.
+/// What the lowering was missing is a jump target for the stretches that run
+/// synchronously, which are exactly the stretches a `longjmp` can reach,
+/// because they run on the poll call that installed it.
+#[test]
+fn a_synchronous_throw_before_the_await_reaches_the_catch() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+function boom(): i32 throws string {
+    throw "boom";
+}
+
+async function main(): Promise<void> {
+    try {
+        const value: i32 = boom();
+        await sleepAsync(1);
+        console.log(value);
+    } catch (error: string) {
+        console.log("caught", error);
+    }
+    console.log("after");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "caught boom\nafter\n");
+}
+
+/// The stretch after the suspension resumes on a later poll call, and gets a
+/// jump target of its own there.
+#[test]
+fn a_synchronous_throw_after_the_await_reaches_the_catch() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+function boom(): i32 throws string {
+    throw "late";
+}
+
+async function main(): Promise<void> {
+    try {
+        await sleepAsync(1);
+        const value: i32 = boom();
+        console.log(value);
+    } catch (error: string) {
+        console.log("caught", error);
+    }
+    console.log("after");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "caught late\nafter\n");
+}
+
+/// Every path through a suspending `try`: no throw, a throw before the
+/// suspension, and a throw after it, each running `finally` exactly once.
+#[test]
+fn a_suspending_try_runs_finally_on_every_path() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+function step(fail: boolean, tag: string): i32 throws string {
+    if (fail) {
+        throw tag;
+    }
+    return 1;
+}
+
+async function run(early: boolean, late: boolean): Promise<void> {
+    try {
+        const before: i32 = step(early, "early");
+        await sleepAsync(1);
+        const after: i32 = step(late, "late");
+        console.log("ok", before + after);
+    } catch (error: string) {
+        console.log("caught", error);
+    } finally {
+        console.log("finally");
+    }
+}
+
+async function main(): Promise<void> {
+    await run(false, false);
+    await run(true, false);
+    await run(false, true);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "ok 2\nfinally\ncaught early\nfinally\ncaught late\nfinally\n"
+    );
+}
+
+/// A handler that returns still ends the function with the caught value's
+/// answer, and the value it caught is released rather than carried out.
+#[test]
+fn a_catch_reached_by_a_synchronous_throw_can_return() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+function boom(): i32 throws string {
+    throw "failure";
+}
+
+async function run(): Promise<i32> {
+    try {
+        const value: i32 = boom();
+        await sleepAsync(1);
+        return value;
+    } catch (error: string) {
+        const size: i32 = error.length as i32;
+        return size;
+    }
+}
+
+async function main(): Promise<void> {
+    const answer = await run();
+    console.log(answer);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "7\n");
+}
+
+/// A `catch` that awaits resumes on a later poll call, which no jump from the
+/// throwing one can reach, so the checker used to refuse the combination. The
+/// guarded poll hands the error to that `catch` as a rejection instead.
+#[test]
+fn a_suspending_catch_receives_a_synchronous_throw() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+function boom(): i32 throws string {
+    throw "boom";
+}
+
+async function main(): Promise<void> {
+    try {
+        const value: i32 = boom();
+        await sleepAsync(1);
+        console.log(value);
+    } catch (error: string) {
+        await sleepAsync(1);
+        console.log("caught", error);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "caught boom\n");
+}
+
+/// A native handle survives a suspension with a `?` around it.
+///
+/// The frame recognized `HttpServer` and not `HttpServer?`, though both are one
+/// pointer and absence is the null one. Two more gaps sat behind that: the
+/// asynchronous `if` read its condition without the helper that makes an
+/// optional truthy when present, and it recorded no narrowing, so
+/// `server.close()` inside the branch still saw the declared optional.
+#[test]
+fn an_optional_native_handle_survives_a_suspension() {
+    let project = AsyncProject::new(
+        r#"import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
+import { sleepAsync } from "tyrus:task";
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("ok");
+        },
+    });
+    let server: HttpServer?;
+    try {
+        server = app.start(0, { host: "127.0.0.1" });
+    } catch (error: HttpError) {
+        console.log("start failed", error.code);
+    }
+    await sleepAsync(1);
+    if (server) {
+        await server.close();
+        console.log("closed");
+    } else {
+        console.log("no server");
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "closed\n");
+}
+
+/// A route with a JSON response schema can be registered from an async function.
+///
+/// The handler is a plain function even when the code registering the route is
+/// an async one, and it was being emitted while the enclosing frame's promise
+/// was still visible. A `return` in the handler then settled the *caller's*
+/// result: `tyrus_promise_fulfill` on an argument belonging to another
+/// function, which LLVM rejects, so the program did not compile at all.
+#[test]
+fn a_json_route_registered_from_an_async_function_compiles() {
+    let project = AsyncProject::new(
+        r#"import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
+import { sleepAsync } from "tyrus:task";
+
+interface Count {
+    readonly size: i32;
+}
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/note", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("note");
+        },
+    });
+    app.get("/count", {
+        response: { 200: Count },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send({ size: 7 });
+        },
+    });
+    try {
+        const server: HttpServer = app.start(0, { host: "127.0.0.1" });
+        await sleepAsync(1);
+        await server.close();
+        console.log("served");
+    } catch (error: HttpError) {
+        console.log("start failed", error.code);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "served\n");
+}
+
+/// A router created in an async function is released when its frame is dropped.
+///
+/// The frame stored the handle in an owned slot and its drop glue reached the
+/// arm that releases nothing, on the grounds that an opaque handle belongs to
+/// the runtime and the program gives it up explicitly. A router has no such
+/// call, so nothing freed it. Asserted on the emitted drop function because a
+/// leak is invisible to a program's output; `tests/leaks/clean` measures the
+/// bytes.
+#[test]
+fn a_router_created_in_an_async_function_is_released() {
+    let project = AsyncProject::new(
+        r#"import { createRouter, HttpReply, HttpRouter, HttpStatus, TextBody } from "tyrus:http";
+import { sleepAsync } from "tyrus:task";
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("ok");
+        },
+    });
+    await sleepAsync(1);
+    console.log("done");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "done\n");
+    let ir = project.emitted_ir();
+    let drop_function = async_drop_function(&ir, "main");
+    assert!(
+        drop_function.contains("tyrus_http_router_free"),
+        "the frame that owns a router must release it:\n{drop_function}"
+    );
+}
+
+/// Moving a router to another local leaves exactly one name releasing it.
+///
+/// A frame slot takes a counted handle by retaining it, which lets the source
+/// keep a release of its own; a move-only handle gets no such reference, so
+/// both slots name one allocation. With the ownership bit left set on both, the
+/// frame drop released the same router twice. The language already calls this a
+/// move -- naming `app` afterwards does not compile -- so the source gives its
+/// ownership up at the move.
+#[test]
+fn a_router_moved_to_another_local_is_released_once() {
+    let project = AsyncProject::new(
+        r#"import { createRouter, HttpReply, HttpRouter, HttpStatus, TextBody } from "tyrus:http";
+import { sleepAsync } from "tyrus:task";
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("ok");
+        },
+    });
+    const owner: HttpRouter = app;
+    await sleepAsync(1);
+    owner.get("/second", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("second");
+        },
+    });
+    console.log("done");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "done\n");
+    let ir = project.emitted_ir();
+    let poll = async_poll_function(&ir, "main");
+    assert!(
+        poll.contains("store i1 false, ptr %async.frame.local.app.initialized"),
+        "the source of a move must give its ownership up:\n{poll}"
+    );
+}
+
+/// Starting a server hands back a reference the program has to end up owning.
+///
+/// Widening it into `HttpServer?` allocated a box the frame then cloned by
+/// retaining the handle inside, and the source box was released under the plan
+/// the widening recorded -- the box, and nothing reachable through it -- so the
+/// reference the call produced was left with no owner.
+#[test]
+fn a_server_widened_into_an_optional_keeps_one_reference() {
+    let project = AsyncProject::new(
+        r#"import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions, TextBody } from "tyrus:http";
+import { sleepAsync } from "tyrus:task";
+
+async function main(): Promise<void> {
+    const app: HttpRouter = createRouter();
+    app.get("/", {
+        response: { 200: TextBody },
+        handler: (request, reply): void => {
+            reply.status(HttpStatus.Ok).send("ok");
+        },
+    });
+    let server: HttpServer?;
+    try {
+        server = app.start(0, { host: "127.0.0.1" });
+    } catch (error: HttpError) {
+        console.log("start failed", error.code);
+    }
+    await sleepAsync(1);
+    if (server) {
+        await server.close();
+        console.log("closed");
+    } else {
+        console.log("no server");
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "closed\n");
+    let ir = project.emitted_ir();
+    let poll = async_poll_function(&ir, "main");
+    assert!(
+        poll.contains("async.source.http_server.release"),
+        "the reference `start` produced must be released once the frame has retained its own:\n{poll}"
+    );
+}
+
+/// An optional bound across a suspension narrows inside a branch that awaits.
+#[test]
+fn an_await_inside_a_narrowed_branch_sees_the_narrowed_type() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+async function twice(value: i32): Promise<i32> {
+    await sleepAsync(1);
+    return value * 2;
+}
+
+async function main(): Promise<void> {
+    const maybe: string? = "ready";
+    if (maybe) {
+        const size: i32 = maybe.length as i32;
+        const doubled = await twice(size);
+        console.log(doubled);
+    } else {
+        console.log("absent");
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "10\n");
+}
+
+/// A `.copy()` result can be held across an `await`.
+///
+/// `copy()` lowers to the same deep clone the frame itself uses to take
+/// ownership, so its result is always a buffer of its own: the one thing the
+/// frame's ownership lists exist to establish. It was missing from all three of
+/// them anyway, which made this the sharpest edge of the gap: `E3081` refuses to
+/// read a non-Copy field out of a value and points the reader at `.copy()`, and
+/// the expression it recommends could not then survive a suspension.
+///
+/// All three shapes at once, because each is a separate list: the plain buffer
+/// of a `u8[]`, a `string`, and a `string[]`, whose elements are cloned too.
+#[test]
+fn a_copy_is_owned_enough_to_cross_an_await() {
+    let project = AsyncProject::new(
+        r#"interface Bag {
+    readonly bytes: u8[];
+    readonly label: string;
+    readonly names: string[];
+}
+
+async function seven(): Promise<i32> {
+    return 7;
+}
+
+async function inspect(bag: Bag): Promise<void> {
+    const bytes: u8[] = bag.bytes.copy();
+    const label: string = bag.label.copy();
+    const names: string[] = bag.names.copy();
+    const value: i32 = await seven();
+    console.log(bytes.length, label, names[1], value);
+}
+
+async function main(): Promise<void> {
+    const bag: Bag = { bytes: [1, 2, 3], label: "hello", names: ["alpha", "beta"] };
+    await inspect(bag);
+    // The source is read again afterwards: a clone that aliased it would have
+    // been freed by the frame above, and this would read released memory.
+    await inspect(bag);
+    console.log(bag.names[0]);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "3 hello beta 7\n3 hello beta 7\nalpha\n"
+    );
+}
+
+/// An `async` arrow that stays an expression runs its `await`.
+///
+/// A named `const f = async () => { ... }` becomes a declaration and was always
+/// fine. One nested inside an object literal is not, and its body was being
+/// read by the walk that checks synchronous code, which refuses `await` as
+/// unimplemented codegen. The codegen was there all along; only the gate was
+/// wrong, so this test asserts the value the `await` produced rather than
+/// merely that the build succeeded.
+///
+/// The function holding the literal is deliberately synchronous. Inside an
+/// `async` one the object literal is never walked by that check at all, so the
+/// same nesting there proves nothing: this is how the HTTP route that found it
+/// was written, with an inline handler on a router built by a plain function.
+#[test]
+fn an_async_arrow_nested_in_an_object_literal_can_await() {
+    let project = AsyncProject::new(
+        r#"interface Work {
+    readonly run: () => Promise<i32>;
+}
+
+async function seven(): Promise<i32> {
+    return 7;
+}
+
+function build(): Work {
+    return {
+        run: async (): Promise<i32> => {
+            const value: i32 = await seven();
+            return value + 1;
+        },
+    };
+}
+
+async function main(): Promise<void> {
+    const work: Work = build();
+    const result: i32 = await work.run();
+    console.log(result);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "8\n");
+}
+
+/// A synchronous function still refuses `await`.
+///
+/// The fix above is a branch, not a removal: the walk that refuses `await` is
+/// the right one for a body that is not `async`, and an arrow without the
+/// keyword must keep reaching it.
+#[test]
+fn a_synchronous_arrow_still_refuses_an_await() {
+    let project = AsyncProject::new(
+        r#"async function seven(): Promise<i32> {
+    return 7;
+}
+
+function main(): void {
+    const run = (): void => {
+        const value = await seven();
+        console.log(value);
+    };
+    run();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(!build.status.success(), "the build should have failed");
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("`await` can only be used inside an async function"),
+        "unexpected diagnostic: {stderr}"
+    );
+}
+
+/// A socket address read into a local can cross an `await`.
+///
+/// `localAddress` and `peerAddress` build the text from the address and hand
+/// back a fresh allocation every time, so a frame holding one owns it. The
+/// proof needed a list of its own: the existing one is about methods *on a
+/// string* and asks for a `Str` receiver, which a `TcpListener` never is, so
+/// putting the name there would have changed nothing.
+///
+/// Before this, the only way to use an address inside an `async` function was
+/// to never bind it, which is not a workaround anyone would find on purpose.
+#[test]
+fn a_socket_address_is_owned_enough_to_cross_an_await() {
+    let project = AsyncProject::new(
+        r#"import { NetError, tcpListen, TcpListener } from "tyrus:net";
+
+async function seven(): Promise<i32> {
+    return 7;
+}
+
+async function inspect(): Promise<void> throws NetError {
+    const listener: TcpListener = await tcpListen("127.0.0.1:0");
+    const address: string = listener.localAddress();
+    const value: i32 = await seven();
+    console.log(address.startsWith("127.0.0.1:"), value);
+    listener.close();
+}
+
+async function main(): Promise<void> {
+    try {
+        await inspect();
+    } catch (error: NetError) {
+        console.log(error.code);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "true 7\n");
+}
+
+/// The values an `async` function may hold across a suspension come from one
+/// list, not three.
+///
+/// Which array methods return a freshly allocated array was written down twice:
+/// once for synchronous code and once, smaller, for async frames. The second
+/// copy had drifted, so `unique`, `scan`, `map` and `filter` on a `string[]`,
+/// `toSorted`, and every other name the smaller list had never gained could not
+/// be held across an `await` at all, while the synchronous side had always
+/// released them correctly. The async lists now ask the shared one.
+///
+/// The deep cleanup this authorizes for a `string[]` is correct because every
+/// one of these builds its result through the push that takes a reference of
+/// its own per element: the array owns its strings whether they came from a
+/// literal, from another array, or from a closure that returned its input
+/// unchanged. Both of those `map` shapes are here for that reason.
+#[test]
+fn every_allocating_method_result_can_cross_an_await() {
+    let project = AsyncProject::new(
+        r#"interface Holder {
+    readonly label: string;
+    readonly size: i32;
+}
+
+async function seven(): Promise<i32> {
+    return 7;
+}
+
+async function probe(): Promise<void> {
+    const text: string = "abcdef";
+    const nums: i32[] = [3, 1, 3, 2];
+    const words: string[] = ["beta", "alpha", "beta"];
+    const holder: Holder = { label: "x", size: 1 };
+
+    const letter: string = text.charAt(1);
+    const rendered: string = holder.toJson();
+    const distinct: i32[] = nums.unique();
+    const running: i32[] = nums.scan(0, (acc: i32, n: i32): i32 => acc + n);
+    const sorted: string[] = words.toSorted();
+    const kept: string[] = words.filter((w: string): boolean => w.length > 4);
+    const shouted: string[] = words.map((w: string): string => w.toUpperCase());
+    const same: string[] = words.map((w: string): string => w);
+
+    const value: i32 = await seven();
+
+    console.log(letter, rendered, distinct.length, running.length);
+    console.log(sorted[0], kept.length, shouted[0], same[0], value);
+}
+
+async function main(): Promise<void> {
+    await probe();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        // `scan` carries the seed, so four inputs give five outputs, and only
+        // `alpha` is longer than four characters.
+        "b {\"label\": \"x\",\"size\": 1} 3 5\nalpha 1 BETA beta 7\n"
+    );
+}
+
+/// A tuple local can cross a suspension.
+///
+/// The predicate that decides whether a frame can own a value is written twice,
+/// once for the type checker and once for code generation, and only the second
+/// had a `Tuple` arm. So a `[string, i32]` local was refused from a frame with
+/// a message saying the storage was not implemented, while every piece needed
+/// to store one existed and answered yes on the other side.
+#[test]
+fn a_tuple_local_can_cross_an_await() {
+    let project = AsyncProject::new(
+        r#"async function seven(): Promise<i32> {
+    return 7;
+}
+
+async function main(): Promise<void> {
+    const pair: [string, i32] = ["alpha", 2];
+    const nested: [string[], i32] = [["a", "b"], 3];
+    const value: i32 = await seven();
+    console.log(pair[0], pair[1] + value, nested[0][1], nested[1]);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "alpha 9 b 3\n");
+}
+
+/// A loop inside a `try` is refused by the checker, not by code generation.
+///
+/// It is refused either way: the lowering for that shape does not exist. What
+/// changed is which message a program gets. The checker accepted it and code
+/// generation then failed with byte offsets and an LLVM block name, which is a
+/// dump rather than a diagnostic. Two answers to one question, and the one that
+/// reached the reader was the wrong one.
+///
+/// The `help:` names both ways around it *and* the difference between them: a
+/// `try` moved inside the loop compiles and also changes what the program does,
+/// since a failure then ends one iteration instead of the loop. Saying only the
+/// first half would be a trap.
+#[test]
+fn a_loop_awaiting_inside_a_try_is_refused_with_a_diagnostic() {
+    let project = AsyncProject::new(
+        r#"async function work(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    try {
+        let round: i32 = 0;
+        while (round < 3) {
+            await work();
+            round = round + 1;
+        }
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(!build.status.success(), "the shape should be refused");
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("E3002"),
+        "the refusal should be a diagnostic, not a codegen dump:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("in block Some("),
+        "an LLVM block name reached the reader:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("move the `try` inside the loop"),
+        "the refusal does not say what to do instead:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("changes the behaviour"),
+        "the refusal suggests a fix without saying it means something different:\n{stderr}"
+    );
+}
+
+/// An `await` inside a `try` nested in another `try` used to leave the
+/// suspension unregistered: the outer statement produced no await sites when
+/// its body had no direct suspension, and codegen failed with "await codegen is
+/// not implemented for continuation value". The nested body now descends like
+/// any other control-flow block, one `Try` context per level.
+#[test]
+fn an_await_inside_a_nested_try_suspends_and_resumes_in_place() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+async function fail(): Promise<i32> throws string {
+    await sleepAsync(1);
+    throw "boom";
+}
+
+export async function main(): Promise<void> {
+    let count: i32 = 0;
+    try {
+        try {
+            await sleepAsync(1);
+            count = count + 1;
+            await sleepAsync(1);
+            count = count + 1;
+        } catch (error: string) {
+            console.log("inner", error);
+        }
+        count = count + 10;
+        try {
+            const value: i32 = await fail();
+            console.log("unreachable", value);
+        } catch (error: string) {
+            console.log("caught", error);
+        }
+        count = count + 100;
+    } catch (error: string) {
+        console.log("outer", error);
+    }
+    console.log("count", count);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "caught boom\ncount 112\n"
+    );
+}
+
+/// Statements between two suspending statements of the same block run once.
+/// Each suspending statement is lowered as its own path with the block around
+/// it as context, and the statements between two paths were attached both as
+/// the `after` of the first path and the `before` of the next, so they ran
+/// twice: this loop printed `count 121`.
+#[test]
+fn statements_between_two_suspending_statements_run_once() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+export async function main(): Promise<void> {
+    let count: i32 = 0;
+    let round: i32 = 0;
+    while (round < 1) {
+        if (true) {
+            await sleepAsync(1);
+            count = count + 1;
+        }
+        count = count + 10;
+        if (true) {
+            await sleepAsync(1);
+            count = count + 100;
+        }
+        round = round + 1;
+    }
+    console.log("count", count);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "count 111\n");
+}
+
+/// The module loader renames every type a project file declares, and the
+/// `catch` clause's type was the one annotation it skipped. The generated code
+/// then looked the original name up and did not find it: a synchronous `catch`
+/// of an error interface the program declared made the compiler panic with
+/// "unknown interface", and an `async` one refused to bind it as a structured
+/// error.
+#[test]
+fn a_catch_names_an_error_interface_the_program_declared() {
+    let project = AsyncProject::new(
+        r#"import { sleepAsync } from "tyrus:task";
+
+interface WriteError {
+    code: string;
+    message: string;
+}
+
+function failNow(): i32 throws WriteError {
+    const failure: WriteError = { code: "ERR_WRITE_NOW", message: "cannot write now" };
+    throw failure;
+}
+
+async function failLater(): Promise<i32> throws WriteError {
+    await sleepAsync(1);
+    const failure: WriteError = { code: "ERR_WRITE_LATER", message: "cannot write later" };
+    throw failure;
+}
+
+export async function main(): Promise<void> {
+    try {
+        console.log(failNow());
+    } catch (error: WriteError) {
+        console.log("sync", error.code, error.message);
+    }
+    try {
+        const value: i32 = await failLater();
+        console.log("unreachable", value);
+    } catch (error: WriteError) {
+        console.log("async", error.code, error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "sync ERR_WRITE_NOW cannot write now\nasync ERR_WRITE_LATER cannot write later\n"
+    );
+}
+
+#[test]
+fn writing_a_borrowed_byte_array_clones_the_stream_payload() {
+    let project = AsyncProject::new(
+        r#"import { StreamError, WritableStream } from "tyrus:stream";
+
+async function writeBorrowed(stream: WritableStream<u8[]>, bytes: u8[]): Promise<void> throws StreamError {
+    await stream.write(bytes);
+}
+
+async function main(): Promise<void> {}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let ir = project.emitted_ir();
+    let poll = async_poll_function(&ir, "__tyrus_module_0_writeBorrowed");
+    assert!(
+        poll.contains("call i32 @tyrus_array_clone_owned"),
+        "a stream write must clone a borrowed array before dispatch:\n{poll}"
+    );
+    assert!(
+        poll.contains("call ptr @tyrus_writable_stream_write"),
+        "the cloned payload must be dispatched to the stream:\n{poll}"
+    );
+}
+
+/// A TCP connection handed to `stream()` is a bounded byte duplex: closing the
+/// writable side shuts down only the write direction, so the peer reads
+/// end-of-file while this side can still read the answer, and the direct
+/// `read`/`write` of the `TcpStream` reject with `ERR_NET_STREAMED` afterwards.
+#[test]
+fn a_tcp_stream_becomes_a_half_closable_byte_duplex() {
+    let project = AsyncProject::new(
+        r#"import { NetError, TcpListener, TcpStream, tcpConnect, tcpListen } from "tyrus:net";
+import { DuplexStream, StreamError, WritableStream } from "tyrus:stream";
+
+async function exchange(client: DuplexStream<u8[], u8[]>, server: DuplexStream<u8[], u8[]>): Promise<string> throws StreamError {
+    await client.writable.write([112, 105, 110, 103]);
+    await client.writable.close();
+    const request: u8[]? = await server.readable.read();
+    const serverEnd: u8[]? = await server.readable.read();
+    await server.writable.write([111, 107]);
+    await server.writable.close();
+    const answer: u8[]? = await client.readable.read();
+    const clientEnd: u8[]? = await client.readable.read();
+    console.log("request", request?.length ?? 0, "server eof", !serverEnd);
+    console.log("answer", answer?.length ?? 0, "client eof", !clientEnd);
+    return "done";
+}
+
+export async function main(): Promise<void> {
+    try {
+        const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000);
+        const address: string = listener.localAddress();
+        const client: TcpStream = await tcpConnect(address, 1000);
+        const server: TcpStream = await listener.accept(1000);
+        const clientStream: DuplexStream<u8[], u8[]> = await client.stream();
+        const serverStream: DuplexStream<u8[], u8[]> = await server.stream();
+        try {
+            const result: string = await exchange(clientStream, serverStream);
+            console.log(result);
+        } catch (error: StreamError) {
+            console.log("stream", error.code);
+        }
+        try {
+            const bytes: u8[] = await client.read(4);
+            console.log("unreachable", bytes.length);
+        } catch (error: NetError) {
+            console.log("direct", error.code);
+        }
+        listener.close();
+    } catch (error: NetError) {
+        console.log("net", error.code);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let ir = project.emitted_ir();
+    let exchange_poll = async_poll_function(&ir, "__tyrus_module_0_exchange");
+    assert_eq!(
+        exchange_poll
+            .matches("call void @tyrus_readable_stream_free")
+            .count(),
+        4,
+        "every retained readable capability must be released:\n{exchange_poll}"
+    );
+    assert_eq!(
+        exchange_poll
+            .matches("call void @tyrus_writable_stream_free")
+            .count(),
+        4,
+        "every retained writable capability must be released:\n{exchange_poll}"
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "request 4 server eof true\nanswer 2 client eof true\ndone\ndirect ERR_NET_STREAMED\n"
+    );
+}
+
+/// An `if` that tests an optional and awaits in its body, inside a loop, goes
+/// through the recursive control lowering. That lowering used to read the
+/// condition as a `boolean` only, which crashed the compiler on a `T?`, and to
+/// open both branches without the narrowing the non-recursive lowering applies.
+#[test]
+fn an_optional_if_that_awaits_inside_a_loop_narrows_its_binding() {
+    let project = AsyncProject::new(
+        r#"interface Note {
+    binary: boolean;
+    text: string;
+}
+
+async function fetchNote(index: i32): Promise<Note?> {
+    if (index < 2) {
+        return { binary: false, text: "hi" };
+    }
+    return;
+}
+
+async function echo(text: string): Promise<void> {
+    console.log("echo", text);
+}
+
+export async function main(): Promise<void> {
+    let index: i32 = 0;
+    let open: boolean = true;
+    while (open) {
+        const note: Note? = await fetchNote(index);
+        if (note) {
+            await echo(note.text);
+        } else {
+            open = false;
+        }
+        index = index + 1;
+    }
+    console.log("done", index);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "echo hi\necho hi\ndone 3\n"
+    );
+}
+
+#[test]
+fn an_unannotated_catch_binds_the_thrown_error_code_and_message() {
+    // `catch (error)` binds `Error`, and the code that was thrown survives both
+    // a synchronous throw and the rejection of an awaited async function.
+    let project = AsyncProject::new(
+        r#"function failSynchronously(): void throws Error {
+    const error: Error = { message: "sync failure", code: "ERR_SYNC" };
+    throw error;
+}
+
+async function failAsynchronously(): Promise<void> throws Error {
+    const error: Error = { message: "async failure", code: "ERR_ASYNC" };
+    throw error;
+}
+
+async function main(): Promise<void> {
+    try {
+        failSynchronously();
+    } catch (error) {
+        console.log(error.code, error.message);
+    }
+    try {
+        await failAsynchronously();
+    } catch (error) {
+        console.log(error.code, error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ERR_SYNC sync failure\nERR_ASYNC async failure\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+/// A thrown `Error` gives back both of its strings, not only the first.
+///
+/// The guard wrapper turns a `throw` that leaves an async function into a
+/// rejected Promise. The rejection *copies* what it needs, so the thrown value
+/// still owns its strings and the wrapper has to release them. It released
+/// field zero alone, which let an `Error`'s `code` leak on every throw that
+/// reached it, and the throw that reaches it is every rethrow out of a `catch`
+/// that had suspended, because that binding is materialized by cloning both
+/// strings.
+///
+/// Asserted on the emitted IR because the cost of getting this wrong is a leak,
+/// which no assertion on a program's output can see.
+#[test]
+fn a_thrown_error_releases_its_code_as_well_as_its_message() {
+    let project = AsyncProject::new(
+        r#"async function step(): Promise<void> throws Error {
+    const failure: Error = { message: "boom", code: "ERR_BOOM" };
+    throw failure;
+}
+
+async function pause(): Promise<void> { return; }
+
+async function rethrower(): Promise<void> throws Error {
+    try {
+        await step();
+    } catch (error: Error) {
+        await pause();
+        throw error;
+    }
+}
+
+export async function main(): Promise<void> {
+    try {
+        await rethrower();
+    } catch (error: Error) {
+        console.log(error.message, error.code);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let ir = project.emitted_ir();
+    let releases = ir.matches("guard.owned.field").count();
+    assert!(
+        releases >= 2,
+        "the guard must give back every string the thrown value owns, found {releases} field reads:\n{ir}"
+    );
+
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "boom ERR_BOOM\n");
 }

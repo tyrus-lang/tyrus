@@ -1,12 +1,12 @@
 // `graphemes()` hands back an array whose buffer and every element string
-// belong to the caller — the same ownership `split()` has, which is why the two
+// belong to the caller, the same ownership `split()` has, which is why the two
 // are registered together.
 //
 // The loop is what turns a missing release into something the corpus can
 // measure: one leaked cluster is a few bytes, three hundred iterations of a
 // string that splits into six clusters is not. The emoji is the case that
 // matters, because it is where a cluster holds more than one scalar value and
-// so allocates more than a single byte — the six clusters of `a👨‍🚀é-ok`
+// so allocates more than a single byte, the six clusters of `a👨‍🚀é-ok`
 // hold eight scalar values between them, which is the gap the two counts
 // below record.
 export function main(): void {

@@ -5,7 +5,7 @@ description: Numéricos, lógicos, bitwise, ternário, pipeline, typeof, type as
 
 # Operadores e Expressões
 
-tyrus mantém operadores familiares quando a semântica pode ser checada estaticamente e baixada para código nativo.
+Tyrus mantém operadores familiares quando a semântica pode ser checada estaticamente e baixada para código nativo.
 
 ## Grupos de Operadores
 
@@ -56,7 +56,7 @@ A condição ternária deve ser `boolean` e os dois branches devem ter o mesmo t
 
 ## typeof
 
-O operador `typeof` retorna uma `string` descrevendo o tipo nativo tyrus de um valor em runtime. Tipos numéricos preservam seus nomes nativos em vez de colapsarem para `"number"` como em JavaScript.
+O operador `typeof` retorna uma `string` com o nome do tipo tyrus do valor em runtime: o nome do próprio tipo, não uma categoria do JavaScript. Os tipos numéricos continuam distintos em vez de colapsar em `"number"`, um array informa o tipo do elemento, uma interface informa o próprio nome e um opcional mantém o `?`. Só duas formas respondem com uma categoria, por não terem nome a dar: um tipo de objeto anônimo (`"object"`) e uma função (`"function"`).
 
 <!-- @include: ../../.fragments/language/operators/typeof-values.md -->
 
@@ -85,6 +85,10 @@ Dentro do branch `true`, o compilador estreita `value` para `string`. Fora dele,
 <!-- @include: ../../.fragments/language/operators/is-not-is.md -->
 
 `is`/`not is` também funcionam em condições de `while` e atribuições booleanas. A checagem roda em runtime comparando a tag de tipo da union contra o tipo alvo.
+
+Um erro capturado mantém o tipo com que foi lançado, então `is` também distingue erros. Em `catch (error)`, `error is ConfigError` é `true` quando o valor lançado era um `ConfigError` (um erro de módulo como `FsError`, ou uma interface que estende `Error`), e dentro desse branch `error` tem todos os campos do subtipo. Um `catch (error: A | B)` estreita para a variante do mesmo jeito. Isso vale também numa função `async`, inclusive para um erro que chega como rejeição de um `await`, e num `catch (error)` que aguarda antes da checagem. Só um `Error` que não veio de um `catch` não consegue distinguir o subtipo (`E3297`). Um handler que confere os erros que conhece termina com `throw error;` para o resto: o valor segue com o seu subtipo, então o próximo `catch` ainda o distingue, e um tipo de erro acrescentado depois é repassado em vez de silenciado.
+
+<!-- @include: ../../.fragments/language/operators/is-caught-error.md -->
 
 ## Type Assertions
 

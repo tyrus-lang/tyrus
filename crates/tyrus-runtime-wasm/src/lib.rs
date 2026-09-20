@@ -3,8 +3,8 @@
 //! This crate provides the same C ABI as `tyrus-runtime` but compiled for
 //! `wasm32-unknown-unknown`. Everything that is pure computation is the *same
 //! source* as the native runtime, pulled in with `#[path]`; only what genuinely
-//! cannot run in a browser sandbox — the OS, network, filesystem and async
-//! subsystems — is stubbed in [`stubs`].
+//! cannot run in a browser sandbox, the OS, network, filesystem and async
+//! subsystems, is stubbed in [`stubs`].
 //!
 //! The rule for adding to this crate: if a module would be a copy of a native
 //! one, share it instead. A second copy is how the two drifted into 122
@@ -24,7 +24,7 @@ use std::ptr;
 
 // wasm32 only: dlmalloc backs this allocator and is meant for the WASM/no-std
 // target, so installing it as the global allocator on the host segfaults the
-// process before `main` — which silently made every `cargo test` in this crate
+// process before `main`, which silently made every `cargo test` in this crate
 // unrunnable (not even `--list` worked). On the host the system allocator is
 // used instead, so the tests exercise the same code with a working heap.
 #[cfg(target_arch = "wasm32")]
@@ -61,7 +61,7 @@ pub mod closure;
 pub mod decimal;
 #[path = "../../tyrus-runtime/src/encoding.rs"]
 pub mod encoding;
-/// The 26 JSON functions had no wasm counterpart at all — not even a stub — so
+/// The 26 JSON functions had no wasm counterpart at all (not even a stub) so
 /// any playground program touching JSON failed to link.
 #[path = "../../tyrus-runtime/src/json.rs"]
 pub mod json;
@@ -79,12 +79,12 @@ pub mod panic;
 pub mod set;
 #[path = "../../tyrus-runtime/src/strings.rs"]
 pub mod strings;
-/// Formatting, parsing, char classification, regex and the validators — the
+/// Formatting, parsing, char classification, regex and the validators, the
 /// former wasm copy had 27 of these 69 functions and disagreed on several.
 #[path = "../../tyrus-runtime/src/strings_core.rs"]
 mod strings_core;
 /// Dates and times. Timezone data is bundled rather than read from the system,
-/// so only the wall clock needs the host — see `now_timestamp` in the module.
+/// so only the wall clock needs the host, see `now_timestamp` in the module.
 #[path = "../../tyrus-runtime/src/temporal.rs"]
 pub mod temporal;
 #[path = "../../tyrus-runtime/src/validation.rs"]

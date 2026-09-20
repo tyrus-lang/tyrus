@@ -1,11 +1,11 @@
-// Iterating a direct owned native array result — `for (const node of g.nodes())`
-// — in a 200-iteration loop. The iterable's array is an owned native temporary
+// Iterating a direct owned native array result, `for (const node of g.nodes())`,
+// in a 200-iteration loop. The iterable's array is an owned native temporary
 // recorded as pending; the loop body's own expression statements must not drain
 // it mid-loop (that freed the array while the loop was still walking it, a
 // double free) and it must be released exactly once when the loop finishes.
 // Also covers an owned tuple array (`g.edges()`), a compound owned iterable
 // (`g.nodes().slice(0, 1)`), and a return out of a loop over an owned iterable
-// A fifth shape — a `return` out of a loop over an owned iterable — is *not*
+// A fifth shape (a `return` out of a loop over an owned iterable) is *not*
 // here: it still leaks, and lives in `known/for-of-return-native-iterable.tyr`
 // with the analysis. Keeping it here would fail this file as a whole and stop
 // it guarding the four shapes that are closed.

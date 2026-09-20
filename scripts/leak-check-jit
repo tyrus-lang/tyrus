@@ -3,7 +3,7 @@
 # Runs the JIT engine's leak regression test (`jit_leak_loop`) under valgrind.
 #
 # Split out of `scripts/leak-check` because it, like `scripts/leak-check-repl`,
-# takes ~9 minutes regardless of what changed — bundling it into every
+# takes ~9 minutes regardless of what changed, bundling it into every
 # `.tyr`-corpus run made even a single-category check
 # (`scripts/leak-check clean NAME`) pay that cost. Only relevant when the JIT
 # path in `src/compile.rs` changes (also exercised through `src/repl.rs`); run

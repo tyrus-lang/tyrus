@@ -25,7 +25,7 @@ function run(f: () => i32): i32 {
 }
 
 const main = (): void => {
-    // Confined: only ever called. Stack environment, capture by reference — the
+    // Confined: only ever called. Stack environment, capture by reference, the
     // write below is visible outside, which is the whole point.
     let total: i32 = 0;
     for (let i: i32 = 0; i < 500; i += 1) {

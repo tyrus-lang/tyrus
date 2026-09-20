@@ -59,7 +59,7 @@ fn a_buffer_reports_the_characters_it_was_built_from() {
 }
 
 /// The counter never panics and never overreports, even on bytes that are not
-/// valid UTF-8 — the constructors run before anything has validated the buffer.
+/// valid UTF-8, the constructors run before anything has validated the buffer.
 #[kani::proof]
 #[kani::unwind(11)]
 fn the_fields_are_total_on_arbitrary_bytes() {
@@ -106,8 +106,8 @@ fn ownership_and_length_do_not_collide() {
 }
 
 /// The length limit is enforced rather than assumed. `MAX_BYTE_LEN` is one less
-/// than the ownership bit, so any length at or above it would overwrite the flag
-/// — the constructors reject those instead.
+/// than the ownership bit, so any length at or above it would overwrite the flag,
+/// the constructors reject those instead.
 #[kani::proof]
 fn the_length_limit_leaves_the_ownership_bit_alone() {
     let len: usize = kani::any();
@@ -122,7 +122,7 @@ fn the_length_limit_leaves_the_ownership_bit_alone() {
 /// This is the invariant behind the whole ABI decision: the generated code sees
 /// `{ptr, i64}` and recovers `bytes` from the low half and `chars` from the
 /// high one. A packing that disagreed with the fields would not fail to compile
-/// and would not crash — it would make `length` answer with the wrong number,
+/// and would not crash, it would make `length` answer with the wrong number,
 /// which is why it is proved rather than eyeballed.
 #[kani::proof]
 #[kani::unwind(11)]
@@ -153,7 +153,7 @@ fn the_packed_word_and_the_fields_describe_the_same_value() {
 ///
 /// This is the invariant the whole FFI boundary rests on. The C ABI cannot
 /// express `&`, so "the callee is only reading this" is enforced by the bit
-/// being clear rather than by a contract someone has to remember — and a
+/// being clear rather than by a contract someone has to remember, and a
 /// borrowed value that could report ownership would be a double free waiting for
 /// the callee to act on it.
 #[kani::proof]
@@ -191,7 +191,7 @@ fn a_borrowed_string_describes_the_same_text_and_never_owns_it() {
 ///
 /// This is the invariant that replaced "the buffer always ends in NUL". The
 /// representation no longer promises a terminator, so the C ABI's restriction
-/// has to be enforced at the one place that needs it — and enforced totally,
+/// has to be enforced at the one place that needs it, and enforced totally,
 /// since a buffer wrongly accepted would be handed to C and read past its end.
 #[kani::proof]
 #[kani::unwind(11)]
@@ -220,7 +220,7 @@ fn converting_to_a_c_string_refuses_exactly_the_buffers_holding_a_nul() {
 /// is the kind of argument examples cannot finish: a test picks an order, and
 /// the property has to hold for every order. This models a bounded number of
 /// shares followed by the releases in a nondeterministic order, and asserts
-/// what the allocator would otherwise have to catch — that the buffer goes
+/// what the allocator would otherwise have to catch, that the buffer goes
 /// exactly when the last holder lets go, never before and never twice.
 #[kani::proof]
 #[kani::unwind(6)]

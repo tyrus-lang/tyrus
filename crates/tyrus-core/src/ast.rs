@@ -17,14 +17,14 @@ pub struct FloatLiteral {
 }
 
 /// Two float literals are equal when they denote the same number. The text is
-/// provenance — how the author happened to write it — not identity, so `1.5`
+/// provenance (how the author happened to write it) not identity, so `1.5`
 /// and `1.50` are one value, and comparison stays exactly what it was when
 /// this was a bare `f64`.
 ///
 /// Deriving this instead would compare the text as well, which quietly broke
 /// IEEE equality: `@unique` stopped seeing `[0.0, -0.0]` as a duplicate pair
 /// because the texts differ, while the check emitted for the same array still
-/// rejected it — a program compiling clean and then aborting at runtime.
+/// rejected it, a program compiling clean and then aborting at runtime.
 impl PartialEq for FloatLiteral {
     fn eq(&self, other: &Self) -> bool {
         self.value == other.value
@@ -48,7 +48,7 @@ impl FloatLiteral {
         Self::new(value, format!("{value}"))
     }
 
-    /// The `f64` approximation — what every consumer except `f128` constant
+    /// The `f64` approximation, what every consumer except `f128` constant
     /// materialization works with.
     pub fn value(&self) -> f64 {
         self.value
@@ -119,14 +119,14 @@ pub enum Type {
     Ref(Box<Type>),
     /// &mut T  (mutable borrow)
     MutRef(Box<Type>),
-    /// T?  (nullable — equivalent to Option<T>)
+    /// T?  (nullable, equivalent to Option<T>)
     Optional(Box<Type>),
     /// Result<T, E>: an internally tagged success or error value.
     Result {
         success: Box<Type>,
         error: Box<Type>,
     },
-    /// Range<T> — a bounded numeric range (`a..b`, `a..=b`).
+    /// Range<T>, a bounded numeric range (`a..b`, `a..=b`).
     Range(Box<Type>),
     /// (T1, T2) => Ret (non-capturing function value)
     Function {
@@ -138,24 +138,32 @@ pub enum Type {
         params: Vec<Type>,
         ret: Box<Type>,
     },
+    /// `(T) => R throws E`: a function type that declares what it may throw.
+    /// A wrapper rather than a field of `Function`, so every function type
+    /// that throws nothing (the native module tables among them) is unchanged,
+    /// and code that only needs the shape looks through it.
+    Throws {
+        function: Box<Type>,
+        effects: Vec<Type>,
+    },
     /// Inline object type: { field: Type; ... }
     Object(Vec<Field>),
     /// Union type: A | B | C
     Union(Vec<Type>),
-    /// Top type — compatible with everything, nothing assignable without narrowing.
+    /// Top type, compatible with everything, nothing assignable without narrowing.
     Unknown,
-    /// Bottom type — assignable to everything, nothing is assignable to it.
+    /// Bottom type, assignable to everything, nothing is assignable to it.
     Never,
-    /// Literal type — exact value as type (e.g. `"active"`, `42`, `true`).
+    /// Literal type, exact value as type (e.g. `"active"`, `42`, `true`).
     Lit(Box<Expr>),
-    /// Type query — `typeof expr` as a type.
+    /// Type query, `typeof expr` as a type.
     TypeQuery(Box<Expr>),
     /// Generic type application: `Name<Arg, ...>` (`Box<i32>`, `Partial<User>`).
     Apply {
         name: String,
         args: Vec<Type>,
     },
-    /// `keyof T` — the union of a type's property-name string literals.
+    /// `keyof T`, the union of a type's property-name string literals.
     KeyOf(Box<Type>),
     /// Conditional type: `check extends bound ? then : otherwise`.
     Conditional {
@@ -164,67 +172,67 @@ pub enum Type {
         then: Box<Type>,
         otherwise: Box<Type>,
     },
-    /// `infer R` inside a conditional's `extends` clause — an inference variable.
+    /// `infer R` inside a conditional's `extends` clause, an inference variable.
     InferVar(String),
-    /// Dynamic map with string keys — `Record<string, T>`. A runtime hash map
+    /// Dynamic map with string keys, `Record<string, T>`. A runtime hash map
     /// (distinct from the compile-time struct produced by literal-keyed records).
     Map(Box<Type>, Box<Type>),
-    /// `Set<T>` — a runtime hash set of unique values.
+    /// `Set<T>`, a runtime hash set of unique values.
     Set(Box<Type>),
-    /// `BinaryHeap<T>` — a runtime binary max-heap (priority queue).
+    /// `BinaryHeap<T>`, a runtime binary max-heap (priority queue).
     BinaryHeap(Box<Type>),
-    /// `BinomialHeap<T>` — a runtime binomial max-heap (priority queue).
+    /// `BinomialHeap<T>`, a runtime binomial max-heap (priority queue).
     BinomialHeap(Box<Type>),
-    /// `UnionFind<T>` — a runtime disjoint-set (union-find) data structure.
+    /// `UnionFind<T>`, a runtime disjoint-set (union-find) data structure.
     UnionFind(Box<Type>),
-    /// `Counter<T>` — a runtime frequency counter (hash map T → i32).
+    /// `Counter<T>`, a runtime frequency counter (hash map T → i32).
     Counter(Box<Type>),
-    /// `Deque<T>` — a runtime double-ended queue.
+    /// `Deque<T>`, a runtime double-ended queue.
     Deque(Box<Type>),
-    /// `FenwickTree` — a runtime binary indexed tree for prefix sums.
+    /// `FenwickTree`, a runtime binary indexed tree for prefix sums.
     FenwickTree,
-    /// `BubbleSort` — an observable Bubble Sort execution over `i32` values.
+    /// `BubbleSort`, an observable Bubble Sort execution over `i32` values.
     BubbleSort,
-    /// `SegmentTree` — a runtime segment tree for range sums.
+    /// `SegmentTree`, a runtime segment tree for range sums.
     SegmentTree,
-    /// `SparseTable` — a runtime immutable RMQ (range minimum query) table.
+    /// `SparseTable`, a runtime immutable RMQ (range minimum query) table.
     SparseTable,
-    /// `SegmentTreeLazy` — a runtime segment tree with lazy propagation for range sums.
+    /// `SegmentTreeLazy`, a runtime segment tree with lazy propagation for range sums.
     SegmentTreeLazy,
-    /// `BitSet` — a compact runtime set of bits.
+    /// `BitSet`, a compact runtime set of bits.
     BitSet,
-    /// `LinkedList<T>` — a runtime singly linked list.
+    /// `LinkedList<T>`, a runtime singly linked list.
     LinkedList(Box<Type>),
-    /// `DoubleLinkedList<T>` — a runtime doubly linked list.
+    /// `DoubleLinkedList<T>`, a runtime doubly linked list.
     DoubleLinkedList(Box<Type>),
-    /// `AvlTree<T>` — a runtime self-balancing AVL tree.
+    /// `AvlTree<T>`, a runtime self-balancing AVL tree.
     AvlTree(Box<Type>),
-    /// `RedBlackTree<T>` — a runtime self-balancing red-black tree.
+    /// `RedBlackTree<T>`, a runtime self-balancing red-black tree.
     RedBlackTree(Box<Type>),
-    /// `SplayTree<T>` — a runtime self-adjusting splay tree.
+    /// `SplayTree<T>`, a runtime self-adjusting splay tree.
     SplayTree(Box<Type>),
-    /// `Treap<T>` — a runtime randomized treap (randomized BST).
+    /// `Treap<T>`, a runtime randomized treap (randomized BST).
     Treap(Box<Type>),
-    /// `SortedSet<T>` — a runtime ordered set backed by a balanced BST.
+    /// `SortedSet<T>`, a runtime ordered set backed by a balanced BST.
     SortedSet(Box<Type>),
-    /// `SkipList<T>` — a runtime probabilistic skip list (ordered set).
+    /// `SkipList<T>`, a runtime probabilistic skip list (ordered set).
     SkipList(Box<Type>),
-    /// `SortedMap<K, V>` — a runtime ordered map (key → value) backed by a balanced BST.
+    /// `SortedMap<K, V>`, a runtime ordered map (key → value) backed by a balanced BST.
     SortedMap(Box<Type>, Box<Type>),
-    /// `Graph<N, W>` — a runtime directed, weighted graph. Nodes are ordered
+    /// `Graph<N, W>`, a runtime directed, weighted graph. Nodes are ordered
     /// values (numeric, boolean, or string) and weights are numeric values.
     Graph(Box<Type>, Box<Type>),
-    /// `Trie` — a runtime prefix tree storing strings.
+    /// `Trie`, a runtime prefix tree storing strings.
     Trie,
-    /// `BloomFilter` — a runtime probabilistic set membership filter over strings.
+    /// `BloomFilter`, a runtime probabilistic set membership filter over strings.
     BloomFilter,
-    /// `SuffixTree` — a runtime suffix tree over a string (Ukkonen's linear-time construction).
+    /// `SuffixTree`, a runtime suffix tree over a string (Ukkonen's linear-time construction).
     SuffixTree,
-    /// `Lca` — a runtime lowest common ancestor table (binary lifting) over a tree.
+    /// `Lca`, a runtime lowest common ancestor table (binary lifting) over a tree.
     Lca,
-    /// `Hld` — a runtime heavy-light decomposition over a tree.
+    /// `Hld`, a runtime heavy-light decomposition over a tree.
     Hld,
-    /// `Centroid` — a runtime centroid decomposition over a tree.
+    /// `Centroid`, a runtime centroid decomposition over a tree.
     Centroid,
 }
 
@@ -240,7 +248,7 @@ pub struct ValidatorDecorator {
     pub args: Vec<Expr>,
     pub argument_ranges: Vec<Range<usize>>,
     /// Where the decorator was written, `@` included. A diagnostic about the
-    /// decorator itself — unknown, wrong target, redundant, contradictory —
+    /// decorator itself, unknown, wrong target, redundant, contradictory,
     /// anchors here.
     pub span: Span,
 }
@@ -296,6 +304,14 @@ impl std::fmt::Display for Type {
                     .collect::<Vec<_>>()
                     .join(", ");
                 write!(f, "({params}) => {ret}")
+            }
+            Type::Throws { function, effects } => {
+                let effects = effects
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                write!(f, "{function} throws {effects}")
             }
             Type::GenericFunction {
                 type_params,
@@ -516,6 +532,20 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
 /// The root identifier a place expression ultimately writes through, walking
 /// down field and index accesses (`users[0].address.city` → `users`). Returns
 /// `None` when the base is not a plain variable (e.g. a call result).
+/// Renders a place expression back as the source wrote it: `basket.items`,
+/// `request.query`.
+///
+/// Only names and field accesses, because those are the shapes a diagnostic can
+/// quote back and have the reader paste. An index access would need the index
+/// expression rendered too, and a wrong guess there is worse than no name.
+pub fn place_path(expr: &Expr) -> Option<String> {
+    match expr.kind() {
+        ExprKind::Ident(name) => Some(name.clone()),
+        ExprKind::FieldAccess { object, field } => Some(format!("{}.{field}", place_path(object)?)),
+        _ => None,
+    }
+}
+
 pub fn place_root_ident(expr: &Expr) -> Option<&str> {
     match expr.kind() {
         ExprKind::Ident(name) => Some(name),
@@ -693,7 +723,7 @@ pub fn lit_display(expr: &Expr) -> String {
 }
 
 impl Type {
-    /// Primitive types are Copy — they are duplicated on assignment, not moved.
+    /// Primitive types are Copy, they are duplicated on assignment, not moved.
     pub fn is_copy(&self) -> bool {
         match self {
             Type::I8
@@ -724,7 +754,7 @@ impl Type {
             //
             // This has to agree with `union_is_payload_free` in the code
             // generator; the two describe the same representation from the two
-            // ends. It was *not* true before that representation existed — the
+            // ends. It was *not* true before that representation existed, the
             // union then carried a 16-byte `string` payload.
             Type::Union(variants) if variants.iter().all(|v| matches!(v, Type::Lit(_))) => true,
             // A tuple is Copy when all of its elements are Copy, mirroring Rust:
@@ -864,7 +894,7 @@ pub enum BinOp {
 /// An expression: what it is, and where it came from.
 ///
 /// The span is the whole point. A diagnostic anchored on a node uses this span
-/// and nothing else — never a heuristic that re-finds a name in the token
+/// and nothing else, never a heuristic that re-finds a name in the token
 /// stream, which is what the compiler used to do and why an error could land on
 /// the last mention of a symbol instead of the one that was actually wrong.
 #[derive(Debug, Clone)]
@@ -905,7 +935,7 @@ impl PartialEq for Expr {
     }
 }
 
-/// Expressions — every value-producing construct.
+/// Expressions, every value-producing construct.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExprKind {
     // Literals
@@ -1010,10 +1040,20 @@ pub enum ExprKind {
         else_expr: Box<Expr>,
     },
 
-    // Borrow: &name  or  &mut name
+    // Borrow: &name, &mut name, &name.field, &mut name.field[0]
     Borrow {
         mutable: bool,
+        /// The binding the borrow ultimately reads through. A borrow of a part
+        /// still names the whole: the reference points into that binding's
+        /// storage, and every pass that asks "what is borrowed here" is asking
+        /// about the binding whose lifetime has to cover the reference.
         name: String,
+        /// The place borrowed, when it is a part rather than the whole
+        /// (`&order.items` carries `order.items` here, `&order` carries
+        /// `None`). Borrowing a part is checked as borrowing the whole, which
+        /// is stricter than it needs to be and never wrong; telling two
+        /// disjoint fields apart is a separate question this does not answer.
+        place: Option<Box<Expr>>,
     },
 
     // Unwrap nullable: expr!
@@ -1103,26 +1143,26 @@ pub enum ExprKind {
         else_block: Option<Vec<Stmt>>,
     },
 
-    /// `loop { body }` — an infinite loop that evaluates to the value carried by
+    /// `loop { body }`, an infinite loop that evaluates to the value carried by
     /// `break expr;` when one appears, as in Rust. A `loop` without any
     /// value-carrying `break` is a `void` (never-ending or plain-`break`) loop.
     Loop {
         body: Vec<Stmt>,
     },
 
-    /// "key" in obj  — property existence / union narrowing
+    /// "key" in obj , property existence / union narrowing
     In {
         key: Box<Expr>,
         object: Box<Expr>,
     },
 
-    /// `expr is Type` — compile-time type check with narrowing
+    /// `expr is Type`, compile-time type check with narrowing
     Is {
         expr: Box<Expr>,
         ty: Type,
     },
 
-    /// `start..end` (exclusive) / `start..=end` (inclusive) — a bounded numeric range.
+    /// `start..end` (exclusive) / `start..=end` (inclusive), a bounded numeric range.
     Range {
         start: Box<Expr>,
         end: Box<Expr>,
@@ -1141,15 +1181,15 @@ pub enum TemplatePart {
 /// instead of a runtime method call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormatSpec {
-    /// `.Nf` — a float rendered with exactly `N` decimal places.
+    /// `.Nf`, a float rendered with exactly `N` decimal places.
     FixedPoint(u32),
-    /// `0Nd` — an integer zero-padded to a total width of `N` characters.
+    /// `0Nd`, an integer zero-padded to a total width of `N` characters.
     ZeroPadded(u32),
 }
 
 impl FormatSpec {
     /// The written form of the specifier, as it appears after `:` in the
-    /// source — used to render it back exactly in `tyrus-fmt` and in
+    /// source, used to render it back exactly in `tyrus-fmt` and in
     /// diagnostics.
     pub fn as_written(&self) -> String {
         match self {
@@ -1211,12 +1251,12 @@ impl PartialEq for Stmt {
     }
 }
 
-/// Statements — constructs that do not produce a value.
+/// Statements, constructs that do not produce a value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum StmtKind {
     /// const x: T = expr;
     /// let x: T = expr;
-    /// let x: T;            (deferred initialization — `value` is `None`)
+    /// let x: T;            (deferred initialization, `value` is `None`)
     VarDecl {
         mutable: bool,
         name: String,
@@ -1266,7 +1306,7 @@ pub enum StmtKind {
     /// return expr;
     Return(Option<Expr>),
 
-    /// break;  — or `break expr;` in a `loop`, which makes the loop evaluate to
+    /// break; , or `break expr;` in a `loop`, which makes the loop evaluate to
     /// the value carried by the break (as in Rust).
     Break(Option<Expr>),
 
@@ -1318,7 +1358,7 @@ pub enum StmtKind {
         body: Vec<Stmt>,
     },
 
-    /// for (const key in obj) { body }  — iterates over field names as strings
+    /// for (const key in obj) { body } , iterates over field names as strings
     ForIn {
         name: String,
         object: Expr,
@@ -1401,6 +1441,9 @@ pub struct SwitchCase {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MatchArm {
     pub pattern: MatchPattern,
+    /// Source range of `pattern`, used by diagnostics that point at the
+    /// pattern itself rather than at the whole `match`.
+    pub pattern_span: Span,
     pub guard: Option<Expr>,
     /// Whether this arm was written in the compact `pattern => expression;`
     /// form. Compact arms are represented internally as an implicit return so
@@ -1444,7 +1487,7 @@ pub enum MatchPattern {
     },
     /// OR pattern: pattern1 | pattern2
     Or(Vec<MatchPattern>),
-    /// Range: `a..b` (exclusive), `a..=b` (inclusive), `..b`, `a..` — either
+    /// Range: `a..b` (exclusive), `a..=b` (inclusive), `..b`, `a..`, either
     /// bound may be absent for an open range.
     Range {
         start: Option<Expr>,
@@ -1599,8 +1642,8 @@ pub enum Item {
 }
 
 impl Item {
-    /// Where the item was written. A diagnostic raised while checking an item —
-    /// a duplicate interface, for one — anchors here.
+    /// Where the item was written. A diagnostic raised while checking an item,
+    /// a duplicate interface, for one, anchors here.
     pub fn span(&self) -> Span {
         match self {
             Item::InterfaceDecl { span, .. }
@@ -1613,7 +1656,7 @@ impl Item {
     }
 }
 
-/// The root of the AST — represents one .tyr file.
+/// The root of the AST, represents one .tyr file.
 #[derive(Debug, Clone)]
 pub struct Program {
     pub imports: Vec<ImportDecl>,
@@ -1653,7 +1696,7 @@ pub enum ImportKind {
     Default,
     /// `import * as m from "./m"`.
     Namespace,
-    /// `import { type a } from "./m"` — a type-only import.
+    /// `import { type a } from "./m"`, a type-only import.
     Type,
 }
 
@@ -1679,7 +1722,7 @@ pub enum ExportDecl {
         source: String,
         span: Span,
     },
-    /// `export * from "./m"` — every named export of the source, excluding its
+    /// `export * from "./m"`, every named export of the source, excluding its
     /// `default`, which ECMAScript deliberately does not forward.
     All { source: String, span: Span },
 }
@@ -1804,7 +1847,7 @@ fn enum_repr_bounds(repr: &Type) -> Option<(i128, Option<i128>)> {
 }
 
 /// Infer and validate an enum declaration. Returns the resolved enum (always
-/// usable, even when diagnostics are produced — invalid members fall back to a
+/// usable, even when diagnostics are produced, invalid members fall back to a
 /// best-effort value) together with any validation diagnostics.
 pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<EnumDiagnostic>) {
     let mut diagnostics = Vec::new();
@@ -1955,7 +1998,7 @@ pub fn resolve_enum(repr: &Type, members: &[EnumMember]) -> (ResolvedEnum, Vec<E
                 member: Some(member.name.clone()),
             });
         } else if let (EnumLit::Int(n), Some((min, max))) = (&kind, enum_repr_bounds(&repr_ty)) {
-            // The member value must fit the representation the enum runs on —
+            // The member value must fit the representation the enum runs on,
             // inferred `i32` as much as a declared `u8`.
             let n = *n;
             if n < min || max.is_some_and(|max| n > max) {
@@ -2002,13 +2045,13 @@ impl ExprKind {
     }
 }
 
-/// Every identifier name referenced anywhere inside `expr` — a field name in
+/// Every identifier name referenced anywhere inside `expr`, a field name in
 /// `FieldAccess`, a method name in `MethodCall`, or a nested `ArrowFn`'s own
 /// parameters are not names it *references*, so none of those are collected;
 /// everything else that reads a variable (including a callee, which is a
 /// name lookup too) is. Shared by `tyrus-codegen`'s closure capture analysis
 /// and by `count`'s free-variable detection (`array.count(number % 2 == 0)`,
-/// where `number` is promoted to an implicit per-element parameter) — both
+/// where `number` is promoted to an implicit per-element parameter), both
 /// need exactly "which names does this expression read," just answering a
 /// different question with it afterward.
 pub fn expr_referenced_identifiers(expr: &Expr) -> std::collections::HashSet<String> {

@@ -55,7 +55,7 @@ fn renders_markdown_for_hover() {
     };
     let markdown = doc.to_markdown();
     assert!(markdown.contains("Summary"));
-    assert!(markdown.contains("@param value — input"));
+    assert!(markdown.contains("@param value, input"));
     assert!(markdown.contains("@returns i32"));
     assert!(markdown.contains("```tyrus\nadd(1, 2);\n```"));
 }

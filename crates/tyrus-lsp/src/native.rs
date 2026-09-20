@@ -28,7 +28,35 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         }),
         ("tyrus:http", "HttpStatus") => Some(Type::Named("HttpStatus".to_string())),
         ("tyrus:http", "HttpReply") => Some(Type::Named("HttpReply".to_string())),
+        ("tyrus:http", "HttpRouter") => Some(Type::Named("HttpRouter".to_string())),
+        ("tyrus:http", "HttpRequest") => Some(Type::Named("HttpRequest".to_string())),
+        ("tyrus:http", "HttpResponse") => Some(Type::Named("HttpResponse".to_string())),
+        ("tyrus:http", "HttpCacheOptions") => Some(Type::Named("HttpCacheOptions".to_string())),
+        ("tyrus:http", "HttpReplyOptions") => Some(Type::Named("HttpReplyOptions".to_string())),
         ("tyrus:http", "HttpError") => Some(Type::Named("HttpError".to_string())),
+        ("tyrus:http", "HttpServer") => Some(Type::Named("HttpServer".to_string())),
+        ("tyrus:http", "WebSocket") => Some(Type::Named("WebSocket".to_string())),
+        ("tyrus:http", "WebSocketMessage") => Some(Type::Named("WebSocketMessage".to_string())),
+        ("tyrus:http", "ServerOptions") => Some(Type::Named("ServerOptions".to_string())),
+        ("tyrus:http", "RateLimit") => Some(Type::Named("RateLimit".to_string())),
+        ("tyrus:http", "TlsOptions") => Some(Type::Named("TlsOptions".to_string())),
+        ("tyrus:http", "TextBody") => Some(Type::Named("TextBody".to_string())),
+        ("tyrus:http", "BytesBody") => Some(Type::Named("BytesBody".to_string())),
+        ("tyrus:http", "StreamBody") => Some(Type::Named("StreamBody".to_string())),
+        ("tyrus:http", "MultipartBody") => Some(Type::Named("MultipartBody".to_string())),
+        ("tyrus:http", "MultipartPart") => Some(Type::Named("MultipartPart".to_string())),
+        ("tyrus:http", "HttpClientResponse") => Some(Type::Named("HttpClientResponse".to_string())),
+        ("tyrus:http", "HttpClientStreamResponse") => {
+            Some(Type::Named("HttpClientStreamResponse".to_string()))
+        }
+        ("tyrus:http", "FetchOptions") => Some(Type::Named("FetchOptions".to_string())),
+        ("tyrus:http", "HttpHeader") => Some(Type::Named("HttpHeader".to_string())),
+        ("tyrus:http", "CorsOptions") => Some(Type::Named("CorsOptions".to_string())),
+        ("tyrus:http", "CsrfOptions") => Some(Type::Named("CsrfOptions".to_string())),
+        ("tyrus:http", "HttpAccessLog") => Some(Type::Named("HttpAccessLog".to_string())),
+        ("tyrus:http", "FetchPolicyOptions") => Some(Type::Named("FetchPolicyOptions".to_string())),
+        ("tyrus:http", "CookieOptions") => Some(Type::Named("CookieOptions".to_string())),
+        ("tyrus:http", "HttpCookie") => Some(Type::Named("HttpCookie".to_string())),
         // `styleText` is polymorphic (three syntaxes), so it carries the marker
         // type the analyzer recognizes rather than a plain function signature.
         ("tyrus:utils", "styleText") => Some(Type::Named(
@@ -621,9 +649,57 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "createRouter") => Some("() => HttpRouter"),
         ("tyrus:http", "HttpStatus") => Some("enum HttpStatus"),
         ("tyrus:http", "HttpReply") => Some("type HttpReply<T>"),
-        ("tyrus:http", "HttpError") => Some(
-            "HttpError.BadRequest(message: string) | HttpError.custom(status: HttpStatus, errorCode: string, message: string)",
+        ("tyrus:http", "HttpRouter") => Some("type HttpRouter"),
+        ("tyrus:http", "HttpRequest") => Some("interface HttpRequest"),
+        ("tyrus:http", "HttpResponse") => Some("interface HttpResponse"),
+        ("tyrus:http", "HttpCacheOptions") => Some("interface HttpCacheOptions"),
+        ("tyrus:http", "HttpReplyOptions") => Some("interface HttpReplyOptions"),
+        ("tyrus:http", "HttpError") => Some("interface HttpError"),
+        ("tyrus:http", "HttpServer") => Some("type HttpServer"),
+        ("tyrus:http", "WebSocket") => Some("type WebSocket"),
+        ("tyrus:http", "WebSocketMessage") => Some(
+            "interface WebSocketMessage { readonly binary: boolean, readonly text: string, readonly bytes: u8[] }",
         ),
+        ("tyrus:http", "connectWebSocket") => {
+            Some("(url: string, protocols?: string[]) => Promise<WebSocket> throws HttpError")
+        }
+        ("tyrus:http", "ServerOptions") => Some("interface ServerOptions"),
+        ("tyrus:http", "RateLimit") => Some("interface RateLimit"),
+        ("tyrus:http", "TlsOptions") => Some("interface TlsOptions"),
+        ("tyrus:http", "TextBody") => Some("type TextBody"),
+        ("tyrus:http", "BytesBody") => Some("type BytesBody"),
+        ("tyrus:http", "StreamBody") => Some("type StreamBody"),
+        ("tyrus:http", "MultipartBody") => Some("type MultipartBody"),
+        ("tyrus:http", "fetch") => Some(
+            "(url: string, options?: FetchOptions) => Promise<HttpClientResponse> throws HttpError; streaming: fetch.stream(url, options?) => Promise<HttpClientStreamResponse> throws HttpError; verbs: fetch.get, fetch.post, fetch.put, fetch.patch, fetch.delete, fetch.head, fetch.options, fetch.connect, fetch.query, fetch.trace",
+        ),
+        ("tyrus:http", "HttpClientResponse") => Some("type HttpClientResponse"),
+        ("tyrus:http", "HttpClientStreamResponse") => Some("type HttpClientStreamResponse"),
+        ("tyrus:http", "HttpHeader") => Some("interface HttpHeader { name: string, value: string }"),
+        ("tyrus:http", "FetchOptions") => Some(
+            "interface FetchOptions { headers?: HttpHeader[], body?: string, bodyStream?: ReadableStream<u8[]>, timeout?: string, maxBodySize?: string, redirects?: i32 }",
+        ),
+        ("tyrus:http", "MultipartPart") => Some(
+            "interface MultipartPart { name: string, fileName: string?, contentType: string?, bytes: u8[] }",
+        ),
+        ("tyrus:http", "CorsOptions") => Some("interface CorsOptions"),
+        ("tyrus:http", "CsrfOptions") => Some("interface CsrfOptions { cookie: string, header: string }"),
+        ("tyrus:http", "HttpAccessLog") => Some(
+            "interface HttpAccessLog { readonly requestId: string, readonly method: string, readonly path: string, readonly status: HttpStatus, readonly duration: Duration }",
+        ),
+        ("tyrus:http", "FetchPolicyOptions") => Some("interface FetchPolicyOptions"),
+        ("tyrus:http", "CookieOptions") => Some("interface CookieOptions"),
+        ("tyrus:http", "HttpCookie") => Some("interface HttpCookie"),
+        ("tyrus:stream", "ReadableStream") => Some("type ReadableStream<T>"),
+        ("tyrus:stream", "WritableStream") => Some("type WritableStream<T>"),
+        ("tyrus:stream", "DuplexStream") => Some("type DuplexStream<TRead, TWrite>"),
+        ("tyrus:stream", "TransformStream") => Some("type TransformStream<TInput, TOutput>"),
+        ("tyrus:stream", "StreamError") => {
+            Some("interface StreamError { readonly code: string, readonly message: string }")
+        }
+        ("tyrus:process", "exec") => Some("(command: string, args?: string[]) => ChildProcess throws ProcessError"),
+        ("tyrus:process", "ChildProcess") => Some("type ChildProcess"),
+        ("tyrus:process", "ProcessError") => Some("interface ProcessError { readonly code: string, readonly message: string }"),
         ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
         ("tyrus:net", "UdpSocket") => Some("type UdpSocket"),
         ("tyrus:net", "UdpPacket") => Some("type UdpPacket { data: u8[], address: string }"),
@@ -654,7 +730,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:net", "IpAddress") => Some("type IpAddress"),
         ("tyrus:net", "SocketAddress") => Some("type SocketAddress"),
         ("tyrus:utils", "styleText") => {
-            Some("styleText(format, text) | styleText.<style>...(text) — ANSI text styling")
+            Some("styleText(format, text) | styleText.<style>...(text), ANSI text styling")
         }
         ("tyrus:utils", "figlet") => {
             Some("(text: string, font?: \"standard\" | \"small\" | \"big\" | \"slant\") => string")
@@ -678,6 +754,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:task", "joinAll") => Some("<T>(handles: JoinHandle<T>[]) => Promise<T[]>"),
         ("tyrus:task", "race") => Some("<T>(handles: JoinHandle<T>[]) => Promise<T>"),
         ("tyrus:task", "timeout") => Some("<T>(ms: u64, task: Promise<T>) => Promise<T>"),
+        ("tyrus:task", "JoinHandle") => Some("type JoinHandle<T>"),
+        ("tyrus:task", "Sender") => Some("type Sender<T>"),
+        ("tyrus:task", "Receiver") => Some("type Receiver<T>"),
         ("tyrus:os", "EOL") => Some("string"),
         ("tyrus:os", "platform") => Some("() => OsPlatform"),
         ("tyrus:os", "OsPlatform") => Some("enum OsPlatform"),
@@ -925,23 +1004,23 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("(value: PlainMonthDay, year: i32) => PlainDate throws TemporalError")
         }
         ("tyrus:crypto", "timingSafeEqual") => Some(
-            "(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed",
+            "(a: string | u8[], b: string | u8[]) => boolean, constant-time for equal lengths; length is not concealed",
         ),
         ("tyrus:crypto", "digest") => {
-            Some("namespace — create, sha256, sha384, sha512, md5 (legacy checksums only)")
+            Some("namespace, create, sha256, sha384, sha512, md5 (legacy checksums only)")
         }
-        ("tyrus:crypto", "hmac") => Some("namespace — sha256, sha384, sha512"),
+        ("tyrus:crypto", "hmac") => Some("namespace, sha256, sha384, sha512"),
         ("tyrus:crypto", "cipher") => Some(
-            "namespace — versioned AES-256-GCM envelopes, 32-byte keys, and optional authenticated AAD",
+            "namespace, versioned AES-256-GCM envelopes, 32-byte keys, and optional authenticated AAD",
         ),
         ("tyrus:crypto", "rand") => {
-            Some("namespace — uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat")
+            Some("namespace, uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat")
         }
         ("tyrus:crypto", "argon2") => Some(
-            "namespace — bounded asynchronous Argon2id hash/verify and work-factor migration checks",
+            "namespace, bounded asynchronous Argon2id hash/verify and work-factor migration checks",
         ),
         ("tyrus:crypto", "jwt") => Some(
-            "namespace — allowlisted HMAC, RSA, ECDSA, and EdDSA signing/verification plus hardened JWK/JWKS verification; decodeUnverified returns attacker-controlled claims",
+            "namespace, allowlisted HMAC, RSA, ECDSA, and EdDSA signing/verification plus hardened JWK/JWKS verification; decodeUnverified returns attacker-controlled claims",
         ),
         ("tyrus:encoding", "utf8") => {
             Some("namespace: UTF-8 byte encoding and strict or lossy decoding")
@@ -965,18 +1044,18 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             "namespace: integer formatting and parsing in bases 2, 8, 10, and 16",
         ),
         ("tyrus:encoding", "EncodingError") => Some("{ code: string, message: string }"),
-        ("tyrus:math", "PI") => Some("f64 — ratio of circumference to diameter"),
-        ("tyrus:math", "E") => Some("f64 — base of natural logarithms"),
-        ("tyrus:math", "LN2") => Some("f64 — natural logarithm of 2"),
-        ("tyrus:math", "LN10") => Some("f64 — natural logarithm of 10"),
-        ("tyrus:math", "LOG2E") => Some("f64 — base-2 logarithm of E"),
-        ("tyrus:math", "LOG10E") => Some("f64 — base-10 logarithm of E"),
-        ("tyrus:math", "SQRT2") => Some("f64 — square root of 2"),
+        ("tyrus:math", "PI") => Some("f64, ratio of circumference to diameter"),
+        ("tyrus:math", "E") => Some("f64, base of natural logarithms"),
+        ("tyrus:math", "LN2") => Some("f64, natural logarithm of 2"),
+        ("tyrus:math", "LN10") => Some("f64, natural logarithm of 10"),
+        ("tyrus:math", "LOG2E") => Some("f64, base-2 logarithm of E"),
+        ("tyrus:math", "LOG10E") => Some("f64, base-10 logarithm of E"),
+        ("tyrus:math", "SQRT2") => Some("f64, square root of 2"),
         ("tyrus:math", "EPSILON") => {
-            Some("f64 — smallest difference between 1 and the next representable f64")
+            Some("f64, smallest difference between 1 and the next representable f64")
         }
-        ("tyrus:math", "TAU") => Some("f64 — two times PI (full circle in radians)"),
-        ("tyrus:math", "PHI") => Some("f64 — the golden ratio, (1 + sqrt(5)) / 2"),
+        ("tyrus:math", "TAU") => Some("f64, two times PI (full circle in radians)"),
+        ("tyrus:math", "PHI") => Some("f64, the golden ratio, (1 + sqrt(5)) / 2"),
         ("tyrus:math", "abs") => Some("(x: f64) => f64"),
         ("tyrus:math", "sign") => Some("(x: f64) => f64"),
         ("tyrus:math", "sqrt") => Some("(x: f64) => f64"),
@@ -1041,42 +1120,42 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:math", "toPolar") => Some("(x: f64, y: f64) => [f64, f64]"),
         ("tyrus:math", "toCartesian") => Some("(r: f64, theta: f64) => [f64, f64]"),
         ("tyrus:algorithm", "suffixArray") => Some(
-            "(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)",
+            "(text: string) => usize[], starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)",
         ),
         ("tyrus:algorithm", "suffixArrayInfo") => Some(
-            "(text: string) => SuffixArrayInfo — deterministic suffix sorting rounds and comparison metrics",
+            "(text: string) => SuffixArrayInfo, deterministic suffix sorting rounds and comparison metrics",
         ),
         ("tyrus:algorithm", "SuffixArrayInfo") => Some("interface SuffixArrayInfo"),
         ("tyrus:algorithm", "suffixTreeUkkonen") => Some(
-            "(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)",
+            "(text: string) => SuffixTree, suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)",
         ),
         ("tyrus:algorithm", "SuffixTree") => Some("type SuffixTree"),
         ("tyrus:algorithm", "lcaBinaryLifting") => Some(
-            "(adj: usize[][], root: usize) => Lca — lowest common ancestor tables built with binary lifting (query)",
+            "(adj: usize[][], root: usize) => Lca, lowest common ancestor tables built with binary lifting (query)",
         ),
         ("tyrus:algorithm", "Lca") => Some("type Lca"),
         ("tyrus:algorithm", "heavyLightDecomposition") => Some(
-            "(adj: usize[][], root: usize) => Hld — heavy-light decomposition over a tree (queryPath, position, head)",
+            "(adj: usize[][], root: usize) => Hld, heavy-light decomposition over a tree (queryPath, position, head)",
         ),
         ("tyrus:algorithm", "Hld") => Some("type Hld"),
         ("tyrus:algorithm", "centroidDecomposition") => Some(
-            "(adj: usize[][]) => Centroid — centroid decomposition over a tree (parentOf, depth)",
+            "(adj: usize[][]) => Centroid, centroid decomposition over a tree (parentOf, depth)",
         ),
         ("tyrus:algorithm", "Centroid") => Some("type Centroid"),
         ("tyrus:algorithm", "bubbleSortInfo") => Some(
-            "(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics",
+            "(values: i32[]) => BubbleSortInfo, sorted and original snapshots with deterministic Bubble Sort metrics",
         ),
         ("tyrus:algorithm", "binarySearchInfo") => {
-            Some("(values: i32[], target: i32) => SearchInfo — binary search snapshot and metrics")
+            Some("(values: i32[], target: i32) => SearchInfo, binary search snapshot and metrics")
         }
         ("tyrus:algorithm", "interpolationSearchInfo") => Some(
-            "(values: i32[], target: i32) => InterpolationSearchInfo — interpolation probes and estimates",
+            "(values: i32[], target: i32) => InterpolationSearchInfo, interpolation probes and estimates",
         ),
         ("tyrus:algorithm", "exponentialSearchInfo") => Some(
-            "(values: i32[], target: i32) => ExponentialSearchInfo — exponential range and binary search metrics",
+            "(values: i32[], target: i32) => ExponentialSearchInfo, exponential range and binary search metrics",
         ),
         ("tyrus:algorithm", "quickselectInfo") => Some(
-            "(values: i32[], rank: usize) => SelectionInfo — quickselect snapshot and partition metrics",
+            "(values: i32[], rank: usize) => SelectionInfo, quickselect snapshot and partition metrics",
         ),
         ("tyrus:algorithm", "SearchInfo") => Some("interface SearchInfo"),
         ("tyrus:algorithm", "InterpolationSearchInfo") => {
@@ -1087,33 +1166,33 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         }
         ("tyrus:algorithm", "SelectionInfo") => Some("interface SelectionInfo"),
         ("tyrus:algorithm", "bfsInfo") => Some(
-            "(adj: usize[][] | Graph, start: usize) => TraversalInfo — breadth-first traversal metrics",
+            "(adj: usize[][] | Graph, start: usize) => TraversalInfo, breadth-first traversal metrics",
         ),
         ("tyrus:algorithm", "dfsInfo") => Some(
-            "(adj: usize[][] | Graph, start: usize) => TraversalInfo — depth-first traversal metrics",
+            "(adj: usize[][] | Graph, start: usize) => TraversalInfo, depth-first traversal metrics",
         ),
         ("tyrus:algorithm", "iddfsInfo") => Some(
-            "(adj: usize[][] | Graph, start: usize, maxDepth: usize) => IddfsInfo — iterative-deepening traversal metrics",
+            "(adj: usize[][] | Graph, start: usize, maxDepth: usize) => IddfsInfo, iterative-deepening traversal metrics",
         ),
         ("tyrus:algorithm", "TraversalInfo") => Some("interface TraversalInfo"),
         ("tyrus:algorithm", "IddfsInfo") => Some("interface IddfsInfo extends TraversalInfo"),
         ("tyrus:algorithm", "dijkstraInfo") => Some(
-            "(adj: [usize, i32][][] | Graph, start: usize, end: usize) => DijkstraInfo — Dijkstra shortest-path metrics",
+            "(adj: [usize, i32][][] | Graph, start: usize, end: usize) => DijkstraInfo, Dijkstra shortest-path metrics",
         ),
         ("tyrus:algorithm", "aStarInfo") => Some(
-            "(adj: [usize, i32][][] | Graph, start: usize, end: usize, heuristic: i32[]) => AStarInfo — A* shortest-path metrics",
+            "(adj: [usize, i32][][] | Graph, start: usize, end: usize, heuristic: i32[]) => AStarInfo, A* shortest-path metrics",
         ),
         ("tyrus:algorithm", "bellmanFordInfo") => Some(
-            "(adj: [usize, i32][][] | Graph, start: usize) => BellmanFordInfo — Bellman-Ford passes, relaxations and negative-cycle evidence",
+            "(adj: [usize, i32][][] | Graph, start: usize) => BellmanFordInfo, Bellman-Ford passes, relaxations and negative-cycle evidence",
         ),
         ("tyrus:algorithm", "spfaInfo") => Some(
-            "(adj: [usize, i32][][] | Graph, start: usize) => SpfaInfo — SPFA queue and shortest-path metrics",
+            "(adj: [usize, i32][][] | Graph, start: usize) => SpfaInfo, SPFA queue and shortest-path metrics",
         ),
         ("tyrus:algorithm", "johnsonInfo") => Some(
-            "(adj: [usize, i32][][] | Graph) => JohnsonInfo — Johnson all-pairs distances and execution metrics",
+            "(adj: [usize, i32][][] | Graph) => JohnsonInfo, Johnson all-pairs distances and execution metrics",
         ),
         ("tyrus:algorithm", "floydWarshallInfo") => Some(
-            "(matrix: i32?[][] | Graph) => FloydWarshallInfo — Floyd-Warshall all-pairs distances and update metrics",
+            "(matrix: i32?[][] | Graph) => FloydWarshallInfo, Floyd-Warshall all-pairs distances and update metrics",
         ),
         ("tyrus:algorithm", "ShortestPathInfo") => Some("interface ShortestPathInfo"),
         ("tyrus:algorithm", "DijkstraInfo") => {
@@ -1127,35 +1206,35 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "JohnsonInfo") => Some("interface JohnsonInfo"),
         ("tyrus:algorithm", "FloydWarshallInfo") => Some("interface FloydWarshallInfo"),
         ("tyrus:algorithm", "kruskalInfo") => Some(
-            "(edges: [usize, usize, i32][], vertexCount: usize) => KruskalInfo — Kruskal construction metrics",
+            "(edges: [usize, usize, i32][], vertexCount: usize) => KruskalInfo, Kruskal construction metrics",
         ),
         ("tyrus:algorithm", "primInfo") => Some(
-            "(adjacency: [usize, i32][][], origin: usize) => PrimInfo — Prim construction metrics",
+            "(adjacency: [usize, i32][][], origin: usize) => PrimInfo, Prim construction metrics",
         ),
         ("tyrus:algorithm", "boruvkaInfo") => Some(
-            "(edges: [usize, usize, i32][], vertexCount: usize) => BoruvkaInfo — Boruvka phase metrics",
+            "(edges: [usize, usize, i32][], vertexCount: usize) => BoruvkaInfo, Boruvka phase metrics",
         ),
         ("tyrus:algorithm", "steinerTreeInfo") => Some(
-            "(edges: [usize, usize, i32][], vertexCount: usize, terminals: usize[]) => SteinerTreeInfo — Steiner tree result and problem limits",
+            "(edges: [usize, usize, i32][], vertexCount: usize, terminals: usize[]) => SteinerTreeInfo, Steiner tree result and problem limits",
         ),
         ("tyrus:algorithm", "SpanningTreeInfo") => Some("interface SpanningTreeInfo"),
         ("tyrus:algorithm", "KruskalInfo") => {
             Some("interface KruskalInfo extends SpanningTreeInfo")
         }
         ("tyrus:algorithm", "edmondsKarpInfo") => Some(
-            "(capacity: i32[][], source: usize, sink: usize) => EdmondsKarpInfo — maximum-flow snapshot and BFS metrics",
+            "(capacity: i32[][], source: usize, sink: usize) => EdmondsKarpInfo, maximum-flow snapshot and BFS metrics",
         ),
         ("tyrus:algorithm", "dinicInfo") => Some(
-            "(capacity: i32[][], source: usize, sink: usize) => DinicInfo — maximum-flow snapshot and level-graph metrics",
+            "(capacity: i32[][], source: usize, sink: usize) => DinicInfo, maximum-flow snapshot and level-graph metrics",
         ),
         ("tyrus:algorithm", "pushRelabelInfo") => Some(
-            "(capacity: i32[][], source: usize, sink: usize) => PushRelabelInfo — maximum-flow snapshot and discharge metrics",
+            "(capacity: i32[][], source: usize, sink: usize) => PushRelabelInfo, maximum-flow snapshot and discharge metrics",
         ),
         ("tyrus:algorithm", "minCutInfo") => Some(
-            "(capacity: i32[][], source: usize, sink: usize) => MinCutInfo — cut partitions and flow snapshot",
+            "(capacity: i32[][], source: usize, sink: usize) => MinCutInfo, cut partitions and flow snapshot",
         ),
         ("tyrus:algorithm", "minCostMaxFlowInfo") => Some(
-            "(edges: [usize, usize, i32, i32][], vertices: usize, source: usize, sink: usize) => MinCostMaxFlowInfo — flow and cost metrics",
+            "(edges: [usize, usize, i32, i32][], vertices: usize, source: usize, sink: usize) => MinCostMaxFlowInfo, flow and cost metrics",
         ),
         ("tyrus:algorithm", "FlowInfo") => Some("interface FlowInfo"),
         ("tyrus:algorithm", "EdmondsKarpInfo") => {
@@ -1168,10 +1247,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "MinCutInfo") => Some("interface MinCutInfo"),
         ("tyrus:algorithm", "MinCostMaxFlowInfo") => Some("interface MinCostMaxFlowInfo"),
         ("tyrus:algorithm", "fleuryEulerianInfo") => Some(
-            "(adj: usize[][] | Graph) => FleuryEulerianInfo — Eulerian path and bridge-choice metrics",
+            "(adj: usize[][] | Graph) => FleuryEulerianInfo, Eulerian path and bridge-choice metrics",
         ),
         ("tyrus:algorithm", "hierholzerEulerianInfo") => Some(
-            "(adj: usize[][] | Graph) => HierholzerEulerianInfo — Eulerian path and stack metrics",
+            "(adj: usize[][] | Graph) => HierholzerEulerianInfo, Eulerian path and stack metrics",
         ),
         ("tyrus:algorithm", "EulerianInfo") => Some("interface EulerianInfo"),
         ("tyrus:algorithm", "FleuryEulerianInfo") => {
@@ -1188,13 +1267,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "SortInfo") => Some("interface SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo") => Some("interface BubbleSortInfo extends SortInfo"),
         ("tyrus:algorithm", "findBridgesInfo") => {
-            Some("(adj: usize[][] | Graph) => FindBridgesInfo — bridge result and low-link metrics")
+            Some("(adj: usize[][] | Graph) => FindBridgesInfo, bridge result and low-link metrics")
         }
         ("tyrus:algorithm", "findCutVerticesInfo") => Some(
-            "(adj: usize[][] | Graph) => FindCutVerticesInfo — articulation result and low-link metrics",
+            "(adj: usize[][] | Graph) => FindCutVerticesInfo, articulation result and low-link metrics",
         ),
         ("tyrus:algorithm", "biconnectedComponentsInfo") => Some(
-            "(adj: usize[][] | Graph) => BiconnectedComponentsInfo — component result and low-link metrics",
+            "(adj: usize[][] | Graph) => BiconnectedComponentsInfo, component result and low-link metrics",
         ),
         ("tyrus:algorithm", "ConnectivityInfo") => Some("interface ConnectivityInfo"),
         ("tyrus:algorithm", "FindBridgesInfo") => {
@@ -1207,10 +1286,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             Some("interface BiconnectedComponentsInfo extends ConnectivityInfo")
         }
         ("tyrus:algorithm", "edmondsBlossomInfo") => Some(
-            "(adj: usize[][] | Graph) => EdmondsBlossomInfo — matching and augmenting-path metrics",
+            "(adj: usize[][] | Graph) => EdmondsBlossomInfo, matching and augmenting-path metrics",
         ),
         ("tyrus:algorithm", "hungarianInfo") => {
-            Some("(costMatrix: i32[][]) => HungarianInfo — assignment and matrix metrics")
+            Some("(costMatrix: i32[][]) => HungarianInfo, assignment and matrix metrics")
         }
         ("tyrus:algorithm", "MatchingInfo") => Some("interface MatchingInfo"),
         ("tyrus:algorithm", "EdmondsBlossomInfo") => {
@@ -1218,34 +1297,34 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         }
         ("tyrus:algorithm", "HungarianInfo") => Some("interface HungarianInfo"),
         ("tyrus:algorithm", "kmpSearchInfo") => Some(
-            "(text: string, pattern: string) => KmpSearchInfo — prefix-function search metrics",
+            "(text: string, pattern: string) => KmpSearchInfo, prefix-function search metrics",
         ),
         ("tyrus:algorithm", "StringSearchInfo") => Some("interface StringSearchInfo"),
         ("tyrus:algorithm", "KmpSearchInfo") => {
             Some("interface KmpSearchInfo extends StringSearchInfo")
         }
         ("tyrus:algorithm", "zAlgorithmInfo") => {
-            Some("(input: string) => ZAlgorithmInfo — Z-table construction metrics")
+            Some("(input: string) => ZAlgorithmInfo, Z-table construction metrics")
         }
         ("tyrus:algorithm", "ZAlgorithmInfo") => Some("interface ZAlgorithmInfo"),
         ("tyrus:algorithm", "rabinKarpInfo") => {
-            Some("(text: string, pattern: string) => RabinKarpInfo — rolling-hash search metrics")
+            Some("(text: string, pattern: string) => RabinKarpInfo, rolling-hash search metrics")
         }
         ("tyrus:algorithm", "RabinKarpInfo") => {
             Some("interface RabinKarpInfo extends StringSearchInfo")
         }
         ("tyrus:algorithm", "boyerMooreInfo") => {
-            Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics")
+            Some("(text: string, pattern: string) => BoyerMooreInfo, bad-character search metrics")
         }
         ("tyrus:algorithm", "BoyerMooreInfo") => {
             Some("interface BoyerMooreInfo extends StringSearchInfo")
         }
         ("tyrus:algorithm", "ahoCorasickInfo") => Some(
-            "(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics",
+            "(text: string, patterns: string[]) => AhoCorasickInfo, multi-pattern automaton metrics",
         ),
         ("tyrus:algorithm", "AhoCorasickInfo") => Some("interface AhoCorasickInfo"),
         ("tyrus:algorithm", "levenshteinInfo") => {
-            Some("(left: string, right: string) => EditDistanceInfo — edit-distance metrics")
+            Some("(left: string, right: string) => EditDistanceInfo, edit-distance metrics")
         }
         ("tyrus:algorithm", "EditDistanceInfo") => Some("interface EditDistanceInfo"),
         _ => None,
@@ -1259,7 +1338,45 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:http", "createRouter") => &[][..],
         ("tyrus:http", "HttpStatus") => &[][..],
         ("tyrus:http", "HttpReply") => &[][..],
-        ("tyrus:http", "HttpError") => &[][..],
+        ("tyrus:http", "HttpRouter") => &[][..],
+        (
+            "tyrus:http",
+            "HttpRequest"
+            | "HttpResponse"
+            | "CorsOptions"
+            | "CsrfOptions"
+            | "HttpAccessLog"
+            | "CookieOptions"
+            | "HttpCookie"
+            | "HttpCacheOptions"
+            | "HttpReplyOptions"
+            | "ServerOptions"
+            | "RateLimit"
+            | "TlsOptions"
+            | "TextBody"
+            | "BytesBody"
+            | "StreamBody"
+            | "MultipartBody"
+            | "MultipartPart"
+            | "HttpError"
+            | "HttpServer"
+            | "WebSocket"
+            | "WebSocketMessage"
+            | "HttpClientResponse"
+            | "HttpClientStreamResponse"
+            | "FetchOptions"
+            | "FetchPolicyOptions"
+            | "HttpHeader",
+        ) => &[][..],
+        ("tyrus:http", "fetch") => &["url", "options"][..],
+        ("tyrus:http", "connectWebSocket") => &["url", "protocols"][..],
+        (
+            "tyrus:stream",
+            "ReadableStream" | "WritableStream" | "DuplexStream" | "TransformStream",
+        ) => &[][..],
+        ("tyrus:stream", "StreamError") => &[][..],
+        ("tyrus:process", "exec") => &["command", "args"][..],
+        ("tyrus:process", "ChildProcess" | "ProcessError") => &[][..],
         ("tyrus:net", "udpBind") => &["address"][..],
         ("tyrus:net", "ping" | "traceroute") => &["address", "timeoutMs"][..],
         ("tyrus:net", "supportsIcmp") => &[][..],
@@ -1283,6 +1400,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:task", "sleep") => &["ms"][..],
         ("tyrus:task", "sleepAsync") => &["ms"][..],
         ("tyrus:task", "spawn") => &["task"][..],
+        ("tyrus:task", "JoinHandle" | "Sender" | "Receiver") => &[][..],
         ("tyrus:os", "EOL") => &[][..],
         ("tyrus:os", "platform") => &[][..],
         ("tyrus:os", "OsPlatform") => &[][..],
@@ -1462,10 +1580,93 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:http", "HttpStatus") => {
             Some(format!("const status: {local} = {local}.Ok;"))
         }
-        ("tyrus:http", "HttpReply") => Some(format!("reply: {local}<UserResponse>")),
-        ("tyrus:http", "HttpError") => Some(format!(
-            "return reply.error({local}.NotFound(\"User not found\"));"
+        ("tyrus:stream", "ReadableStream") => Some(format!("type Input = {local}<u8[]>;")),
+        ("tyrus:task", "JoinHandle") => Some(format!("const handle: {local}<i32> = spawn(async (): Promise<i32> => 1);")),
+        ("tyrus:task", "Sender") => Some(format!("async function produce(tx: {local}<i32>): Promise<void> {{ await tx.send(1); }}")),
+        ("tyrus:task", "Receiver") => Some(format!("async function drain(rx: {local}<i32>): Promise<i32> {{ const value = await rx.recv(); return value ?? 0; }}")),
+        ("tyrus:stream", "WritableStream") => Some(format!("type Output = {local}<u8[]>;")),
+        ("tyrus:stream", "DuplexStream") => {
+            Some(format!("type Connection = {local}<u8[], u8[]>;"))
+        }
+        ("tyrus:stream", "TransformStream") => {
+            Some(format!("type Codec = {local}<string, u8[]>;"))
+        }
+        ("tyrus:stream", "StreamError") => Some(format!(
+            "catch (error: {local}) {{ console.error(error.code); }}"
         )),
+        ("tyrus:process", "exec") => Some(format!("const child: ChildProcess = {local}(\"tool\", [\"--version\"]);")),
+        ("tyrus:process", "ChildProcess") => Some(format!("const child: {local} = exec(\"tool\");")),
+        ("tyrus:process", "ProcessError") => Some(format!("catch (error: {local}) {{ console.error(error.code); }}")),
+        ("tyrus:http", "HttpReply") => Some(format!("reply: {local}<UserResponse>")),
+        ("tyrus:http", "HttpRouter") => Some(format!("const app: {local} = createRouter();")),
+        ("tyrus:http", "HttpRequest") => Some(format!("const request: {local} = request;")),
+        ("tyrus:http", "HttpResponse") => Some(format!("const response: {local} = {{ statusCode: HttpStatus.Ok, body: \"OK\", cookies: \"\" }};")),
+        ("tyrus:http", "HttpCacheOptions") => Some(format!(
+            "const cache: {local} = {{ etag: \"users-v1\", control: \"private, max-age=60\" }};"
+        )),
+        ("tyrus:http", "HttpReplyOptions") => {
+            Some(format!("const options: {local} = {{ cache }};"))
+        }
+        ("tyrus:http", "HttpServer") => Some(format!(
+            "const server: {local} = app.start(3000); await server.close();"
+        )),
+        ("tyrus:http", "HttpError") => Some(format!(
+            "try {{ app.listen(3000); }} catch (error: {local}) {{ console.error(error.code); }}"
+        )),
+        ("tyrus:http", "ServerOptions") => Some(format!(
+            "const options: {local} = {{ host: \"127.0.0.1\", requestTimeout: \"30s\", maxConcurrentRequests: 1024 }};"
+        )),
+        ("tyrus:http", "RateLimit") => Some(format!(
+            "const limit: {local} = {{ max: 100, timeWindow: \"1 minute\" }};"
+        )),
+        ("tyrus:http", "TlsOptions") => Some(format!(
+            "const tls: {local} = {{ cert: \"certs/server.crt\", key: \"certs/server.key\" }};"
+        )),
+        ("tyrus:http", "TextBody") => Some(format!(
+            "app.get(\"/robots.txt\", {{ response: {{ 200: {local} }}, handler: robots }});"
+        )),
+        ("tyrus:http", "BytesBody") => Some(format!(
+            "app.get(\"/favicon.ico\", {{ response: {{ 200: {local} }}, handler: icon }});"
+        )),
+        ("tyrus:http", "StreamBody") => Some(format!(
+            "app.get(\"/download\", {{ response: {{ 200: {local} }}, handler: download }});"
+        )),
+        ("tyrus:http", "MultipartBody") => Some(format!(
+            "app.post(\"/uploads\", {{ body: {local}, response: {{ 200: Uploaded }}, handler: receive }});"
+        )),
+        ("tyrus:http", "MultipartPart") => Some(format!(
+            "const parts: {local}[] = request.body.copy();"
+        )),
+        ("tyrus:http", "fetch") => Some(format!(
+            "const answer: HttpClientResponse = await {local}(\"https://example.com\");"
+        )),
+        ("tyrus:http", "connectWebSocket") => Some(format!(
+            "const socket: WebSocket = await {local}(\"wss://example.com/chat\");"
+        )),
+        ("tyrus:http", "WebSocket") => Some(format!(
+            "const socket: {local} = await connectWebSocket(\"wss://example.com/chat\"); await socket.sendText(\"hello\");"
+        )),
+        ("tyrus:http", "WebSocketMessage") => Some(format!(
+            "const message: {local}? = await socket.receive();"
+        )),
+        ("tyrus:http", "HttpClientResponse") => Some(format!(
+            "const answer: {local} = await fetch(\"https://example.com\");"
+        )),
+        ("tyrus:http", "HttpClientStreamResponse") => Some(format!(
+            "const answer: {local} = await fetch.stream(\"https://example.com/video\");"
+        )),
+        ("tyrus:http", "FetchOptions") => Some(format!(
+            "const answer: HttpClientResponse = await fetch(url, {{ method: \"POST\", timeout: \"10s\" }}); // options: {local}"
+        )),
+        ("tyrus:http", "HttpHeader") => Some(format!(
+            "const headers: {local}[] = [{{ name: \"accept\", value: \"application/json\" }}];"
+        )),
+        ("tyrus:http", "CorsOptions") => Some(format!("const cors: {local} = {{ origin: [], methods: [], allowedHeaders: [], exposedHeaders: [], credentials: false, maxAge: 0 }};")),
+        ("tyrus:http", "CsrfOptions") => Some(format!("const csrf: {local} = {{ cookie: \"csrf_token\", header: \"x-csrf-token\" }};")),
+        ("tyrus:http", "HttpAccessLog") => Some(format!("const logAccess = (entry: {local}): void => {{ console.log(entry.method, entry.path); }};")),
+        ("tyrus:http", "FetchPolicyOptions") => Some(format!("const policy: {local} = {{ allow: [], denyPrivate: true }};")),
+        ("tyrus:http", "CookieOptions") => Some(format!("const options: {local} = {{ httpOnly: true, path: \"/\", sameSite: \"lax\" }};")),
+        ("tyrus:http", "HttpCookie") => Some(format!("const cookie: {local} = {{ name: \"session\", value: \"token\" }};")),
         ("tyrus:utils", "figlet") => Some(format!("const banner: string = {local}(\"HELLO\", \"slant\");")),
         ("tyrus:cli", "input") => Some(format!(
             "const name: string = {local}({{ message: \"Project name?\", pattern: /^[a-z][a-z0-9-]*$/, patternMessage: \"lowercase, start with a letter\" }});"
@@ -1670,40 +1871,6 @@ pub(super) fn native_static_member_names(
         );
     }
     match (module, name) {
-        ("tyrus:http", "HttpError") => Some(vec![
-            (
-                "BadRequest".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "Unauthorized".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "Forbidden".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "NotFound".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "Conflict".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "UnprocessableEntity".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "InternalServerError".to_string(),
-                "(message: string) => HttpError".to_string(),
-            ),
-            (
-                "custom".to_string(),
-                "(status: HttpStatus, errorCode: string, message: string) => HttpError".to_string(),
-            ),
-        ]),
         _ => None,
     }
 }
@@ -1893,6 +2060,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 Type::Named(name) => name.to_ascii_lowercase(),
                 Type::Generic(name) => name.to_ascii_lowercase(),
                 Type::GenericFunction { .. } => "callback".to_string(),
+                Type::Throws { .. } => "callback".to_string(),
                 Type::Array(_) => "[]".to_string(),
                 Type::Tuple(elements) => format!(
                     "[{}]",
@@ -2021,7 +2189,43 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:http", "createRouter"),
         ("tyrus:http", "HttpStatus"),
         ("tyrus:http", "HttpReply"),
+        ("tyrus:http", "HttpRouter"),
+        ("tyrus:http", "HttpRequest"),
+        ("tyrus:http", "HttpResponse"),
         ("tyrus:http", "HttpError"),
+        ("tyrus:http", "HttpServer"),
+        ("tyrus:http", "WebSocket"),
+        ("tyrus:http", "WebSocketMessage"),
+        ("tyrus:http", "connectWebSocket"),
+        ("tyrus:http", "ServerOptions"),
+        ("tyrus:http", "RateLimit"),
+        ("tyrus:http", "TlsOptions"),
+        ("tyrus:http", "TextBody"),
+        ("tyrus:http", "BytesBody"),
+        ("tyrus:http", "StreamBody"),
+        ("tyrus:http", "MultipartBody"),
+        ("tyrus:http", "MultipartPart"),
+        ("tyrus:http", "fetch"),
+        ("tyrus:http", "HttpClientResponse"),
+        ("tyrus:http", "HttpClientStreamResponse"),
+        ("tyrus:http", "FetchOptions"),
+        ("tyrus:http", "HttpHeader"),
+        ("tyrus:http", "HttpCacheOptions"),
+        ("tyrus:http", "HttpReplyOptions"),
+        ("tyrus:http", "CorsOptions"),
+        ("tyrus:http", "CsrfOptions"),
+        ("tyrus:http", "HttpAccessLog"),
+        ("tyrus:http", "FetchPolicyOptions"),
+        ("tyrus:http", "CookieOptions"),
+        ("tyrus:http", "HttpCookie"),
+        ("tyrus:stream", "ReadableStream"),
+        ("tyrus:stream", "WritableStream"),
+        ("tyrus:stream", "DuplexStream"),
+        ("tyrus:stream", "TransformStream"),
+        ("tyrus:stream", "StreamError"),
+        ("tyrus:process", "exec"),
+        ("tyrus:process", "ChildProcess"),
+        ("tyrus:process", "ProcessError"),
         ("tyrus:utils", "styleText"),
         ("tyrus:utils", "figlet"),
         ("tyrus:cli", "input"),
@@ -2036,6 +2240,9 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:task", "sleep"),
         ("tyrus:task", "sleepAsync"),
         ("tyrus:task", "spawn"),
+        ("tyrus:task", "JoinHandle"),
+        ("tyrus:task", "Sender"),
+        ("tyrus:task", "Receiver"),
         ("tyrus:crypto", "timingSafeEqual"),
         ("tyrus:crypto", "digest"),
         ("tyrus:crypto", "hmac"),
@@ -2247,7 +2454,23 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 SymbolKind::Enum
             }
             ("tyrus:os", "EOL") => SymbolKind::Variable,
-            ("tyrus:http", "HttpReply") | ("tyrus:http", "HttpError") => SymbolKind::TypeAlias,
+            ("tyrus:http", "HttpReply") => SymbolKind::TypeAlias,
+            ("tyrus:http", "HttpRouter") => SymbolKind::TypeAlias,
+            (
+                "tyrus:stream",
+                "ReadableStream" | "WritableStream" | "DuplexStream" | "TransformStream",
+            ) => SymbolKind::TypeAlias,
+            ("tyrus:stream", "StreamError") => SymbolKind::Interface,
+            ("tyrus:process", "ChildProcess") => SymbolKind::TypeAlias,
+            ("tyrus:http", "WebSocket") => SymbolKind::TypeAlias,
+            ("tyrus:http", "WebSocketMessage") => SymbolKind::Interface,
+            ("tyrus:task", "JoinHandle" | "Sender" | "Receiver") => SymbolKind::TypeAlias,
+            ("tyrus:process", "ProcessError") => SymbolKind::Interface,
+            (
+                "tyrus:http",
+                "HttpRequest" | "HttpResponse" | "CorsOptions" | "CsrfOptions" | "HttpAccessLog"
+                | "FetchPolicyOptions" | "CookieOptions" | "HttpCookie",
+            ) => SymbolKind::Interface,
             ("tyrus:algorithm", "SuffixTree") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Lca") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Hld") => SymbolKind::TypeAlias,
@@ -2328,7 +2551,7 @@ mod tests {
     ///
     /// The two live in different crates and in four hand-written lists here, so
     /// adding a constant to `tyrus-core` and forgetting one of these leaves it
-    /// compiling but with no hover, no type and no completion entry — a gap a
+    /// compiling but with no hover, no type and no completion entry, a gap a
     /// user finds and a test never would, because nothing on the compiler side
     /// is wrong. Driving the check from `math_constant_names()` is what ties the
     /// two sides together.

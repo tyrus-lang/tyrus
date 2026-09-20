@@ -25,7 +25,7 @@ cd "$BACKEND_DIR"
 npm run dev &
 BACKEND_PID=$!
 
-# Start frontend — Vite's dev server (vite.config.ts proxies /api to the
+# Start frontend, Vite's dev server (vite.config.ts proxies /api to the
 # backend above, the same way nginx does in production), not a plain static
 # file server: the frontend is real ES modules now, not vendored globals.
 echo "Starting frontend on http://localhost:3000 ..."

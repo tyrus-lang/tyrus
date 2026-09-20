@@ -13,7 +13,7 @@
 //! The two forms are not equally fast, and the gap does not close in
 //! `--release`. `push` goes through `tyrus_array_push`, a runtime call the
 //! optimizer cannot see through or remove, so the allocation and the four calls
-//! survive every optimization level — verified in the release disassembly.
+//! survive every optimization level, verified in the release disassembly.
 //! The literal has no array call at all: it is a fixed-size local array, which
 //! [`crate::escape_analysis`] already promotes to the stack.
 //!
@@ -28,7 +28,7 @@
 //! semantic pass has had its say. Two consequences, both wanted: no diagnostic
 //! ever mentions the rewritten shape, so an error about an element still points
 //! at the `push` the developer wrote; and every analysis code generation runs
-//! for itself — escape analysis, bounds checks, confined closures — sees the
+//! for itself, escape analysis, bounds checks, confined closures, sees the
 //! rewritten program, so none of them can disagree with what is emitted.
 //!
 //! # The direction of the risk, which is not the same in both halves

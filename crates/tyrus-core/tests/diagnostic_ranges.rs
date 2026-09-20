@@ -26,7 +26,26 @@ const SNAPSHOT: &str = "tests/snapshots/diagnostic-ranges.md";
 fn cases() -> Vec<(&'static str, &'static str)> {
     vec![
         (
-            "unhandled-throw: the offending call comes before a handled one",
+            "E3108: an inline handler that answers by returning",
+            r#"import { createRouter, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
+
+interface Health {
+    ok: boolean;
+}
+
+const main = (): void => {
+    const app: HttpRouter = createRouter();
+    app.get("/health", {
+        response: { 200: Health },
+        handler: (request): Health => {
+            return { ok: true };
+        },
+    });
+};
+"#,
+        ),
+        (
+            "E3011: the offending call comes before a handled one",
             r#"const readAge = (): i32 => 16;
 
 const acceptAge = (@min(18) age: i32): void => {
@@ -57,7 +76,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "validator-decorations-failed: an invalid field before a valid one",
+            "E3165: an invalid field before a valid one",
             r#"interface Filter {
     @min(5)
     pageSize: i32;
@@ -72,7 +91,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "validator-decorations-unknown",
+            "E3160",
             r#"interface Account {
     @doesNotExist()
     name: string;
@@ -85,7 +104,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "validator-decorations-invalid-target",
+            "E3161",
             r#"interface Account {
     @min(3)
     name: string;
@@ -209,7 +228,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "async-await-outside-async",
+            "E3000",
             r#"const load = async (): Promise<i32> => 1;
 
 const main = (): void => {
@@ -219,7 +238,7 @@ const main = (): void => {
 "#,
         ),
         (
-            "unsupported-null-literal",
+            "E3080",
             r#"const main = (): void => {
     const value: i32? = null;
         console.log(value ?? 0);
@@ -263,6 +282,98 @@ const main = (): void => {
     const value: string | i32 = 1;
     if ("number" !== typeof value) {
         console.log(value);
+    }
+};
+"#,
+        ),
+        (
+            "E3081: a narrowed optional field bound with its narrowed type",
+            r#"interface Inner {
+    tag?: string;
+}
+
+interface Outer {
+    inner: Inner;
+}
+
+const main = (): void => {
+    const outer: Outer = { inner: { tag: "ada" } };
+    if (outer.inner.tag) {
+        const taken: string = outer.inner.tag;
+        console.log(taken);
+    }
+};
+"#,
+        ),
+        (
+            "E0382: a field moved out and read again",
+            r#"interface Basket {
+    items: string[];
+}
+
+const main = (): void => {
+    const basket: Basket = { items: ["a"] };
+    const taken: string[] = basket.items;
+    console.log(taken.length);
+    console.log(basket.items.length);
+};
+"#,
+        ),
+        (
+            "E0308: a union return, wrong first and right afterwards",
+            r#"type Answer = string | i32;
+
+const pick = (flag: boolean): Answer => {
+    if (flag) {
+        return true;
+    }
+    if (!flag) {
+        return "no";
+    }
+    return 7;
+};
+
+const main = (): void => {
+    console.log(pick(true));
+};
+"#,
+        ),
+        (
+            "E0308: a union of interfaces returning an unrelated object",
+            r#"interface Ok {
+    value: i32;
+}
+
+interface Fail {
+    reason: string;
+}
+
+type Outcome = Ok | Fail;
+
+const bad = (flag: boolean): Outcome => {
+    if (flag) {
+        return { value: 1 };
+    }
+    return { unexpected: true };
+};
+
+const main = (): void => {
+    console.log(bad(true));
+};
+"#,
+        ),
+        (
+            "E3292: the offending match arm, with a well-formed arm after it",
+            r#"enum Command {
+    Move(i32, i32),
+    Quit,
+}
+
+const main = (): void => {
+    const command: Command = Command.Move(10, 20);
+    match (command) {
+        Command.Move(position) => { console.log(1); }
+        Command.Quit => { console.log(0); }
     }
 };
 "#,

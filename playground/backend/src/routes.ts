@@ -82,7 +82,7 @@ const COMPILE_TIMEOUT_MS = 10_000;
 const MAX_CODE_SIZE = 8192;
 // Mirrors SANDBOX_FORBIDDEN_MODULES in crates/tyrus-core/src/module_loader.rs,
 // which is the authoritative list. `tyrus:process` used to appear here and is
-// gone because no such module exists — process information lives in the ambient
+// gone because no such module exists, process information lives in the ambient
 // `process` namespace, which cannot be filtered by import at all and is instead
 // reported as unavailable at run time.
 const FORBIDDEN_MODULES = [
@@ -113,7 +113,7 @@ export interface SandboxCheck {
 /// Run a throwaway jail and confirm it both starts *and* contains.
 ///
 /// Checking that the nsjail binary exists is not the same as checking that the
-/// jail works, and the difference is not academic — every one of these was hit
+/// jail works, and the difference is not academic, every one of these was hit
 /// on a machine where the binary was present:
 ///
 ///   * flags nsjail does not accept ("Couldn't parse cmdline options"),
@@ -185,7 +185,7 @@ async function detectNsjail(log: FastifyBaseLogger): Promise<boolean> {
   if (!check.usable) {
     log.warn(
       { nsjailBin: getNsjailBin(), reason: check.reason },
-      "sandbox unusable — falling back to degraded ulimit-only isolation for " +
+      "sandbox unusable, falling back to degraded ulimit-only isolation for " +
         "compilation. This is acceptable for local development only."
     );
   }
@@ -196,7 +196,7 @@ async function detectNsjail(log: FastifyBaseLogger): Promise<boolean> {
 ///
 /// Exported so a test can assert on the string itself. That is not ceremony:
 /// this command was once assembled by joining every element with a space,
-/// producing `ulimit -t 5 ulimit -v 786432 exec nsjail ...` — one `ulimit`
+/// producing `ulimit -t 5 ulimit -v 786432 exec nsjail ...`, one `ulimit`
 /// invocation as far as bash is concerned. No limit applied, nsjail never ran,
 /// the compiler never ran, and every request failed with a missing artifact.
 /// Nothing in the type system or the linter can catch that; a test on the
@@ -218,7 +218,7 @@ export function buildSandboxCommand(options: {
   const build =
     options.command ?? `${options.tyrusBin} build --compile-target wasm --sandbox`;
   // `ulimit -v` bounds address space, which Rust and LLVM reserve far more of
-  // than they use — 256 MB was not enough for the compiler to spawn its parser
+  // than they use, 256 MB was not enough for the compiler to spawn its parser
   // thread. A compile touches about 84 MB resident.
   const addressSpaceKb = DEGRADED_MEMORY_LIMIT_BYTES / 1024;
 
@@ -236,7 +236,7 @@ export function buildSandboxCommand(options: {
   // The previous set was written without one ever running, and none of it held
   // up: `--timeout`, `--memory`, `--cpus`, `--pids` and `-w` are not nsjail
   // options at all (it answers "Couldn't parse cmdline options" and runs
-  // nothing), and `-N` is `--disable_clone_newnet` — it *grants* the jail the
+  // nothing), and `-N` is `--disable_clone_newnet`, it *grants* the jail the
   // host's network rather than taking it away.
   const nsjail = [
     options.nsjailBin,
@@ -248,8 +248,8 @@ export function buildSandboxCommand(options: {
     //
     // The host filesystem is mounted read-only and the project is the only
     // writable path. Mounting the pieces individually (`-R /usr -R /lib ...`)
-    // was tried and rejected: the toolchain the compiler shells out to — llc
-    // and wasm-ld — then failed to resolve, and enumerating every transitive
+    // was tried and rejected: the toolchain the compiler shells out to, llc
+    // and wasm-ld, then failed to resolve, and enumerating every transitive
     // dependency of an external toolchain is a maintenance trap.
     "--chroot /",
     "--user 65534",
@@ -275,7 +275,7 @@ export function buildSandboxCommand(options: {
     // nsjail's default RLIMIT_FSIZE is 1 MB, which the linker hits while
     // writing the module: a hello-world (22 KB) and a temporal program
     // (605 KB) linked fine, while one using regex (1.19 MB) died with
-    // "failed to open ...: File too large" — reported as an LLVM crash, not as
+    // "failed to open ...: File too large", reported as an LLVM crash, not as
     // a limit. 16 MB clears any module the 8 KB source cap can produce.
     "--rlimit_fsize 16",
     // Bind the project at the same path inside the jail, and work there. A
@@ -391,7 +391,7 @@ function codeSizeExceeded(code: string): boolean {
 ///
 /// A shared snippet may arrive gzipped and base64-encoded, and measuring *that*
 /// measures the wrong thing: 1 MB of source compresses to about 4 KB, so it
-/// sailed past an 8 KB limit and was stored and served in full — 129 times the
+/// sailed past an 8 KB limit and was stored and served in full, 129 times the
 /// advertised cap. Decompression is bounded so a crafted payload cannot spend
 /// unbounded memory proving it is too large.
 async function decodedCodeSize(
@@ -477,7 +477,7 @@ function parseDiagnostics(stderr: string): Diagnostic[] {
   // Not every rejection carries a diagnostic code. A sandboxed build refusing a
   // capability module reports plain `error: module \`tyrus:fs\` is not
   // available...`, and reducing that to "Compilation failed" left the author
-  // with no idea what was wrong — the one thing the message was written to say.
+  // with no idea what was wrong, the one thing the message was written to say.
   for (const line of stderr.split("\n")) {
     const plain = line.match(/^error(?:\[\w+\])?:\s*(.+)$/);
     if (plain) {
@@ -582,7 +582,7 @@ export async function playgroundRoutes(app: FastifyInstance) {
     app.log.info({ shortId, permanent }, "Playground created");
 
     // Built from the request rather than hardcoded: the previous literal
-    // pointed every deployment — including a local one — at production.
+    // pointed every deployment (including a local one) at production.
     const origin = process.env.PLAYGROUND_ORIGIN
       ?? `${request.protocol}://${request.hostname}`;
 

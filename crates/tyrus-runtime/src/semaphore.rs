@@ -1,7 +1,7 @@
 //! `Semaphore`/`SemaphorePermit` for `tyrus:task`.
 //!
 //! Unlike `Mutex<T>`/`RwLock<T>`, a `Semaphore` protects no value of its
-//! own — it only limits how many tasks may enter a region at once — so
+//! own (it only limits how many tasks may enter a region at once) so
 //! there is no boxed payload and no `.value` accessor here. `tokio::sync::
 //! Semaphore` already does the counting and the fair queueing; this module
 //! only wraps it in the FFI-friendly retain/free/acquire/release shape the
@@ -10,7 +10,7 @@
 //! `SemaphorePermit` is simpler than `MutexGuard<T>`/`RwReadGuard<T>`/
 //! `RwWriteGuard<T>`: a `tokio::sync::OwnedSemaphorePermit` already carries
 //! its own `Arc<Semaphore>` internally, so the permit does not need to
-//! separately retain a reference to keep the semaphore alive — releasing
+//! separately retain a reference to keep the semaphore alive, releasing
 //! the permit (dropping it) both returns its unit of concurrency to the
 //! semaphore and releases that internal reference on its own.
 
@@ -35,7 +35,7 @@ pub struct TyrusSemaphorePermit {
     _permit: tokio::sync::OwnedSemaphorePermit,
 }
 
-/// Create a `Semaphore` — `Semaphore(permits)`.
+/// Create a `Semaphore`, `Semaphore(permits)`.
 #[no_mangle]
 pub extern "C" fn tyrus_semaphore_new(permits: usize) -> *const TyrusSemaphore {
     Arc::into_raw(Arc::new(AsyncSemaphore::new(permits)))
@@ -62,7 +62,7 @@ pub unsafe extern "C" fn tyrus_semaphore_free(semaphore: *const TyrusSemaphore) 
     }
 }
 
-/// `Semaphore.acquire(): Promise<SemaphorePermit>` — waits for a permit,
+/// `Semaphore.acquire(): Promise<SemaphorePermit>`, waits for a permit,
 /// then resolves with a boxed pointer to the acquired permit, the same
 /// shape `Mutex<T>.lock()` uses.
 ///
@@ -80,7 +80,7 @@ pub unsafe extern "C" fn tyrus_semaphore_acquire(
     tyrus_promise_retain(promise);
     let promise_address = promise as usize;
     executor().spawn(async move {
-        // `Semaphore::acquire_owned` only errs if the semaphore was closed —
+        // `Semaphore::acquire_owned` only errs if the semaphore was closed,
         // `tyrus:task` never closes one, so this cannot fail in practice.
         let permit = semaphore_clone
             .acquire_owned()
@@ -102,7 +102,7 @@ pub unsafe extern "C" fn tyrus_semaphore_acquire(
     promise
 }
 
-/// `Semaphore.tryAcquire(): SemaphorePermit?` — never waits: the acquired
+/// `Semaphore.tryAcquire(): SemaphorePermit?`, never waits: the acquired
 /// permit's pointer directly, or null if no permit is currently available.
 ///
 /// # Safety

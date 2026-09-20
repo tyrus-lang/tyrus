@@ -1,5 +1,5 @@
 ```tyrus
-import { HttpStatus } from "tyrus:http";
+import { HttpReply, HttpStatus } from "tyrus:http";
 
 interface UserResponse {
     id: i64;

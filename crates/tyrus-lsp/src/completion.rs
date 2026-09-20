@@ -127,6 +127,155 @@ pub(super) fn figlet_font_completion_items(
     )
 }
 
+/// Response headers offered in the first argument of `reply.header(...)`, with
+/// the value the editor fills in beside each one.
+///
+/// The security set leads the list because it is the part a program is most
+/// likely to get wrong by omission, and because each entry is a narrow, well
+/// understood instruction to a browser that no client can break by ignoring:
+///
+/// - `x-content-type-options: nosniff` stops a browser from second-guessing the
+///   content type, which is what turns a JSON response into executed script.
+/// - `referrer-policy: no-referrer` keeps request paths, which for an API carry
+///   identifiers, out of the `Referer` of whatever a response links to.
+/// - `x-frame-options: DENY` refuses framing, so a response cannot be used as
+///   the invisible layer of a clickjacking page.
+/// - `cross-origin-resource-policy: same-origin` refuses embedding by another
+///   origin, which is the modern form of the same refusal.
+///
+/// `content-security-policy` is offered with an empty value rather than a
+/// suggested one: a policy generic enough for every application is either so
+/// loose it protects nothing or so strict it breaks the page, so the value is
+/// the application's to write. `strict-transport-security` is a promise about
+/// TLS, and its documentation says so, because sending it over plain HTTP asks
+/// a browser to refuse the connection that works.
+///
+/// None of these makes an application safe from cross-site scripting. They
+/// reduce what a browser does with a response; they say nothing about what the
+/// application puts in one.
+const RESPONSE_HEADER_NAMES: &[(&str, &str, &str)] = &[
+    (
+        "x-content-type-options",
+        "nosniff",
+        "Stops content-type sniffing, which is what turns a JSON response into executed script.",
+    ),
+    (
+        "referrer-policy",
+        "no-referrer",
+        "Keeps request paths out of the `Referer` sent to whatever the response links to.",
+    ),
+    (
+        "x-frame-options",
+        "DENY",
+        "Refuses framing, so the response cannot be the invisible layer of a clickjacking page.",
+    ),
+    (
+        "cross-origin-resource-policy",
+        "same-origin",
+        "Refuses embedding by another origin: the modern form of the same refusal.",
+    ),
+    (
+        "content-security-policy",
+        "",
+        "What a page may load and run. The value is the application's to write: a policy generic enough for every application either protects nothing or breaks the page.",
+    ),
+    (
+        "strict-transport-security",
+        "max-age=31536000",
+        "A promise that this origin is reachable over TLS. Send it only from behind TLS: over plain HTTP it asks a browser to refuse the connection that works.",
+    ),
+    (
+        "cache-control",
+        "no-store",
+        "How caches may keep the response. `no-store` is what a response carrying anything private needs.",
+    ),
+    (
+        "content-type",
+        "application/json; charset=utf-8",
+        "The media type of the response body.",
+    ),
+    (
+        "content-disposition",
+        "attachment; filename=\"report.csv\"",
+        "Whether the body is shown or downloaded, and under what filename.",
+    ),
+    (
+        "retry-after",
+        "60",
+        "How long the client should wait before trying again.",
+    ),
+    (
+        "location",
+        "/",
+        "Where a redirect points, or where a created resource now lives.",
+    ),
+    (
+        "etag",
+        "",
+        "A version tag a later request can revalidate against.",
+    ),
+    (
+        "vary",
+        "accept-encoding",
+        "Which request headers change this response, so a cache does not serve one variant for another.",
+    ),
+];
+
+/// Suggests response header names inside `reply.header("...")`.
+pub(super) fn response_header_completion_items(
+    source: &str,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    let needs_quotes = response_header_context(source, offset)?;
+    Some(
+        RESPONSE_HEADER_NAMES
+            .iter()
+            .enumerate()
+            .map(|(index, (name, value, documentation))| {
+                // The value is offered beside the name because a header the
+                // program did not know it wanted is one it also does not know
+                // the value for, and half of these have exactly one sane value.
+                let insert = match (needs_quotes, value.is_empty()) {
+                    (true, true) => format!("\"{name}\""),
+                    (true, false) => format!("\"{name}\", \"{value}\""),
+                    (false, _) => (*name).to_string(),
+                };
+                CompletionItem {
+                    label: (*name).to_string(),
+                    kind: Some(CompletionItemKind::CONSTANT),
+                    detail: Some(if value.is_empty() {
+                        "response header".to_string()
+                    } else {
+                        format!("response header: {value}")
+                    }),
+                    documentation: Some(Documentation::String((*documentation).to_string())),
+                    insert_text: Some(insert),
+                    sort_text: Some(format!("0_response_header_{index:03}")),
+                    ..CompletionItem::default()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Whether the cursor is in the first argument of a header-setting reply
+/// method, and whether the inserted name needs surrounding quotes.
+fn response_header_context(source: &str, offset: usize) -> Option<bool> {
+    let prefix = source.get(..offset)?;
+    let rest = ["header(", "appendHeader(", "removeHeader("]
+        .iter()
+        .filter_map(|method| prefix.rsplit_once(method).map(|(_, rest)| rest))
+        // The shortest tail is the innermost call: `appendHeader(` also ends
+        // with `header(`, and the nearer opening paren is the one the cursor is
+        // actually inside.
+        .min_by_key(|rest| rest.len())?;
+    if rest.contains(')') || top_level_comma(rest).is_some() {
+        return None;
+    }
+    let odd_quotes = rest.matches(['"', '\'']).count() % 2 == 1;
+    Some(!odd_quotes)
+}
+
 /// Whether the cursor is in the second argument of `figlet(...)`, and whether
 /// the inserted font needs surrounding quotes.
 fn figlet_font_context(source: &str, offset: usize) -> Option<bool> {
@@ -814,7 +963,8 @@ fn automatic_data_method_completion_items(
             "Compares this value structurally with another value of the same type.",
         ));
     }
-    if tyrus_core::automatic_data_methods::supports_json(&ty, &interfaces, &data_interfaces) {
+    if tyrus_core::automatic_data_methods::supports_json_encode(&ty, &interfaces, &data_interfaces)
+    {
         items.push(automatic_data_method_completion(
             receiver,
             "toJson",
@@ -1116,6 +1266,17 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Apply { name, args } if name == "Receiver" && args.len() == 1 => {
             Some(receiver_completion_items(&args[0]))
         }
+        Type::Apply { name, args } if name == "ReadableStream" && args.len() == 1 => {
+            Some(readable_stream_completion_items(&args[0]))
+        }
+        Type::Apply { name, args } if name == "WritableStream" && args.len() == 1 => {
+            Some(writable_stream_completion_items(&args[0]))
+        }
+        Type::Apply { name, args }
+            if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2 =>
+        {
+            Some(composite_stream_completion_items(name, &args[0], &args[1]))
+        }
         Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
             Some(mutex_completion_items(&args[0]))
         }
@@ -1132,6 +1293,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
             Some(rwlock_write_guard_completion_items(&args[0]))
         }
         Type::Named(name) if name == "Semaphore" => Some(semaphore_completion_items()),
+        Type::Named(name) if name == "WebSocket" => Some(websocket_completion_items()),
         Type::Lit(expr) if matches!(expr.kind(), tyrus_core::ast::ExprKind::StrLit(_)) => {
             Some(string_completion_items())
         }
@@ -1339,13 +1501,13 @@ pub(super) fn join_handle_completion_items(payload: &Type) -> Vec<CompletionItem
             "join",
             format!("() => Promise<{payload}>"),
             "join()",
-            "Resolves to the task's result once it completes. Consumes the handle, like Rust's own `JoinHandle::join(self)` — joining it again, or calling `abort()` afterward, is a compile error.",
+            "Resolves to the task's result once it completes. Consumes the handle, like Rust's own `JoinHandle::join(self)`, joining it again, or calling `abort()` afterward, is a compile error.",
         ),
         (
             "abort",
             "() => void".to_string(),
             "abort()",
-            "Cooperatively cancels the task, reusing `tyrus:task.cancel`'s mechanism. Does not consume the handle — may be called any number of times before `join()`, which afterward observes the cancellation through its rejection.",
+            "Cooperatively cancels the task, reusing `tyrus:task.cancel`'s mechanism. Does not consume the handle, may be called any number of times before `join()`, which afterward observes the cancellation through its rejection.",
         ),
     ]
     .into_iter()
@@ -1424,6 +1586,76 @@ pub(super) fn receiver_completion_items(payload: &Type) -> Vec<CompletionItem> {
         ..CompletionItem::default()
     })
     .collect()
+}
+
+pub(super) fn readable_stream_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    stream_completion_items(&[
+        ("read", format!("() => Promise<{payload}?>"), "read()"),
+        (
+            "pipeTo",
+            format!("(destination: WritableStream<{payload}>) => Promise<void>"),
+            "pipeTo(${1:destination})",
+        ),
+        ("close", "() => Promise<void>".to_string(), "close()"),
+    ])
+}
+
+pub(super) fn writable_stream_completion_items(payload: &Type) -> Vec<CompletionItem> {
+    stream_completion_items(&[
+        (
+            "write",
+            format!("(chunk: {payload}) => Promise<void>"),
+            "write(${1:chunk})",
+        ),
+        ("close", "() => Promise<void>".to_string(), "close()"),
+    ])
+}
+
+pub(super) fn composite_stream_completion_items(
+    name: &str,
+    first: &Type,
+    second: &Type,
+) -> Vec<CompletionItem> {
+    let (readable, writable) = if name == "DuplexStream" {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    let mut items =
+        stream_completion_items(&[("close", "() => Promise<void>".to_string(), "close()")]);
+    items.push(CompletionItem {
+        label: "readable".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some(format!("ReadableStream<{readable}>")),
+        sort_text: Some("0_stream_field_readable".to_string()),
+        ..CompletionItem::default()
+    });
+    items.push(CompletionItem {
+        label: "writable".to_string(),
+        kind: Some(CompletionItemKind::FIELD),
+        detail: Some(format!("WritableStream<{writable}>")),
+        sort_text: Some("0_stream_field_writable".to_string()),
+        ..CompletionItem::default()
+    });
+    items
+}
+
+fn stream_completion_items(entries: &[(&str, String, &str)]) -> Vec<CompletionItem> {
+    entries
+        .iter()
+        .map(|(label, detail, insert_text)| CompletionItem {
+            label: (*label).to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(detail.clone()),
+            documentation: Some(Documentation::String(
+                "Uses the bounded native stream lifecycle and propagates backpressure, closure, cancellation, and structured errors.".to_string(),
+            )),
+            insert_text: Some((*insert_text).to_string()),
+            insert_text_format: Some(InsertTextFormat::SNIPPET),
+            sort_text: Some(format!("0_stream_instance_{label}")),
+            ..CompletionItem::default()
+        })
+        .collect()
 }
 
 pub(super) fn mutex_completion_items(payload: &Type) -> Vec<CompletionItem> {
@@ -1541,7 +1773,7 @@ pub(super) fn semaphore_completion_items() -> Vec<CompletionItem> {
             "acquire",
             "() => Promise<SemaphorePermit>",
             "acquire()",
-            "Waits for a permit, then resolves with one giving access to the limited region. The permit is released automatically when it goes out of scope — unlike a lock guard, holding it across an `await` is expected and allowed.",
+            "Waits for a permit, then resolves with one giving access to the limited region. The permit is released automatically when it goes out of scope, unlike a lock guard, holding it across an `await` is expected and allowed.",
         ),
         (
             "tryAcquire",
@@ -1559,6 +1791,65 @@ pub(super) fn semaphore_completion_items() -> Vec<CompletionItem> {
         insert_text: Some(insert_text.to_string()),
         insert_text_format: Some(InsertTextFormat::SNIPPET),
         sort_text: Some(format!("0_semaphore_instance_{label}")),
+        ..CompletionItem::default()
+    })
+    .collect()
+}
+
+pub(super) fn websocket_completion_items() -> Vec<CompletionItem> {
+    [
+        (
+            "stream",
+            "() => Promise<DuplexStream<u8[], u8[]>>",
+            "stream()",
+            "Transfers binary message I/O to a bounded duplex. Each read and write is exactly one complete binary WebSocket message; receiving a text message fails its readable side with `StreamError`.",
+        ),
+        (
+            "receive",
+            "() => Promise<WebSocketMessage?>",
+            "receive()",
+            "Waits for the next whole message. Resolves with no message once the peer has closed the connection; rejects with `HttpError` when a message exceeds the size limit or the connection fails.",
+        ),
+        (
+            "sendText",
+            "(text: string) => Promise<void>",
+            "sendText(${1:text})",
+            "Sends one text message and resolves once it has been written, so a fast sender waits for a slow peer.",
+        ),
+        (
+            "sendBytes",
+            "(data: u8[]) => Promise<void>",
+            "sendBytes(${1:data})",
+            "Sends one binary message and resolves once it has been written.",
+        ),
+        (
+            "close",
+            "(code?: i32, reason?: string) => Promise<void>",
+            "close()",
+            "Sends a close frame and ends the connection. `code` is 1000 by default or between 3000 and 4999, and `reason` is at most 123 bytes; anything else rejects with `HttpError`. Closing twice, or after the peer left, is not an error.",
+        ),
+        (
+            "protocol",
+            "() => string",
+            "protocol()",
+            "The subprotocol both ends agreed on, or an empty string when none was negotiated.",
+        ),
+        (
+            "closeCode",
+            "() => i32?",
+            "closeCode()",
+            "The close code received from the peer after `receive()` observes its close frame, or no value before then or after an unclean transport end.",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, detail, insert_text, documentation)| CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::METHOD),
+        detail: Some(detail.to_string()),
+        documentation: Some(Documentation::String(documentation.to_string())),
+        insert_text: Some(insert_text.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_websocket_instance_{label}")),
         ..CompletionItem::default()
     })
     .collect()
@@ -2625,17 +2916,51 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
             &["path", "options"][..],
         ),
         (
-            "trace",
+            "query",
             "(path: string, options: HttpRouteOptions) => void",
             &["path", "options"][..],
         ),
         (
-            "all",
+            "trace",
             "(path: string, options: HttpRouteOptions) => void",
             &["path", "options"][..],
         ),
         ("cors", "(options: CorsOptions) => void", &["options"][..]),
-        ("listen", "(port: i32) => void", &["port"][..]),
+        (
+            "rateLimit",
+            "(limit: { max: i64, timeWindow: string, globalMax?: i64, ban?: i64, banWindow?: string }) => void",
+            &["limit"][..],
+        ),
+        (
+            "fetchPolicy",
+            "(options: FetchPolicyOptions) => void",
+            &["options"][..],
+        ),
+        (
+            "trustedProxies",
+            "(proxies: string[], identityHeader?: string) => void",
+            &["proxies", "identityHeader"][..],
+        ),
+        (
+            "ws",
+            "(path: string, options: { handler: (socket: WebSocket) => Promise<void>, origins?: string[], subprotocols?: string[], maxMessageBytes?: i64, preHandler?: ((request: HttpRequest) => HttpResponse | true)[], config?: { rateLimit?: RateLimit } }) => void",
+            &["path", "options"][..],
+        ),
+        (
+            "docs",
+            "(options?: { path?: string, title?: string, version?: string, description?: string, auth?: { bearer?: boolean, bearerFormat?: string, apiKey?: { name: string, in: string }, oauth2?: { authorizationUrl?: string, tokenUrl: string, scopes?: string[] } }, css?: string, preHandler?: ((request: HttpRequest) => HttpResponse | true)[] }) => void",
+            &[][..],
+        ),
+        (
+            "listen",
+            "(port: i32, options?: ServerOptions) => void",
+            &["port"][..],
+        ),
+        (
+            "start",
+            "(port: i32, options?: ServerOptions) => HttpServer",
+            &["port"][..],
+        ),
     ]
     .into_iter()
     .map(|(name, detail, parameters)| {
@@ -3443,6 +3768,314 @@ pub(super) fn object_literal_context(
     Some((name.clone(), keys))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HttpRouteObjectContext {
+    Route,
+    WebSocket,
+    RouteConfig,
+    WebSocketConfig,
+    RateLimit,
+}
+
+fn open_object_brace(tokens: &[(Token, std::ops::Range<usize>)], offset: usize) -> Option<usize> {
+    let mut open_braces = Vec::new();
+    for (index, (token, range)) in tokens.iter().enumerate() {
+        if range.start >= offset {
+            break;
+        }
+        match token {
+            Token::LBrace => open_braces.push(index),
+            Token::RBrace => {
+                open_braces.pop();
+            }
+            _ => {}
+        }
+    }
+    open_braces.last().copied()
+}
+
+fn route_context_at_brace(
+    tokens: &[(Token, std::ops::Range<usize>)],
+    brace: usize,
+) -> Option<HttpRouteObjectContext> {
+    let parent = tokens[..brace]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(index, (token, _))| matches!(token, Token::LBrace).then_some(index));
+    if let Some(parent) = parent {
+        if matches!(
+            tokens.get(brace.wrapping_sub(1)).map(|token| &token.0),
+            Some(Token::Colon)
+        ) && matches!(tokens.get(brace.wrapping_sub(2)).map(|token| &token.0), Some(Token::Ident(name)) if name == "config")
+        {
+            return match route_context_at_brace(tokens, parent)? {
+                HttpRouteObjectContext::Route => Some(HttpRouteObjectContext::RouteConfig),
+                HttpRouteObjectContext::WebSocket => Some(HttpRouteObjectContext::WebSocketConfig),
+                _ => None,
+            };
+        }
+        if matches!(
+            tokens.get(brace.wrapping_sub(1)).map(|token| &token.0),
+            Some(Token::Colon)
+        ) && matches!(tokens.get(brace.wrapping_sub(2)).map(|token| &token.0), Some(Token::Ident(name)) if name == "rateLimit")
+        {
+            return match route_context_at_brace(tokens, parent)? {
+                HttpRouteObjectContext::RouteConfig | HttpRouteObjectContext::WebSocketConfig => {
+                    Some(HttpRouteObjectContext::RateLimit)
+                }
+                _ => None,
+            };
+        }
+    }
+
+    // A route options object is the second argument of `router.get(path, {`.
+    // Search back to that call's opening parenthesis without depending on a
+    // complete parse, since completion is requested while the object is open.
+    let mut depth = 0_i32;
+    let mut opening = None;
+    for index in (0..brace).rev() {
+        match tokens[index].0 {
+            Token::RParen => depth += 1,
+            Token::LParen if depth == 0 => {
+                opening = Some(index);
+                break;
+            }
+            Token::LParen => depth -= 1,
+            _ => {}
+        }
+    }
+    let opening = opening?;
+    let Token::Ident(method) = &tokens.get(opening.checked_sub(1)?)?.0 else {
+        return None;
+    };
+    if method == "rateLimit" {
+        return Some(HttpRouteObjectContext::RateLimit);
+    }
+    let has_first_argument = tokens[opening + 1..brace]
+        .iter()
+        .any(|(token, _)| matches!(token, Token::Comma));
+    if !has_first_argument {
+        return None;
+    }
+    match method.as_str() {
+        "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "connect" | "query"
+        | "trace" => Some(HttpRouteObjectContext::Route),
+        "ws" => Some(HttpRouteObjectContext::WebSocket),
+        _ => None,
+    }
+}
+
+fn object_keys(tokens: &[(Token, std::ops::Range<usize>)], open: usize) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    let mut depth = 1_i32;
+    for index in open + 1..tokens.len() {
+        match &tokens[index].0 {
+            Token::LBrace | Token::LBracket | Token::LParen => depth += 1,
+            Token::RBrace | Token::RBracket | Token::RParen => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            Token::Ident(field) if depth == 1 => {
+                if matches!(
+                    tokens.get(index + 1).map(|token| &token.0),
+                    Some(Token::Colon)
+                ) {
+                    keys.insert(field.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    keys
+}
+
+const HTTP_ROUTE_OPTIONS: &[(&str, &str, &str)] = &[
+    (
+        "handler",
+        "(request: HttpRequest) => Promise<HttpReply>",
+        "Handles one matching request.",
+    ),
+    (
+        "response",
+        "Response schema",
+        "Names the response schema or status-to-schema map.",
+    ),
+    (
+        "body",
+        "Request body schema",
+        "Names the request body schema.",
+    ),
+    (
+        "params",
+        "Path parameter schema",
+        "Names the schema for parameters declared in the route path.",
+    ),
+    ("query", "Query schema", "Names the request query schema."),
+    (
+        "headers",
+        "Header schema",
+        "Names the request header schema.",
+    ),
+    (
+        "cookies",
+        "Cookie schema",
+        "Names the request cookie schema.",
+    ),
+    (
+        "preHandler",
+        "((request: HttpRequest) => HttpResponse | true)[]",
+        "Runs named synchronous guards before the route handler.",
+    ),
+    (
+        "config",
+        "{ bodyLimit?: i64, rateLimit?: RateLimit }",
+        "Sets route-local body and rate limits.",
+    ),
+];
+
+const WEBSOCKET_ROUTE_OPTIONS: &[(&str, &str, &str)] = &[
+    (
+        "handler",
+        "(socket: WebSocket) => Promise<void>",
+        "Handles one upgraded WebSocket connection.",
+    ),
+    (
+        "origins",
+        "string[]",
+        "Lists browser origins allowed to upgrade.",
+    ),
+    (
+        "subprotocols",
+        "string[]",
+        "Lists acceptable WebSocket subprotocols.",
+    ),
+    (
+        "maxMessageBytes",
+        "i64",
+        "Bounds one complete WebSocket message.",
+    ),
+    (
+        "preHandler",
+        "((request: HttpRequest) => HttpResponse | true)[]",
+        "Runs named synchronous guards before the upgrade.",
+    ),
+    (
+        "config",
+        "{ rateLimit?: RateLimit }",
+        "Sets the upgrade's route-local rate limit.",
+    ),
+];
+
+const HTTP_ROUTE_CONFIG_OPTIONS: &[(&str, &str, &str)] = &[
+    (
+        "bodyLimit",
+        "i64",
+        "Limits request body bytes for this route.",
+    ),
+    (
+        "rateLimit",
+        "RateLimit",
+        "Limits requests accepted by this route.",
+    ),
+];
+
+const RATE_LIMIT_OPTIONS: &[(&str, &str, &str)] = &[
+    (
+        "max",
+        "i64",
+        "Limits requests for one client identity during `timeWindow`.",
+    ),
+    (
+        "timeWindow",
+        "string",
+        "Sets the token bucket refill duration, such as `\"1m\"`.",
+    ),
+    (
+        "globalMax",
+        "i64?",
+        "Optionally caps requests from all identities together during `timeWindow`.",
+    ),
+    (
+        "ban",
+        "i64?",
+        "After this many consecutive exceeded identity limits, returns 403 until `banWindow` expires. `0` bans on the first exceeded request.",
+    ),
+    (
+        "banWindow",
+        "string?",
+        "Sets the temporary ban duration; defaults to `timeWindow` and requires `ban`.",
+    ),
+];
+
+fn route_option_fields(
+    context: HttpRouteObjectContext,
+) -> &'static [(&'static str, &'static str, &'static str)] {
+    match context {
+        HttpRouteObjectContext::Route => HTTP_ROUTE_OPTIONS,
+        HttpRouteObjectContext::WebSocket => WEBSOCKET_ROUTE_OPTIONS,
+        HttpRouteObjectContext::RouteConfig => HTTP_ROUTE_CONFIG_OPTIONS,
+        HttpRouteObjectContext::WebSocketConfig => &HTTP_ROUTE_CONFIG_OPTIONS[1..],
+        HttpRouteObjectContext::RateLimit => RATE_LIMIT_OPTIONS,
+    }
+}
+
+pub(super) fn http_route_option_completion_items(
+    source: &str,
+    offset: usize,
+) -> Option<Vec<CompletionItem>> {
+    let tokens = tyrus_core::lexer::lex_spanned(source).ok()?;
+    let open = open_object_brace(&tokens, offset)?;
+    let context = route_context_at_brace(&tokens, open)?;
+    let existing = object_keys(&tokens, open);
+    Some(
+        route_option_fields(context)
+            .iter()
+            .filter(|(name, _, _)| !existing.contains(*name))
+            .map(|(name, detail, documentation)| CompletionItem {
+                label: (*name).to_string(),
+                kind: Some(CompletionItemKind::FIELD),
+                detail: Some((*detail).to_string()),
+                documentation: Some(Documentation::String((*documentation).to_string())),
+                insert_text: Some(format!("{name}: ")),
+                sort_text: Some(format!("0_route_option_{name}")),
+                ..CompletionItem::default()
+            })
+            .collect(),
+    )
+}
+
+pub(super) fn http_route_option_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let tokens = tyrus_core::lexer::lex_spanned(source).ok()?;
+    let (index, (Token::Ident(name), range)) = tokens
+        .iter()
+        .enumerate()
+        .find(|(_, (_, range))| range.contains(&offset))?
+    else {
+        return None;
+    };
+    if !matches!(
+        tokens.get(index + 1).map(|token| &token.0),
+        Some(Token::Colon)
+    ) {
+        return None;
+    }
+    let open = open_object_brace(&tokens, range.start)?;
+    let context = route_context_at_brace(&tokens, open)?;
+    let (_, detail, documentation) = route_option_fields(context)
+        .iter()
+        .find(|(candidate, _, _)| candidate == name)?;
+    Some((
+        range.clone(),
+        format!("```tyrus\n{name}: {detail}\n```\n\n{documentation}"),
+    ))
+}
+
 /// Field completions for an object literal of a known object type, skipping keys
 /// already present. Each item shows the optional `?` marker, a `readonly` prefix,
 /// and the field type. When more than one field is missing, an `all` item is
@@ -3763,6 +4396,80 @@ mod tests {
         for expected in ["has", "delete", "keys", "size"] {
             assert!(labels.contains(&expected.to_string()), "missing {expected}");
         }
+    }
+
+    #[test]
+    fn member_completion_offers_the_websocket_binary_duplex() {
+        let source = "import { WebSocket } from \"tyrus:http\";\nconst socket: WebSocket = socket;\nsocket.\n";
+        let offset = source.rfind("socket.").unwrap() + "socket.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let stream = items
+            .iter()
+            .find(|item| item.label == "stream")
+            .expect("WebSocket.stream should be offered");
+        assert_eq!(stream.kind, Some(CompletionItemKind::METHOD));
+        assert_eq!(
+            stream.detail.as_deref(),
+            Some("() => Promise<DuplexStream<u8[], u8[]>>")
+        );
+        assert!(stream
+            .documentation
+            .as_ref()
+            .is_some_and(|documentation| matches!(documentation, Documentation::String(text) if text.contains("complete binary"))));
+    }
+
+    #[test]
+    fn route_option_completion_includes_http_and_nested_config_keys() {
+        let source = "router.get(\"/users/:id\", { \n";
+        let items = http_route_option_completion_items(source, source.len()).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        for expected in ["handler", "response", "params", "config", "preHandler"] {
+            assert!(labels.contains(&expected), "missing {expected}");
+        }
+
+        let source = "router.get(\"/users\", { config: { \n";
+        let items = http_route_option_completion_items(source, source.len()).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(labels, vec!["bodyLimit", "rateLimit"]);
+
+        let source = "router.get(\"/users\", { config: { rateLimit: { \n";
+        let items = http_route_option_completion_items(source, source.len()).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec!["max", "timeWindow", "globalMax", "ban", "banWindow"]
+        );
+
+        let source = "router.rateLimit({ \n";
+        let items = http_route_option_completion_items(source, source.len()).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec!["max", "timeWindow", "globalMax", "ban", "banWindow"]
+        );
+    }
+
+    #[test]
+    fn route_option_completion_distinguishes_websocket_keys_and_hover() {
+        let source = "router.ws(\"/chat\", { \n";
+        let items = http_route_option_completion_items(source, source.len()).unwrap();
+        let labels: Vec<_> = items.iter().map(|item| item.label.as_str()).collect();
+        assert!(labels.contains(&"handler"));
+        assert!(labels.contains(&"maxMessageBytes"));
+        assert!(!labels.contains(&"response"));
+
+        let source = "router.get(\"/users\", { response: Users });";
+        let offset = source.find("response").unwrap() + 2;
+        let (range, markdown) = http_route_option_hover_at(source, offset).unwrap();
+        assert_eq!(&source[range], "response");
+        assert!(markdown.contains("Response schema"));
+
+        let source = "router.get(\"/users\", { config: { rateLimit: { globalMax: 50 } } });";
+        let offset = source.find("globalMax").unwrap() + 2;
+        let (range, markdown) = http_route_option_hover_at(source, offset).unwrap();
+        assert_eq!(&source[range], "globalMax");
+        assert!(markdown.contains("all identities"));
     }
 
     #[test]

@@ -45,7 +45,7 @@ The report is opt-in rather than a default warning, because a correct program ca
 
 ## Loops That Never Yield
 
-A worker thread runs one task at a time. A loop that can neither end nor await keeps its thread for as long as the program lives, and every other task assigned to that thread waits behind it. The compiler warns about the obvious shape (`tasks-busy-wait-async`): a loop in an `async` function whose condition is the literal `true` and whose body has no `await`, `break`, `return` or `throw`.
+A worker thread runs one task at a time. A loop that can neither end nor await keeps its thread for as long as the program lives, and every other task assigned to that thread waits behind it. The compiler warns about the obvious shape (`E3032`): a loop in an `async` function whose condition is the literal `true` and whose body has no `await`, `break`, `return` or `throw`.
 
 <!-- @include: ../../.fragments/modules/task/runtime/busy-wait.md -->
 

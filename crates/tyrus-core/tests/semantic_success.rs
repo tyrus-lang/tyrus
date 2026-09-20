@@ -5,7 +5,7 @@ use tyrus_core::type_checker::{CheckSeverity, TypeChecker};
 /// and an object literal filling it may itself hold a literal for a field whose
 /// type is an interface. Matching those two used to fall through to the check
 /// that cannot resolve interfaces, which rejected the whole literal as merely an
-/// `object` — a legitimate program refused.
+/// `object`, a legitimate program refused.
 #[test]
 fn accepts_an_object_literal_nested_under_a_generic_type_argument() {
     assert_well_typed(
@@ -413,22 +413,117 @@ fn accepts_extension_methods_at_their_declared_receiver_type() {
     );
 }
 
+/// A named handler cannot spell a route's status map, so its annotation names
+/// the union of the schemas the route declares. An inline handler infers the
+/// map and matched already; the named one is what keeping controllers in their
+/// own module depends on.
+#[test]
+fn accepts_a_named_handler_whose_reply_unions_the_declared_responses() {
+    assert_well_typed(
+        r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            interface UserParams { id: string; }
+            interface UserResponse { id: string; }
+            interface ApiError { message: string; }
+            type GetUserRequest = { params: UserParams };
+            enum HttpStatus { Ok = 200, NotFound = 404 }
+            const getUser = (request: GetUserRequest, reply: HttpReply<UserResponse | ApiError>): void => {
+                if (request.params.id === "user-404") {
+                    return reply.status(HttpStatus.NotFound).send({ message: "User not found" });
+                }
+                reply.status(HttpStatus.Ok).send({ id: request.params.id });
+            };
+            const main = (): void => {
+                const app: HttpRouter = __tyrus_http_createRouter();
+                app.get("/users/:id", {
+                    params: UserParams,
+                    response: { 404: ApiError, 200: UserResponse },
+                    handler: getUser
+                });
+            };
+        "#,
+    );
+}
+
+/// A request schema can leave a scalar field out. Reading one tells three
+/// outcomes apart (present, absent, and wrong) which is what an absent field
+/// needs and what a required field has no room for.
+#[test]
+fn accepts_optional_scalar_fields_in_a_request_schema() {
+    assert_well_typed(
+        r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            interface CreateBody {
+                name: string;
+                nickname?: string;
+                age?: i32;
+            }
+            interface CreatedResponse { name: string; }
+            enum HttpStatus { Created = 201 }
+            const main = (): void => {
+                const app: HttpRouter = __tyrus_http_createRouter();
+                app.post("/users", {
+                    body: CreateBody,
+                    response: { 201: CreatedResponse },
+                    handler: (request, reply) => {
+                        reply.status(HttpStatus.Created).send({ name: request.body.name });
+                    }
+                });
+            };
+        "#,
+    );
+}
+
+/// A condition that tests a field proves that field present, the same way it
+/// does for a binding. Without it a schema could declare an optional field and
+/// no `if` could ever make it usable.
+#[test]
+fn accepts_narrowing_an_optional_field_through_an_immutable_root() {
+    assert_well_typed(
+        r#"
+            interface Inner { name?: string; }
+            interface Outer { inner: Inner; }
+            const take = (value: string): string => value;
+            const main = (): void => {
+                const outer: Outer = { inner: { name: "Ada" } };
+                if (outer.inner.name) {
+                    console.log(take(outer.inner.name));
+                }
+            };
+        "#,
+    );
+}
+
 #[test]
 fn accepts_http_router_configuration() {
     assert_well_typed(
         r#"
+            interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; headerTimeout?: string; maxHeaderSize?: string; maxConnections?: i32; keepAlive?: boolean; tls?: TlsOptions; }
+            interface RateLimit { max: i32; timeWindow: string; }
+            interface TlsOptions { cert: string; key: string; }
+            interface HttpError { code: string; message: string; }
+            interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             interface HealthRequest {}
             interface HealthResponse {
                 status: string;
+                role: Role;
+                level: Level;
             }
+            enum Role { Admin = "admin", Member = "member" }
+            enum Level { Low = 1, High = 9 }
             enum HttpStatus { Ok = 200 }
             const health = (request: HealthRequest, reply: HttpReply<HealthResponse>): void => {
-                reply.status(HttpStatus.Ok).send({ status: "ok" });
+                reply.status(HttpStatus.Ok).send({ status: "ok", role: Role.Admin, level: Level.High });
             };
             const app: HttpRouter = __tyrus_http_createRouter();
+            app.trustedProxies(["10.0.0.0/8", "127.0.0.1", "::1/128"], "x-client-ip");
             app.cors({
                 origin: ["http://localhost:5173"],
-                methods: ["GET", "POST", "OPTIONS"],
+                methods: ["GET", "POST", "OPTIONS", "QUERY"],
                 allowedHeaders: ["Content-Type", "Authorization"],
                 exposedHeaders: [],
                 credentials: true,
@@ -438,7 +533,7 @@ fn accepts_http_router_configuration() {
                 response: { 200: HealthResponse },
                 config: {
                     bodyLimit: "5mb",
-                    rateLimit: { max: 20, timeWindow: "1 minute" }
+                    rateLimit: { max: 20, globalMax: 100, ban: 3, banWindow: "15 minutes", timeWindow: "1 minute" }
                 },
                 handler: health
             });
@@ -447,12 +542,101 @@ fn accepts_http_router_configuration() {
                 config: { bodyLimit: "off" },
                 handler: health
             });
+            try {
+                app.rateLimit({ max: 100, globalMax: 500, ban: 3, banWindow: "15 minutes", timeWindow: "1 minute" });
+                app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024, headerTimeout: "10s", maxHeaderSize: "32kib", maxConnections: 512, keepAlive: true, tls: { cert: "certs/server.crt", key: "certs/server.key" } });
+            } catch (error: HttpError) {
+                console.log(error.code);
+            }
             app.head("/health", { response: { 200: HealthResponse }, handler: health });
             app.options("/health", { response: { 200: HealthResponse }, handler: health });
             app.connect("/health", { response: { 200: HealthResponse }, handler: health });
+            app.query("/health", { response: { 200: HealthResponse }, handler: health });
             app.trace("/health", { response: { 200: HealthResponse }, handler: health });
-            app.all("/all", { response: { 200: HealthResponse }, handler: health });
-            app.listen(3000);
+            try {
+                app.listen(3000);
+            } catch (error: HttpError) {
+                console.log(error.message);
+            }
+        "#,
+    );
+}
+
+#[test]
+fn accepts_the_http_server_lifecycle_handle() {
+    assert_well_typed(
+        r#"
+            interface ServerOptions { host?: string; requestTimeout?: string; maxConcurrentRequests?: i32; shutdownTimeout?: string; }
+            interface HttpError { code: string; message: string; }
+            interface HttpServer {}
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            interface HealthResponse { status: string; }
+            enum HttpStatus { Ok = 200 }
+            const health = (request: HealthRequest, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
+            };
+            interface HealthRequest {}
+            const start = (): HttpServer => {
+                const app: HttpRouter = __tyrus_http_createRouter();
+                app.get("/health", { response: { 200: HealthResponse }, handler: health });
+                try {
+                    return app.start(3000, { host: "127.0.0.1", shutdownTimeout: "10s" });
+                } catch (error: HttpError) {
+                    console.error(error.code);
+                    process.exit(1);
+                }
+            };
+            const run = async (): Promise<void> => {
+                const server: HttpServer = start();
+                console.log(server.port());
+                await server.closed();
+                await server.close();
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_http_route_pre_handlers() {
+    assert_well_typed(
+        r#"
+            interface HttpRequest { method: string; path: string; body: string; params: string; query: string; headers: string; cookies: string; }
+            interface HttpResponse { statusCode: HttpStatus; body: string; cookies: string; }
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            interface HealthResponse { status: string; }
+            enum HttpStatus { Ok = 200, Unauthorized = 401 }
+            function requireApiKey(request: HttpRequest): HttpResponse | true {
+                if (request.headers.includes("x-api-key")) { return true; }
+                return { statusCode: HttpStatus.Unauthorized, body: "Unauthorized", cookies: "" };
+            }
+            const health = (request: {}, reply: HttpReply<HealthResponse>): void => {
+                reply.status(HttpStatus.Ok).send({ status: "ok" });
+            };
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.get("/health", {
+                response: { 200: HealthResponse },
+                preHandler: [requireApiKey],
+                handler: health
+            });
+        "#,
+    );
+}
+
+#[test]
+fn accepts_named_http_response_hooks() {
+    assert_well_typed(
+        r#"
+            interface HttpRouter {}
+            interface HttpAccessLog { readonly requestId: string; readonly method: string; readonly path: string; readonly status: HttpStatus; readonly duration: Duration; }
+            interface Duration { readonly milliseconds: i64; }
+            enum HttpStatus { Ok = 200 }
+            function recordAccess(access: HttpAccessLog): void {
+                console.log(access.requestId, access.duration.milliseconds);
+            }
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.onResponse(recordAccess);
         "#,
     );
 }
@@ -461,6 +645,8 @@ fn accepts_http_router_configuration() {
 fn accepts_named_and_inferred_inline_async_http_reply_handlers() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             interface HealthResponse {
                 status: string;
             }
@@ -489,11 +675,15 @@ fn accepts_named_and_inferred_inline_async_http_reply_handlers() {
 fn accepts_http_router_schema_handlers() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             interface CreateUserRequest {
                 @notEmpty()
                 name: string;
                 @min(18)
                 age: i32;
+                tags: string[];
+                weights: decimal[];
             }
             interface UserResponse {
                 @notEmpty()
@@ -506,6 +696,7 @@ fn accepts_http_router_schema_handlers() {
             };
             enum HttpStatus { Created = 201 }
             const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
+                console.log(request.body.tags.length);
                 reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true });
             };
             const app: HttpRouter = __tyrus_http_createRouter();
@@ -522,6 +713,8 @@ fn accepts_http_router_schema_handlers() {
 fn accepts_http_router_inferred_route_request_handlers() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             interface CreateUserBody {
                 name: string;
             }
@@ -560,6 +753,8 @@ fn accepts_http_router_inferred_route_request_handlers() {
 fn accepts_http_reply_status_send_handlers() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             enum HttpStatus { Ok = 200, Created = 201, NoContent = 204 }
             interface CreateUserBody {
                 name: string;
@@ -574,7 +769,7 @@ fn accepts_http_reply_status_send_handlers() {
             const app: HttpRouter = __tyrus_http_createRouter();
             app.post("/users", {
                 body: CreateUserBody,
-                response: { 201: UserResponse, 204: UserResponse },
+                response: { 201: UserResponse, 204: void },
                 handler: (request, reply) => {
                     reply.status(HttpStatus.Created).send({
                         id: "user-1",
@@ -584,9 +779,31 @@ fn accepts_http_reply_status_send_handlers() {
             });
             app.delete("/users/:id", {
                 params: DeleteParams,
-                response: { 204: UserResponse },
+                response: { 204: void },
                 handler: (request, reply) => {
                     reply.status(HttpStatus.NoContent).send();
+                }
+            });
+        "#,
+    );
+}
+
+#[test]
+fn accepts_optional_scalar_http_response_fields() {
+    assert_well_typed(
+        r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            enum HttpStatus { Ok = 200 }
+            interface UserResponse {
+                id: string;
+                nickname?: string;
+            }
+            const app: HttpRouter = __tyrus_http_createRouter();
+            app.get("/users/1", {
+                response: { 200: UserResponse },
+                handler: (request, reply) => {
+                    reply.status(HttpStatus.Ok).send({ id: "user-1" });
                 }
             });
         "#,
@@ -597,6 +814,10 @@ fn accepts_http_reply_status_send_handlers() {
 fn accepts_http_reply_cookie_metadata_before_status_send() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            interface CookieOptions { domain?: string; path?: string; maxAge?: i64; secure?: boolean; httpOnly?: boolean; sameSite?: string; }
+            interface HttpCookie { name: string; value: string; options?: CookieOptions; }
             enum HttpStatus { Ok = 200 }
             interface UserResponse {
                 id: string;
@@ -606,8 +827,14 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
                 response: { 200: UserResponse },
                 handler: (request, reply) => {
                     reply
-                        .setCookie("session", "abc")
+                        .setCookie("session", "abc", { path: "/", secure: true, httpOnly: true, sameSite: "lax" })
                         .clearCookie("preview")
+                        .setCookies([{ name: "theme", value: "dark" }, { name: "lang", value: "en", options: { path: "/" } }])
+                        .clearCookies()
+                        .header("x-request-id", "request-42")
+                        .appendHeader("link", "</users?page=2>; rel=next")
+                        .removeHeader("x-unused")
+                        .type("application/json; charset=utf-8")
                         .status(HttpStatus.Ok)
                         .send({ id: "user-1" });
                 }
@@ -617,28 +844,33 @@ fn accepts_http_reply_cookie_metadata_before_status_send() {
 }
 
 #[test]
-fn accepts_http_error_reply_paths() {
+fn accepts_application_error_reply_paths() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             enum HttpStatus { Ok = 200, NotFound = 404, Conflict = 409 }
             interface UserResponse {
                 id: string;
             }
+            interface ApiError {
+                message: string;
+            }
             const app: HttpRouter = __tyrus_http_createRouter();
             app.get("/users", {
-                response: { 200: UserResponse },
+                response: { 200: UserResponse, 404: ApiError },
                 handler: (request, reply) => {
                     const missing: boolean = true;
                     if (missing) {
-                        return reply.error(HttpError.NotFound("User not found"));
+                        return reply.status(HttpStatus.NotFound).send({ message: "User not found" });
                     }
                     reply.status(HttpStatus.Ok).send({ id: "user-1" });
                 }
             });
             app.post("/users", {
-                response: { 200: UserResponse },
+                response: { 200: UserResponse, 409: ApiError },
                 handler: (request, reply) => {
-                    return reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"));
+                    return reply.status(HttpStatus.Conflict).send({ message: "Email already exists" });
                 }
             });
         "#,
@@ -649,6 +881,8 @@ fn accepts_http_error_reply_paths() {
 fn accepts_http_reply_branch_flow_handlers() {
     assert_well_typed(
         r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
             enum HttpStatus { Ok = 200, NotFound = 404 }
             interface UserResponse {
                 id: string;
@@ -656,10 +890,10 @@ fn accepts_http_reply_branch_flow_handlers() {
             const app: HttpRouter = __tyrus_http_createRouter();
             app.get("/users", {
                 response: { 200: UserResponse },
-                handler: (request, reply) throws string => {
+                handler: (request, reply) => {
                     const invalid: boolean = false;
                     if (invalid) {
-                        throw "invalid";
+                        console.log("invalid");
                     }
                     reply.status(HttpStatus.Ok).send({ id: "user-1" });
                 }
@@ -674,12 +908,12 @@ fn accepts_http_reply_branch_flow_handlers() {
                     reply.status(HttpStatus.Ok).send({ id: "fresh" });
                 }
             });
-            app.get("/throw", {
+            app.get("/return", {
                 response: { 200: UserResponse },
-                handler: (request, reply) throws string => {
+                handler: (request, reply) => {
                     const invalid: boolean = false;
                     if (invalid) {
-                        throw "invalid";
+                        console.log("invalid");
                     }
                     return reply.status(HttpStatus.Ok).send({ id: "ok" });
                 }
@@ -726,7 +960,7 @@ fn accepts_generic_tuple_optional_and_range_type_annotations() {
 fn accepts_in_bounds_and_unprovable_array_indices() {
     // In-bounds constant, dynamic index, a mutated array (length no longer
     // statically known), a reassigned binding, and an array parameter must all
-    // pass — only a provable constant out-of-bounds is rejected.
+    // pass, only a provable constant out-of-bounds is rejected.
     assert_well_typed(
         r#"
             const a: i32[] = [1, 2, 3];
@@ -2386,8 +2620,8 @@ fn uses_named_functions_as_first_class_values() {
 
 #[test]
 fn accepts_optionals_as_conditions_with_narrowing() {
-    // An optional is truthy when present in every condition position — `if`,
-    // `while`, ternary, `&&`/`||`, and `!` — and narrows to the present type in
+    // An optional is truthy when present in every condition position, `if`,
+    // `while`, ternary, `&&`/`||`, and `!`, and narrows to the present type in
     // the branch where it is known present, like an `if` body.
     assert_well_typed(
         r#"
@@ -3067,8 +3301,8 @@ fn accepts_math_advanced_function_imports_and_usage() {
 }
 
 /// `Map` and `Set` take their types from whatever names them: the type
-/// arguments, the type the context expects, or — for `Map`, as for `Set`
-/// already — the entries of the initializer. Writing `Map<string, i32>` beside
+/// arguments, the type the context expects, or, for `Map`, as for `Set`
+/// already, the entries of the initializer. Writing `Map<string, i32>` beside
 /// entries that already read `string` and `i32` says the same thing twice.
 #[test]
 fn accepts_maps_and_sets_that_take_their_types_from_the_context_or_the_entries() {
@@ -3273,6 +3507,38 @@ fn accepts_toggle_on_boolean_array() {
             const main = (): void => {
                 let flags: boolean[] = [true, false];
                 const result: boolean[] = flags.toggle(true);
+            };
+        "#,
+    );
+}
+
+/// A `catch` that handles the rejection of an awaited call keeps working.
+///
+/// The effect of an `async` callee is a rejected promise, and the awaiting
+/// path delivers it to the handler. An earlier refusal of synchronous throws
+/// into a suspending `catch` rejected exactly this, which is the most common
+/// asynchronous error handling there is.
+#[test]
+fn accepts_catching_the_rejection_of_an_awaited_call() {
+    assert_well_typed(
+        r#"
+            const failing = async (): Promise<i32> throws string => {
+                throw "no";
+            };
+
+            const wrapper = async (value: Promise<i32>): Promise<i32> throws string => {
+                return await value;
+            };
+
+            const main = async (): Promise<void> => {
+                try {
+                    const direct: i32 = await failing();
+                    console.log(direct);
+                    const nested: i32 = await wrapper(failing());
+                    console.log(nested);
+                } catch (error: string) {
+                    console.log(error);
+                }
             };
         "#,
     );

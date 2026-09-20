@@ -15,9 +15,28 @@ use tokio::sync::{watch, Mutex};
 use tyrus_string::TyrusString;
 
 pub struct TcpStreamHandle {
-    stream: Arc<Mutex<TcpStream>>,
+    /// Empty once `stream()` has handed the socket to a `DuplexStream`: the
+    /// duplex owns both halves from then on, and the direct operations reject
+    /// with `ERR_NET_STREAMED` instead of racing its pumps for the same bytes.
+    stream: Arc<Mutex<Option<TcpStream>>>,
+    /// Read when the connection is established, so both addresses stay
+    /// answerable after the socket itself has moved into a duplex.
+    local_address: Option<String>,
+    peer_address: Option<String>,
     closed: AtomicBool,
     close_signal: watch::Sender<()>,
+}
+
+/// Bytes read from the socket per chunk handed to the readable side.
+const TCP_STREAM_CHUNK_BYTES: usize = 64 * 1024;
+/// How many bytes each side of a TCP duplex buffers before backpressure.
+const TCP_STREAM_CAPACITY_BYTES: usize = 256 * 1024;
+
+fn streamed_error() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::NotConnected,
+        "the TCP stream was handed to stream()",
+    )
 }
 
 pub struct TcpListenerHandle {
@@ -26,8 +45,10 @@ pub struct TcpListenerHandle {
     close_signal: watch::Sender<()>,
 }
 
-fn reject(promise: *mut TyrusPromise, code: &'static str) {
-    let (code, message) = match code {
+/// The stable code and the message a rejection carries for `code`; a code
+/// without its own entry is the generic `ERR_NET`.
+fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
+    match code {
         "ERR_NET_CLOSED" => ("ERR_NET_CLOSED", "the TCP resource is closed"),
         "ERR_NET_PERMISSION" => (
             "ERR_NET_PERMISSION",
@@ -40,6 +61,15 @@ fn reject(promise: *mut TyrusPromise, code: &'static str) {
             "network memory allocation failed",
         ),
         "ERR_NET_CONNECT" => ("ERR_NET_CONNECT", "the TCP connection failed"),
+        "ERR_NET_CONNECTION_REFUSED" => (
+            "ERR_NET_CONNECTION_REFUSED",
+            "the TCP connection was refused",
+        ),
+        "ERR_NET_ADDRESS_IN_USE" => (
+            "ERR_NET_ADDRESS_IN_USE",
+            "the TCP address is already in use",
+        ),
+        "ERR_NET_INVALID_DATA" => ("ERR_NET_INVALID_DATA", "the TCP data is invalid"),
         "ERR_NET_BIND" => ("ERR_NET_BIND", "the TCP listener could not bind"),
         "ERR_NET_ACCEPT" => (
             "ERR_NET_ACCEPT",
@@ -48,8 +78,20 @@ fn reject(promise: *mut TyrusPromise, code: &'static str) {
         "ERR_NET_READ" => ("ERR_NET_READ", "the TCP stream could not be read"),
         "ERR_NET_WRITE" => ("ERR_NET_WRITE", "the TCP stream could not be written"),
         "ERR_NET_SHUTDOWN" => ("ERR_NET_SHUTDOWN", "the TCP stream could not shut down"),
+        "ERR_NET_STREAMED" => (
+            "ERR_NET_STREAMED",
+            "the TCP stream was handed to stream() and is read and written through it",
+        ),
+        "ERR_NET_BUSY" => (
+            "ERR_NET_BUSY",
+            "the TCP stream has a read, write or shutdown in progress",
+        ),
         _ => ("ERR_NET", "the network operation failed"),
-    };
+    }
+}
+
+fn reject(promise: *mut TyrusPromise, code: &'static str) {
+    let (code, message) = rejection_text(code);
     unsafe {
         crate::tyrus_promise_reject_pending_structured(
             promise,
@@ -119,8 +161,12 @@ unsafe fn fulfill_u8_array(promise: *mut TyrusPromise, bytes: Vec<u8>) {
 
 unsafe fn fulfill_tcp_stream(promise: *mut TyrusPromise, stream: TcpStream) {
     let (close_signal, _) = watch::channel(());
+    let local_address = stream.local_addr().ok().map(|address| address.to_string());
+    let peer_address = stream.peer_addr().ok().map(|address| address.to_string());
     let handle = Box::into_raw(Box::new(TcpStreamHandle {
-        stream: Arc::new(Mutex::new(stream)),
+        stream: Arc::new(Mutex::new(Some(stream))),
+        local_address,
+        peer_address,
         closed: AtomicBool::new(false),
         close_signal,
     }));
@@ -266,7 +312,10 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_read(
             tokio::select! {
             result = async {
                 let mut stream = stream.lock().await;
-                stream.read(&mut buffer).await
+                match stream.as_mut() {
+                    Some(stream) => stream.read(&mut buffer).await,
+                    None => Err(streamed_error()),
+                }
             } => result,
             _ = close_signal.changed() => Err(std::io::Error::new(
                 std::io::ErrorKind::Interrupted,
@@ -293,6 +342,9 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_read(
             }
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
                 reject(promise, "ERR_NET_TIMEOUT")
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotConnected => {
+                reject(promise, "ERR_NET_STREAMED")
             }
             Err(_) => reject(promise, "ERR_NET_READ"),
         }
@@ -335,7 +387,10 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_write(
             tokio::select! {
             result = async {
                 let mut stream = stream.lock().await;
-                stream.write(&bytes).await
+                match stream.as_mut() {
+                    Some(stream) => stream.write(&bytes).await,
+                    None => Err(streamed_error()),
+                }
             } => result,
             _ = close_signal.changed() => Err(std::io::Error::new(
                 std::io::ErrorKind::BrokenPipe,
@@ -360,6 +415,9 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_write(
                 let value = Box::into_raw(Box::new(written as u64));
                 crate::tyrus_promise_fulfill_owned(promise, value.cast(), Some(drop_u64_payload));
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotConnected => {
+                reject(promise, "ERR_NET_STREAMED")
+            }
             Err(_) => reject(promise, "ERR_NET_WRITE"),
         }
         crate::tyrus_promise_free(promise);
@@ -382,11 +440,17 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_shutdown(handle: *mut c_void) -> *
     crate::tyrus_promise_retain(promise);
     let promise_address = promise as usize;
     executor().spawn(async move {
-        let result = stream.lock().await.shutdown().await;
+        let result = match stream.lock().await.as_mut() {
+            Some(stream) => stream.shutdown().await,
+            None => Err(streamed_error()),
+        };
         let promise = promise_address as *mut TyrusPromise;
         match result {
             Ok(()) => {
                 crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotConnected => {
+                reject(promise, "ERR_NET_STREAMED");
             }
             Err(_) => {
                 reject(promise, "ERR_NET_SHUTDOWN");
@@ -401,18 +465,107 @@ unsafe fn tcp_stream_address(handle: *mut c_void, peer: bool) -> TyrusString {
     let Some(handle) = handle.cast::<TcpStreamHandle>().as_ref() else {
         return TyrusString::null();
     };
-    let Ok(stream) = handle.stream.try_lock() else {
-        return TyrusString::null();
-    };
     let address = if peer {
-        stream.peer_addr()
+        handle.peer_address.as_deref()
     } else {
-        stream.local_addr()
+        handle.local_address.as_deref()
     };
-    address
-        .ok()
-        .map(|address| alloc_string(&address.to_string()))
-        .unwrap_or_else(TyrusString::null)
+    address.map(alloc_string).unwrap_or_else(TyrusString::null)
+}
+
+unsafe extern "C" fn drop_duplex_stream_payload(value: *mut c_void) {
+    if value.is_null() {
+        return;
+    }
+    let stream = *Box::from_raw(value.cast::<*const crate::stream::TyrusDuplexStream>());
+    crate::stream::tyrus_duplex_stream_free(stream);
+}
+
+/// Hands the connection to a `DuplexStream<u8[], u8[]>`.
+///
+/// The socket leaves the handle and is split into its two halves, each pumped
+/// by a task of its own through a bounded byte stream: reading suspends while
+/// the readable side is full, and every `write()` waits until the socket took
+/// the bytes. Closing the writable side shuts down only the write direction,
+/// so the peer sees end-of-file while this side can still read its answer.
+///
+/// The duplex owns the socket from then on. The `TcpStream` keeps answering
+/// its addresses, but its own `read`, `write` and `shutdown` reject with
+/// `ERR_NET_STREAMED`, and closing or dropping it leaves the duplex working.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_net_tcp_stream_duplex(handle: *mut c_void) -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    let Some(handle) = handle.cast::<TcpStreamHandle>().as_ref() else {
+        reject(promise, "ERR_NET_CLOSED");
+        return promise;
+    };
+    if handle.closed.load(Ordering::Acquire) {
+        reject(promise, "ERR_NET_CLOSED");
+        return promise;
+    }
+    let taken = match handle.stream.try_lock() {
+        Ok(mut stream) => stream.take(),
+        Err(_) => {
+            reject(promise, "ERR_NET_BUSY");
+            return promise;
+        }
+    };
+    let Some(socket) = taken else {
+        reject(promise, "ERR_NET_STREAMED");
+        return promise;
+    };
+    let (mut read_half, mut write_half) = socket.into_split();
+    let (readable, producer) = crate::stream::byte_readable_stream(TCP_STREAM_CAPACITY_BYTES);
+    let (writable, consumer) = crate::stream::byte_writable_stream(TCP_STREAM_CAPACITY_BYTES);
+    executor().spawn(async move {
+        loop {
+            let mut chunk = vec![0_u8; TCP_STREAM_CHUNK_BYTES];
+            match read_half.read(&mut chunk).await {
+                Ok(0) => {
+                    producer.close();
+                    return;
+                }
+                Ok(length) => {
+                    chunk.truncate(length);
+                    if producer.write(chunk).await.is_err() {
+                        return;
+                    }
+                }
+                Err(_) => {
+                    producer.fail();
+                    return;
+                }
+            }
+        }
+    });
+    executor().spawn(async move {
+        loop {
+            match consumer.read().await {
+                Ok(Some(chunk)) => {
+                    if write_half.write_all(&chunk).await.is_err() {
+                        consumer.fail();
+                        return;
+                    }
+                }
+                Ok(None) => {
+                    match write_half.shutdown().await {
+                        Ok(()) => consumer.close(),
+                        Err(_) => consumer.fail(),
+                    }
+                    return;
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    let duplex = crate::stream::tyrus_duplex_stream_new(readable, writable);
+    // The duplex retained both sides; these were the references the adapters
+    // handed out.
+    crate::stream::tyrus_readable_stream_free(readable);
+    crate::stream::tyrus_writable_stream_free(writable);
+    let payload = Box::into_raw(Box::new(duplex));
+    crate::tyrus_promise_fulfill_owned(promise, payload.cast(), Some(drop_duplex_stream_payload));
+    promise
 }
 
 #[no_mangle]
@@ -535,6 +688,39 @@ mod tests {
     use tyrus_string::TyrusString;
 
     #[test]
+    fn every_code_this_file_rejects_with_has_its_own_message() {
+        // A code missing from `rejection_text` rejects as the generic
+        // `ERR_NET`, and the program never learns what failed.
+        let source = include_str!("net_tcp.rs");
+        let mut unmapped = Vec::new();
+        for (index, _) in source.match_indices("\"ERR_NET_") {
+            let rest = &source[index + 1..];
+            let Some(end) = rest.find('"') else {
+                continue;
+            };
+            let code = &rest[..end];
+            if code.ends_with('_')
+                || !code
+                    .bytes()
+                    .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+            {
+                continue;
+            }
+            // `include_str!` hands back a `&'static str`, and a slice of one is
+            // still `'static`, so the `&'static str` this asks for is already in
+            // hand. Boxing and leaking a copy to get it left one allocation per
+            // code behind, which LeakSanitizer reports as a leak because it is one.
+            if super::rejection_text(code).0 != code {
+                unmapped.push(code);
+            }
+        }
+        assert!(
+            unmapped.is_empty(),
+            "codes without their own message: {unmapped:?}"
+        );
+    }
+
+    #[test]
     fn connects_reads_writes_and_closes_a_loopback_stream() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -581,6 +767,58 @@ mod tests {
         unsafe { crate::tyrus_promise_free(eof) };
         unsafe { tyrus_net_tcp_stream_close(handle.cast()) };
         unsafe { crate::tyrus_promise_free(connect) };
+    }
+
+    #[tokio::test]
+    async fn duplex_stream_half_close_keeps_the_read_side_alive() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut input = [0_u8; 4];
+            stream.read_exact(&mut input).unwrap();
+            assert_eq!(&input, b"ping");
+            stream.write_all(b"pong").unwrap();
+            let mut eof_probe = [0_u8; 1];
+            assert_eq!(stream.read(&mut eof_probe).unwrap(), 0);
+        });
+
+        let address = crate::strings::alloc_string(&address.to_string());
+        let connect = unsafe { tyrus_net_tcp_connect(address.borrow(), std::ptr::null()) };
+        unsafe { address.release() };
+        unsafe { crate::wait_until_settled(connect) };
+        let payload = unsafe { crate::tyrus_promise_await(connect) };
+        assert!(!payload.is_null());
+        let handle = unsafe { *(payload.cast::<*mut TcpStreamHandle>()) };
+        let duplex_promise = unsafe { tyrus_net_tcp_stream_duplex(handle.cast()) };
+        unsafe { crate::wait_until_settled(duplex_promise) };
+        let duplex_payload = unsafe { crate::tyrus_promise_await(duplex_promise) };
+        assert!(!duplex_payload.is_null());
+        let duplex = unsafe { *(duplex_payload.cast::<*const crate::stream::TyrusDuplexStream>()) };
+
+        let readable = unsafe { crate::stream::tyrus_duplex_stream_readable(duplex) };
+        let writable = unsafe { crate::stream::tyrus_duplex_stream_writable(duplex) };
+        unsafe {
+            crate::stream::write_byte_stream(writable, b"ping".to_vec())
+                .await
+                .unwrap();
+            crate::stream::close_byte_writable_stream(writable)
+                .await
+                .unwrap();
+        }
+        let response = unsafe { crate::stream::read_byte_stream(readable).await.unwrap() };
+        assert_eq!(response, Some(b"pong".to_vec()));
+        let eof = unsafe { crate::stream::read_byte_stream(readable).await.unwrap() };
+        assert_eq!(eof, None);
+
+        unsafe {
+            crate::stream::tyrus_readable_stream_free(readable);
+            crate::stream::tyrus_writable_stream_free(writable);
+            crate::tyrus_promise_free(duplex_promise);
+            tyrus_net_tcp_stream_close(handle.cast());
+            crate::tyrus_promise_free(connect);
+        }
+        server.join().unwrap();
     }
 
     #[test]

@@ -90,7 +90,7 @@ pub unsafe extern "C" fn tyrus_counter_add(
     let was_zero = *entry == 0;
     *entry = entry.checked_add(count).unwrap_or_else(|| count_overflow());
     if was_zero {
-        // Was 0, now positive — add to order
+        // Was 0, now positive, add to order
         counter.order.push(key);
     }
 }

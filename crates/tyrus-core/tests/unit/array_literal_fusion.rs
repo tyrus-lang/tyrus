@@ -108,7 +108,7 @@ fn fuses_only_the_run_that_touches_the_declaration() {
 #[test]
 fn refuses_an_element_that_reads_the_array() {
     // `values.push(values[0])` reads the array being built. Moving that read
-    // into the literal would read an array that does not exist yet — this is
+    // into the literal would read an array that does not exist yet, this is
     // the case the exhaustive mention walk exists to catch.
     let source = r#"
         const main = (): void => {
@@ -192,7 +192,7 @@ fn refuses_a_push_onto_a_different_array() {
 
 #[test]
 fn fuses_inside_a_nested_block() {
-    // Reaching blocks held by expressions — a loop body here — is what the
+    // Reaching blocks held by expressions, a loop body here, is what the
     // traversal is for.
     let source = r#"
         const main = (): void => {

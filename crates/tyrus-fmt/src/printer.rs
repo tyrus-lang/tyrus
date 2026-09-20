@@ -22,7 +22,7 @@ pub struct Printer {
     ///
     /// The two spellings are the same declaration, so the formatter picks one.
     /// The exception is a `for` initializer, which the grammar only admits as
-    /// `const`/`let` — writing the keyword form there would produce a file that
+    /// `const`/`let`, writing the keyword form there would produce a file that
     /// no longer parses.
     readonly_keyword_allowed: bool,
     source_block_brace_newlines: VecDeque<bool>,
@@ -827,6 +827,16 @@ impl Printer {
                 self.print_type(error);
                 self.push(">");
             }
+            Type::Throws { function, effects } => {
+                self.print_type(function);
+                self.push(" throws ");
+                for (index, effect) in effects.iter().enumerate() {
+                    if index > 0 {
+                        self.push(" | ");
+                    }
+                    self.print_type(effect);
+                }
+            }
             Type::Function { params, ret } => {
                 self.push("(");
                 let mut first = true;
@@ -1540,7 +1550,7 @@ impl Printer {
                 try_body,
                 catch_binding,
                 catch_type,
-                catch_type_span: _,
+                catch_type_span,
                 catch_body,
                 finally_body,
             } => {
@@ -1554,8 +1564,13 @@ impl Printer {
                 self.push_space();
                 self.push("(");
                 self.push(catch_binding);
-                self.push(": ");
-                self.push(&format!("{catch_type}"));
+                // An unannotated `catch (error)` is parsed with `Error` and an
+                // empty annotation span; printing the type would rewrite what
+                // the author wrote.
+                if catch_type_span.start != catch_type_span.end {
+                    self.push(": ");
+                    self.push(&format!("{catch_type}"));
+                }
                 self.push(")");
                 self.open_block();
                 self.print_body(catch_body);
@@ -1916,13 +1931,20 @@ impl Printer {
                     self.print_expr(else_expr);
                 }
             }
-            ExprKind::Borrow { mutable, name } => {
+            ExprKind::Borrow {
+                mutable,
+                name,
+                place,
+            } => {
                 if *mutable {
                     self.push("&mut ");
                 } else {
                     self.push("&");
                 }
-                self.push(name);
+                match place {
+                    Some(place) => self.print_expr(place),
+                    None => self.push(name),
+                }
             }
             ExprKind::Unwrap(inner) => {
                 self.print_expr(inner);
@@ -1994,7 +2016,7 @@ impl Printer {
                 self.push("(");
                 self.print_args_or_list(args);
             }
-            // `makeAdder(5)(3)` — the callee prints as an ordinary expression
+            // `makeAdder(5)(3)`, the callee prints as an ordinary expression
             // and the argument list follows it.
             ExprKind::CallValue { callee, args, .. } => {
                 self.print_expr(callee);
@@ -2036,7 +2058,7 @@ impl Printer {
                     return;
                 }
                 // `as` parses at postfix precedence (`parser.rs`'s postfix
-                // loop, alongside `.`/`[]`/`()`/`!`) — tighter than every
+                // loop, alongside `.`/`[]`/`()`/`!`), tighter than every
                 // binary operator. `value` printed bare would silently
                 // rebind `as` to only its rightmost operand on the next
                 // parse (`a * b as T` reads back as `a * (b as T)`, not
@@ -2314,8 +2336,8 @@ impl Printer {
     }
 
     /// Prints a literal that an annotation types as `char`, if that is what this
-    /// is. A `char` is always written with single quotes and one character —
-    /// `const letter: char = 'A';` — regardless of the configured quote style,
+    /// is. A `char` is always written with single quotes and one character,
+    /// `const letter: char = 'A';`, regardless of the configured quote style,
     /// which governs `string`s. The formatter can only do this where the type is
     /// written next to the value (a declaration, a parameter default); nothing in
     /// the formatter knows types beyond that. Returns whether it printed.
@@ -2528,7 +2550,7 @@ impl Printer {
         }
     }
 
-    /// `{ name: name }` and `{ name }` parse to the same AST — the parser
+    /// `{ name: name }` and `{ name }` parse to the same AST, the parser
     /// desugars shorthand into a plain `Ident` field value, so there is no
     /// stored "how the user wrote it" to preserve here the way
     /// `prefer_arrow_function` preserves `function` vs. arrow. Always
@@ -2936,9 +2958,17 @@ fn expr_inline_len(expr: &Expr) -> usize {
         } => {
             expr_inline_len(cond) + 3 + expr_inline_len(then_expr) + 3 + expr_inline_len(else_expr)
         }
-        ExprKind::Borrow { mutable, name } => {
+        ExprKind::Borrow {
+            mutable,
+            name,
+            place,
+        } => {
             let prefix = if *mutable { 5 } else { 1 };
-            prefix + name.len()
+            prefix
+                + match place {
+                    Some(place) => expr_inline_len(place),
+                    None => name.len(),
+                }
         }
         ExprKind::Unwrap(inner) => expr_inline_len(inner) + 1,
         ExprKind::OptionalMethodCall {
@@ -3046,6 +3076,12 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Ref(t) => 1 + type_inline_len(t),
         Type::MutRef(t) => 5 + type_inline_len(t),
         Type::Optional(t) => type_inline_len(t) + 1,
+        Type::Throws { function, effects } => {
+            type_inline_len(function)
+                + " throws ".len()
+                + effects.iter().map(type_inline_len).sum::<usize>()
+                + effects.len().saturating_sub(1) * " | ".len()
+        }
         Type::Function { params, ret } => {
             let inner: usize = params.iter().map(type_inline_len).sum();
             let commas = 2 * (params.len().saturating_sub(1));
@@ -3307,7 +3343,7 @@ mod tests {
     #[test]
     fn preserves_template_format_specifiers() {
         // `:spec` is source the parser stripped out of the interpolated
-        // expression into `TemplatePart::Expr`'s second field — the printer
+        // expression into `TemplatePart::Expr`'s second field, the printer
         // must read it back from there, not from the original source text,
         // since it rebuilds every node from the AST.
         let result = fmt(
@@ -3321,7 +3357,7 @@ mod tests {
 
     #[test]
     fn collapses_a_spelled_out_field_into_shorthand_when_it_matches_its_key() {
-        // `{ name: name }` and `{ name }` parse to the same AST — the parser
+        // `{ name: name }` and `{ name }` parse to the same AST, the parser
         // desugars shorthand into a plain `Ident` field value with no way to
         // tell how the user actually wrote it, unlike `function` vs. arrow.
         // Always printing the shorthand when it applies is a lossless
@@ -3825,8 +3861,30 @@ const value: used = Local();
     }
 
     #[test]
+    fn prints_what_a_function_type_throws() {
+        assert_eq!(
+            fmt("type Load = (path: string) => string throws FsError | StreamError;"),
+            // A function type keeps its parameter types, not their names.
+            "type Load = (string) => string throws FsError | StreamError;\n"
+        );
+    }
+
+    #[test]
+    fn keeps_a_catch_without_an_annotation_as_it_was_written() {
+        // `catch (error)` is parsed as `Error`; writing the type back would
+        // change the source the author wrote.
+        let unannotated =
+            fmt("const main = (): void => { try { risky(); } catch (error) { report(error); } };");
+        assert!(unannotated.contains("catch (error) {"), "{unannotated}");
+        let annotated = fmt(
+            "const main = (): void => { try { risky(); } catch (error: Error) { report(error); } };",
+        );
+        assert!(annotated.contains("catch (error: Error) {"), "{annotated}");
+    }
+
+    #[test]
     fn a_type_only_used_in_a_catch_clause_annotation_is_not_removed() {
-        // `catch (error: OsError)` is the only place `OsError` appears —
+        // `catch (error: OsError)` is the only place `OsError` appears,
         // dropping it here breaks the build, since `catch` type annotations
         // are exactly where this matters most (a thrown interface almost
         // never appears anywhere else in the function).
@@ -3923,7 +3981,7 @@ const printUser = (user: User): void => {
 
     #[test]
     fn type_assert_parenthesizes_a_lower_precedence_binop_operand() {
-        // `as` parses at postfix precedence — tighter than every binary
+        // `as` parses at postfix precedence, tighter than every binary
         // operator. Printing `value` bare here would let `as u64` silently
         // rebind to just the trailing `60` on the next parse instead of the
         // whole product, changing the program while looking like a no-op

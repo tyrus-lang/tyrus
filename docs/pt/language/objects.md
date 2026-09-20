@@ -21,6 +21,12 @@ Toda interface de dados nomeada recebe métodos automáticos de dados sem anota�
 
 Cria uma cópia estrutural independente.
 
+`copy()` não é só para objetos: existe em todo valor que possui um buffer, ou seja, todo tipo que não é `Copy`. Isso cobre `string`, arrays, tuplas e os opcionais, results e uniões construídos a partir deles. Num escalar `Copy` como `i32` o método não existe, porque `let a = b` já duplica e um método sugeriria que outra coisa acontece.
+
+O resultado é um valor comum do próprio tipo. Uma decoration pertence ao campo de onde o valor foi lido, não ao valor, então nada da declaração de origem acompanha a cópia.
+
+Ler um campo para um binding do mesmo tipo o move: `const items = order.items;` entrega o campo a `items`, `order` continua utilizável pelos outros campos, e ler `order.items` ou `order` inteiro depois é recusado (`E0382`) até o campo ser atribuído de novo. Onde o move não pode acontecer, o compilador sugere `copy()`: quando os campos do dono têm validators, cujas regras descrevem o valor inteiro, quando o campo é alcançado por uma referência, ou quando o binding é declarado com um tipo diferente do campo, como um `string` lido de um `string?` estreitado (`E3081`). `order.items.copy()` diz o que faz e mantém o custo visível, o que uma cópia inserida em silêncio não faria.
+
 <!-- @include: ../../.fragments/language/objects/automatic-data-copy.md -->
 
 ### `equals(other: Type)`
@@ -43,9 +49,13 @@ Produz uma representação legível na ordem declarada dos campos, coloca aspas 
 
 ### `toJson(options?: { pretty: boolean })`
 
-Emite JSON canônico na ordem declarada, com espaço após cada dois-pontos. Passe `{ pretty: true }` para JSON em múltiplas linhas com indentação de quatro espaços.
+Emite JSON canônico com espaço após cada dois-pontos. Passe `{ pretty: true }` para JSON em múltiplas linhas com indentação de quatro espaços. As chaves saem em ordem alfabética, não na ordem de declaração, para que o mesmo dado produza sempre o mesmo texto: acrescentar um campo depois não move os que já estavam lá. Um `decimal` é escrito em notação comum, o mesmo texto com que ele é impresso: `12.50d` sai como `12.5`, com todos os dígitos preservados e sem arredondamento.
 
 <!-- @include: ../../.fragments/language/objects/automatic-data-to-json.md -->
+
+Um campo que carrega uma união discriminada é escrito como o objeto que a variante viva já é: não há envelope, e o campo discriminante é o que diz ao leitor qual variante ele recebeu. O `fromJson` lê de volta do mesmo jeito, escolhendo a variante pelo discriminante; um discriminante que não nomeia nenhuma variante declarada é recusado com `ERR_JSON_UNKNOWN_VARIANT` em vez de adivinhado, que é justamente para isso que ele é escrito.
+
+<!-- @include: ../../.fragments/language/objects/automatic-data-to-json-union.md -->
 
 ### `Type.fromJson(text: string)`
 

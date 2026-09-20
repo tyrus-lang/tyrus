@@ -62,7 +62,7 @@ fn tokenizes_logical_assignment_operators() {
 
 #[test]
 fn written_logical_operators_lex_to_the_same_tokens_as_symbols() {
-    // `and`/`or`/`not` are the written equivalents of `&&`/`||`/`!` — same
+    // `and`/`or`/`not` are the written equivalents of `&&`/`||`/`!`, same
     // token, so the parser needs no awareness of which spelling was used.
     let symbolic = Token::lexer("&& || !")
         .collect::<Result<Vec<_>, _>>()
@@ -119,6 +119,9 @@ fn tokenizes_full_numeric_type_set() {
     );
 }
 
+// `3.14` below is the source text this test feeds the lexer, not an
+// approximation of pi: the point is that `3.14f32` becomes one token.
+#[allow(clippy::approx_constant)]
 #[test]
 // `3.14` here is the literal text the lexer is being asked to tokenize, paired
 // with the string it must keep. It is not an approximation of pi.

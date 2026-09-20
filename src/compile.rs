@@ -111,7 +111,7 @@ impl ReplCompiler {
             match self.jit_run(source, output_dir) {
                 Ok(output) => return Ok(output),
                 Err(e) => {
-                    // JIT failed — fall through to binary fallback.
+                    // JIT failed, fall through to binary fallback.
                     // Only log if the error is not about the JIT engine
                     // itself (e.g., missing `main` function is a code error
                     // that should propagate).
@@ -139,7 +139,7 @@ impl ReplCompiler {
                 return Err(stderr.into_owned());
             }
             // A failure that said nothing used to be reported as success with
-            // whatever the program had managed to print — usually nothing at
+            // whatever the program had managed to print, usually nothing at
             // all. An empty `Ok` is indistinguishable from a program that ran
             // and printed nothing, so the failure surfaced far from here, as a
             // caller comparing "" against what it expected.
@@ -158,8 +158,8 @@ impl ReplCompiler {
 /// PGO is two builds and a run in between: the first is instrumented and writes
 /// a profile of what the program actually did, and the second is compiled
 /// against that profile so the optimizer knows which branches are taken and
-/// which code is cold. What it buys is layout — hot blocks together, cold ones
-/// out of the way — which is the one thing `-O3` cannot guess from the source
+/// which code is cold. What it buys is layout, hot blocks together, cold ones
+/// out of the way, which is the one thing `-O3` cannot guess from the source
 /// alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PgoMode {
@@ -271,7 +271,7 @@ fn find_llvm_profdata() -> String {
     // The one beside the driver that instrumented the binary. This is the
     // candidate that matters: the raw profile carries a format version tied to
     // the profile runtime clang linked in, and a tool from another toolchain
-    // refuses it outright — "raw profile version = 10; expected version = 9",
+    // refuses it outright, "raw profile version = 10; expected version = 9",
     // which reads like a corrupt file rather than the version skew it is.
     let driver = find_clang();
     if let Some(directory) = std::path::Path::new(&driver).parent() {
@@ -316,7 +316,7 @@ pub(crate) fn configure_sanitizer_linking(command: &mut process::Command) {
 /// crypto primitives and every collection, and without this the linker copies
 /// all of it into every binary it produces. Measured on `console.log(1)`, a
 /// one-line program: 254 MB and 6.75 s to link, against 171.7 MB and 3.09 s
-/// with the sections collected — 2.2x on link time and a third of the size, for
+/// with the sections collected, 2.2x on link time and a third of the size, for
 /// a program that uses none of what is being dropped.
 ///
 /// That link is what a `tyrus build` is almost entirely made of, so this is
@@ -345,7 +345,7 @@ pub(crate) fn configure_dead_code_stripping(command: &mut process::Command) {
 /// and `.debug_ranges` came to 4.75 MB of a 5.4 MB binary whose `.text` was
 /// 320 KB. It arrives from the runtime staticlib, which carries 313 separate
 /// `.debug_info` sections, and every program the compiler produces was copying
-/// all of it. Dropping it takes `console.log(1)` to 647 KB — the same order as
+/// all of it. Dropping it takes `console.log(1)` to 647 KB, the same order as
 /// the 446 KB of the equivalent Rust program, which is what the 320 KB of
 /// `.text` already said the code itself cost.
 ///
@@ -357,7 +357,7 @@ pub(crate) fn configure_dead_code_stripping(command: &mut process::Command) {
 /// runtime*. What a user sees is unaffected: a tyrus runtime error goes through
 /// `tyrus_panic`, which prints its own message, and a stripped binary reports
 /// an out-of-bounds index with the same text and the same exit status as an
-/// unstripped one — verified, not assumed.
+/// unstripped one, verified, not assumed.
 pub(crate) fn configure_release_debug_stripping(command: &mut process::Command) {
     if cfg!(target_os = "macos") {
         command.arg("-Wl,-S");
@@ -377,7 +377,7 @@ pub(crate) fn configure_release_debug_stripping(command: &mut process::Command) 
 /// Measured on `--release`, and the two halves behave differently, so neither
 /// is worth claiming alone:
 ///
-/// * **Size shrinks the same for every program measured**, 3.3x — this is dead
+/// * **Size shrinks the same for every program measured**, 3.3x, this is dead
 ///   code that section granularity cannot reach.
 /// * **Speed depends on the shape of the program.** A loop making many small
 ///   runtime calls (a template literal, `toUpperCase`, `split`, eight `push`es
@@ -386,7 +386,7 @@ pub(crate) fn configure_release_debug_stripping(command: &mut process::Command) 
 ///   time is spent inside the runtime rather than reaching it.
 ///
 /// The cost is the link itself: 0.18s to 8.02s on the same program. That is why
-/// this is release-only — it does not belong anywhere near an edit-run loop.
+/// this is release-only, it does not belong anywhere near an edit-run loop.
 ///
 /// Silent when the toolchain linker is unknown, which keeps a distribution
 /// package build working exactly as before. That fallback is also what makes
@@ -481,8 +481,8 @@ mod tests {
 
     #[test]
     fn the_linker_is_told_to_collect_unreached_sections() {
-        // Both link paths — `tyrus build` in `main.rs` and the one the REPL and
-        // the test harness use here — go through this helper, so a binary that
+        // Both link paths, `tyrus build` in `main.rs` and the one the REPL and
+        // the test harness use here, go through this helper, so a binary that
         // stops being stripped is a missing call at one of the two rather than a
         // wrong flag. That was the shape worth guarding: the flag existed and
         // only one site had it.
@@ -523,14 +523,14 @@ mod tests {
     /// out.
     ///
     /// Capturing a JIT run redirects file descriptor 1, which belongs to the
-    /// process and not to this thread — see `capture_stdout`. While the
+    /// process and not to this thread, see `capture_stdout`. While the
     /// redirection is in place, a *different* test finishing writes its
     /// `test some::name ... ok` line into the same pipe, and it arrives here as
     /// if the program had printed it.
     ///
     /// `capture_stdout` now holds Rust's `io::stdout()` handle for the whole
-    /// redirected region, which blocks the harness — it prints through that
-    /// handle — so those lines should no longer reach the pipe at all. This
+    /// redirected region, which blocks the harness, it prints through that
+    /// handle, so those lines should no longer reach the pipe at all. This
     /// filter stays as the second line of defence, because the handle cannot
     /// hold off a writer that goes straight to the descriptor, and because a
     /// silent regression in the lock would otherwise turn back into a flaky
@@ -599,7 +599,8 @@ mod tests {
             "const main = (): void => { let x: i32 = 10; let y: i32 = 20; console.log(x + y); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "30");
+        let raw = result.unwrap();
+        assert_eq!(program_output(raw.trim()), "30", "raw capture was {raw:?}");
     }
 
     #[test]
@@ -613,7 +614,8 @@ const main = (): void => { console.log(add(40, 2)); };
 ";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "42");
+        let raw = result.unwrap();
+        assert_eq!(program_output(raw.trim()), "42", "raw capture was {raw:?}");
     }
 
     #[test]
@@ -630,7 +632,12 @@ const main = (): void => {
 ";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "42\n42");
+        let raw = result.unwrap();
+        assert_eq!(
+            program_output(raw.trim()),
+            "42\n42",
+            "raw capture was {raw:?}"
+        );
     }
 
     #[test]
@@ -651,7 +658,12 @@ const main = (): void => {
 ";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "45\n45");
+        let raw = result.unwrap();
+        assert_eq!(
+            program_output(raw.trim()),
+            "45\n45",
+            "raw capture was {raw:?}"
+        );
     }
 
     #[test]
@@ -673,7 +685,12 @@ const main = (): void => {
             "const main = (): void => { console.log(\"hello\"); console.log(\"world\"); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "hello\nworld");
+        let raw = result.unwrap();
+        assert_eq!(
+            program_output(raw.trim()),
+            "hello\nworld",
+            "raw capture was {raw:?}"
+        );
     }
 
     #[test]
@@ -684,7 +701,12 @@ const main = (): void => {
         let source = "const main = (): void => { const byte = 10u8; const money = 5.0d; print(byte, money); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "10 5");
+        let raw = result.unwrap();
+        assert_eq!(
+            program_output(raw.trim()),
+            "10 5",
+            "raw capture was {raw:?}"
+        );
     }
 
     #[test]
@@ -718,7 +740,12 @@ const main = (): void => {
 "#;
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        assert_eq!(program_output(result.unwrap().trim()), "30\n256");
+        let raw = result.unwrap();
+        assert_eq!(
+            program_output(raw.trim()),
+            "30\n256",
+            "raw capture was {raw:?}"
+        );
     }
 
     #[test]

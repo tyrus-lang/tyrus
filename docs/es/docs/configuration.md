@@ -17,7 +17,7 @@ Un proyecto tyrus generado tiene un manifiesto pequeño, un punto de entrada, ar
 
 <!-- @include: ../../.fragments/docs/configuration-tyrus-json.md -->
 
-`project` describe metadata del paquete. `build.optimize` selecciona el modo de optimización predeterminado. `runtime.workerThreads` limita cuántos hilos de trabajo puede usar el runtime asíncrono y, si se omite, adopta el número de CPUs lógicas. `security.envFile` habilita análisis tipado de entorno. `security.envSealed` cambia la carga de entorno en runtime por un artefacto sealed cifrado.
+`project` describe metadata del paquete. `build.optimize` selecciona el modo de optimización predeterminado. `development.https` hace que un servidor arrancado sin `tls` sirva HTTPS en `localhost` mientras el programa se ejecuta con `TYRUS_ENV=development`, y no hace nada en cualquier otro entorno; consulta [createRouter](../modules/http/create-router.md). `runtime.workerThreads` limita cuántos hilos de trabajo puede usar el runtime asíncrono y, si se omite, adopta el número de CPUs lógicas. `security.envFile` habilita análisis tipado de entorno. `security.envSealed` cambia la carga de entorno en runtime por un artefacto sealed cifrado.
 
 ## Sitio de Documentación
 

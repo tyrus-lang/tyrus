@@ -24,7 +24,7 @@ npm run build
 npm test
 echo "  Backend built and tested."
 
-# Build frontend — Vite content-hashes every filename under dist/assets/ on
+# Build frontend, Vite content-hashes every filename under dist/assets/ on
 # its own (JS chunks, CSS, bundled fonts, the oniguruma WASM binary), so
 # nginx's long-lived immutable cache for /assets/ (playground/deploy/nginx.conf)
 # never serves stale code after a deploy; no manual cache-busting step needed.
@@ -92,13 +92,13 @@ ssh "$REMOTE_USER@$REMOTE_HOST" "
 echo "Verifying deployment..."
 # In production the backend refuses to start unless a real jail starts, drops
 # privileges and contains writes (see verifySandbox). So a healthy API here is
-# not only "the service is up" — it is proof the sandbox is active.
+# not only "the service is up", it is proof the sandbox is active.
 #
 # Give the unit a moment to come up before asking.
 sleep 3
 health=$(curl -fsS "https://$REMOTE_HOST/api/health" || true)
 case "$health" in
-  *'"status":"ok"'*) echo "  API healthy — sandbox verified at startup." ;;
+  *'"status":"ok"'*) echo "  API healthy, sandbox verified at startup." ;;
   *)
     echo "  ERROR: /api/health did not report ok (got: ${health:-no response})" >&2
     echo "  Check the service and its reason for refusing to start:" >&2

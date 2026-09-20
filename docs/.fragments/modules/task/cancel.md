@@ -1,17 +1,31 @@
 ```tyrus
-import { cancel, sleep } from "tyrus:tasks";
+import { cancel, sleepAsync } from "tyrus:task";
 
-async function main(): Promise<void> {
-    const operation: Promise<void> = sleep(1_000);
-    const cancelled: boolean = cancel(operation, "Cancelled by caller");
-    print(cancelled);
+const transfer = async (): Promise<void> => {
+    try {
+        await sleepAsync(1_000);
+    } catch (error: Error) {
+        // A cancellation never arrives here.
+        print("failed");
+    } finally {
+        print("released");
+        print("assert:", "released");
+    }
+};
+
+const main = async (): Promise<void> => {
+    const running: Promise<void> = transfer();
+    await sleepAsync(50);
+    const asked: boolean = cancel(running, "Cancelled by caller");
+    print(asked);
     print("assert:", true);
 
     try {
-        await operation;
+        // Returns once `transfer` has finished releasing what it held.
+        await running;
     } catch (error: Error) {
         print(error.message);
         print("assert:", "Cancelled by caller");
     }
-}
+};
 ```

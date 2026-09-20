@@ -15,4 +15,4 @@ A permissão é liberada automaticamente quando sai de escopo, devolvendo sua un
 
 <!-- @include: ../../../.fragments/modules/task/semaphore.md -->
 
-Uma contagem de permits igual a `0` é erro de compilação (`tasks-invalid-capacity`): um semaphore sem permits nunca pode ser adquirido, então todo `acquire` esperaria para sempre.
+Uma contagem de permits igual a `0` é erro de compilação (`E3035`): um semaphore sem permits nunca pode ser adquirido, então todo `acquire` esperaria para sempre.

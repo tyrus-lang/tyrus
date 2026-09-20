@@ -575,6 +575,12 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
             }
             collect_type_names(ret, used);
         }
+        Type::Throws { function, effects } => {
+            collect_type_names(function, used);
+            for effect in effects {
+                collect_type_names(effect, used);
+            }
+        }
         Type::Object(fields) => {
             for field in fields {
                 collect_type_names(&field.ty, used);

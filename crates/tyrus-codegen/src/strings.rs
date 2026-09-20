@@ -9,8 +9,8 @@ impl<'ctx> Codegen<'ctx> {
     /// Widen a string-method index argument to the `i64` the runtime takes.
     ///
     /// A signed argument has to be *sign*-extended. Zero-extending turned `-2`
-    /// into `4294967294`, so every negative index — the form that counts back
-    /// from the end of the string — became an enormous positive one and the
+    /// into `4294967294`, so every negative index, the form that counts back
+    /// from the end of the string, became an enormous positive one and the
     /// method returned nothing. An unsigned argument is zero-extended, since
     /// its high bit is a value bit and not a sign.
     fn widen_string_index(
@@ -43,7 +43,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         // How a `string` is spelled in a native signature. Still a bare pointer
-        // today — see `string_abi_type` — so marking a site changes nothing yet
+        // today (see `string_abi_type`) so marking a site changes nothing yet
         // and mistaking an out-parameter for a string shows up as a failing test
         // now rather than as a corrupt argument after the flip.
         let str_ty = self.string_abi_type();
@@ -121,7 +121,7 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(result)
                 } else {
                     // Argument-less `count()` is the string's length, so it
-                    // counts code points like `length` does, not UTF-8 bytes —
+                    // counts code points like `length` does, not UTF-8 bytes,
                     // and reads it from the same field `length` does.
                     Ok(self.string_char_len(s)?.into())
                 }
@@ -221,7 +221,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.widen_string_index(e, &args[1], "slice_end")
                 } else {
                     // "to the end of the string". `u64::MAX` was all-ones, which
-                    // the runtime read back as `-1` — a negative bound counting
+                    // the runtime read back as `-1`, a negative bound counting
                     // one character back from the end, so `slice(1)` quietly
                     // dropped the last character. `i64::MAX` clamps to the end
                     // instead.
@@ -366,7 +366,7 @@ impl<'ctx> Codegen<'ctx> {
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
                 // A fresh box around a fresh array of freshly-`CString`'d
-                // captures, exactly like `Regex.exec` — nothing
+                // captures, exactly like `Regex.exec`, nothing
                 // claimed it here either.
                 self.record_owned_native_result_with(
                     phi.as_basic_value(),
@@ -503,7 +503,7 @@ impl<'ctx> Codegen<'ctx> {
                 // itself frees later); every call after the first replaces it
                 // with a fresh allocation this loop alone is responsible for.
                 // With 2+ arguments, each intermediate concatenation was
-                // superseded by the next without ever being freed — only the
+                // superseded by the next without ever being freed, only the
                 // final result was claimed by the caller.
                 let mut owns_result = false;
                 for arg in args {

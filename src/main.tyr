@@ -1,5 +1,5 @@
 // A `?.` call allocates twice in its present branch: the value, and the box
-// holding the optional. Both used to leak — 8 bytes per iteration.
+// holding the optional. Both used to leak, 8 bytes per iteration.
 //
 // The box is now claimed on the *merged* value rather than where it is
 // malloc'd. Recording it inside the branch was the original blocker: the
@@ -8,7 +8,7 @@
 // `Value`, which needs no null guard because freeing a null pointer is a no-op.
 //
 // Still open: the value *inside* the box, around 4 bytes per iteration. It
-// escapes through `??`, which hands back the pointee — releasing it here would
+// escapes through `??`, which hands back the pointee, releasing it here would
 // leave a binding holding freed memory. Same blocker as the other open cases,
 // escape analysis, so it waits for Phase 4.
 //

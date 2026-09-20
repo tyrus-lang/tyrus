@@ -5,6 +5,15 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Tells this binary's scratch projects apart. A name built only from a
+/// timestamp collided whenever two tests reached it inside the same tick, and
+/// since `Drop` removes the whole directory, the loser's binary was gone by the
+/// time it tried to run: `NotFound` from a build that had just succeeded. The
+/// process id and this counter make the name unique by construction, and the
+/// timestamp stays to keep a directory left behind by a crashed run, under a
+/// process id the system later reused, from being adopted as if it were ours.
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 struct SwitchProject {
     root: PathBuf,
     name: String,
@@ -12,10 +21,15 @@ struct SwitchProject {
 
 impl SwitchProject {
     fn new(source: &str) -> Self {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let suffix = format!(
+            "{}-{}-{}",
+            std::process::id(),
+            PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
         let name = format!("switch-runtime-{suffix}");
         let root = std::env::temp_dir().join(&name);
         fs::create_dir_all(root.join("src")).unwrap();
@@ -249,4 +263,55 @@ function main(): void {
         "Not Found\n404\nNot Found\n"
     );
     assert!(output.stderr.is_empty());
+}
+
+/// A field every variant of a union declares is readable on the union itself,
+/// whichever variant is live. Each variant may keep it at a different index,
+/// so the value has to come from the live variant's own layout, not from the
+/// first variant's. Before this, the checker accepted the access on object
+/// unions and codegen refused it with "field access requires an object value".
+#[test]
+fn a_field_shared_by_every_union_variant_reads_from_the_live_variant() {
+    let project = SwitchProject::new(
+        r#"interface ReadError { code: string; line: i32; message: string; }
+interface WriteError { message: string; code: string; }
+type Failure = { code: string; retry: boolean } | { attempts: i32; code: string };
+
+function describe(error: ReadError | WriteError): string {
+    return error.code + ": " + error.message;
+}
+
+function failureCode(failure: Failure): string {
+    return failure.code;
+}
+
+function main(): void {
+    const read: ReadError | WriteError = { code: "ERR_READ", line: 3, message: "cannot read" };
+    console.log(describe(read));
+    const write: ReadError | WriteError = { message: "cannot write", code: "ERR_WRITE" };
+    console.log(describe(write));
+    const first: Failure = { code: "E1", retry: true };
+    const second: Failure = { attempts: 2, code: "E2" };
+    console.log(failureCode(first), failureCode(second));
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "ERR_READ: cannot read\nERR_WRITE: cannot write\nE1 E2\n"
+    );
 }

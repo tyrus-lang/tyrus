@@ -15,4 +15,4 @@ El permiso se libera automáticamente cuando sale de ámbito, devolviendo su uni
 
 <!-- @include: ../../../.fragments/modules/task/semaphore.md -->
 
-Una cuenta de permits igual a `0` es un error de compilación (`tasks-invalid-capacity`): un semaphore sin permits nunca puede adquirirse, así que todo `acquire` esperaría para siempre.
+Una cuenta de permits igual a `0` es un error de compilación (`E3035`): un semaphore sin permits nunca puede adquirirse, así que todo `acquire` esperaría para siempre.

@@ -1,5 +1,5 @@
 ```tyrus
-import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
+import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface UserResponse {
     id: i64;
@@ -14,11 +14,15 @@ interface CreateUserInput {
     email: string;
 }
 
+interface ApiError {
+    message: string;
+}
+
 const app: HttpRouter = createRouter();
 
 // GET with path parameter
 app.get("/users/:id", {
-    response: { 200: UserResponse, 404: HttpError },
+    response: { 200: UserResponse, 404: ApiError },
     handler: (request, reply) => {
         const userId: i64 = request.params.id;
         const user: UserResponse = { id: userId, name: "Ada" };
@@ -28,7 +32,7 @@ app.get("/users/:id", {
 
 // POST with validated body
 app.post("/users", {
-    response: { 201: UserResponse, 422: HttpError },
+    response: { 201: UserResponse, 422: ApiError },
     handler: (request, reply) => {
         const input: CreateUserInput = request.body;
         const created: UserResponse = { id: 1, name: input.name };
@@ -38,11 +42,15 @@ app.post("/users", {
 
 // DELETE with no content
 app.delete("/users/:id", {
-    response: { 204: undefined },
+    response: { 204: void },
     handler: (request, reply) => {
         reply.status(HttpStatus.NoContent).send();
     },
 });
 
-app.listen(3000);
+try {
+    app.listen(3000);
+} catch (error: HttpError) {
+    printError(`${error.code}: ${error.message}`);
+}
 ```

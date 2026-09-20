@@ -1,7 +1,7 @@
 // A `string[]` literal mixing static and freshly-allocated elements
 // (`["alpha", "beta".toUpperCase(), "gamma"]`) could previously only be
 // claimed all-or-nothing: every element owned (`Deep`) or none (`Buffer`).
-// A mix was left entirely unclaimed — both the buffer and the owned
+// A mix was left entirely unclaimed, both the buffer and the owned
 // element leaked, confirmed with valgrind even with zero method calls on
 // the array. Closed by `ReleasePlan::ArrayElements`, naming the buffer
 // offsets that are individually owned, the same idea `Fields` already gives

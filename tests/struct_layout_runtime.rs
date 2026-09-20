@@ -2,11 +2,41 @@ use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Tells this binary's scratch projects apart. A name built only from a
+/// timestamp collided whenever two tests reached it inside the same tick, and
+/// since `Drop` removes the whole directory, the loser's binary was gone by the
+/// time it tried to run: `NotFound` from a build that had just succeeded. The
+/// process id and this counter make the name unique by construction, and the
+/// timestamp stays to keep a directory left behind by a crashed run, under a
+/// process id the system later reused, from being adopted as if it were ours.
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A port the operating system confirmed is free.
+///
+/// These test binaries run in parallel, so a fixed or randomly guessed port
+/// collides, and the failure is baffling: one test's server answers another
+/// test's request, and the assertion reports a body it never asked for. That is
+/// exactly how a port picked from the clock landed on a fixed `34_517` here.
+/// Binding first and releasing narrows the window to the moment between this
+/// call and the server's own bind.
+fn test_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .expect("the loopback interface always has a free port")
+        .local_addr()
+        .expect("a bound listener has an address")
+        .port()
+}
+
 fn project_root(name: &str) -> std::path::PathBuf {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let suffix = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
     let root = std::env::temp_dir().join(format!("tyrus-{name}-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -50,8 +80,8 @@ fn build_and_run(root: &std::path::Path, binary_name: &str) -> std::process::Out
 ///
 /// This exists to be the net under any change to how fields are laid out. A
 /// layout that reorders fields has to permute at every site that turns a field
-/// name into a position — reads, writes, construction, nested structs, arrays
-/// of structs, values crossing a function boundary — and a site that is missed
+/// name into a position, reads, writes, construction, nested structs, arrays
+/// of structs, values crossing a function boundary, and a site that is missed
 /// does not crash: it reads the wrong field and keeps going. So each field here
 /// carries a value that could not be confused with any other, and every one is
 /// checked after a round trip.
@@ -162,7 +192,7 @@ function main(): void {
 ///
 /// An async function is compiled into a state machine whose frame holds the
 /// locals across a suspension point, so a struct that lives across an `await`
-/// is stored into the frame field by field and read back out field by field —
+/// is stored into the frame field by field and read back out field by field,
 /// emission paths that a synchronous program never reaches.
 #[test]
 fn every_field_survives_an_async_round_trip() {
@@ -257,11 +287,11 @@ async function main(): Promise<void> {
 #[test]
 fn every_field_survives_an_http_round_trip() {
     let root = project_root("struct-layout-http");
-    let port = 34_517;
+    let port = test_port();
     fs::write(
         root.join("src/main.tyr"),
         format!(
-            r#"import {{ createRouter, HttpReply, HttpStatus }} from "tyrus:http";
+            r#"import {{ createRouter, HttpCacheOptions, HttpError, HttpReply, HttpReplyOptions, HttpRequest, HttpResponse, HttpRouter, HttpStatus }} from "tyrus:http";
 
 export interface Padded {{
     flag: boolean;
@@ -271,6 +301,32 @@ export interface Padded {{
     ok: boolean;
     count: i32;
     label: string;
+}}
+
+export interface TagRequest {{
+    tags: string[];
+    weights: decimal[];
+    metadata: TagMetadata;
+    related: TagMetadata[];
+}}
+
+export interface TagMetadata {{
+    source: string;
+    priority: i32;
+}}
+
+export interface TagResponse {{
+    count: usize;
+    weight: decimal;
+    tags: string[];
+    weights: decimal[];
+    metadata: TagMetadata;
+    related: TagMetadata[];
+    notice?: string[];
+}}
+
+export interface BinaryResponse {{
+    ok: boolean;
 }}
 
 type EmptyRequest = {{ }};
@@ -284,7 +340,31 @@ export const paddedHandler = (request: EmptyRequest, reply: HttpReply<Padded>): 
         ok: false,
         count: 77,
         label: "edge",
+    }}, {{ cache: {{ etag: "padded-v1" }} }});
+}};
+
+export const tagHandler = (request: {{ body: TagRequest }}, reply: HttpReply<TagResponse>): void => {{
+    reply.status(HttpStatus.Ok).send({{
+        count: request.body.tags.length,
+        weight: request.body.weights[1],
+        tags: request.body.tags,
+        weights: request.body.weights,
+        metadata: request.body.metadata,
+        related: request.body.related,
     }});
+}};
+
+export function binaryGuard(request: HttpRequest): HttpResponse | true {{
+    return {{
+        statusCode: HttpStatus.Ok,
+        body: [66, 73, 78],
+        contentType: "application/octet-stream",
+        cookies: "",
+    }};
+}}
+
+export const ignoredBinaryHandler = (request: {{}}, reply: HttpReply<BinaryResponse>): void => {{
+    reply.status(HttpStatus.Ok).send({{ ok: true }});
 }};
 
 function main(): void {{
@@ -293,7 +373,21 @@ function main(): void {{
         response: {{ 200: Padded }},
         handler: paddedHandler,
     }});
-    app.listen({port});
+    app.post("/tags", {{
+        body: TagRequest,
+        response: {{ 200: TagResponse }},
+        handler: tagHandler,
+    }});
+    app.get("/binary", {{
+        response: {{ 200: BinaryResponse }},
+        preHandler: [binaryGuard],
+        handler: ignoredBinaryHandler,
+    }});
+    try {{
+        app.listen({port});
+    }} catch (error: HttpError) {{
+        console.error(error.code);
+    }}
 }}
 "#
         ),
@@ -318,13 +412,19 @@ function main(): void {{
         .spawn()
         .unwrap();
     let body = request_body(port);
+    let tag_body = post_json_body(
+        port,
+        "/tags",
+        r#"{"tags":["first","second","third"],"weights":[1.25,2.5],"metadata":{"source":"form","priority":2},"related":[{"source":"cache","priority":1},{"source":"import","priority":3}]}"#,
+    );
+    let binary_response = get_response(port, "/binary");
     let _ = server.kill();
     let server_output = server.wait_with_output().unwrap();
     fs::remove_dir_all(root).unwrap();
 
     // The body carries each field's own value. The keys come out in
     // alphabetical order rather than declaration order, because the response
-    // builder holds them in a sorted map — so the body is already independent
+    // builder holds them in a sorted map, so the body is already independent
     // of the order the fields are stored in, and this asserts that it stays so.
     assert_eq!(
         body.as_deref(),
@@ -334,11 +434,44 @@ function main(): void {{
         "unexpected response body\nstderr:\n{}",
         String::from_utf8_lossy(&server_output.stderr)
     );
+    let tag_body = tag_body.expect("tag response should arrive");
+    assert!(
+        tag_body.contains(r#""count": 3"#)
+            && tag_body.contains(r#""tags": ["first","second","third"]"#)
+            // A `decimal` crosses the wire in the same notation it prints in.
+            && tag_body.contains(r#""weight": 2.5"#)
+            && tag_body.contains(r#""weights": [1.25,2.5]"#)
+            && tag_body.contains(r#""metadata": {"priority": 2,"source": "form"}"#)
+            && tag_body.contains(r#""related": [{"priority": 1,"source": "cache"},{"priority": 3,"source": "import"}]"#),
+        "unexpected nested HTTP response body `{tag_body}`\nstderr:\n{}",
+        String::from_utf8_lossy(&server_output.stderr)
+    );
+    let binary_response = binary_response.expect("binary response should arrive");
+    assert!(
+        binary_response.starts_with("HTTP/1.1 200"),
+        "{binary_response}"
+    );
+    assert!(
+        binary_response
+            .to_ascii_lowercase()
+            .contains("content-type: application/octet-stream"),
+        "{binary_response}"
+    );
+    assert!(
+        binary_response.ends_with("\r\n\r\nBIN"),
+        "{binary_response}"
+    );
 }
 
 /// `GET /padded` against a server that is still starting up, retried until it
 /// answers. Returns the response body, or `None` if it never answered.
 fn request_body(port: u16) -> Option<String> {
+    get_response(port, "/padded")?
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.trim().to_string())
+}
+
+fn get_response(port: u16, path: &str) -> Option<String> {
     use std::io::{Read, Write};
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -351,9 +484,42 @@ fn request_body(port: u16) -> Option<String> {
             .set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .unwrap();
         if stream
-            .write_all(b"GET /padded HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .write_all(
+                format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
             .is_err()
         {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        }
+        let mut response = String::new();
+        if stream.read_to_string(&mut response).is_err() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        }
+        return Some(response);
+    }
+    None
+}
+
+fn post_json_body(port: u16, path: &str, body: &str) -> Option<String> {
+    use std::io::{Read, Write};
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        };
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        if stream.write_all(request.as_bytes()).is_err() {
             std::thread::sleep(std::time::Duration::from_millis(50));
             continue;
         }

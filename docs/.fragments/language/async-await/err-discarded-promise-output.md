@@ -1,5 +1,5 @@
 ```text
-warning[async-unused-promise]: promise not consumed
+warning[E3005]: promise not consumed
   --> src/main.tyr:6:5
    |
  6 |     fetchData();

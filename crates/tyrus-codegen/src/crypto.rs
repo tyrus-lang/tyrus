@@ -4,8 +4,8 @@ use super::*;
 
 /// Something a failed JWT JSON conversion has to release before it throws.
 ///
-/// A runtime handle and a string are freed by different means — the handle by a
-/// named runtime symbol, the string through the ownership bit it carries — so
+/// A runtime handle and a string are freed by different means, the handle by a
+/// named runtime symbol, the string through the ownership bit it carries, so
 /// the list says which kind each entry is instead of pairing every pointer with
 /// a symbol name.
 enum JwtCleanup<'ctx> {
@@ -624,13 +624,22 @@ impl<'ctx> Codegen<'ctx> {
                 0,
                 "crypto.error.value",
             )
+            .map_err(|error| error.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(
+                error,
+                self.const_string_abi("ERR_CRYPTO", "crypto.error.code"),
+                1,
+                "crypto.error.value.code",
+            )
             .map_err(|error| error.to_string())?
             .into_struct_value();
         let async_throw = self
             .async_results
             .last()
             .copied()
-            .map(|promise| (promise, message.into()));
+            .map(|promise| (promise, crate::AsyncRejection::Message(message.into())));
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into(),
@@ -638,6 +647,7 @@ impl<'ctx> Codegen<'ctx> {
             function,
             async_throw,
             self.context.bool_type().const_zero(),
+            &error_type,
         )?;
 
         self.builder.position_at_end(success);
@@ -1340,7 +1350,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// The runtime target a crypto namespace method call (`jwt.sign(...)`,
     /// `cipher.aes.decryptText(...)`) would dispatch to, resolved read-only
-    /// from static types — the same flat/nested lookup
+    /// from static types, the same flat/nested lookup
     /// `emit_crypto_namespace_method` performs, without emitting any code.
     /// Used by the async-frame ownership proof, which must decide a local's
     /// storage before code generation begins.
@@ -1375,7 +1385,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Whether an expression is a native crypto call whose result is a claims
-    /// aggregate owning its `string` fields — the aggregate counterpart of
+    /// aggregate owning its `string` fields, the aggregate counterpart of
     /// `async_owned_string_expression`, used by async frame cleanup to release
     /// the source it just cloned into the frame.
     pub(super) fn owned_crypto_claims_call(&self, expression: &Expr) -> bool {
@@ -1576,7 +1586,7 @@ impl<'ctx> Codegen<'ctx> {
                 // Hashing text means hashing its bytes, and the value carries
                 // both the pointer and how many there are. What this replaces
                 // called `strlen`, so a string holding a NUL was hashed only up
-                // to it — two different strings could hash the same.
+                // to it, two different strings could hash the same.
                 let value = self.emit_expr_as(arg, &Type::Str)?.into_struct_value();
                 Ok((self.string_data_ptr(value)?, self.string_byte_len(value)?))
             }

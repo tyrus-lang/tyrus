@@ -19,4 +19,4 @@ El timeout opcional se expresa en milisegundos. El stream devuelto ofrece lectur
 <!-- @include: ../../../.fragments/modules/net/tcp-connect/error-handling.md -->
 :::
 
-Los fallos de conexión rechazan con `ERR_NET_TIMEOUT`, `ERR_NET_REFUSED` u otro código `ERR_NET_*` dedicado.
+Los fallos de conexión rechazan con `ERR_NET_TIMEOUT`, `ERR_NET_CONNECTION_REFUSED` u otro código `ERR_NET_*` dedicado.

@@ -387,8 +387,8 @@ The tyrus LSP runs `tyrus lsp` as a subprocess and communicates with the editor 
 A static library written in Rust that provides the runtime services the generated code calls into:
 
 - **Console I/O**, `print`, `printError`, `printWarn`, `printRaw`, `console.log`, `console.error`, `console.warn` share the same codegen emission path: a string-literal argument is written straight to a static buffer at compile time (no runtime string concatenation), and every argument is printed through direct `printf`/`dprintf` calls
-- **HTTP routing**, `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
-- **File system**, `tyrus:fs` module (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, async variants, and cross-platform path resolution
+- **HTTP routing**, `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, per-identity token-bucket rate limits with optional shared `globalMax` and temporary `ban`, etc.) with native async request handling
+- **File system**, `tyrus:fs` module (`readFile`, `readFileStream`, `readFileSync`, `writeFile`, `writeFileStream`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, bounded binary streams, async variants, and cross-platform path resolution
 - **Operating system**, `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
 - **Networking**, `tyrus:net` module: validated IP and socket addresses, system name resolution with timeouts, asynchronous TCP and UDP sockets with broadcast and TTL options, Linux ICMP `ping` and UDP/ICMP `traceroute`, and capability-gated probe errors for unavailable platforms or denied socket access
 - **Interactive prompts**, `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
@@ -476,14 +476,14 @@ When `tyrus.json` sets `security.envFile`, the compiler reads that `.env` file a
 The file keeps the standard `KEY=VALUE` format, so it remains readable by other tooling. Parsing rules:
 
 - **Key/value split at the first `=`.** Everything after the first `=` is the value, so secrets may contain further `=` characters (`SECRET=key=with=multiple=equals` is one value).
-- **A value is required.** A bare `KEY` or an empty `KEY=` is an `env-missing-value` error, declaring a type without a value has no meaning. Keep secrets in the (git-ignored) `.env`; the real environment overrides it.
+- **A value is required.** A bare `KEY` or an empty `KEY=` is an `E3148` error, declaring a type without a value has no meaning. Keep secrets in the (git-ignored) `.env`; the real environment overrides it.
 - **Quotes are optional and stripped.** `KEY="value"` and `KEY='value'` both yield `value`. Double quotes process escapes (`\n`, `\t`, `\r`, `\\`, `\"`); single quotes are literal.
 - **`${VAR}` interpolation.** A value may reference another variable in the same file: `URL=http://${HOST}:${PORT}/api`. References always resolve against the file's own values. Single-quoted values are not interpolated. Undefined or cyclic references are errors.
 - **Comments and blank lines** (`# ...`) are ignored.
 - **No inline comments.** A `#` after a value is part of the value.
-- **An `export` prefix is accepted** (`export KEY=value`) for files that are also sourced by a shell. When any variable uses `export`, the whole file is meant to be shell-sourced, so **every** validator decoration must be commented (`# @type(...)`), a raw decorator anywhere in such a file would break the shell and is an `env-export-raw-decorator` error (with a quick fix that comments them all).
+- **An `export` prefix is accepted** (`export KEY=value`) for files that are also sourced by a shell. When any variable uses `export`, the whole file is meant to be shell-sourced, so **every** validator decoration must be commented (`# @type(...)`), a raw decorator anywhere in such a file would break the shell and is an `E3152` error (with a quick fix that comments them all).
 
-Each variable is annotated with Validator Decorations: the `.env`-only `@type(T, message?)` plus any of the existing [Validator Decorations](#validator-decorations) (`@min`, `@max`, `@email`, `@regex`, ...) that are compatible with the declared type.
+Each variable is annotated with Validator Decorations: the `.env`-only `@type(T, message?)` plus any of the existing [Validator Decorators](#validator-decorators) (`@min`, `@max`, `@email`, `@regex`, ...) that are compatible with the declared type.
 
 ```dotenv
 @type(string)
@@ -502,7 +502,7 @@ SECRET=key=with=multiple=equals
 
 #### `@type` is required
 
-Every variable must declare a `@type` so the compiler can give it a concrete static type; a variable without one is an `env-missing-type` error. `@type` accepts `string`, `boolean`, `i32`, `i64`, `u32`, `u64`, `f32`, and `f64`. The optional second argument is a custom message shown when the value fails to parse; when it is omitted, tyrus uses a built-in English message.
+Every variable must declare a `@type` so the compiler can give it a concrete static type; a variable without one is an `E3147` error. `@type` accepts `string`, `boolean`, `i32`, `i64`, `u32`, `u64`, `f32`, and `f64`. The optional second argument is a custom message shown when the value fails to parse; when it is omitted, tyrus uses a built-in English message.
 
 #### Raw or commented decorators
 
@@ -531,20 +531,20 @@ console.log(`[${environment}] listening on ${port}`);
 
 | Code | When |
 | --- | --- |
-| `env-missing-type` | a variable has no `@type` declaration |
-| `env-missing-value` | a variable has no value (bare `KEY` or empty `KEY=`) |
-| `env-unknown-type` | `@type` names a type that is not supported |
-| `env-undefined-reference` | `${VAR}` references a variable not declared in the file |
-| `env-cyclic-reference` | `${VAR}` references form a cycle |
-| `env-export-raw-decorator` | the file uses `export` and has a raw (non-commented) decorator |
-| `env-index-access` | `process.env` is indexed (`process.env["X"]`) instead of member access |
-| `env-syntax` | a malformed line, decorator, or duplicate/orphan declaration |
-| `env-duplicate-variable` | the same variable is declared twice |
-| `env-value-invalid` | the value in the `.env` file violates `@type` or a validator |
-| `env-undeclared-variable` | `process.env.X` / destructured `X` is not declared in the `.env` file |
-| `env-not-configured` | `process.env` is used but `security.envFile` is not set |
-| `env-invalid-process-use` | `process` is used as anything other than `process.env` |
-| `env-file-missing` | the configured `envFile` does not exist |
+| `E3147` | a variable has no `@type` declaration |
+| `E3148` | a variable has no value (bare `KEY` or empty `KEY=`) |
+| `E3149` | `@type` names a type that is not supported |
+| `E3150` | `${VAR}` references a variable not declared in the file |
+| `E3151` | `${VAR}` references form a cycle |
+| `E3152` | the file uses `export` and has a raw (non-commented) decorator |
+| `E3144` | `process.env` is indexed (`process.env["X"]`) instead of member access |
+| `E3146` | a malformed line, decorator, or duplicate/orphan declaration |
+| `E3142` | the same variable is declared twice |
+| `E3143` | the value in the `.env` file violates `@type` or a validator |
+| `E3141` | `process.env.X` / destructured `X` is not declared in the `.env` file |
+| `E3140` | `process.env` is used but `security.envFile` is not set |
+| `E3145` | `process` is used as anything other than `process.env` |
+| `E3083` | the configured `envFile` does not exist |
 
 Undeclared-variable errors anchor on the access itself (the member or the destructuring binding), even when the same name is used again later.
 
@@ -566,7 +566,7 @@ $ echo $?
 $ PORT=9999 my-app   # overrides the .env value
 ```
 
-The literal values present in the `.env` file are additionally checked at compile time (`env-value-invalid`), so a bad default is caught during the build.
+The literal values present in the `.env` file are additionally checked at compile time (`E3143`), so a bad default is caught during the build.
 
 A `.env` diagnostic never prints the value it rejects. It names the variable and the rule that failed, and its code frame shows the value as `<redacted>`, not a mask of the same width, which would still publish how many characters the secret has. A failing build writes its diagnostics straight into a CI log, and the code frame prints the line it points at, so a careful message alone would not be enough.
 
@@ -611,6 +611,11 @@ tyrus build [--rotate-seal-key]
                    # compile the project; rotate the sealed-env key when requested
 tyrus run [<path>] [--rotate-seal-key]
                    # compile and run src/main.tyr, or a standalone source file
+tyrus watch [--run | --test | --command <cmd>] [--debounce <ms>] [--clear]
+                   # rebuild whenever a .tyr file or tyrus.json changes; --run restarts
+                   # the program, --test reruns the tests, .tyrusignore lists skipped paths
+tyrus dev [--debounce <ms>] [--clear]
+                   # rebuild and restart the project after every source change
 tyrus fmt [--check] # format source files (use --check to verify without writing)
 tyrus explain <error-code>
                    # explain a public compiler diagnostic, such as E0308
@@ -793,9 +798,9 @@ const positive: f64 = Infinity;
 const negative: f32 = -Infinity;
 const invalid: f128 = NaN;
 
-console.log(isNaN(invalid)); // true
-console.log(NaN === NaN);    // false
-console.log(NaN !== NaN);    // true
+print(isNaN(invalid)); // true
+print(NaN === NaN); // false
+print(NaN !== NaN); // true
 ```
 
 `isNaN(value)` accepts one floating-point value and returns `boolean`. Direct equality cannot identify `NaN`: every equality comparison with it is false, while every inequality comparison with it is true.
@@ -1354,6 +1359,8 @@ const add5 = makeAdder(5); // inferred as `(i32) => i32`
 console.log(add5(3)); // 8
 ```
 
+A function type can declare what the function may throw: `(string) => i32 throws string`. A call through a value of that type has to catch or propagate those errors, like a direct call, and a function that throws cannot be passed where the function type does not declare it (`E3298`). An `async` function reports its errors as a rejection instead, so it fits a function type without `throws`.
+
 Parameters can be annotated as mutable:
 
 ```typescript
@@ -1487,7 +1494,7 @@ Finalizers of the same kind run in LIFO order. On an error exit, `errdefer` fina
 UTF-8 file operations use the same method names as Node.js, with both synchronous and asynchronous variants:
 
 ```typescript
-import { readFile, readFileSync, writeFile, writeFileSync, exists, appendFile } from "tyrus:fs";
+import { readFile, readFileStream, readFileSync, writeFile, writeFileStream, writeFileSync, exists, appendFile } from "tyrus:fs";
 
 writeFileSync("message.txt", "hello from tyrus");
 const message: string = readFileSync("message.txt");
@@ -1514,7 +1521,7 @@ mv("./a.txt", "./b.txt");
 removeAll("./test-dir");
 ```
 
-Functions that can fail recoverably (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `appendFile`) throw an `FsError` with a stable `code` field (e.g. `ERR_FS_NOT_FOUND`, `ERR_FS_PERMISSION_DENIED`) and a human-readable `message`. Wrap them in `try`/`catch` or declare `throws FsError`:
+Functions that can fail recoverably (`readFile`, `readFileStream`, `readFileSync`, `writeFile`, `writeFileStream`, `writeFileSync`, `appendFile`) throw an `FsError` with a stable `code` field (e.g. `ERR_FS_NOT_FOUND`, `ERR_FS_PERMISSION_DENIED`) and a human-readable `message`. Wrap them in `try`/`catch` or declare `throws FsError`:
 
 ```typescript
 import { readFile, type FsError } from "tyrus:fs";
@@ -1595,7 +1602,7 @@ try {
 }
 ```
 
-`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency`, `Low`/`Normal`/`Critical`, `timeout?: u32` in milliseconds), a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory, best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`, the same structured shape as `HttpError`) on failure, `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
+`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency`, `Low`/`Normal`/`Critical`, `timeout?: u32` in milliseconds), a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory, best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`) on failure, `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
 
 `tyrus:os` also exposes the system clipboard:
 
@@ -1681,7 +1688,7 @@ const banner: string = "Ready" |> styleText.yellow.bold;
 "Migrating..." |> styleText(["cyan", "italic"]) |> console.log;
 ```
 
-All three produce a `string`, so the result composes with `+`, `console.log`, and any string API. The text may be dynamic (`styleText("blue", "Hello " + name)`), but the **styles must be string literals**, a style from a runtime variable is a `styletext-non-literal-style` error, and an unknown style name is `styletext-unknown-style`.
+All three produce a `string`, so the result composes with `+`, `console.log`, and any string API. The text may be dynamic (`styleText("blue", "Hello " + name)`), but the **styles must be string literals**, a style from a runtime variable is a `E3272` error, and an unknown style name is `E3273`.
 
 The ANSI codes are computed at compile time; at runtime a small helper applies them only when color is enabled, honoring `NO_COLOR`, `FORCE_COLOR`, and whether stdout is a terminal, so piping to a file or `NO_COLOR=1` produces plain text with no escape codes.
 
@@ -1701,7 +1708,7 @@ const banner: string = figlet("TYRUS", "big") |> styleText.cyan.bold;
 console.log(banner);
 ```
 
-`figlet(text, font?)` returns a `string` and is a pure text transform, so it composes with `styleText`, pipelines, concatenation, `console.log`, and string APIs. The text may be dynamic, but the optional font must be a string literal. The supported fonts are `"standard"`, `"small"`, `"big"`, and `"slant"`; omitting the font uses `"standard"`. Unknown fonts are reported as `figlet-unknown-font`, and runtime font variables are reported as `figlet-non-literal-font`.
+`figlet(text, font?)` returns a `string` and is a pure text transform, so it composes with `styleText`, pipelines, concatenation, `console.log`, and string APIs. The text may be dynamic, but the optional font must be a string literal. The supported fonts are `"standard"`, `"small"`, `"big"`, and `"slant"`; omitting the font uses `"standard"`. Unknown fonts are reported as `E3277`, and runtime font variables are reported as `E3276`.
 
 ### Interactive prompts (`tyrus:cli`)
 
@@ -1730,21 +1737,22 @@ The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keep
 The native `tyrus:http` module provides a method-aware router. Routes use declarative option objects: schemas live in ordinary tyrus interfaces, the route points at those schemas, and the native runtime handles routing and concurrent HTTP connections asynchronously.
 
 ```typescript
-import { createRouter, HttpError, HttpReply, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     status: string;
 }
 
 const app: HttpRouter = createRouter();
-app.cors({
+const cors: CorsOptions = {
     origin: ["http://localhost:5173"],
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "QUERY"],
     allowedHeaders: ["Content-Type", "Authorization"],
     exposedHeaders: [],
     credentials: true,
     maxAge: 86400
-});
+};
+app.cors(cors);
 app.get("/health", {
     response: {
         200: HealthResponse
@@ -1753,26 +1761,142 @@ app.get("/health", {
         reply.status(HttpStatus.Ok).send({ status: "ok" });
     }
 });
-app.listen(3333);
+try {
+    app.listen(3333);
+} catch (error: HttpError) {
+    console.error(`${error.code}: ${error.message}`);
+}
+```
+
+`app.listen(port)` blocks until the server stops. Binding a port fails for reasons a program can see coming (the address is taken, the port is privileged), so a failed start throws `HttpError` rather than ending the process, and the caller decides between another port and giving up. `HttpError` carries a stable `code` to compare against and a readable `message` that is never parsed; both are fixed text, so neither allocates on the failure path. The codes are `ERR_HTTP_LISTEN` for a start that never bound, `ERR_HTTP_TLS` for a certificate or key that could not be used, `ERR_HTTP_CONNECTION` for a server that stopped accepting connections, and `ERR_HTTP_SHUTDOWN` / `ERR_HTTP_SHUTDOWN_TIMEOUT` for a close that could not be performed or had to cut live requests. Import `HttpError` to catch it. A rejected `app.cors(...)` configuration still ends the process, because serving with no CORS layer is not a state the caller can choose.
+
+`app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface; `"127.0.0.1"` is how a program that should only answer locally says so. `requestTimeout` is a duration string bounding one request end to end, covering the body read and the handler, after which the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once; an arriving request waits for a permit, and `requestTimeout` is what keeps that wait finite. `maxConnections` bounds how many connections are open at once, which is a different number: a connection costs a descriptor, a read buffer and a task from the moment it is accepted, before it has sent anything a request limit could count, and past the limit the server stops accepting, leaving the waiting connections in the operating system's backlog rather than in the server. It is unset by default, unlike the header clock and cap, because the number that is generous on one machine exhausts the descriptor limit on another. `shutdownTimeout` bounds how long a close waits for the requests still running. `headerTimeout` and `maxHeaderSize` bound the connection rather than the request, and both are already on without being written (10 seconds and 64 KiB): a client that opens a connection and sends its headers one byte at a time never produces a request, so nothing a route or `requestTimeout` can see ever runs while the connection slot stays occupied, and a few hundred of those exhaust a server that answers real traffic in milliseconds. The clock covers only the header block, because a slow body is already bounded by `requestTimeout`; the size cap covers the request line and the headers together. Neither accepts a value that turns it off, because the disabled state of each is the attack it exists to stop, and `maxHeaderSize` has a floor of `"8kib"`, the smallest header block the parser will run with. `keepAlive` decides whether a connection may carry more than one request and is on without being written; turning it off answers every request with `Connection: close`, which is worth doing behind a proxy that pools its own connections. There is no separate idle timeout, because `headerTimeout` covers every request on a connection rather than only the first and so already bounds an idle one. `tls` serves HTTPS from a certificate chain and private key given as paths, both read when the server starts, so a missing file, an unreadable one, or a key that does not belong to its certificate stops the server with `ERR_HTTP_TLS` before the port is bound rather than after clients start failing to connect; the protocol floor is TLS 1.2 by construction, since the versions below it are not implemented at all. When `tyrus.json` sets `"development": { "https": true }` and the program runs with `TYRUS_ENV=development`, a server started without `tls` serves HTTPS with a `localhost` certificate signed by a local development certificate authority, created once in the user configuration directory (`tyrus/dev-https`, or `TYRUS_DEV_HTTPS_DIR`), announced on stderr and reused, so it only has to be trusted once; installing it as trusted is left to the developer, and in any other environment the setting does nothing. The options are written inline because the duration format is parsed during compilation, next to `bodyLimit` and the route's own `rateLimit.timeWindow`.
+
+`fetch` is the client half of `tyrus:http`. It sends one request and reads the answer, and a status is not a failure: `404` and `500` arrive as an ordinary response with `ok` false, because the request reached a server and got an answer, and collapsing that into the same rejection a DNS failure produces would leave a program unable to tell "the server said no" from "there was no server". What rejects is never getting an answer, as an `HttpError` whose `code` says which: `ERR_HTTP_FETCH_DNS` when the name does not resolve, `ERR_HTTP_FETCH_CONNECT` when the host refuses, `ERR_HTTP_FETCH_TLS` when the handshake fails, `ERR_HTTP_FETCH_TIMEOUT`, `ERR_HTTP_FETCH_REDIRECT`, `ERR_HTTP_FETCH_BODY_TOO_LARGE` and `ERR_HTTP_FETCH_URL`. The first three are separate because they call for different things: a name that does not resolve is usually a typo or a stale configuration, a refused connection is often transient and worth retrying, and a handshake that fails will not be fixed by retrying. Connections are reused across requests to one host. The response carries `status()`, `ok()`, `header(name)` as a `string?`, `text()` and `bytes()`; the body is read into memory when the request finishes, bounded by `maxBodySize` before a byte of it is kept (8 MB by default), so the two body views are two readings of one body rather than two copies of it. `close()` releases it. `json<T>()` reads that body through the decoder a `T.fromJson(text)` uses, so a response and a string carrying the same document cannot disagree about what it says, nor about which field is wrong when it is: the failure is the same `Result<T, JsonError>`, with the same code and the same path. Options are written at the call, because `timeout` and `maxBodySize` are read during compilation, the same rule `listen` options and `bodyLimit` follow.
+
+`fetch.stream(url, options?)` is the explicit progressive alternative. It resolves with `HttpClientStreamResponse` after the status and headers arrive; `await response.stream()` returns a bounded `ReadableStream<u8[]>`, so a slow reader applies backpressure rather than collecting the transfer in memory. Once that reader exists, `response.close()` releases only the response head and the reader can finish the transfer; closing the reader abandons it. Closing a response before obtaining a reader cancels the transfer. `fetch(...)` remains buffered and continues to return `HttpClientResponse`.
+
+`FetchOptions.bodyStream` sends a `ReadableStream<u8[]>` progressively. It remains separate from textual `body`, and the transport pulls its source only as the connection can accept each chunk, carrying backpressure to the original producer. Uploading this way does not change the response contract: `fetch(...)` and every verb still resolve to buffered `HttpClientResponse` values.
+
+A streamed request body is one-shot and cannot be replayed. If `fetch.stream(...)` or `FetchOptions.bodyStream` receives a redirect, the client preserves the 3xx response and does not issue a second request; inspect `status()` and `header("location")` if the program wants to decide what to do next.
+
+`app.ws(path, { handler, origins?, subprotocols?, maxMessageBytes? })` turns a route into a WebSocket, and `connectWebSocket(url, protocols?)` opens one to a `ws://` or `wss://` server. Both ends get the same `WebSocket`: `receive()` resolves with one whole `WebSocketMessage` (its `binary` flag and its `text` or `bytes`) or with no message once the peer closed, and `closeCode()` then returns the code sent by that peer or no value for an unclean end. `sendText(text)` and `sendBytes(data)` resolve once the connection took the message, so a fast sender waits for a slow peer, and `close(code?, reason?)` ends the connection, with `1000` by default or a code between `3000` and `4999`. `stream()` hands binary message I/O to `DuplexStream<u8[], u8[]>`: every chunk is exactly one complete binary message, direct message operations then reject with `ERR_HTTP_WS_STREAMED`, and closing its writable side leaves its readable side open through the peer's close handshake. `server.close()` closes open sockets with `1001` and waits for their handlers within `shutdownTimeout`. The handler is `(socket: WebSocket) => Promise<void>` and the connection closes when its Promise settles. `preHandler` runs the same named `(request: HttpRequest) => HttpResponse | true` functions an HTTP route takes against the upgrade request, so cookies and headers can refuse a connection before it is accepted, and upgrades count against the server's `rateLimit`. Without `origins` only the server's own browser origin may connect; the runtime answers pings and sends a heartbeat ping every 30 seconds, ending a peer that misses the following probe. A message above `maxMessageBytes` (1 MB by default) fails its `receive`, failures reject with `HttpError` codes such as `ERR_HTTP_WS_CLOSED` and `ERR_HTTP_WS_MESSAGE_TOO_LARGE`, and the client resolves destinations through `app.fetchPolicy(...)` exactly as `fetch` does.
+
+`app.docs({ path?, title?, version?, description?, preHandler? })` publishes an OpenAPI 3.1 document at `<path>/openapi.json` and a Swagger UI page at `<path>` (`/docs` by default). The document is built during compilation from each route's declared contract: path parameters, the `params`, `query`, `headers` and `cookies` schemas, the body by content type, and the type of every status in `response`, with interfaces and enums as named schemas. Nothing is published until a program calls it, a route registered after the call still appears, `preHandler` guards every path it adds, and the Swagger UI files are served by the program itself, so the page works offline.
+
+```typescript
+import { fetch, FetchOptions, HttpClientResponse, HttpError, HttpHeader } from "tyrus:http";
+
+const answer: HttpClientResponse = await fetch.post("https://example.com/users", {
+    headers: [{ name: "content-type", value: "application/json" }],
+    body: "{\"name\": \"Ada\"}",
+    timeout: "10s",
+});
+console.log(answer.status(), answer.ok());
+console.log(answer.text());
+answer.close();
+```
+
+The verbs hang off `fetch` itself: `fetch.get(url)`, `fetch.post(url, options)`, and the same for `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` and `trace`. They are not exported on their own, because `import { get, post }` would put those names in the scope of every file that wanted one, and `get` is a name a program has its own uses for. The verb is the only way to name a method: `FetchOptions` has no `method` field, so a plain `fetch(url, options)` sends `GET` and everything else is a verb. Writing `method` anyway is refused with a message that names the verb to use. A program is free to name its own value `fetch`, and then the methods are its own.
+
+```typescript
+await fetch.get(url);
+await fetch.post(url, { body: payload });
+await fetch.delete(url);
+```
+
+`app.fetchPolicy(options)` says where `fetch` is allowed to go. Nothing is refused until a program writes it: talking to `10.0.0.5` or to `localhost` is ordinary, and a runtime that refused it by default would teach its author to switch the protection off entirely. `denyPrivate` refuses destinations only reachable from inside (loopback, the private ranges, link-local, and the rest of the space no host on the public internet answers on), and `allow` is an exemption list rather than an allowlist: it names hosts that may be reached even though their address would be refused, so adding an entry can only widen what a program reaches. The policy exists for one shape of program, a route that hands `fetch` a URL the client chose: the request then leaves from inside the network, so it reaches whatever the network was protecting, and `169.254.169.254` is the cloud metadata service, which answers credentials to anyone who can reach it. A destination is judged by the address it resolves to rather than by how it is spelled, because nothing stops a public name from resolving to a private address and a policy that trusted the spelling would approve the metadata service the moment someone pointed a domain at it; for the same reason every hop of a redirect is checked like the first, since a redirect names a destination the program never wrote. A refused destination rejects with `ERR_HTTP_FETCH_BLOCKED`, its own code rather than the one an unresolvable name produces.
+
+```typescript
+const app: HttpRouter = createRouter();
+app.fetchPolicy({ allow: ["internal.example.com"], denyPrivate: true });
+```
+
+The server-wide rate limit is not one of these options. It is a policy of the server rather than of the connection, so it is set on the router with `app.rateLimit({ max: 100, timeWindow: "1 minute" })`, beside `app.cors(...)` and `app.trustedProxies(...)`: a reader of the router sees everything the server enforces in one place, while `listen` keeps to the address and the connection. A limit that has to be repeated on every route is one some route will end up missing, so the router is where a limit belongs by default; a route that declares `config.rateLimit` still counts against its own.
+
+```typescript
+app.listen(3000, {
+    host: "127.0.0.1",
+    requestTimeout: "30s",
+    maxConcurrentRequests: 1024,
+    maxConnections: 4096,
+    headerTimeout: "10s",
+    maxHeaderSize: "32kib",
+    keepAlive: true,
+    tls: { cert: "certs/server.crt", key: "certs/server.key" },
+});
+```
+
+Security headers are written the way every other response header is, with `reply.header(name, value)`. There is no preset that adds them, so what a browser receives is what the handler wrote. The four worth knowing are `x-content-type-options: nosniff`, which stops a browser from second-guessing the content type and so from treating a JSON response as script; `referrer-policy: no-referrer`, which keeps request paths, and the identifiers an API puts in them, out of the `Referer` sent to whatever the response links to; `x-frame-options: DENY`, which refuses framing so the response cannot be the invisible layer of a clickjacking page; and `cross-origin-resource-policy: same-origin`, which refuses embedding by another origin. The editor offers all four by name, with their values, inside `reply.header("`. Two more are offered but left to the application: `content-security-policy`, because a policy generic enough for every application either protects nothing or breaks the page, and `strict-transport-security`, because it is a promise about TLS and sending it over plain HTTP asks a browser to refuse the connection that works. None of this makes an application safe from cross-site scripting: these headers reduce what a browser does with a response, not what the application puts in one. A response the router produced on its own, such as a `404` for an unmatched path, ran no handler and so carries none of them.
+
+`app.start(port, options?)` binds the same way and fails the same way, but returns an `HttpServer` instead of blocking, which is what makes a server stoppable from inside the program. `server.port()` is the port actually bound, the only way to learn it after asking for `0`; `server.close()` stops accepting new connections and settles once the requests already running have finished; `server.closed()` settles the same way without asking for the close. `shutdownTimeout` bounds how long `close` waits, and bounds the requests themselves: past the deadline the connections still open are ended, which truncates whatever they were sending. The cut is deliberate, because a request that has passed the deadline is one that did not finish in the time the program allowed, and the alternative to cutting it is a process a single stuck handler can keep alive forever. Without a `shutdownTimeout` the wait is unbounded and nothing is cut. A close that had to cut requests rejects with `HttpError` carrying `ERR_HTTP_SHUTDOWN_TIMEOUT`: a shutdown that ended live requests is not the graceful stop the program asked for, and a program setting an exit code or reporting to an orchestrator has no other way to learn the difference. Not catching it stops the program there, with the code and message on stderr and a non-zero exit status. Releasing the handle does not stop the server, so a handle that goes out of scope leaves the process serving, exactly as `listen` does. A running server, started with `listen` or `start`, also closes this way on its own when the process receives SIGINT or SIGTERM, then the process ends with `0` when every request finished or `1` when `shutdownTimeout` cut some; a second signal ends it at once with `130` or `143`, and a program that serves nothing keeps the default.
+
+```typescript
+const startServer = (): HttpServer => {
+    const app: HttpRouter = createRouter();
+
+    try {
+        return app.start(3000, { host: "127.0.0.1", shutdownTimeout: "10s" });
+    } catch (error: HttpError) {
+        console.error(`${error.code}: ${error.message}`);
+        process.exit(1);
+    }
+};
+
+const main = async (): Promise<void> => {
+    const server: HttpServer = startServer();
+    console.log(server.port());
+    await server.close();
+};
 ```
 
 `HttpStatus` is a native enum exported by `tyrus:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
 
-`HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers may be synchronous with `(request, reply): void` or asynchronous with `(request, reply): Promise<void>`; an async inline handler may omit the return annotation and infer `Promise<void>`. The HTTP runtime waits for the returned Promise without blocking an Axum worker before finalizing the response. Controllers send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. `HttpStatus.NoContent` uses `send()` with no body.
+`HttpReply<T>` is the typed response helper used by controllers. HTTP route handlers may be synchronous with `(request, reply): void` or asynchronous with `(request, reply): Promise<void>`; an async inline handler may omit the return annotation and infer `Promise<void>`. The HTTP runtime waits for the returned Promise without blocking an Axum worker before finalizing the response. Controllers send responses with one reply chain such as `return reply.status(HttpStatus.X).send(value)`. `reply.status(HttpStatus.X).send(value)` validates `value` against the route response schema before sending it. A status declared as `StreamBody` may instead call `reply.status(HttpStatus.X).stream()`, which opens a `WritableStream<u8[]>` and starts sending bytes before the async handler settles. Statuses that cannot carry a body (`1xx`, `204`, `205`, and `304`) must declare `void` in the route response map and use `send()` with no body; clients receive the HTTP status and an empty body, never a serialized `void` value.
 
-Reply metadata can be prepared before the status/send pair with `reply.setCookie(name, value)` and `reply.clearCookie(name)`, for example `reply.setCookie("session", token).status(HttpStatus.Ok).send(data)`. Cookie options are not part of this phase yet.
+Reply metadata can be prepared before the status/send pair with `reply.header(name, value)`, `reply.appendHeader(name, value)`, `reply.removeHeader(name)`, `reply.type(value)`, `reply.setCookie(name, value, options?)`, `reply.clearCookie(name)`, `reply.setCookies(cookies)`, and `reply.clearCookies()`. `setCookies` takes an `HttpCookie[]` (`name`, `value`, `options?`) and writes every cookie or none, and `clearCookies` expires every cookie the request sent. `header` replaces a value and `appendHeader` adds one. Pass `{ cache: { etag, weak?, lastModified?, control? } }` as the optional second argument of `send` to attach a validated ETag, an HTTP date from an `Instant`, and `Cache-Control`; the runtime supplies ETag quotes, and `weak: true` is only for an intentional weak validator. Header and cookie names and values are validated: a name written as a literal is checked at compile time, with the error pointing at the literal, and a name built at run time is checked at the native boundary, where a rejection is reported to stderr and the header or cookie is not sent. Framing headers (`connection`, `content-length`, and `transfer-encoding`) and `set-cookie` are protected and cannot be set or removed by a handler. Use the cookie methods for cookies. `CookieOptions` can set `domain`, `path`, `maxAge`, `secure`, `httpOnly`, and `sameSite`; `sameSite` is restricted to `"lax" | "strict" | "none"`, and `"none"` requires `secure: true`. Responses default to `application/json; charset=utf-8` unless `type(...)` sets another content type.
 
-`HttpError` is the expected HTTP error value exported by `tyrus:http`. Controllers end expected error paths with `reply.error(HttpError.NotFound("User not found"))` or `reply.error(HttpError.custom(HttpStatus.Conflict, "email_already_exists", "Email already exists"))`. The runtime sends expected errors as JSON with `statusCode`, `error`, and `message`, and `HttpError.custom` validates literal `errorCode` values as snake_case ASCII. Unexpected handler failures are logged to stderr and returned to the client as a generic `500` JSON error without internal details.
+Error response schemas belong to the application. A service returns domain data or throws a domain error without depending on HTTP; a controller maps that outcome to a declared response schema and `reply.status(HttpStatus.X).send(...)`. Clients receive the HTTP status separately from the JSON body, so application responses do not duplicate it. Unexpected handler failures are logged to stderr and returned to the client as a generic `500` JSON error without internal details.
 
-The checker verifies controller flow before and after suspension: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, and each handler can call `status()` and `send()` only once.
+The checker verifies controller flow before and after suspension: every success path must send a response, `reply.status(...)` must be followed by `.send(...)`, `.send(...)` must be preceded by `reply.status(HttpStatus.X)`, and each handler can call `status()` and `send()` only once. The status is not optional: the response slot starts at `500`, so a `send` without a status would serve the success body under a failure status.
 
-Custom response headers are not configurable in this API phase; HTTP responses are sent as JSON with the default JSON content type.
+A handler declared in another module is referenced by name, as `handler: getUser`. The module that registers the route resolves the handler against its own signature, so every type that signature names must be imported there as well, including a request type alias the route file never writes. When a route declares more than one response status, the handler annotates `HttpReply<A | B>` with the union of the declared schemas, in any order.
 
-`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `trace`, and `all`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. The old `router.method(path, handler)` form is no longer the public API.
+`HttpRouter` supports `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `connect`, `query`, and `trace`. The public route API expects `router.method(path, options)`, where `options.handler` is required and `options.response` declares the status-code response schemas. `HEAD` answers what the equivalent `GET` would: the same status, the same headers including a `Content-Length` describing the body that was built and withheld, and no body. The old `router.method(path, handler)` form is no longer the public API.
 
-Route options may declare `params`, `query`, `headers`, `cookies`, and `body` schemas. The runtime extracts those request parts before the controller runs, parses them as flat JSON-compatible objects, and returns a structured HTTP `400` response with `statusCode`, `error`, `message`, and `issues` when parsing, conversion, or Validator Decorations fail. Path params use `:name` route segments and must match the `params` schema.
+Route options may declare `params`, `query`, `headers`, `cookies`, and `body` schemas. The runtime extracts those request parts before the controller runs and returns an HTTP `400` response with `statusCode`, `code`, `message`, and an `issues` array when parsing, conversion, or Validator Decorations fail. The rejection names the channel that failed, such as `Invalid request query`, and each entry in `issues` carries the `field`, the `validator` that rejected it, and a `message`: a `@minLength(2)` failure on `name` reports `{ "field": "name", "validator": "@minLength(2)", "message": "value must contain at least 2 characters" }`. A request rejected before any decoration ran, such as one whose body is not JSON, has an empty `issues`. Path params use `:name` route segments and must match the `params` schema.
 
-Route options may also include a typed `config` object with per-route settings. Both `config` and each of its keys are optional, but a key that is present must be complete. `config.bodyLimit` is a string byte size that overrides the server default request body limit (2 MB): sizes follow the `bytesize` convention where decimal units (`kb`, `mb`, `gb`) are powers of 1000 and binary units (`kib`, `mib`, `gib`) are powers of 1024, and `"off"` disables the limit entirely (accepting any body size, a deliberate denial-of-service tradeoff, use it only for trusted internal routes). A request body over the effective limit is rejected with HTTP `413`. `config.rateLimit` declares `max` (an integer request count) and `timeWindow` (a duration string such as `"1m"`, `"30s"`, `"500ms"`, or the verbose `"10 seconds"`); both keys are required when `rateLimit` is present. The `bodyLimit` and `timeWindow` string formats are validated at compile time. `config.rateLimit` is validated but not yet enforced at runtime.
+An unexpected field is refused only in `body`, which is written by the sender for this route. The other channels always carry more than a schema names: every request has `host`, `user-agent` and `accept`, and a browser adds cookies of its own, so `params`, `query`, `headers` and `cookies` read the fields they declare and ignore the rest.
+
+A route that declares `body` reads JSON, so a request whose `Content-Type` is another media type is refused with `415` and an `Accept: application/json` header. A vendor type that still carries JSON, such as `application/vnd.api+json`, is read. A request that declares no content type is read as before, and a route with no `body` schema does not inspect the media type at all.
+
+Testing a field proves it present for the rest of that branch, so `if (request.body.nickname)` reads it as a `string` where the schema declares `string?`. This holds for any path over an immutable binding, in HTTP or not: a mutable root could be reassigned between the test and the read, so it stays optional there.
+
+A request schema field may be optional. `nickname?: string` reads as three outcomes rather than two: present, absent, and wrong. An absent field yields the empty value, which `??` and `?.` read as usual, while a field of the wrong type is still a `400`. Optional request fields hold scalars today, because absence is told apart by the value reader and the nested and array readers have no equivalent yet; a response schema may leave out a field of any supported type, since writing one only has to omit it. Narrowing an optional field gives the value it holds, with everything that value has: inside `if (request.query.tag)` the field is a `string`, so `request.query.tag.length` and `request.query.tag.toUpperCase()` read as they would on any other string.
+
+A schema field may be an enum, and the value that crosses the wire is the value the member declares: `Role.Admin = "admin"` is the JSON string `"admin"`, `Level.High = 9` is the number `9`. Nothing maps a number to its member name on the way out, because then the value in the program and the value on the wire would be two different things. Reading is where this earns its keep: a value of the right type that is not a declared member is refused with `400`, so the wire cannot hand the program a `Level` holding `5` that no `switch` over it would match. An enum whose members carry payloads is not accepted, having no single value to be, and the refusal names the field and says why. A schema field may also be a discriminated union, in both directions: it goes out as the object its live variant is, and comes back with the discriminant choosing the variant. A body whose discriminant names no declared variant is refused with `400`, exactly like a value of the wrong type, because the wire cannot hand the program a variant it never declared.
+
+A route may answer with text instead of a JSON object by declaring `TextBody` as its response, imported from `tyrus:http` like any other type the module exports. `send` then takes a `string`, and the body is that string as it was written, with `content-type: text/plain; charset=utf-8` unless `reply.type(...)` says otherwise. The declaration decides, not the value: a `TextBody` route refuses an object and an object route refuses a string, so what a route answers with stays readable from the route rather than from the handler's last line.
+
+A route may answer with bytes instead of text or JSON by declaring `BytesBody`, and it may read them the same way with `body: BytesBody`. `send` then takes a `u8[]`, `request.body` is a `u8[]`, and the bytes cross the wire exactly as they are: no encoding, no replacement characters for what is not text, and `content-type: application/octet-stream` unless `reply.type(...)` names the format. `body: TextBody` is the same for text, handing the handler the body as a `string` rather than an object. `StreamBody` is the explicit progressive alternative: `body: StreamBody` exposes `request.body` as a bounded `ReadableStream<u8[]>`, while `response: { 200: StreamBody }` accepts one in `reply.send` or opens a bounded `WritableStream<u8[]>` with `reply.stream()`. The writer starts the response immediately and preserves backpressure from the socket while an asynchronous handler keeps producing chunks. A response never buffers or synthesizes a content length; when its content type is compressible, negotiated Brotli or gzip runs through one continuous encoder while chunks leave the response. All three are declared in the route rather than inferred from a content type the sender chose, and are refused anywhere other than `body` and `response`: they describe a body, and `params`, `query`, `headers` and `cookies` are name-value pairs with no single text or byte string to be. A route reading a shapeless body accepts any content type, since there is no format for the sender to disagree with.
+
+A route reads a `multipart/form-data` body by declaring `body: MultipartBody`, and `request.body` is then a `MultipartPart[]`. Each part carries `name`, the optional `fileName` and `contentType`, and `bytes`. The optionals are optional because absence is a real state: a plain text field of a form has no file name, and a sender is allowed not to say what a part contains. A file name is reduced to its last segment before the program sees it, so a sender cannot make one escape a directory the program chooses. A body that is not multipart, or one whose content type is missing entirely, is refused with `415`, since the boundary lives in that header; one that does not parse is `400`; and one carrying more parts, or a larger part, than the route accepts is `413`. Parts are held in memory and bounded by `bodyLimit` before a byte is read, so `MultipartBody` is a request-only type: it never appears in a `response`.
+
+Only `body` is JSON written by the sender. Path params, query, headers and cookies carry text: `?limit=25` is two characters on the wire, and `/users/123` says nothing about whether `123` is an identifier or a count. The declared schema decides how that text is read, so `id: string` accepts `/users/123` and `limit: i32` reads `?limit=25` as a number, while `?limit=abc` is rejected. A JSON body stays strict: `{"limit": "25"}` does not satisfy `limit: i32`.
+
+Route options may declare `preHandler` as an array literal of named synchronous functions. Import `HttpRequest` and `HttpResponse` when declaring one. Each pre-handler receives the raw `HttpRequest` and returns `HttpResponse | true`: return `true` to continue to the next pre-handler or controller, or return an `HttpResponse` to stop the chain and send it immediately. The callback table is fixed at compile time, and applies to both named routes and `fallback`.
+
+Every request has an immutable `request.id`, encoded as compact unpadded Base64URL. The server returns that same value in `x-request-id`. `app.listen(port, { logger: true })` additionally writes one structured access event to stderr containing only the request ID, method, path, status, and duration; logging is disabled by default, so a server that does not enable it does no logging work. A server setup may independently opt into `app.onResponse(namedHook)`: each named synchronous hook receives immutable `HttpAccessLog` metadata (`requestId`, `method`, `path`, `status`, and `duration: Duration`) once the response body finishes or is discarded, including a streamed body, and cannot alter the response.
+
+When a handler produces a response that does not satisfy the schema its route declared, the client receives a generic `500` with `code: "internal_server_error"` and nothing else: it did not cause the failure, cannot act on it, and the field names involved describe the server's own schema rather than anything the client sent. The field and the rule that failed are written to stderr instead, where the operator who can fix it will see them. This is deliberately not the `400` contract, whose body does name the field and the rule, because there the failure is the client's to correct.
+
+Route options may also include a typed `config` object with per-route settings. Both `config` and each of its keys are optional, but a key that is present must be complete. `config.bodyLimit` is a string byte size that overrides the server default request body limit (2 MB): sizes follow the `bytesize` convention where decimal units (`kb`, `mb`, `gb`) are powers of 1000 and binary units (`kib`, `mib`, `gib`) are powers of 1024, and `"off"` disables the limit entirely (accepting any body size, a deliberate denial-of-service tradeoff, use it only for trusted internal routes). A request body over the effective limit is rejected with HTTP `413`. A request whose body cannot be framed is refused before that body is read: carrying both `content-length` and `transfer-encoding` gives the message two possible ends, and every hop is free to believe a different one, which is what request smuggling exploits, so it is answered `400` with `ambiguous_framing` rather than resolved by guessing. A body that is framed but unreadable, such as chunked data that does not parse, is `400` with `malformed_body`; only a body past the size limit is `413`. `config.rateLimit` declares `max` (an integer request count) and `timeWindow` (a duration string such as `"1m"`, `"30s"`, `"500ms"`, or the verbose `"10 seconds"`); both keys are required when `rateLimit` is present. `globalMax` optionally caps all identities together. `ban` optionally counts consecutive requests that exceed an identity's own limit, returning `403` with `rate_limit_banned` after the configured count; `ban: 0` bans on the first exceeded request, and `banWindow` defaults to `timeWindow`. Global exhaustion never adds a ban strike. It replaces `app.rateLimit(...)` for this route rather than adding to it, so a route can be looser as easily as stricter than the server-wide default. The `bodyLimit`, `timeWindow`, and `banWindow` string formats are validated at compile time. The runtime enforces `rateLimit` with a token bucket per route and client address before it reads the request body, bounds its in-memory bucket set, and returns `429` with `Retry-After` when the limit is exhausted. A full bucket table evicts its oldest inactive buckets rather than refusing a client it has not seen, so filling the table from many addresses cannot turn the limiter into a denial of service; a bucket serving a ban is kept whatever its age, since a banned request never reaches the clock and would otherwise be evicted first.
+
+The client address is the connection's peer. `app.trustedProxies([...], identityHeader?)` lists the peers whose forwarding headers the server believes, as addresses (`10.0.0.1`) or networks in CIDR form (`10.0.0.0/8`). Behind a listed proxy the server reads the forwarding headers instead, walking each from the right and skipping hops that are themselves trusted: the first address that is not is the closest one the trusted chain vouched for. `Forwarded` and `X-Forwarded-For` are both read and both have to name the same client, because a proxy usually writes one and does not strip the other, so believing either alone would let a caller send the spare header and choose its own identity; when they disagree the request counts against the peer. Pass `identityHeader` when that proxy uses another address header, such as `"x-client-ip"`; it replaces the standard headers, is then the only one read, accepts a comma-separated address chain, and remains ignored until the connection peer is trusted. From any other peer those headers are ignored, because a client can write them, and believing them would let one caller present a new address per request and never reach a limit. One malformed entry rejects the whole list rather than silently dropping a network. `app.csrf({ cookie, header })` adds an opt-in double-submit CSRF check for cookie-authenticated requests: unsafe methods require the named cookie and header to match, otherwise the server responds with `403` and `csrf_invalid`. It does not issue or bind tokens, so the authentication boundary must generate an unpredictable token, keep it in a secure host-only cookie, and send it in the configured header; bearer-token APIs should leave the policy off.
+
+```typescript
+app.trustedProxies(["10.0.0.0/8", "::1/128"], "x-client-ip");
+```
 
 ```typescript
 app.post("/users/:id", {
@@ -1830,7 +1954,7 @@ app.get("/users/:id", {
 });
 ```
 
-`cors` installs CORS middleware over the complete router. Origins, methods, and header names use typed string arrays. `exposedHeaders` may be empty and `maxAge` uses seconds. Wildcards are accepted as `["*"]`, but cannot be combined with `credentials: true`, in accordance with browser CORS rules. Preflight `OPTIONS` requests are handled by the middleware before route dispatch.
+`cors` installs CORS middleware over the complete router. Origins and header names use typed string arrays; `methods` is restricted to the standard uppercase HTTP method literals, so a misspelling is a type error. `allowedHeaders` intentionally remains `string[]` so applications can authorize custom request headers. `exposedHeaders` may be empty and `maxAge` uses seconds. Preflight `OPTIONS` requests are handled by the middleware before route dispatch. Wildcards are accepted as `["*"]` in `origin` and `allowedHeaders`, but not beside `credentials: true`: a browser refuses that pair outright rather than narrowing it, so every credentialed request would fail, and the compiler reports it at the `"*"` that caused it. Origins are checked while they are still literals, whether written inline or through a named `CorsOptions` value: a browser sends `Origin: <scheme>://<host>[:<port>]` and nothing else, so an entry with a path, a query, a trailing slash or no scheme is compared against a value that can never contain one and silently matches nothing. An entry that carries a path gets a Quick Fix that cuts it; a missing scheme does not, because `http` and `https` are different origins and a guess would produce a rule that looks right and matches nothing. An empty `origin` list is refused for the same reason it would be useless. The runtime enforces the same rules again for values that are not literals.
 
 On successful startup, the server prints a terminal-linkable URL:
 
@@ -1854,7 +1978,7 @@ The generated executable links the native `tyrus-runtime` static library. The ru
 
 #### HTTP diagnostics and API lint rules
 
-The compiler and `tyrus-lint` share the same resolved analysis before diagnostics reach the terminal or the Language Server. HTTP handlers use stable diagnostic codes: `http-reply-required` when a route handler does not accept the required `reply` parameter, `http-missing-response` when a success path can return without sending a response, `http-missing-send` when `reply.status(...)` is not completed with `.send(...)`, `http-response-already-sent` when a handler sends more than one response, `http-status-already-set` when the status is assigned more than once, `http-no-raw-status-code` when `reply.status(200)` is used instead of `reply.status(HttpStatus.Ok)`, and `http-invalid-error-code` when `HttpError.custom` receives an invalid literal `errorCode`.
+The compiler and `tyrus-lint` share the same resolved analysis before diagnostics reach the terminal or the Language Server. HTTP handlers use stable diagnostic codes: `E3108` when a route handler does not accept the required `reply` parameter, `E3100` when a success path can return without sending a response, `E3102` when `reply.status(...)` is not completed with `.send(...)`, `E3104` when a handler sends more than one response, `E3103` when the status is assigned more than once, and `http-no-raw-status-code` when `reply.status(200)` is used instead of `reply.status(HttpStatus.Ok)`.
 
 API architecture lint rules are configured through `tyrus-lint.json`. Implemented API rules include `route-no-business-logic`, `controller-no-try-catch`, `service-no-reply`, `repository-no-http-error`, `no-layer-skip`, `no-upward-imports`, `api-no-verb-in-path`, `api-prefer-resource-nouns`, `api-prefer-plural-resources`, and `http-no-raw-status-code`. Database-specific repository rules are intentionally deferred until the native database API is defined.
 
@@ -1884,7 +2008,7 @@ Synchronous cryptographic failures caused by untrusted input throw a catchable `
 
 tyrus uses TypeScript-style `interface` declarations as native nominal structs. Object literals and field access keep familiar TypeScript syntax, while the compiler gives each interface a stable LLVM struct layout. The fields are stored widest-alignment-first rather than in the order they are written, so the padding a narrow field would force in front of a wide one disappears, `{ ok: boolean; id: i64; scale: u8; value: f64; stale: boolean; sequence: i32 }` is 40 bytes as written and 24 as stored. The order is a storage decision and is never observable: fields are used by name, an object literal evaluates its fields in the order it lists them, and printing a value shows them in the order the interface declares them. Interfaces that a `tyrus:*` module shares with the runtime keep the order they declare, because there the field order is a contract with native code:
 
-Named data interfaces also receive automatic data methods without annotations: `copy(): Type`, `equals(other: Type): boolean`, `toString(): string`, `toJson(options?: { pretty: boolean }): string`, and `Type.fromJson(text: string): Result<Type, JsonError>`. `copy()` creates an independent structural copy; `equals()` compares eligible fields structurally, including optional fields; `toString()` preserves declared field order, renders absent optional fields as `None`, and renders nested values recursively; and the JSON methods encode or validate and reconstruct data using stable `JsonError` codes. `toJson()` uses compact JSON with a space after each colon, while `pretty: true` uses four-space indentation. A behavior method with the same instance name takes precedence.
+Named data interfaces also receive automatic data methods without annotations: `copy(): Type`, `equals(other: Type): boolean`, `toString(): string`, `toJson(options?: { pretty: boolean }): string`, and `Type.fromJson(text: string): Result<Type, JsonError>`. `copy()` creates an independent structural copy; `equals()` compares eligible fields structurally, including optional fields; `toString()` preserves declared field order, renders absent optional fields as `None`, and renders nested values recursively; and the JSON methods encode or validate and reconstruct data using stable `JsonError` codes. `toJson()` uses compact JSON with a space after each colon, while `pretty: true` uses four-space indentation. Keys are written in sorted order, not declaration order, so the same data always produces the same text, and a `decimal` is written in plain notation, the same text it prints as (`12.50d` writes as `12.5`), with every digit preserved. A field holding a discriminated union is written as the object its live variant already is, with no envelope, because the discriminant field is what tells a reader which variant it got; `fromJson` reads one back by that discriminant, and refuses a discriminant naming no declared variant with `ERR_JSON_UNKNOWN_VARIANT`. A behavior method with the same instance name takes precedence. `copy()` is not limited to named interfaces: it exists on every value that owns a buffer, which is every type that is not `Copy` (`string`, arrays, tuples, and the optionals, results and unions built from them). A `Copy` scalar such as `i32` has no `copy()`, because `let a = b` already duplicates one. The result is a plain value of its own type, and a decoration on the field a value was read from does not follow the copy. It is also what the compiler suggests when a field cannot be moved out: `order.items.copy()` names the cost instead of hiding it.
 
 ```typescript
 interface User {
@@ -1987,7 +2111,7 @@ console.log(user.isAdult()); // true
 console.log(user.ageText()); // "21"
 ```
 
-Fields can be marked `readonly` to prevent reassignment after initialization or with `?` to make them optional. Reading an optional field produces `T?`, so the value must be handled with the same null-safety rules as any other optional value. Object literals are checked for missing, extra, and incorrectly typed fields, and `{ ...object, key: value }` creates an immutable update with the same interface layout as the source object. Field-level validation metadata is covered separately in [Validator Decorations](#validator-decorations).
+Fields can be marked `readonly` to prevent reassignment after initialization or with `?` to make them optional. Reading an optional field produces `T?`, so the value must be handled with the same null-safety rules as any other optional value. Object literals are checked for missing, extra, and incorrectly typed fields, and `{ ...object, key: value }` creates an immutable update with the same interface layout as the source object. Field-level validation metadata is covered separately in [Validator Decorators](#validator-decorators).
 
 A field can be assigned in place with `object.field = value` (and the compound forms such as `+=`), including through nested receivers like `line.start.x = 42` and indexed elements like `points[0].x = 99`. In-place assignment requires a mutable binding: a `const` binding is deeply immutable, and a `readonly` field or a value of a `readonly` type rejects the write at compile time. In-place field mutation is currently lowered for `Copy`-typed fields (numbers, booleans, chars); to replace a heap field such as a `string`, an array, or a nested object, build a new value with `{ ...object, key: value }`.
 
@@ -2203,13 +2327,13 @@ const visits = byId.getOrInsert(8, "new");
 // The fallback expression is evaluated only when key 8 is absent.
 ```
 
-### Validator Decorations
+### Validator Decorators
 
 Validator Decorations are native validation annotations for tyrus. They can be attached to `interface` fields, object type fields, and function parameters. The compiler parses them as first-class metadata and checks that each validator exists, is used on a compatible type, and receives literal arguments of the expected kind.
 
 Validation runs in two places:
 
-- **Compile time:** when the compiler can see a literal value, such as a typed object literal or a literal argument passed to a decorated function parameter, it validates the value during semantic analysis and emits `error[validator-decorations-failed]` on the offending literal.
+- **Compile time:** when the compiler can see a literal value, such as a typed object literal or a literal argument passed to a decorated function parameter, it validates the value during semantic analysis and emits `error[E3165]` on the offending literal.
 - **Runtime:** when the value is dynamic, codegen emits checks for decorated parameters, object literals, and object updates. A failed check throws a `ValidationError`, so the enclosing function must either catch it or declare `throws ValidationError`.
 
 A validator on an optional target applies to the value it carries, so it runs only when the value is present. An absent optional passes every validator except `@required`/`@notNull`, which test presence itself.
@@ -2253,7 +2377,7 @@ interface ContactInput {
 
 Default messages are stable and are used by diagnostics, hover, and runtime validation output unless a custom message is provided.
 
-Invalid decorators produce stable diagnostics such as `validator-decorations-unknown`, `validator-decorations-invalid-target`, and `validator-decorations-invalid-argument`. Repeated or incompatible validators on the same target produce `validator-decorations-redundant` and `validator-decorations-contradictory` errors.
+Invalid decorators produce stable diagnostics such as `E3160`, `E3161`, and `E3162`. Repeated or incompatible validators on the same target produce `E3164` and `E3163` errors.
 
 Compile-time validation example:
 
@@ -2264,7 +2388,7 @@ interface ProductFilter {
 }
 
 const filter: ProductFilter = {
-    limit: 3, // error[validator-decorations-failed]: `@min(5)` failed for `limit`: value must be greater than or equal to 5
+    limit: 3, // error[E3165]: `@min(5)` failed for `limit`: value must be greater than or equal to 5
 };
 ```
 
@@ -2680,6 +2804,7 @@ Enums are validated for safety:
 - Members must be homogeneous, mixing integers, strings, and booleans is an error (`E0702`).
 - A primitive enum cannot mix automatic and valued members (`E0703`).
 - Float values are rejected (`E0701`).
+- A variant pattern binds one name per payload field (`E3292`): a two-field variant needs two bindings, and a variant without a payload takes none.
 - A member value that does not fit the enum's representation is rejected (`E0705`): an inferred `i32` value suggests `i64` or `i128`, and a declared representation reports its own bounds.
 - There is no implicit conversion from an enum to its underlying primitive. An enum is **not** assignable to its representation type, so `const s: string =   Role.Admin;` is an error, unwrap it with an explicit `as` cast   (`const s: string = Role.Admin as string;`).
 
@@ -2911,7 +3036,6 @@ Works with any element type, including strings and nested arrays:
 let names: string[] = Array.withCapacity(50);
 let grid: i32[][] = Array.withCapacity(10);
 ```
-
 
 A field is read and written with the dot form and with a string literal in brackets, the two are the same access, compiled to the same fixed offset:
 
@@ -3351,7 +3475,7 @@ Generic function values and trait-style bounds remain pending. Contextual callba
 
 ### Async and Promise
 
-tyrus recognizes `async` functions, `await` expressions, and the native `Promise<T>` type. An `async` function must declare or infer a `Promise<T>` return type, `return value` inside that function is checked against the payload `T`, and `await expr` is only valid inside an async function when `expr` has type `Promise<T>`. `Promise` is reserved for the native async result type: importing, aliasing, or redeclaring it in user code is rejected with `promise-native-shadow`.
+tyrus recognizes `async` functions, `await` expressions, and the native `Promise<T>` type. An `async` function must declare or infer a `Promise<T>` return type, `return value` inside that function is checked against the payload `T`, and `await expr` is only valid inside an async function when `expr` has type `Promise<T>`. `Promise` is reserved for the native async result type: importing, aliasing, or redeclaring it in user code is rejected with `E3049`.
 
 ```tyrus
 async function load(): Promise<void> {
@@ -3362,7 +3486,7 @@ async function main(): Promise<void> {
     await load();
     console.log("done");
     try {
-        const failure: Error = { message: "async failure" };
+        const failure: Error = { message: "async failure", code: "ERR_ASYNC_FAILURE" };
         await Promise.reject(failure);
     } catch (error: Error) {
         console.log(error.message);
@@ -3376,7 +3500,7 @@ An async function may return either its payload or a native `Promise` for that p
 
 The native state machine supports suspensions in expressions and through recursively nested blocks, conditions, branches, loops, switches, and `try`/`catch`/`finally`. Multiple sibling paths preserve their common CFG prefix without recreating active loops. When both sides of an `if` suspend, each side has an independent continuation chain, so suspension counts, payload types, discarded values, assignments, and branch-local bindings may differ while the condition is evaluated exactly once. Rejections route to the nearest active `catch`; synchronous or suspending `catch` and `finally` bodies may resume repeatedly before control converges.
 
-Async frames persist every live supported local, parameter, capture, pending dependency, error, and abrupt completion across suspension. Copy values use direct frame slots; strings, arrays, optionals, and recursively supported objects use generated type-specific clone/drop glue and initialization flags. Rebinding evaluates and clones the replacement before releasing the old value, and frame destruction or cancellation drops every initialized owned value exactly once. Any type that lacks a native owned representation or recursive clone/drop glue is rejected semantically before code generation by the applicable stable diagnostic. A Promise cannot be discarded as a bare expression: `async-unused-promise` requires callers to await it, return it, or keep it for an explicit later await.
+Async frames persist every live supported local, parameter, capture, pending dependency, error, and abrupt completion across suspension. Copy values use direct frame slots; strings, arrays, optionals, and recursively supported objects use generated type-specific clone/drop glue and initialization flags. Rebinding evaluates and clones the replacement before releasing the old value, and frame destruction or cancellation drops every initialized owned value exactly once. Any type that lacks a native owned representation or recursive clone/drop glue is rejected semantically before code generation by the applicable stable diagnostic. A Promise cannot be discarded as a bare expression: `E3005` requires callers to await it, return it, or keep it for an explicit later await.
 
 A `switch` in an async function may await its subject, arbitrarily composed case expressions with one or more suspensions, and multiple direct suspensions across its cases and `default`. Case expressions preserve left-to-right evaluation and short-circuiting, run sequentially, and stop after the first match; the subject is consumed once before dispatch, unselected cases bypass their suspensions, and each resumption preserves case-local bindings, fallthrough, `break`, rejection, and supported payload ownership. A clause may contain a suspending `if` or a suspending `while`, `do...while`, `for`, or Copy-element `for...of`; loop state survives every suspension and `break`/`continue` retain their normal targets. One suspending `switch` may also appear directly inside those control-flow forms or a `try` whose handlers are synchronous.
 
@@ -3398,21 +3522,23 @@ Promise operations can settle across threads, and supported `await` expressions 
 
 The executable v0.1.0 Promise library includes `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.race`, `Promise.allSettled`, `Promise.any`, `Promise.withResolvers`, `then`, `catch`, and `finally`. Method calls accept explicit generic arguments when inference is unavailable, including `Promise.reject<T>(error)` and `Promise.withResolvers<T>()`. Only native `Promise<T>` values are awaitable, rejections use `Error` or `AggregateError`, and tyrus does not claim JavaScript microtask ordering. Top-level `await` and Node.js interoperability remain outside v0.1.0.
 
-The native `tyrus:task` module provides synchronous `sleep(ms: u64): void`, non-blocking `sleepAsync(ms: u64): Promise<void>`, cooperative `cancel<T>(promise: Promise<T>, reason: string): boolean`, and `spawn<T>(task: () => Promise<T>): JoinHandle<T>`. `sleep(ms)` blocks the current thread; `await sleepAsync(ms)` suspends only the current async function without blocking an executor thread. Cancelling a pending Promise settles it once with the supplied reason, which propagates through `await` and can be handled with `try`/`catch`. `spawn` runs an `async` task concurrently with its caller and returns a `JoinHandle<T>`; `JoinHandle<T>.join(): Promise<T>` resolves to the task's result, and `JoinHandle<T>.abort(): void` cooperatively cancels it through the same mechanism as `cancel`. `.join()` consumes the handle, mirroring Rust's own `JoinHandle::join(self)`, so joining the same handle twice, or calling `.abort()` after `.join()`, is rejected at compile time (`tasks-join-handle-already-consumed`); `.abort()` itself does not consume the handle, so it may be called any number of times before `.join()`. A thrown error inside a spawned task rejects the `Promise<T>` `join()` returns, exactly like any other async function. `await spawn(...)` directly and `await spawn(...).join()` chained in one expression are both rejected at compile time (`tasks-await-spawn-immediately`), they defeat the purpose of running the task in the background, and a discarded `JoinHandle<T>` is rejected the same way an unused `Promise<T>` is. `JoinHandle<T>`, like `Promise<T>`, is a native type that never needs an import.
+The native `tyrus:task` module provides synchronous `sleep(ms: u64): void`, non-blocking `sleepAsync(ms: u64): Promise<void>`, cooperative `cancel<T>(promise: Promise<T>, reason: string, graceMillis?: u64): boolean`, and `spawn<T>(task: () => Promise<T>): JoinHandle<T>`. `sleep(ms)` blocks the current thread; `await sleepAsync(ms)` suspends only the current async function without blocking an executor thread. Cancelling asks the work to stop and it unwinds: its `finally` blocks run, so what it holds across an `await` is released, and the statements after the block do not run. A `catch` does not see the cancellation, because a `catch` is written for the failures a program expects from its own work, and handling "you were told to stop" as one of them means a handler that logs and carries on, or retries, starts fresh work on a task that is already ending. Being cancelled and awaiting something cancelled are different things, and only the first skips the `catch`: a task awaiting a Promise someone else cancelled has been told nothing, and its `catch` is the only place it can learn what happened. The Promise settles once the work has finished unwinding rather than when the request is made, so a caller that stops a worker and then reuses its port, its file or its connection is not racing the release, and it carries the reason the caller passed whatever the task reached on the way out. Cancellation reaches work the runtime is doing on the task's behalf: a task waiting on a request has that request stopped and the connection closed. `graceMillis` bounds how long the cleanup may take, after which the work is cut and the Promise carries `cancellation cleanup exceeded its deadline` instead; omitting it means the cleanup is never cut, because cleanup still making progress is not something to interrupt on a guess. Cancellation is cooperative, taking effect at a suspension point rather than in the middle of a statement, so a task in a long computation reaches none and is never interrupted; `isCancelled(): boolean`, usable only inside an `async` function, is what such a loop uses to stop itself, and a value it returns afterwards does not become the Promise's value. `spawn` runs an `async` task concurrently with its caller and returns a `JoinHandle<T>`; `JoinHandle<T>.join(): Promise<T>` resolves to the task's result, and `JoinHandle<T>.abort(): void` cooperatively cancels it through the same mechanism as `cancel`. `.join()` consumes the handle, mirroring Rust's own `JoinHandle::join(self)`, so joining the same handle twice, or calling `.abort()` after `.join()`, is rejected at compile time (`E3033`); `.abort()` itself does not consume the handle, so it may be called any number of times before `.join()`. A thrown error inside a spawned task rejects the `Promise<T>` `join()` returns, exactly like any other async function. `await spawn(...)` directly and `await spawn(...).join()` chained in one expression are both rejected at compile time (`E3031`), they defeat the purpose of running the task in the background, and a discarded `JoinHandle<T>` is rejected the same way an unused `Promise<T>` is. `JoinHandle<T>` is exported by `tyrus:task`: a binding whose type is only inferred needs no import, but naming it in an annotation requires `import { JoinHandle } from "tyrus:task";`, and the compiler reports a missing one as `E0412` with a quick fix that adds it. `Promise<T>` is a native type that never needs an import.
 
-`tyrus:task` also provides `channel<T>(capacity?: usize): [Sender<T>, Receiver<T>]` for moving typed values between concurrent tasks. `capacity` is optional, omit it for an unbounded channel, or pass a `usize` to bound how many values may be buffered. `Sender<T>.send(value: T): Promise<void>` waits for room and delivers `value`, rejecting once every `Receiver<T>` has been dropped; `Sender<T>.trySend(value: T): boolean` never waits, returning whether the value was accepted immediately. `Receiver<T>.recv(): Promise<T?>` waits for the next message, resolving to `None` once every `Sender<T>` has been dropped and nothing remains buffered; `Receiver<T>.tryRecv(): T?` never waits. `Receiver<T>.close(): void` is the channel's canonical close point, `send`/`trySend` start failing afterward, while `recv`/`tryRecv` still drain whatever was already buffered. Channel payloads are restricted to the same subset `Promise<T>` itself supports: `string`, arrays of `Copy` elements, and `Copy` scalars. A `Sender<T>`/`Receiver<T>` moved into a `spawn` task is consumed there like any other owned value, so capturing the same endpoint into two tasks is a compile-time move error. Like `Promise<T>` and `JoinHandle<T>`, `Sender<T>`/`Receiver<T>` are native types that never need an import.
+`tyrus:task` also provides `channel<T>(capacity?: usize): [Sender<T>, Receiver<T>]` for moving typed values between concurrent tasks. `capacity` is optional, omit it for an unbounded channel, or pass a `usize` to bound how many values may be buffered. `Sender<T>.send(value: T): Promise<void>` waits for room and delivers `value`, rejecting once every `Receiver<T>` has been dropped; `Sender<T>.trySend(value: T): boolean` never waits, returning whether the value was accepted immediately. `Receiver<T>.recv(): Promise<T?>` waits for the next message, resolving to `None` once every `Sender<T>` has been dropped and nothing remains buffered; `Receiver<T>.tryRecv(): T?` never waits. `Receiver<T>.close(): void` is the channel's canonical close point, `send`/`trySend` start failing afterward, while `recv`/`tryRecv` still drain whatever was already buffered. Channel payloads are restricted to the same subset `Promise<T>` itself supports: `string`, arrays of `Copy` elements, and `Copy` scalars. A `Sender<T>`/`Receiver<T>` moved into a `spawn` task is consumed there like any other owned value, so capturing the same endpoint into two tasks is a compile-time move error. Like `JoinHandle<T>`, `Sender<T>`/`Receiver<T>` are exported by `tyrus:task` and need an import only when an annotation names them, as in `import { Sender, channel } from "tyrus:task";`.
 
-`tyrus:task` composes multiple tasks with `joinAll<T>(handles: JoinHandle<T>[]): Promise<T[]>`, `race<T>(handles: JoinHandle<T>[]): Promise<T>`, and `timeout<T>(ms: u64, task: Promise<T>): Promise<T>`. `joinAll` resolves once every handle has, with the results in the same order as the input array, or rejects with the first rejection. `race` resolves or rejects with whichever handle settles first and cooperatively cancels every other handle through the same mechanism `cancel`/`JoinHandle<T>.abort()` use, cancelling an already-settled handle is a harmless no-op. `timeout` races `task` against a timer: if `task` settles first, `timeout` adopts its outcome; if the timer elapses first, `timeout` rejects and cooperatively cancels `task`. Every `JoinHandle<T>` passed to `joinAll`/`race` is consumed the same way `.join()` consumes one, so reusing a handle already passed to either is rejected at compile time (`tasks-join-handle-already-consumed`).
+`tyrus:task` composes multiple tasks with `joinAll<T>(handles: JoinHandle<T>[]): Promise<T[]>`, `race<T>(handles: JoinHandle<T>[]): Promise<T>`, and `timeout<T>(ms: u64, task: Promise<T>): Promise<T>`. `joinAll` resolves once every handle has, with the results in the same order as the input array, or rejects with the first rejection. `race` resolves or rejects with whichever handle settles first and cooperatively cancels every other handle through the same mechanism `cancel`/`JoinHandle<T>.abort()` use, cancelling an already-settled handle is a harmless no-op. `timeout` races `task` against a timer: if `task` settles first, `timeout` adopts its outcome; if the timer elapses first, `timeout` rejects and cooperatively cancels `task`. Every `JoinHandle<T>` passed to `joinAll`/`race` is consumed the same way `.join()` consumes one, so reusing a handle already passed to either is rejected at compile time (`E3033`).
 
-`tyrus:task` also provides `Mutex<T>(value: T): Mutex<T>` for protecting exclusive access to a value shared between concurrently spawned tasks. `Mutex<T>.lock(): Promise<MutexGuard<T>>` waits for the lock and resolves with a guard; `Mutex<T>.tryLock(): MutexGuard<T>?` never waits, resolving immediately with the acquired guard or `None` if the lock is currently held elsewhere. `guard.value` reads and writes the protected value directly, in place, including compound assignment (`guard.value += 1`); the lock releases automatically once the guard goes out of scope, so there is no explicit unlock call. A `MutexGuard<T>` (or `MutexGuard<T>?` from `tryLock`) must not still be alive across an `await` (`tasks-guard-across-await`). `Mutex<T>`'s payload is restricted to the same subset `channel<T>` accepts: `string`, `Copy` scalars, and arrays of `Copy` elements (`tasks-mutex-unsupported-payload` otherwise). Unlike `Sender<T>`/`Receiver<T>`/`JoinHandle<T>`, `Mutex` is both the ambient type name and its own importable constructor function; `MutexGuard<T>` is a native type that never needs an import.
+`tyrus:task` also provides `Mutex<T>(value: T): Mutex<T>` for protecting exclusive access to a value shared between concurrently spawned tasks. `Mutex<T>.lock(): Promise<MutexGuard<T>>` waits for the lock and resolves with a guard; `Mutex<T>.tryLock(): MutexGuard<T>?` never waits, resolving immediately with the acquired guard or `None` if the lock is currently held elsewhere. `guard.value` reads and writes the protected value directly, in place, including compound assignment (`guard.value += 1`); the lock releases automatically once the guard goes out of scope, so there is no explicit unlock call. A `MutexGuard<T>` (or `MutexGuard<T>?` from `tryLock`) must not still be alive across an `await` (`E3034`). `Mutex<T>`'s payload is restricted to the same subset `channel<T>` accepts: `string`, `Copy` scalars, and arrays of `Copy` elements (`E3037` otherwise). Unlike `Sender<T>`/`Receiver<T>`/`JoinHandle<T>`, which are exported types that only `channel` and `spawn` produce, `Mutex` is both the ambient type name and its own importable constructor function; `MutexGuard<T>` is a native type that never needs an import.
 
-`tyrus:task` also provides `RwLock<T>(value: T): RwLock<T>` for allowing multiple concurrent readers, or one exclusive writer, over a value shared between concurrently spawned tasks. `RwLock<T>.read(): Promise<RwReadGuard<T>>` waits for read access and resolves with a guard; any number of readers may hold the lock at the same time. `RwLock<T>.write(): Promise<RwWriteGuard<T>>` waits for exclusive write access. `RwLock<T>.tryRead(): RwReadGuard<T>?` and `RwLock<T>.tryWrite(): RwWriteGuard<T>?` never wait, resolving immediately with the acquired guard or `None` if the requested access is not currently available. `guard.value` reads the protected value directly, in place; on an `RwWriteGuard<T>` it also writes, including compound assignment, while on an `RwReadGuard<T>` it is read-only, assigning through it is a compile error. Either kind of guard releases its half of the lock automatically once it goes out of scope, and must not still be alive across an `await` (`tasks-guard-across-await`). `RwLock<T>`'s payload is restricted to the same subset `Mutex<T>` accepts (`tasks-rwlock-unsupported-payload` otherwise). Like `Mutex`, `RwLock` is both the ambient type name and its own importable constructor function; `RwReadGuard<T>`/`RwWriteGuard<T>` are native types that never need an import.
+`tyrus:task` also provides `RwLock<T>(value: T): RwLock<T>` for allowing multiple concurrent readers, or one exclusive writer, over a value shared between concurrently spawned tasks. `RwLock<T>.read(): Promise<RwReadGuard<T>>` waits for read access and resolves with a guard; any number of readers may hold the lock at the same time. `RwLock<T>.write(): Promise<RwWriteGuard<T>>` waits for exclusive write access. `RwLock<T>.tryRead(): RwReadGuard<T>?` and `RwLock<T>.tryWrite(): RwWriteGuard<T>?` never wait, resolving immediately with the acquired guard or `None` if the requested access is not currently available. `guard.value` reads the protected value directly, in place; on an `RwWriteGuard<T>` it also writes, including compound assignment, while on an `RwReadGuard<T>` it is read-only, assigning through it is a compile error. Either kind of guard releases its half of the lock automatically once it goes out of scope, and must not still be alive across an `await` (`E3034`). `RwLock<T>`'s payload is restricted to the same subset `Mutex<T>` accepts (`E3038` otherwise). Like `Mutex`, `RwLock` is both the ambient type name and its own importable constructor function; `RwReadGuard<T>`/`RwWriteGuard<T>` are native types that never need an import.
 
 `tyrus:task` also provides `Semaphore(permits: usize): Semaphore` for limiting how many tasks may enter a region of code at the same time. Unlike `Mutex<T>`/`RwLock<T>`, it protects no value of its own, it only counts concurrent access, so it carries no type parameter. `Semaphore.acquire(): Promise<SemaphorePermit>` waits for a permit and resolves once one is available; `Semaphore.tryAcquire(): SemaphorePermit?` never waits, resolving immediately with the acquired permit or `None` if every permit is already held. The permit releases automatically once it goes out of scope. Unlike a `MutexGuard<T>`/`RwReadGuard<T>`/`RwWriteGuard<T>`, a `SemaphorePermit` is allowed to stay alive across an `await`, bounding concurrent I/O while holding a permit is the intended use, not a hazard the compiler rejects. Like `Mutex`/`RwLock`, `Semaphore` is both the ambient type name and its own importable constructor function; `SemaphorePermit` is a native type that never needs an import.
 
+The native `tyrus:stream` module defines the importable capability types `ReadableStream<T>`, `WritableStream<T>`, `DuplexStream<TRead, TWrite>`, `TransformStream<TInput, TOutput>`, and `StreamError`. Reads, writes, piping, closing, finite capacity, byte-weighted backpressure, cancellation, and structured stream failures are implemented at the shared runtime boundary. `readFileStream(path)` returns a bounded `ReadableStream<u8[]>`, `writeFileStream(path)` returns a bounded `WritableStream<u8[]>` whose close completion waits for the file buffer to flush, `tyrus:process.exec(command, args?)` exposes a child process's `stdin`, `stdout`, and `stderr` as the same bounded byte streams, and `StreamBody` connects a bounded byte stream to server HTTP requests and responses. TCP and WebSocket both expose bounded `DuplexStream<u8[], u8[]>` adapters; WebSocket preserves one complete binary message per chunk. Binary content uses opaque `u8[]` chunks, so encoded video, encoded audio, and arbitrary files can share the same transport without introducing format-specific chunk types.
+
 Every task runs on a shared asynchronous runtime that needs no setup. By default it uses one worker thread per logical CPU; `runtime.workerThreads` in `tyrus.json` sets a different number, and the `TYRUS_WORKER_THREADS` environment variable overrides that at startup, so a deployment can fit a program to the machine it landed on without rebuilding it. The configured value is baked into the binary, a count below `1` is a build error, and a count well above the detected number of logical CPUs is honoured but reported on stderr. A program's asynchronous lifetime is `main`'s: once `main` settles, the runtime stops and any task still pending is cancelled rather than awaited. `TYRUS_REPORT_PENDING_TASKS=1` asks the runtime to name how many were left pending on stderr; it is opt-in rather than a default warning because `race` and `timeout` cancel the tasks they did not pick, so a correct program can end with pending tasks by design.
 
-A `Promise<T>` is consumed by `await` exactly as a `JoinHandle<T>` is by `.join()`: the runtime holds one reference and `await` takes it, so awaiting the same binding twice is rejected at compile time (`async-promise-already-awaited`), bind the awaited value and read that instead. A loop in an `async` function whose condition is the literal `true` and whose body has no `await`, `break`, `return` or `throw` is warned about (`tasks-busy-wait-async`): it can neither end nor hand its worker thread back, so every other task sharing that thread waits behind it. A loop with a real condition is left alone. A literal capacity of `0` passed to `channel<T>` or `Semaphore` is rejected (`tasks-invalid-capacity`): neither can ever make progress, so the constant is caught where it was written rather than deadlocking at run time.
+A `Promise<T>` is consumed by `await` exactly as a `JoinHandle<T>` is by `.join()`: the runtime holds one reference and `await` takes it, so awaiting the same binding twice is rejected at compile time (`E3006`), bind the awaited value and read that instead. A loop in an `async` function whose condition is the literal `true` and whose body has no `await`, `break`, `return` or `throw` is warned about (`E3032`): it can neither end nor hand its worker thread back, so every other task sharing that thread waits behind it. A loop with a real condition is left alone. A literal capacity of `0` passed to `channel<T>` or `Semaphore` is rejected (`E3035`): neither can ever make progress, so the constant is caught where it was written rather than deadlocking at run time.
 
 In the editor, signature help for a method on a `tyrus:task` value is resolved through the receiver's type rather than the method name, which is what lets `handle.join()` and `array.join(separator)` each show their own signature. `await spawn(...)` offers a Quick Fix that calls the task directly; the `await spawn(...).join()` form deliberately offers none, since what work belongs between the spawn and the join is the author's decision.
 
@@ -3508,7 +3634,7 @@ const divide = (a: f64, b: f64): f64 => {
 
 #### `try / catch`
 
-The catch clause must declare an explicit type annotation. The compiler emits a type error (`E0308`) when the thrown type is not assignable to the catch type.
+The catch clause names the type it binds. Without an annotation, `catch (error)` binds `Error`, the `{ message, code }` interface recoverable errors use, so `error.message` and `error.code` are available directly; a thrown `string` or any other type needs its type written, as in `catch (e: string)`. The compiler emits a type error (`E0308`) when the thrown type is not assignable to the catch type.
 
 ```typescript
 try {
@@ -3535,7 +3661,7 @@ try {
 
 #### Nested `try` blocks
 
-Inner `throw` statements are caught by the innermost enclosing `catch`. Each try block maintains its own independent catch frame on the stack.
+A thrown value carries its type, and a `catch` only takes a value of the type it names: a synchronous `throw` or a call that throws is handled by the innermost enclosing `catch` that names its type, and a `catch` that names another type is skipped after its `finally` runs. A rejected `await` follows the same rule: a `catch` that does not name the rejection runs its `finally` and passes it to the next enclosing `try` of the same function, and past the outermost one it fails the function, which then has to declare it with `throws`. A `finally` that awaits runs on that path too, for a rejected `await` and for a synchronous error alike. One case is refused instead (`E3299`): a synchronous error passed on through a `finally` that awaits in a `try` whose body does not await, since that `try` is lowered as a synchronous jump that cannot wait; catch the error in that `try`, or move the `await` out of its `finally`.
 
 ```typescript
 try {
@@ -3690,7 +3816,7 @@ const value: i64 = 5
     |> increment;
 ```
 
-The operator is left-associative and binds looser than arithmetic, so `a + b |> f` is `(a + b) |> f`. In implicit mode, the right side must be callable; a non-callable target (e.g. `x |> 5`) is a `pipe-not-callable` error. In topic mode, `%` is only valid on the right side of a pipe, and nested pipeline topics do not leak into the outer pipe. The type checker verifies the piped value at the effective argument position and the whole expression takes the right side's return type. The formatter preserves `|>` verbatim and prints chains with more than one pipe line-by-line.
+The operator is left-associative and binds looser than arithmetic, so `a + b |> f` is `(a + b) |> f`. In implicit mode, the right side must be callable; a non-callable target (e.g. `x |> 5`) is a `E3290` error. In topic mode, `%` is only valid on the right side of a pipe, and nested pipeline topics do not leak into the outer pipe. The type checker verifies the piped value at the effective argument position and the whole expression takes the right side's return type. The formatter preserves `|>` verbatim and prints chains with more than one pipe line-by-line.
 
 ### Scoping
 
@@ -3893,13 +4019,14 @@ Non-primitive assertions (object types, arrays) pass through as identity. This i
 
 ### `typeof` Operator
 
-The `typeof` operator returns a string describing the tyrus type of a value. Primitive numeric types keep their native names, so `i32`, `u64`, and `f128` are distinct results instead of collapsing to JavaScript's `"number"`:
+The `typeof` operator returns a string describing the tyrus type of a value: the type's own name, not a JavaScript category. Numeric types stay distinct (`i32`, `u64`, `f128`) instead of collapsing to `"number"`, an array reports its element type (`i32[]`), an interface reports its name, and an optional keeps its `?`. Only two shapes answer with a category, because they have no name to give: an anonymous object type (`"object"`) and a function (`"function"`):
 
 ```typescript
 const t1: string = typeof 42;       // "i32"
 const t2: string = typeof "hello";  // "string"
 const t3: string = typeof true;     // "boolean"
-const t4: string = typeof [1, 2];   // "object"
+const t4: string = typeof [1, 2];   // "i32[]"
+const t5: string = typeof 12.50d;   // "decimal"
 ```
 
 **Type query**, captures the compile-time type of an expression in a type alias:
@@ -3961,6 +4088,8 @@ function handle(value: string | number): void {
 ```
 
 `is`/`not is` also work in `while` conditions and boolean assignments. The check runs at runtime by comparing the union's type tag against the target type.
+
+A caught error keeps the type it was thrown as, so `is` also tells errors apart: in `catch (error)`, `error is FsError` is `true` when the value thrown was an `FsError` (any native module error, or an interface that extends `Error`), and inside that branch `error` has every field of the subtype. A `catch (error: A | B)` narrows to the variant the same way. Narrowing a caught `Error` works in synchronous and `async` functions alike, including for an error that arrives as a rejected `await`, whose code names the module error it came from, and in a `catch (error)` that awaits before checking; only an `Error` that did not come from a `catch` cannot tell its subtype (`E3297`), so catch the union of the error types there. A handler that checks for the errors it knows ends with `throw error;` for the rest: the value goes on with its subtype, so the next `catch` still tells it apart, and an error type added later is passed on instead of silenced.
 
 ---
 

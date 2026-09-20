@@ -9,13 +9,14 @@ description: Suspende funciones async de tyrus sin bloquear threads del executor
 
 ## Imports
 
-<SignatureBlock>import { cancel, sleep, sleepAsync, spawn, channel, joinAll, race, timeout, Mutex, RwLock, Semaphore } from "tyrus:task";</SignatureBlock>
+<SignatureBlock>import { cancel, isCancelled, sleep, sleepAsync, spawn, channel, joinAll, race, timeout, Mutex, RwLock, Semaphore, JoinHandle, Sender, Receiver } from "tyrus:task";</SignatureBlock>
 
 ## Elementos Exportados
 
 | Elemento | Firma | Propósito |
 |----------|-------|-----------|
-| [`cancel`](./cancel.md) | `<T>(promise: Promise<T>, reason: string) => boolean` | Cancela cooperativamente una `Promise` pendiente. |
+| [`cancel`](./cancel.md) | `<T>(promise: Promise<T>, reason: string, graceMillis?: u64) => boolean` | Cancela cooperativamente una `Promise` pendiente. |
+| [`isCancelled`](./is-cancelled.md) | `() => boolean` | Responde, dentro de una tarea, si le dijeron que parara. |
 | [`sleep`](./sleep.md) | `(ms: u64) => void` | Bloquea el hilo actual durante un retraso. |
 | [`sleepAsync`](./sleep-async.md) | `(ms: u64) => Promise<void>` | Se resuelve tras un retraso sin bloquear un hilo del executor. |
 | [`spawn`](./spawn.md) | `<T>(task: () => Promise<T>) => JoinHandle<T>` | Ejecuta una tarea `async` en paralelo y retorna un handle para ella. |
@@ -27,7 +28,7 @@ description: Suspende funciones async de tyrus sin bloquear threads del executor
 | [`RwLock`](./rwlock.md) | `<T>(value: T) => RwLock<T>` | Permite múltiples lectores concurrentes o un escritor exclusivo sobre un valor compartido. |
 | [`Semaphore`](./semaphore.md) | `(permits: usize) => Semaphore` | Limita cuántas tareas entran en una región de código al mismo tiempo. |
 
-`JoinHandle<T>`, al igual que `Promise<T>`, es un tipo nativo y nunca necesita importarse. `Sender<T>`/`Receiver<T>`, el par que retorna `channel`, `MutexGuard<T>`, el propio tipo de retorno de `Mutex<T>.lock()`/`.tryLock()`, `RwReadGuard<T>`/`RwWriteGuard<T>`, los propios tipos de guard de `RwLock<T>`, y `SemaphorePermit`, el propio tipo de retorno de `Semaphore.acquire()`/`.tryAcquire()`, también son tipos nativos.
+`JoinHandle<T>`, el handle que retorna `spawn`, y `Sender<T>`/`Receiver<T>`, el par que retorna `channel`, se exportan desde `tyrus:task`: un binding cuyo tipo solo se infiere no necesita import, pero nombrar uno de ellos en una anotación exige importarlo, como en `import { Sender, channel } from "tyrus:task";`. `Promise<T>` es un tipo nativo y nunca necesita importarse. `MutexGuard<T>`, el propio tipo de retorno de `Mutex<T>.lock()`/`.tryLock()`, `RwReadGuard<T>`/`RwWriteGuard<T>`, los propios tipos de guard de `RwLock<T>`, y `SemaphorePermit`, el propio tipo de retorno de `Semaphore.acquire()`/`.tryAcquire()`, también son tipos nativos.
 
 ## El Runtime
 

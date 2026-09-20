@@ -21,14 +21,14 @@ pub struct ParseError {
     pub span: Option<Range<usize>>,
     pub help: Vec<String>,
     /// Whether the parse ran out of input rather than tripping on a wrong
-    /// token — an incomplete prefix that more text could still complete.
+    /// token, an incomplete prefix that more text could still complete.
     ///
     /// This exists for the REPL, which must tell `let x = (` (keep prompting)
     /// from `console.log(x];` (report now). It used to answer that by searching
     /// the message for `found EOF`, so the wording of a diagnostic was load
     /// bearing: rewording it turned every continuation prompt into an error.
-    /// The parser knows the answer structurally — it is whether the cursor sat
-    /// past the last token — so it states it here instead of encoding it in
+    /// The parser knows the answer structurally, it is whether the cursor sat
+    /// past the last token, so it states it here instead of encoding it in
     /// prose that reads as free to edit.
     pub at_end_of_input: bool,
 }
@@ -67,7 +67,7 @@ impl std::fmt::Display for ParseError {
 /// How the token a parse error tripped on reads in the message.
 ///
 /// The call sites all held an `Option<Token>` and formatted it with `{:?}`, so
-/// the reader was shown `Some(Semicolon)` — the parser's own `Option` wrapper,
+/// the reader was shown `Some(Semicolon)`, the parser's own `Option` wrapper,
 /// and the variant name behind it. The wrapper says nothing to anyone outside
 /// this file, and `None` printed as `None` rather than saying what it means.
 /// The variant name stays: it is the closest thing to a lexeme available here,
@@ -139,8 +139,8 @@ pub struct Parser {
 const MAX_RECURSION_DEPTH: usize = 32;
 
 /// Maximum number of tokens the parser accepts, bounding total work and AST
-/// size for a single compilation unit. Generous — a real source file is orders
-/// of magnitude smaller — but finite, so a giant crafted input fails cleanly.
+/// size for a single compilation unit. Generous, a real source file is orders
+/// of magnitude smaller, but finite, so a giant crafted input fails cleanly.
 pub const MAX_TOKENS: usize = 2_000_000;
 
 /// The kind of declaration whose name is being parsed. Used to word the generic
@@ -178,12 +178,12 @@ fn is_i128_min_magnitude(value: &str) -> bool {
 }
 
 /// `.slice(start, end)` has an exclusive end, so an inclusive slice bound
-/// (`arr[a..=b]`) needs `end + 1` — synthesized here since there is no source
+/// (`arr[a..=b]`) needs `end + 1`, synthesized here since there is no source
 /// token for it. A literal end is folded directly (`3` becomes `4`) rather
 /// than wrapped in a `BinOp::Add`: two untyped integer literals added
 /// together commit early to `i32` (`numeric_result`'s rule for
 /// `IntegerLiteral op IntegerLiteral`), which would reject `.slice`'s
-/// `usize` parameter — folding keeps the same untyped-literal flexibility a
+/// `usize` parameter, folding keeps the same untyped-literal flexibility a
 /// bare `4` written by hand would have.
 fn slice_end(end: Expr, inclusive: bool) -> Expr {
     if !inclusive {
@@ -350,7 +350,7 @@ impl Parser {
     /// message: `const p = { a: 1, : 2 };` reported `found Colon` with the
     /// caret under the `2`, because a speculative branch had already moved past
     /// the colon by the time the error reached the top. A caret that contradicts
-    /// the sentence above it is worse than no caret — the reader trusts the
+    /// the sentence above it is worse than no caret, the reader trusts the
     /// caret.
     ///
     /// Stashing in `pending_error` also gets backtracking right for free: a
@@ -371,7 +371,7 @@ impl Parser {
     /// [`Parser::fail`] for a helper that matched on `advance()` rather than
     /// `peek()`: the offending token is already consumed, so the anchor is the
     /// token behind the cursor, not the one under it. Getting this wrong is not
-    /// cosmetic — it moves the caret one token to the right of what the message
+    /// cosmetic, it moves the caret one token to the right of what the message
     /// names.
     fn fail_consumed(&mut self, message: String) -> String {
         let span = self.previous_span();
@@ -771,14 +771,14 @@ impl Parser {
             return Ok(Type::Readonly(Box::new(inner)));
         }
 
-        // keyof T — the union of a type's property-name literals.
+        // keyof T, the union of a type's property-name literals.
         if matches!(self.peek(), Some(Token::Ident(name)) if name == "keyof") {
             self.advance();
             let inner = self.parse_type()?;
             return Ok(Type::KeyOf(Box::new(inner)));
         }
 
-        // infer R — an inference variable inside a conditional's extends clause.
+        // infer R, an inference variable inside a conditional's extends clause.
         if matches!(self.peek(), Some(Token::Ident(name)) if name == "infer") {
             self.advance();
             let name = match self.advance() {
@@ -793,13 +793,13 @@ impl Parser {
             return Ok(Type::InferVar(name));
         }
 
-        // (T1, T2) => Ret — parameters may be named (`(x: i32) => i32`), matching
+        // (T1, T2) => Ret, parameters may be named (`(x: i32) => i32`), matching
         // TypeScript; the names are documentary and only the types are kept.
         if matches!(self.peek(), Some(Token::LParen)) {
             self.advance();
             let mut params = Vec::new();
             // Whether anything in the parentheses could only belong to a
-            // parameter list — a name or a rest marker. `(T)` without either is
+            // parameter list, a name or a rest marker. `(T)` without either is
             // ambiguous until the token after `)` decides it.
             let mut parameter_list_only = false;
             while !matches!(self.peek(), Some(Token::RParen) | None) {
@@ -833,7 +833,7 @@ impl Parser {
             self.expect(&Token::RParen)?;
             // No arrow after `)`: the parentheses were grouping a type, not
             // listing parameters. `((n: i32) => i32)[]` is the shape that
-            // needs this — the grammar saw `)` followed by `[` and demanded the
+            // needs this, the grammar saw `)` followed by `[` and demanded the
             // arrow of a function type, so an array of function type could only
             // be written through an alias. One unnamed entry and no rest marker
             // is what makes the group unambiguous.
@@ -860,10 +860,24 @@ impl Parser {
             }
             self.expect(&Token::Arrow)?;
             let ret = self.parse_type()?;
-            return Ok(Type::Function {
+            let function = Type::Function {
                 params,
                 ret: Box::new(ret),
-            });
+            };
+            // `(path: string) => string throws FsError`: what the function may
+            // throw is part of its type, the way it is part of a declaration.
+            if matches!(self.peek(), Some(Token::Throws)) {
+                self.advance();
+                let effects = match self.parse_type()? {
+                    Type::Union(effects) => effects,
+                    effect => vec![effect],
+                };
+                return Ok(Type::Throws {
+                    function: Box::new(function),
+                    effects,
+                });
+            }
+            return Ok(function);
         }
 
         // &mut T or &T
@@ -1083,7 +1097,7 @@ impl Parser {
 
     /// Parse the initializer of a variable declaration after its type. A present
     /// `= expr` yields `Some(expr)`. An absent initializer (`let x: T;`) yields
-    /// `None` for deferred initialization, which is only allowed for `let` — a
+    /// `None` for deferred initialization, which is only allowed for `let`, a
     /// `const` must be initialized at its declaration.
     /// Parse the type annotation of a variable declaration. The `: Type` is
     /// optional when an initializer (`= value`) follows: the type is then
@@ -1256,7 +1270,7 @@ impl Parser {
         // nested input trips the `MAX_RECURSION_DEPTH` guard with a clean error
         // instead of exhausting the caller's (often 2 MiB) stack first. Each
         // nesting level walks the full precedence chain (~15 frames), so on a
-        // small stack a pathological input overflows around depth 30 — before
+        // small stack a pathological input overflows around depth 30, before
         // the depth-32 guard can fire. A 64 MiB stack keeps the logical guard
         // authoritative, mirroring how rustc and tsc parse on an oversized
         // stack. The scoped thread borrows `self` and is joined before returning.
@@ -1268,7 +1282,7 @@ impl Parser {
                 .spawn_scoped(scope, move || {
                     self.parse_program_inner().map_err(|message| {
                         // Prefer the diagnostic stashed where the error was
-                        // born — `E0003` from a binding helper, or a plain one
+                        // born, `E0003` from a binding helper, or a plain one
                         // anchored by `fail`.
                         //
                         // A plain stash is only used when its message is the
@@ -2037,7 +2051,7 @@ impl Parser {
 
             let name = self.expect_binding_ident(BindingKind::Variable)?;
 
-            // const name = (params): RetType => { ... }  — arrow function
+            // const name = (params): RetType => { ... } , arrow function
             if is_readonly
                 && matches!(self.peek(), Some(Token::Eq))
                 && (self.arrow_signature_follows_eq()
@@ -2045,7 +2059,7 @@ impl Parser {
             {
                 return Err(READONLY_FUNCTION_MESSAGE.to_string());
             }
-            // const name = (params): RetType => { ... }  — arrow function
+            // const name = (params): RetType => { ... } , arrow function
             if matches!(self.peek(), Some(Token::Eq)) && self.arrow_signature_follows_eq() {
                 self.advance(); // consume =
                 let (type_params, params, ret_type, throws, body) = self.parse_arrow_fn_parts()?;
@@ -2321,7 +2335,7 @@ impl Parser {
                         // destructured; only `for...of` binds destructurable
                         // elements.
                         if matches!(self.peek(), Some(Token::In)) {
-                            return Err("`for...in` does not support destructuring; its keys are strings — use `for...of` to destructure elements, or bind a single name".to_string());
+                            return Err("`for...in` does not support destructuring; its keys are strings, use `for...of` to destructure elements, or bind a single name".to_string());
                         }
                         self.expect(&Token::Of)?;
                         let iterable = self.parse_expr()?;
@@ -2479,7 +2493,7 @@ impl Parser {
                     return Err(READONLY_FUNCTION_MESSAGE.to_string());
                 }
 
-                // const name = (params): RetType => { ... }  — function
+                // const name = (params): RetType => { ... } , function
                 if matches!(self.peek(), Some(Token::Eq)) && self.arrow_signature_follows_eq() {
                     self.advance(); // consume =
                     let (type_params, params, ret_type, throws, body) =
@@ -2557,10 +2571,19 @@ impl Parser {
                 self.expect(&Token::Catch)?;
                 self.expect(&Token::LParen)?;
                 let catch_binding = self.expect_binding_ident(BindingKind::Catch)?;
-                self.expect(&Token::Colon)?;
-                let catch_type_start = self.start_span();
-                let catch_type = self.parse_type()?;
-                let catch_type_span = self.finish_span(catch_type_start);
+                // `catch (error)` binds `Error`. The empty span at the end of the
+                // binding marks the type as not written: the formatter keeps the
+                // source as it was, and a diagnostic about the type anchors at
+                // the binding instead of at the start of the file.
+                let (catch_type, catch_type_span) = if matches!(self.peek(), Some(Token::Colon)) {
+                    self.advance();
+                    let __catch_type_start = self.start_span();
+                    let catch_type = self.parse_type()?;
+                    (catch_type, self.finish_span(__catch_type_start))
+                } else {
+                    let end = self.previous_span().end;
+                    (Type::Named("Error".to_string()), Span::new(end, end))
+                };
                 self.expect(&Token::RParen)?;
                 let catch_body = self.parse_block()?;
                 let finally_body = if matches!(self.peek(), Some(Token::Finally)) {
@@ -2867,7 +2890,7 @@ impl Parser {
             };
         }
 
-        // `is` / `not is` — type check with narrowing. Same precedence level
+        // `is` / `not is`, type check with narrowing. Same precedence level
         // as `in`/`not in`. `not is` uses the same two-token lookahead pattern.
         loop {
             let negate =
@@ -3085,8 +3108,8 @@ impl Parser {
         // that keyword alive: `new` exists in tyrus solely as a word reserved
         // for a future feature, and a reserved word that one built-in still
         // depends on is not reserved. The type arguments are what distinguishes
-        // a construction from an ordinary call here, so both spellings —
-        // `Set<i32>()` and `Set([1, 2])` — route through the same parse.
+        // a construction from an ordinary call here, so both spellings,
+        // `Set<i32>()` and `Set([1, 2])`, route through the same parse.
         if matches!(self.peek(), Some(Token::Ident(name)) if name == "Set" || name == "Map")
             && matches!(self.peek2(), Some(Token::Lt | Token::LParen))
         {
@@ -3111,7 +3134,22 @@ impl Parser {
                     ));
                 }
             };
-            return Ok(ExprKind::Borrow { mutable, name }.spanned(self.finish_span(__start)));
+            // `&order.items` borrows a part. The reference still reads through
+            // `order`, so the name stays the root binding and the place records
+            // which part: every pass that asks what is borrowed keeps asking
+            // about the binding, and only the value produced is the field.
+            let place = if matches!(self.peek(), Some(Token::Dot | Token::LBracket)) {
+                let base = ExprKind::Ident(name.clone()).spanned(self.finish_span(__start));
+                Some(Box::new(self.parse_postfix_from(base)?))
+            } else {
+                None
+            };
+            return Ok(ExprKind::Borrow {
+                mutable,
+                name,
+                place,
+            }
+            .spanned(self.finish_span(__start)));
         }
 
         self.parse_postfix()
@@ -3180,7 +3218,7 @@ impl Parser {
 
     /// Speculatively parses a slice spec `start? ('..' | '..=') end?` right
     /// after the `[` of an index access, backtracking to `mark` and returning
-    /// `None` when no `..`/`..=` is found — the bracket then holds a plain
+    /// `None` when no `..`/`..=` is found, the bracket then holds a plain
     /// index expression instead, parsed by the caller through the full
     /// `parse_expr` grammar (a slice bound only ever needs addition-level
     /// precedence, so `parse_addition` is enough here and never swallows a
@@ -3228,7 +3266,22 @@ impl Parser {
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
-        let mut expr = self.parse_primary()?;
+        let expr = self.parse_primary()?;
+        self.parse_postfix_from_at(expr, __start)
+    }
+
+    /// Continues postfix parsing from an expression already in hand.
+    ///
+    /// `&order.items` needs this: the name is read before the `&` handler knows
+    /// a field follows, and the suffix belongs to that name rather than to a
+    /// fresh primary.
+    fn parse_postfix_from(&mut self, base: Expr) -> Result<Expr, String> {
+        let start = self.start_span();
+        self.parse_postfix_from_at(base, start)
+    }
+
+    fn parse_postfix_from_at(&mut self, base: Expr, __start: Span) -> Result<Expr, String> {
+        let mut expr = base;
 
         loop {
             match self.peek() {
@@ -3343,7 +3396,7 @@ impl Parser {
                     if let Some((start, end, inclusive)) = self.try_parse_slice_spec() {
                         self.advance(); // consume `]`
                                         // `arr[a..b]` desugars to `arr.slice(a, b)` (and its
-                                        // open-ended/inclusive variants) — the exact same AST
+                                        // open-ended/inclusive variants), the exact same AST
                                         // `.slice()` written by hand already produces, so type
                                         // checking, ownership and codegen need no changes at
                                         // all for slicing.
@@ -3376,7 +3429,7 @@ impl Parser {
                     }
                     .spanned(self.finish_span(__start));
                 }
-                // expr(args)  — calling the result of an expression, as in
+                // expr(args) , calling the result of an expression, as in
                 // `makeAdder(5)(3)`. A call on a bare name never reaches here:
                 // `parse_primary` already produced a `FnCall` for it.
                 Some(Token::LParen) => {
@@ -3412,10 +3465,11 @@ impl Parser {
                     expr = ExprKind::Try(Box::new(expr)).spanned(self.finish_span(__start));
                 }
                 // expr!  (unwrap nullable). `Bang` immediately followed by
-                // `in` is `not in` instead (`not` lexes to the same token as
-                // `!`), handled by `parse_comparison`; postfix unwrap must not
-                // swallow it first.
-                Some(Token::Bang) if !matches!(self.peek2(), Some(Token::In)) => {
+                // `in` or `is` is `not in` / `not is` instead (`not` lexes to
+                // the same token as `!`), handled by `parse_comparison`;
+                // postfix unwrap must not swallow it first. Missing `is` here
+                // made `value not is string` an unwrap of `value`.
+                Some(Token::Bang) if !matches!(self.peek2(), Some(Token::In | Token::Is)) => {
                     self.advance();
                     expr = ExprKind::Unwrap(Box::new(expr)).spanned(self.finish_span(__start));
                 }
@@ -3587,7 +3641,7 @@ impl Parser {
                 Ok(ExprKind::Comptime(Box::new(expr)).spanned(self.finish_span(__start)))
             }
 
-            // [async] function [name](params): RetType { body }  — function expression
+            // [async] function [name](params): RetType { body } , function expression
             Some(Token::Function) | Some(Token::Async) => {
                 let is_async = matches!(self.peek(), Some(Token::Async));
                 if matches!(self.peek(), Some(Token::Async)) {
@@ -3650,12 +3704,17 @@ impl Parser {
                         };
                         // Shorthand (`{ name }`, sugar for `{ name: name }`): a
                         // field with no `:` is only legal when the name is a
-                        // plain identifier — an int-literal or keyword field
+                        // plain identifier, an int-literal or keyword field
                         // name has no matching local to reference, so those
                         // still require the explicit form.
                         let value = if matches!(self.peek(), Some(Token::Colon)) {
                             self.advance();
-                            self.parse_expr()?
+                            if matches!(self.peek(), Some(Token::TyVoid)) {
+                                self.advance();
+                                self.spanned(ExprKind::Ident("void".to_string()), field_start)
+                            } else {
+                                self.parse_expr()?
+                            }
                         } else if is_ident {
                             self.spanned(ExprKind::Ident(name.clone()), field_start)
                         } else {
@@ -3696,7 +3755,12 @@ impl Parser {
                     // as the `ObjectUpdate` branch above.
                     let value = if matches!(self.peek(), Some(Token::Colon)) {
                         self.advance();
-                        self.parse_expr()?
+                        if matches!(self.peek(), Some(Token::TyVoid)) {
+                            self.advance();
+                            self.spanned(ExprKind::Ident("void".to_string()), field_start)
+                        } else {
+                            self.parse_expr()?
+                        }
                     } else if is_ident {
                         self.spanned(ExprKind::Ident(name.clone()), field_start)
                     } else {
@@ -4020,7 +4084,7 @@ impl Parser {
 
     /// Splits `${expr:spec}`'s inner source on the format specifier, if the
     /// text after the last `:` matches the tiny fixed grammar a specifier is
-    /// (`.Nf` or `0Nd`) — `:` is not valid trailing expression syntax in
+    /// (`.Nf` or `0Nd`), `:` is not valid trailing expression syntax in
     /// tyrus, so this cannot misfire on a real expression, and checking only
     /// the suffix (not "is there a `:` anywhere") is what keeps a ternary or
     /// an object literal's own `:` inside the expression untouched.
@@ -4086,7 +4150,7 @@ impl Parser {
         } else {
             Vec::new()
         };
-        // name(args)  — function call
+        // name(args) , function call
         if matches!(self.peek(), Some(Token::LParen)) {
             self.advance();
             let args = self.parse_args()?;
@@ -4417,7 +4481,7 @@ impl Parser {
                 }
             };
 
-            // name?: Type  (optional parameter — only for Name patterns)
+            // name?: Type  (optional parameter, only for Name patterns)
             let optional = if let ParamPattern::Name(_) = &pattern {
                 if matches!(self.peek(), Some(Token::Question)) {
                     self.advance();
@@ -4441,7 +4505,7 @@ impl Parser {
                 Type::Infer
             };
 
-            // name: Type = expr  (default value — only for Name patterns)
+            // name: Type = expr  (default value, only for Name patterns)
             let default_value = if let ParamPattern::Name(_) = &pattern {
                 if matches!(self.peek(), Some(Token::Eq)) {
                     self.advance();
@@ -4491,7 +4555,7 @@ impl Parser {
     /// The statements of one `case`/`default` clause.
     ///
     /// A braced body is an ordinary block. A braceless body runs until the next
-    /// `case`, `default` or the closing `}` — the ECMAScript rule — so
+    /// `case`, `default` or the closing `}` (the ECMAScript rule) so
     /// `case 0: total += 1; break;` is a clause with two statements. Parsing
     /// only one left the following `break` stranded, which made valid switches
     /// fail and let `tyrus fmt` rewrite a braced clause into a form that no
@@ -4567,7 +4631,9 @@ impl Parser {
         let default = None;
 
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
+            let __pattern_start = self.start_span();
             let pattern = self.parse_match_pattern()?;
+            let pattern_span = self.finish_span(__pattern_start);
             let guard = if matches!(self.peek(), Some(Token::If)) {
                 self.advance();
                 self.expect(&Token::LParen)?;
@@ -4597,6 +4663,7 @@ impl Parser {
             };
             arms.push(MatchArm {
                 pattern,
+                pattern_span,
                 guard,
                 compact,
                 body,
@@ -4918,7 +4985,7 @@ impl Parser {
                     span: self.finish_span(array_start),
                 })
             }
-            // `..b` / `..=b` — open-start range. `parse_expr` cannot parse this
+            // `..b` / `..=b`, open-start range. `parse_expr` cannot parse this
             // (it has no left operand to hang the range off of), so it is
             // handled here, before falling through to a literal pattern.
             Some(Token::DotDot) | Some(Token::DotDotEq) => {
@@ -4933,7 +5000,7 @@ impl Parser {
             }
             // Literal expressions, and `a..b` / `a..=b` / `a..` range patterns.
             // A range bound is parsed at `parse_addition` precedence, not
-            // through `parse_expr`/`parse_range` — the latter would try to
+            // through `parse_expr`/`parse_range`, the latter would try to
             // consume an end for `a..` and fail on the `=>`/`if` that follows
             // an open-end range, the same reasoning as index-slicing's
             // `try_parse_slice_spec`.

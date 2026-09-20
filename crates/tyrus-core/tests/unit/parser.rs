@@ -1440,6 +1440,17 @@ fn parses_interfaces_object_literals_and_field_access() {
 }
 
 #[test]
+fn parses_a_borrow_of_a_field() {
+    // `&order.items` used to stop at the dot with a message saying a borrow
+    // takes a whole binding. It takes a place now, and the binding it reads
+    // through is still what the borrow checker guards.
+    let program = parse(
+        "interface Basket { items: i32[]; } const main = (): void => { const basket: Basket = { items: [1] }; const borrowed: &i32[] = &basket.items; };",
+    );
+    assert!(!program.items.is_empty());
+}
+
+#[test]
 fn parses_const_assertions() {
     let program = parse(
         r#"
@@ -1609,7 +1620,7 @@ fn object_literal_allows_keyword_property_names() {
 
 #[test]
 fn object_literal_allows_numeric_property_names() {
-    let program = parse("const responses = { 200: OkResponse, 404: ErrorResponse };");
+    let program = parse("const responses = { 200: OkResponse, 404: ApiError };");
     let Item::Stmt(Stmt {
         kind: StmtKind::VarDecl {
             value: Some(value), ..
@@ -2457,7 +2468,7 @@ fn not_in_desugars_to_negated_in_expr() {
 #[test]
 fn postfix_unwrap_still_parses_when_not_followed_by_in() {
     // `x!` (unwrap) must still work when it is not immediately followed by
-    // `in` — only `bang` directly before `in` is claimed by `not in`.
+    // `in`, only `bang` directly before `in` is claimed by `not in`.
     let program = parse("const value = maybe!;");
     assert!(matches!(
         var_decl_value(&program).kind(),
@@ -2494,7 +2505,7 @@ fn exclusive_slice_desugars_to_slice_call_with_both_bounds() {
 #[test]
 fn inclusive_slice_folds_a_literal_end_instead_of_adding_at_runtime() {
     // `numeric_result` commits two untyped integer literals added together to
-    // `i32`, which would reject `.slice`'s `usize` parameter — folding `3 + 1`
+    // `i32`, which would reject `.slice`'s `usize` parameter, folding `3 + 1`
     // into the literal `4` at parse time keeps it untyped, like a bare `4`.
     let program = parse("const value = xs[1..=3];");
     let (method, args) = slice_call(var_decl_value(&program));
@@ -2594,7 +2605,7 @@ fn object_destructure_never_discards_even_a_field_bound_to_underscore() {
 }
 
 /// A plain parse error is anchored on the token it tripped on, for the paths
-/// that go through `fail` — `expect` and the expression parser, which between
+/// that go through `fail`, `expect` and the expression parser, which between
 /// them produce the great majority of real parse errors.
 #[test]
 fn a_plain_parse_error_is_anchored_on_the_token_that_failed() {
@@ -2622,7 +2633,7 @@ fn a_plain_parse_error_is_anchored_on_the_token_that_failed() {
 
 /// The property that matters more than coverage: a caret must never contradict
 /// the message above it. Anchoring centrally on wherever the parser stopped was
-/// tried and broke exactly this — `found Colon` with the caret under the `2`,
+/// tried and broke exactly this, `found Colon` with the caret under the `2`,
 /// because a speculative branch had moved past the colon. A helper not yet
 /// moved onto `fail` must therefore report *no* span rather than a wrong one,
 /// and this case is here to keep that failure mode from coming back.
@@ -2669,7 +2680,7 @@ fn an_unexpected_token_reads_without_the_option_wrapper() {
 }
 
 /// A parser built without source text has no ranges to anchor on, and must
-/// report no span rather than a caret at byte zero — a confident pointer at
+/// report no span rather than a caret at byte zero, a confident pointer at
 /// the wrong place is worse than none.
 #[test]
 fn a_parser_without_source_ranges_reports_no_span() {
@@ -2687,7 +2698,7 @@ fn a_parser_without_source_ranges_reports_no_span() {
 /// Whether the input merely ran out is a fact about the parser's cursor, not
 /// about how a diagnostic is worded. The REPL reads this to tell a line it
 /// should keep prompting on from one it should report, and it used to read it
-/// out of the message text — so rewording `found EOF` silently turned every
+/// out of the message text, so rewording `found EOF` silently turned every
 /// continuation prompt into an error. This test is the guard that makes the
 /// wording free to change again.
 #[test]
@@ -3055,4 +3066,93 @@ fn parses_toggle_all() {
     };
     assert_eq!(method, "toggleAll");
     assert_eq!(args.len(), 1);
+}
+
+#[test]
+fn a_catch_without_an_annotation_binds_error_with_an_empty_type_span() {
+    let source = "try { risky(); } catch (error) { report(error); }";
+    // Spans come from the source, which the token-only `parse` helper does not have.
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let Item::Stmt(Stmt {
+        kind:
+            StmtKind::TryCatch {
+                catch_binding,
+                catch_type,
+                catch_type_span,
+                ..
+            },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected try/catch");
+    };
+    assert_eq!(catch_binding, "error");
+    assert!(matches!(catch_type, Type::Named(name) if name == "Error"));
+    // Empty, and right after the binding: nothing about the type points at
+    // the start of the file, and the formatter can tell it was not written.
+    let binding_end = source.find("error)").unwrap() + "error".len();
+    assert_eq!(catch_type_span.start, binding_end);
+    assert_eq!(catch_type_span.end, binding_end);
+}
+
+#[test]
+fn a_catch_annotation_keeps_the_span_of_the_written_type() {
+    let source = "try { risky(); } catch (error: Error) { report(error); }";
+    // Spans come from the source, which the token-only `parse` helper does not have.
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let Item::Stmt(Stmt {
+        kind: StmtKind::TryCatch {
+            catch_type_span, ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected try/catch");
+    };
+    assert_eq!(&source[catch_type_span.start..catch_type_span.end], "Error");
+}
+
+#[test]
+fn not_is_after_an_identifier_is_a_negated_type_check_and_not_an_unwrap() {
+    let program = parse("const negated = value not is string;");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    let ExprKind::Not(inner) = value.kind() else {
+        panic!("expected `not`, found {:?}", value.kind());
+    };
+    let ExprKind::Is { expr, ty } = inner.kind() else {
+        panic!("expected `is`, found {:?}", inner.kind());
+    };
+    assert!(matches!(expr.kind(), ExprKind::Ident(name) if name == "value"));
+    assert!(matches!(ty, Type::Str));
+}
+
+#[test]
+fn a_function_type_can_declare_what_it_throws() {
+    let program = parse("type Load = (path: string) => string throws FsError | StreamError;");
+    let Item::TypeAlias { ty, .. } = &program.items[0] else {
+        panic!("expected a type alias, found {:?}", program.items[0]);
+    };
+    let Type::Throws { function, effects } = ty else {
+        panic!("expected a throwing function type, found {ty:?}");
+    };
+    assert!(matches!(function.as_ref(), Type::Function { .. }));
+    assert_eq!(effects.len(), 2);
+    assert_eq!(
+        ty.to_string(),
+        "(string) => string throws FsError | StreamError"
+    );
 }

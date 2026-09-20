@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// A parse error rendered the way every other diagnostic is: code frame,
 /// `^^^^` under the offending token, and `help:` when the parser had one.
 ///
-/// The structured half of a `ParseError` — its code, its span and its help —
+/// The structured half of a `ParseError`, its code, its span and its help,
 /// was being discarded here by formatting the error as a plain message. The
 /// parser had all three: a reserved keyword stashes `E0003`, the range of the
 /// name and a concrete rename suggestion. What reached the terminal was one
@@ -73,6 +73,24 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "readFileStream".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_readFileStream".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Apply {
+                        name: "ReadableStream".to_string(),
+                        args: vec![Type::Array(Box::new(Type::U8))],
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
             "writeFile".to_string(),
             ExportInfo {
                 target: "__tyrus_fs_writeFile".to_string(),
@@ -97,6 +115,24 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 ty: Type::Function {
                     params: vec![Type::Str, Type::Str],
                     ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "writeFileStream".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_writeFileStream".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Apply {
+                        name: "WritableStream".to_string(),
+                        args: vec![Type::Array(Box::new(Type::U8))],
+                    }),
                 },
                 interface_fields: None,
                 behavior_info: None,
@@ -812,7 +848,139 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: "HttpReply".to_string(),
                 ty: Type::Named("HttpReply".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpRouter".to_string(),
+            ExportInfo {
+                target: "HttpRouter".to_string(),
+                ty: Type::Named("HttpRouter".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpRequest".to_string(),
+            ExportInfo {
+                target: "HttpRequest".to_string(),
+                ty: Type::Named("HttpRequest".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_request_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpAccessLog".to_string(),
+            ExportInfo {
+                target: "HttpAccessLog".to_string(),
+                ty: Type::Named("HttpAccessLog".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_access_log_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpResponse".to_string(),
+            ExportInfo {
+                target: "HttpResponse".to_string(),
+                ty: Type::Named("HttpResponse".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_response_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpCacheOptions".to_string(),
+            ExportInfo {
+                target: "HttpCacheOptions".to_string(),
+                ty: Type::Named("HttpCacheOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_cache_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpReplyOptions".to_string(),
+            ExportInfo {
+                target: "HttpReplyOptions".to_string(),
+                ty: Type::Named("HttpReplyOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_reply_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "WebSocket".to_string(),
+            ExportInfo {
+                target: "WebSocket".to_string(),
+                ty: Type::Named("WebSocket".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "WebSocketMessage".to_string(),
+            ExportInfo {
+                target: "WebSocketMessage".to_string(),
+                ty: Type::Named("WebSocketMessage".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::websocket_message_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "connectWebSocket".to_string(),
+            ExportInfo {
+                target: "__tyrus_http_connectWebSocket".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                    ],
+                    ret: Box::new(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Named("WebSocket".to_string())],
+                    }),
+                },
                 interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                // A connection that never opens rejects; one the server refuses
+                // during the upgrade does too. Once open, a failed send or
+                // receive rejects that operation, not this one.
+                throws: vec![Type::Named("HttpError".to_string())],
+            },
+        ),
+        (
+            "HttpServer".to_string(),
+            ExportInfo {
+                target: "HttpServer".to_string(),
+                ty: Type::Named("HttpServer".to_string()),
+                interface_fields: Some(Vec::new()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
@@ -824,7 +992,324 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: "HttpError".to_string(),
                 ty: Type::Named("HttpError".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_error_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "ServerOptions".to_string(),
+            ExportInfo {
+                target: "ServerOptions".to_string(),
+                ty: Type::Named("ServerOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::server_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "RateLimit".to_string(),
+            ExportInfo {
+                target: "RateLimit".to_string(),
+                ty: Type::Named("RateLimit".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::rate_limit_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "TextBody".to_string(),
+            ExportInfo {
+                target: "TextBody".to_string(),
+                ty: Type::Named("TextBody".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::text_body_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "BytesBody".to_string(),
+            ExportInfo {
+                target: "BytesBody".to_string(),
+                ty: Type::Named("BytesBody".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::bytes_body_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "StreamBody".to_string(),
+            ExportInfo {
+                target: "StreamBody".to_string(),
+                ty: Type::Named("StreamBody".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::stream_body_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "fetch".to_string(),
+            ExportInfo {
+                target: "__tyrus_http_fetch".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Optional(Box::new(Type::Named("FetchOptions".to_string()))),
+                    ],
+                    ret: Box::new(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Named("HttpClientResponse".to_string())],
+                    }),
+                },
                 interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                // A status is not a failure: `4xx` and `5xx` arrive as a
+                // response. What rejects is the request never getting an
+                // answer, which is what `HttpError` describes.
+                throws: vec![Type::Named("HttpError".to_string())],
+            },
+        ),
+        (
+            "HttpClientResponse".to_string(),
+            ExportInfo {
+                target: "HttpClientResponse".to_string(),
+                ty: Type::Named("HttpClientResponse".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpClientStreamResponse".to_string(),
+            ExportInfo {
+                target: "HttpClientStreamResponse".to_string(),
+                ty: Type::Named("HttpClientStreamResponse".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "FetchOptions".to_string(),
+            ExportInfo {
+                target: "FetchOptions".to_string(),
+                ty: Type::Named("FetchOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::fetch_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpHeader".to_string(),
+            ExportInfo {
+                target: "HttpHeader".to_string(),
+                ty: Type::Named("HttpHeader".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_header_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "MultipartBody".to_string(),
+            ExportInfo {
+                target: "MultipartBody".to_string(),
+                ty: Type::Named("MultipartBody".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::multipart_body_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "MultipartPart".to_string(),
+            ExportInfo {
+                target: "MultipartPart".to_string(),
+                ty: Type::Named("MultipartPart".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::multipart_part_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "TlsOptions".to_string(),
+            ExportInfo {
+                target: "TlsOptions".to_string(),
+                ty: Type::Named("TlsOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::tls_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "CorsOptions".to_string(),
+            ExportInfo {
+                target: "CorsOptions".to_string(),
+                ty: Type::Named("CorsOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::cors_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "CsrfOptions".to_string(),
+            ExportInfo {
+                target: "CsrfOptions".to_string(),
+                ty: Type::Named("CsrfOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::csrf_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "FetchPolicyOptions".to_string(),
+            ExportInfo {
+                target: "FetchPolicyOptions".to_string(),
+                ty: Type::Named("FetchPolicyOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::fetch_policy_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "CookieOptions".to_string(),
+            ExportInfo {
+                target: "CookieOptions".to_string(),
+                ty: Type::Named("CookieOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::cookie_options_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "HttpCookie".to_string(),
+            ExportInfo {
+                target: "HttpCookie".to_string(),
+                ty: Type::Named("HttpCookie".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::http_cookie_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+    ])
+}
+
+fn stream_builtins() -> HashMap<String, ExportInfo> {
+    let mut exports = [
+        "ReadableStream",
+        "WritableStream",
+        "DuplexStream",
+        "TransformStream",
+    ]
+    .into_iter()
+    .map(|name| {
+        (
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                // Methods are added with the runtime-backed slice. Registering
+                // the nominal exports first makes generic arity and explicit
+                // import behavior available without pretending a method can
+                // execute before its ownership contract exists in codegen.
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        )
+    })
+    .collect::<HashMap<_, _>>();
+    exports.insert(
+        "StreamError".to_string(),
+        ExportInfo {
+            target: "StreamError".to_string(),
+            ty: Type::Named("StreamError".to_string()),
+            interface_fields: Some(crate::builtin_interfaces::stream_error_fields()),
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: Vec::new(),
+        },
+    );
+    exports
+}
+
+fn process_builtins() -> HashMap<String, ExportInfo> {
+    HashMap::from([
+        (
+            "exec".to_string(),
+            ExportInfo {
+                target: "__tyrus_process_exec".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                    ],
+                    ret: Box::new(Type::Named("ChildProcess".to_string())),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("ProcessError".to_string())],
+            },
+        ),
+        (
+            "ChildProcess".to_string(),
+            ExportInfo {
+                target: "ChildProcess".to_string(),
+                ty: Type::Named("ChildProcess".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::child_process_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "ProcessError".to_string(),
+            ExportInfo {
+                target: "ProcessError".to_string(),
+                ty: Type::Named("ProcessError".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::process_error_fields()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
@@ -839,6 +1324,22 @@ pub fn http_status_enum() -> ResolvedEnum {
         repr: Type::I32,
         nominal: false,
         members: vec![
+            (
+                "Continue".to_string(),
+                Expr::synthetic(ExprKind::IntLit(100)),
+            ),
+            (
+                "SwitchingProtocols".to_string(),
+                Expr::synthetic(ExprKind::IntLit(101)),
+            ),
+            (
+                "Processing".to_string(),
+                Expr::synthetic(ExprKind::IntLit(102)),
+            ),
+            (
+                "EarlyHints".to_string(),
+                Expr::synthetic(ExprKind::IntLit(103)),
+            ),
             ("Ok".to_string(), Expr::synthetic(ExprKind::IntLit(200))),
             (
                 "Created".to_string(),
@@ -849,8 +1350,54 @@ pub fn http_status_enum() -> ResolvedEnum {
                 Expr::synthetic(ExprKind::IntLit(202)),
             ),
             (
+                "NonAuthoritativeInformation".to_string(),
+                Expr::synthetic(ExprKind::IntLit(203)),
+            ),
+            (
                 "NoContent".to_string(),
                 Expr::synthetic(ExprKind::IntLit(204)),
+            ),
+            (
+                "ResetContent".to_string(),
+                Expr::synthetic(ExprKind::IntLit(205)),
+            ),
+            (
+                "PartialContent".to_string(),
+                Expr::synthetic(ExprKind::IntLit(206)),
+            ),
+            (
+                "MultiStatus".to_string(),
+                Expr::synthetic(ExprKind::IntLit(207)),
+            ),
+            (
+                "AlreadyReported".to_string(),
+                Expr::synthetic(ExprKind::IntLit(208)),
+            ),
+            ("ImUsed".to_string(), Expr::synthetic(ExprKind::IntLit(226))),
+            (
+                "MultipleChoices".to_string(),
+                Expr::synthetic(ExprKind::IntLit(300)),
+            ),
+            (
+                "MovedPermanently".to_string(),
+                Expr::synthetic(ExprKind::IntLit(301)),
+            ),
+            ("Found".to_string(), Expr::synthetic(ExprKind::IntLit(302))),
+            (
+                "SeeOther".to_string(),
+                Expr::synthetic(ExprKind::IntLit(303)),
+            ),
+            (
+                "NotModified".to_string(),
+                Expr::synthetic(ExprKind::IntLit(304)),
+            ),
+            (
+                "TemporaryRedirect".to_string(),
+                Expr::synthetic(ExprKind::IntLit(307)),
+            ),
+            (
+                "PermanentRedirect".to_string(),
+                Expr::synthetic(ExprKind::IntLit(308)),
             ),
             (
                 "BadRequest".to_string(),
@@ -861,6 +1408,10 @@ pub fn http_status_enum() -> ResolvedEnum {
                 Expr::synthetic(ExprKind::IntLit(401)),
             ),
             (
+                "PaymentRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(402)),
+            ),
+            (
                 "Forbidden".to_string(),
                 Expr::synthetic(ExprKind::IntLit(403)),
             ),
@@ -869,23 +1420,141 @@ pub fn http_status_enum() -> ResolvedEnum {
                 Expr::synthetic(ExprKind::IntLit(404)),
             ),
             (
+                "MethodNotAllowed".to_string(),
+                Expr::synthetic(ExprKind::IntLit(405)),
+            ),
+            (
+                "NotAcceptable".to_string(),
+                Expr::synthetic(ExprKind::IntLit(406)),
+            ),
+            (
+                "ProxyAuthenticationRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(407)),
+            ),
+            (
+                "RequestTimeout".to_string(),
+                Expr::synthetic(ExprKind::IntLit(408)),
+            ),
+            (
                 "Conflict".to_string(),
                 Expr::synthetic(ExprKind::IntLit(409)),
             ),
+            ("Gone".to_string(), Expr::synthetic(ExprKind::IntLit(410))),
             (
-                "UnprocessableEntity".to_string(),
+                "LengthRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(411)),
+            ),
+            (
+                "PreconditionFailed".to_string(),
+                Expr::synthetic(ExprKind::IntLit(412)),
+            ),
+            (
+                "PayloadTooLarge".to_string(),
+                Expr::synthetic(ExprKind::IntLit(413)),
+            ),
+            (
+                "UriTooLong".to_string(),
+                Expr::synthetic(ExprKind::IntLit(414)),
+            ),
+            (
+                "UnsupportedMediaType".to_string(),
+                Expr::synthetic(ExprKind::IntLit(415)),
+            ),
+            (
+                "RangeNotSatisfiable".to_string(),
+                Expr::synthetic(ExprKind::IntLit(416)),
+            ),
+            (
+                "ExpectationFailed".to_string(),
+                Expr::synthetic(ExprKind::IntLit(417)),
+            ),
+            (
+                "ImATeapot".to_string(),
+                Expr::synthetic(ExprKind::IntLit(418)),
+            ),
+            (
+                "MisdirectedRequest".to_string(),
+                Expr::synthetic(ExprKind::IntLit(421)),
+            ),
+            (
+                "UnprocessableContent".to_string(),
                 Expr::synthetic(ExprKind::IntLit(422)),
+            ),
+            ("Locked".to_string(), Expr::synthetic(ExprKind::IntLit(423))),
+            (
+                "FailedDependency".to_string(),
+                Expr::synthetic(ExprKind::IntLit(424)),
+            ),
+            (
+                "TooEarly".to_string(),
+                Expr::synthetic(ExprKind::IntLit(425)),
+            ),
+            (
+                "UpgradeRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(426)),
+            ),
+            (
+                "PreconditionRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(428)),
             ),
             (
                 "TooManyRequests".to_string(),
                 Expr::synthetic(ExprKind::IntLit(429)),
             ),
             (
+                "RequestHeaderFieldsTooLarge".to_string(),
+                Expr::synthetic(ExprKind::IntLit(431)),
+            ),
+            (
+                "UnavailableForLegalReasons".to_string(),
+                Expr::synthetic(ExprKind::IntLit(451)),
+            ),
+            (
                 "InternalServerError".to_string(),
                 Expr::synthetic(ExprKind::IntLit(500)),
             ),
+            (
+                "NotImplemented".to_string(),
+                Expr::synthetic(ExprKind::IntLit(501)),
+            ),
+            (
+                "BadGateway".to_string(),
+                Expr::synthetic(ExprKind::IntLit(502)),
+            ),
+            (
+                "ServiceUnavailable".to_string(),
+                Expr::synthetic(ExprKind::IntLit(503)),
+            ),
+            (
+                "GatewayTimeout".to_string(),
+                Expr::synthetic(ExprKind::IntLit(504)),
+            ),
+            (
+                "HttpVersionNotSupported".to_string(),
+                Expr::synthetic(ExprKind::IntLit(505)),
+            ),
+            (
+                "VariantAlsoNegotiates".to_string(),
+                Expr::synthetic(ExprKind::IntLit(506)),
+            ),
+            (
+                "InsufficientStorage".to_string(),
+                Expr::synthetic(ExprKind::IntLit(507)),
+            ),
+            (
+                "LoopDetected".to_string(),
+                Expr::synthetic(ExprKind::IntLit(508)),
+            ),
+            (
+                "NotExtended".to_string(),
+                Expr::synthetic(ExprKind::IntLit(510)),
+            ),
+            (
+                "NetworkAuthenticationRequired".to_string(),
+                Expr::synthetic(ExprKind::IntLit(511)),
+            ),
         ],
-        member_kinds: vec![EnumPayload::Unit; 12],
+        member_kinds: vec![EnumPayload::Unit; 61],
         is_algebraic: false,
     }
 }
@@ -2021,8 +2690,8 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
         // hands to every program should not depend on the host's rounding of an
         // intermediate. The digits are exact to well past what an `f64` keeps,
         // so the literal rounds to the nearest representable value once, here.
-        // The digits past what an `f64` keeps are deliberate — see the note
-        // above — so the literal, not the host, decides the rounding.
+        // The digits past what an `f64` keeps are deliberate, see the note
+        // above, so the literal, not the host, decides the rounding.
         #[allow(clippy::excessive_precision)]
         "PHI" => Some(1.618_033_988_749_894_848_204_586_834_365_638_118),
         _ => None,
@@ -2031,8 +2700,8 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
 
 /// Native modules a sandboxed build may not import.
 ///
-/// These reach the operating system — files, sockets, processes, the terminal,
-/// an HTTP listener — none of which exist inside the playground's WASM
+/// These reach the operating system, files, sockets, processes, the terminal,
+/// an HTTP listener, none of which exist inside the playground's WASM
 /// instance. The runtime already answers "unavailable" for each of them, but
 /// that answer arrives at *run* time, after the compiler has already parsed and
 /// evaluated the program on the server. Refusing the import is the earlier and
@@ -2040,12 +2709,52 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
 ///
 /// It is also the only line that cannot be talked around. The playground used
 /// to filter these with a regular expression over the request body, which a
-/// comment defeats — `from /* x */ "tyrus:fs"` never matched, and compiled.
+/// comment defeats, `from /* x */ "tyrus:fs"` never matched, and compiled.
 /// Deciding here means the check runs against resolved imports rather than
 /// against text that merely looks like one.
 ///
 /// `tyrus:math`, `tyrus:temporal` and `tyrus:utils` are absent on purpose: they
 /// are pure computation and work in the sandbox exactly as they do natively.
+/// Why a build refuses the capability modules, and what to tell the author.
+///
+/// The two reasons forbid the same modules for the same underlying fact, that
+/// the target cannot provide operating system access, but they are different
+/// situations and a single message would be wrong for one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ModuleRestriction {
+    /// Every module is available: an ordinary native build.
+    #[default]
+    None,
+    /// `tyrus build --sandbox`: the playground compiles untrusted code.
+    Sandbox,
+    /// `tyrus build --compile-target wasm`: the WASM runtime has stubs for
+    /// some of these and no symbol at all for others, so a program that got
+    /// past this point would fail in `wasm-ld` with an undefined symbol
+    /// instead of a diagnostic naming the module it cannot have.
+    WasmTarget,
+}
+
+impl ModuleRestriction {
+    fn forbids(self, source: &str) -> bool {
+        self != Self::None && SANDBOX_FORBIDDEN_MODULES.contains(&source)
+    }
+
+    fn explain(self, source: &str) -> String {
+        match self {
+            Self::None => String::new(),
+            Self::Sandbox => format!(
+                "error: module `{source}` is not available in a sandboxed build; it needs \
+                 operating system access that the playground does not have"
+            ),
+            Self::WasmTarget => format!(
+                "error: module `{source}` is not available when compiling to WebAssembly; it \
+                 needs operating system access that the WebAssembly target does not have\n\
+                 help: build this program for the native target, or remove the import"
+            ),
+        }
+    }
+}
+
 pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:cli",
     "tyrus:crypto",
@@ -2054,6 +2763,8 @@ pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:http",
     "tyrus:net",
     "tyrus:os",
+    "tyrus:process",
+    "tyrus:stream",
     "tyrus:task",
 ];
 
@@ -2062,10 +2773,24 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
         "tyrus:algorithm" => Some(crate::algorithm::algorithm_builtins()),
         "tyrus:fs" => Some(fs_builtins()),
         "tyrus:http" => Some(http_builtins()),
+        "tyrus:stream" => Some(stream_builtins()),
+        "tyrus:process" => Some(process_builtins()),
         "tyrus:utils" => Some(utils_builtins()),
         "tyrus:cli" => Some(cli_builtins()),
         "tyrus:test" => Some(crate::test::test_builtins()),
         "tyrus:task" => Some(HashMap::from([
+            (
+                "isCancelled".to_string(),
+                ExportInfo {
+                    target: crate::task::IS_CANCELLED_TARGET.to_string(),
+                    ty: crate::task::is_cancelled_type(),
+                    interface_fields: None,
+                    behavior_info: None,
+                    type_alias_ty: None,
+                    enum_info: None,
+                    throws: Vec::new(),
+                },
+            ),
             (
                 "cancel".to_string(),
                 ExportInfo {
@@ -2198,6 +2923,12 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
                     throws: Vec::new(),
                 },
             ),
+            // The handle types `spawn` and `channel` produce. Like every other
+            // type a native module exports, naming one in an annotation needs
+            // the import; a binding whose type is only inferred does not.
+            task_handle_type_export("JoinHandle"),
+            task_handle_type_export("Sender"),
+            task_handle_type_export("Receiver"),
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
         "tyrus:encoding" => Some(crate::encoding::encoding_builtins()),
@@ -2211,21 +2942,6 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
 }
 
 /// Every native module `native_builtins` answers for.
-const NATIVE_MODULES: &[&str] = &[
-    "tyrus:algorithm",
-    "tyrus:cli",
-    "tyrus:crypto",
-    "tyrus:encoding",
-    "tyrus:fs",
-    "tyrus:http",
-    "tyrus:math",
-    "tyrus:memory",
-    "tyrus:net",
-    "tyrus:os",
-    "tyrus:task",
-    "tyrus:temporal",
-    "tyrus:utils",
-];
 
 /// The native module that exports `name` as an interface type, if any.
 ///
@@ -2263,6 +2979,96 @@ pub fn native_export_target(source: &str, name: &str) -> Option<String> {
     native_builtins(source).and_then(|builtins| builtins.get(name).map(|info| info.target.clone()))
 }
 
+/// Every name a native module exports, sorted.
+///
+/// Editor support keeps its own tables of these names, and a name missing from
+/// one of them is invisible rather than wrong: no hover, no completion, no
+/// import snippet, and nothing fails to build. Listing the exports is what lets
+/// a test compare the two.
+/// Every `tyrus:*` module a program can import.
+///
+/// Kept next to `native_builtins`, which must answer for each of these.
+pub const NATIVE_MODULES: &[&str] = &[
+    "tyrus:algorithm",
+    "tyrus:cli",
+    "tyrus:crypto",
+    "tyrus:encoding",
+    "tyrus:fs",
+    "tyrus:http",
+    "tyrus:math",
+    "tyrus:memory",
+    "tyrus:net",
+    "tyrus:os",
+    "tyrus:process",
+    "tyrus:stream",
+    "tyrus:task",
+    "tyrus:temporal",
+    "tyrus:utils",
+];
+
+/// The module that exports `name`, if a native one does.
+///
+/// A native type is only in scope when the file imports it by name, so a
+/// program that writes `HttpError` without the import gets "cannot find type".
+/// That message is true but unhelpful: the name exists, it is just not here
+/// yet. This is what lets the diagnostic say which import would fix it.
+fn task_handle_type_export(name: &str) -> (String, ExportInfo) {
+    (
+        name.to_string(),
+        ExportInfo {
+            target: name.to_string(),
+            ty: Type::Named(name.to_string()),
+            interface_fields: Some(Vec::new()),
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: Vec::new(),
+        },
+    )
+}
+
+pub fn native_module_exporting(name: &str) -> Option<&'static str> {
+    NATIVE_MODULES
+        .iter()
+        .copied()
+        .find(|source| native_builtins(source).is_some_and(|builtins| builtins.contains_key(name)))
+}
+
+/// What a call to a native export answers with, looked up by the symbol the
+/// module loader rewrote the call to.
+///
+/// Code generation needs the return type of a native call to type a binding
+/// that was written without an annotation, and it used to answer from a list of
+/// its own, one hand-written line per export. A list like that is only ever as
+/// complete as the last person to remember it: every handle-returning export
+/// missing from it made `const app = createRouter();` fail to infer, with an
+/// error that named neither the binding nor the call. The types are declared
+/// once, here, so this reads them rather than restating them.
+pub fn native_target_return_type(target: &str) -> Option<Type> {
+    for source in NATIVE_MODULES {
+        let Some(builtins) = native_builtins(source) else {
+            continue;
+        };
+        for info in builtins.values() {
+            if info.target != target {
+                continue;
+            }
+            if let Type::Function { ret, .. } = &info.ty {
+                return Some((**ret).clone());
+            }
+        }
+    }
+    None
+}
+
+pub fn native_export_names(source: &str) -> Vec<String> {
+    let mut names = native_builtins(source)
+        .map(|builtins| builtins.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
 pub fn native_export_enum(source: &str, name: &str) -> Option<ResolvedEnum> {
     native_builtins(source).and_then(|builtins| {
         builtins
@@ -2283,7 +3089,7 @@ pub fn native_export_behavior(source: &str, name: &str) -> Option<BehaviorInterf
 }
 
 pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Program, String> {
-    load_program_sandboxed(entry, env_schema, false)
+    load_program_sandboxed(entry, env_schema, ModuleRestriction::None)
 }
 
 /// Load a program, optionally refusing the modules a sandbox cannot provide.
@@ -2295,7 +3101,7 @@ pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Prog
 pub fn load_program_sandboxed(
     entry: &Path,
     env_schema: Option<&EnvSchema>,
-    sandbox: bool,
+    sandbox: ModuleRestriction,
 ) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
@@ -2354,7 +3160,7 @@ struct ModuleLoader<'a> {
     /// Any module may read `process.env`, so the schema applies to all of them.
     env_schema: Option<&'a EnvSchema>,
     /// Reject imports of capability modules (see [`SANDBOX_FORBIDDEN_MODULES`]).
-    sandbox: bool,
+    sandbox: ModuleRestriction,
 }
 
 #[derive(Debug, Clone)]
@@ -2419,8 +3225,8 @@ pub(crate) fn namespace_locals(program: &Program) -> HashSet<String> {
 
 /// Rewrites `m.member` into the flat binding introduced for it, so a namespace
 /// needs no type of its own: after this pass every use looks like an ordinary
-/// named import. Runs on both paths that parse a module — the analyzer (for
-/// checking) and the loader (for codegen) — which parse the same source
+/// named import. Runs on both paths that parse a module, the analyzer (for
+/// checking) and the loader (for codegen), which parse the same source
 /// independently and must agree on the rewritten shape.
 pub(crate) fn desugar_namespace_imports(program: &mut Program) {
     let namespaces = namespace_locals(program);
@@ -2443,11 +3249,8 @@ impl ModuleLoader<'_> {
     /// author is not left guessing whether their code or the environment is at
     /// fault.
     fn reject_if_sandboxed(&self, source: &str) -> Result<(), String> {
-        if self.sandbox && SANDBOX_FORBIDDEN_MODULES.contains(&source) {
-            return Err(format!(
-                "error: module `{source}` is not available in a sandboxed build; it needs \
-                 operating system access that the playground does not have"
-            ));
+        if self.sandbox.forbids(source) {
+            return Err(self.sandbox.explain(source));
         }
         Ok(())
     }
@@ -2534,6 +3337,12 @@ impl ModuleLoader<'_> {
             .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?
             .parse_program()
             .map_err(|error| render_parse_error(path, &source, &error))?;
+        // Analysis reparses and desugars namespace imports independently. The
+        // AST retained by the loader must receive the same normalization for
+        // code generation: otherwise `fs.readFileStream()` remains a method
+        // call on an unknown `fs` value even though semantic analysis accepted
+        // and typed it as the native export.
+        desugar_namespace_imports(&mut program);
 
         let module_id = self.next_module_id;
         self.next_module_id += 1;
@@ -2544,6 +3353,7 @@ impl ModuleLoader<'_> {
         let mut import_type_aliases = HashMap::new();
         let mut import_enums = HashMap::new();
         let mut import_throws = HashMap::new();
+        let mut reachable_interfaces = HashMap::new();
         let mut occupied = HashSet::new();
 
         for import in &program.imports {
@@ -2658,6 +3468,35 @@ impl ModuleLoader<'_> {
                     import_throws.insert(specifier.local.clone(), target.throws.clone());
                 }
             }
+            // An interface imported from a module reaches that module's other
+            // interfaces through its fields; reading those fields must not need
+            // an import of every type along the way.
+            if !is_native {
+                let roots = import
+                    .specifiers
+                    .iter()
+                    .flat_map(|specifier| {
+                        if specifier.kind == ImportKind::Namespace {
+                            imported_symbols.values().collect::<Vec<_>>()
+                        } else {
+                            imported_symbols
+                                .get(&specifier.imported)
+                                .into_iter()
+                                .collect()
+                        }
+                    })
+                    .filter_map(|target| target.interface_fields.clone())
+                    .collect::<Vec<_>>();
+                crate::analysis::collect_reachable_interfaces(
+                    &roots,
+                    &|name| {
+                        imported_symbols
+                            .get(name)
+                            .and_then(|target| target.interface_fields.clone())
+                    },
+                    &mut reachable_interfaces,
+                );
+            }
         }
 
         let analysis = analyze_with_context(
@@ -2674,6 +3513,7 @@ impl ModuleLoader<'_> {
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
                 import_throws: Some(&import_throws),
+                reachable_interfaces: Some(&reachable_interfaces),
                 env_schema: self.env_schema,
             },
         );
@@ -2952,8 +3792,8 @@ pub const ENTRY_MODULE_ID: usize = 0;
 /// Every user declaration is prefixed. Two modules may declare the same name,
 /// but more importantly an unprefixed name would be emitted into the object
 /// file verbatim: a user function called `read`, `write` or `malloc` would then
-/// take precedence over the libc symbol of that name for the whole process —
-/// the tyrus runtime included — and silently hijack it.
+/// take precedence over the libc symbol of that name for the whole process,
+/// the tyrus runtime included, and silently hijack it.
 pub(crate) fn module_symbol(module_id: usize, name: &str) -> String {
     format!("__tyrus_module_{module_id}_{name}")
 }
@@ -2976,8 +3816,8 @@ pub fn entry_symbol(name: &str) -> String {
 ///
 /// Needed wherever a renamed symbol is also the name a user writes in source.
 /// A behavior binding is the case that motivates it: `interface A at T { f; }`
-/// stores one string that plays both roles — the symbol to call and the method
-/// name in `value.f()` — and renaming makes them diverge. `main` is never
+/// stores one string that plays both roles, the symbol to call and the method
+/// name in `value.f()`, and renaming makes them diverge. `main` is never
 /// prefixed, so this is a no-op for it.
 pub fn original_global_name(symbol: &str) -> &str {
     symbol
@@ -3473,10 +4313,17 @@ impl Renamer {
             }
             StmtKind::TryCatch {
                 try_body,
+                catch_type,
                 catch_body,
                 finally_body,
                 ..
             } => {
+                // The handler's type is an annotation like any other. Leaving it
+                // out kept the declared name while the declaration itself was
+                // renamed, so codegen could not find a program's own error
+                // interface: a panic in a synchronous `catch`, and a refused
+                // binding in an `async` one.
+                self.rename_type(catch_type);
                 self.rename_stmts(try_body);
                 self.rename_stmts(catch_body);
                 if let Some(stmts) = finally_body {
@@ -3718,7 +4565,7 @@ impl Renamer {
         match ty {
             Type::Named(name) => {
                 // `Semaphore` has no type parameter, so it is `Type::Named`
-                // rather than `Type::Apply` — but it is still both the
+                // rather than `Type::Apply`, but it is still both the
                 // ambient type name and its own importable constructor
                 // function, exactly like `Mutex`/`RwLock` above, so it needs
                 // the same rename exemption.
@@ -3753,6 +4600,12 @@ impl Renamer {
             | Type::SortedSet(inner)
             | Type::SkipList(inner)
             | Type::Range(inner) => self.rename_type(inner),
+            Type::Throws { function, effects } => {
+                self.rename_type(function);
+                for effect in effects {
+                    self.rename_type(effect);
+                }
+            }
             Type::Result { success, error } => {
                 self.rename_type(success);
                 self.rename_type(error);
@@ -3788,7 +4641,7 @@ impl Renamer {
                 // `symbols` maps that import to its native target
                 // (`__tyrus_task_mutex_new`/`__tyrus_task_rwlock_new`), but
                 // a `Type::Apply` here is the *type* position, which must
-                // keep reading these names literally — renaming it here is
+                // keep reading these names literally, renaming it here is
                 // what corrupted every `Mutex<T>`/`MutexGuard<T>` annotation
                 // into `Type::Unknown` once codegen's own type resolution no
                 // longer recognized the substituted name. `Sender`/

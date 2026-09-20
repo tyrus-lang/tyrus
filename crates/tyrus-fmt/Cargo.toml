@@ -2,7 +2,7 @@
 name = "tyrus-fmt"
 version.workspace = true
 edition.workspace = true
-description = "Tyrus formatter — AST-based code formatter for the Tyrus language."
+description = "Tyrus formatter, AST-based code formatter for the Tyrus language."
 authors = ["tyrus contributors"]
 license.workspace = true
 repository.workspace = true
