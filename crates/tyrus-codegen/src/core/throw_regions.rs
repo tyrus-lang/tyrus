@@ -803,7 +803,14 @@ impl<'ctx> Codegen<'ctx> {
             // rejection site in `statements.rs`; this is the second place it
             // lived.
             match kind {
-                ThrownValue::Other if value.is_struct_value() => {
+                // `Error`, a native `{ code, message }` error and any other
+                // interface all arrive as a struct whose string fields the cell
+                // owns. Naming only `Other` here left both of an `Error`'s
+                // strings behind once `thrown_value_kind` started telling those
+                // shapes apart.
+                ThrownValue::Other | ThrownValue::ErrorMessage | ThrownValue::Coded(_)
+                    if value.is_struct_value() =>
+                {
                     let error = value.into_struct_value();
                     for index in 0..error.get_type().count_fields() {
                         let field = self
