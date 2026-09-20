@@ -226,10 +226,18 @@ impl WebSocketHandle {
             let mut closed = socket
                 .upgrade()
                 .map(|handle| handle.close_signal.subscribe());
+            // The reference is taken inside the branches that need it and never
+            // held across the `select!`. Holding one there defeated the `Weak`
+            // this driver is given: the driver's own strong reference kept the
+            // handle alive, so the last user-facing `Arc` going away never
+            // dropped it, never dropped the `close_signal` sender, and so never
+            // woke the close branch. The driver then only had the heartbeat
+            // left, and since the peer's driver was alive for the same reason
+            // and answered every ping, the two kept each other running for as
+            // long as the process did, holding their buffers, a 512 KiB payload
+            // among them. Released here, dropping the last handle drops the
+            // sender, `changed()` fails at once, and the close branch returns.
             loop {
-                let Some(handle) = socket.upgrade() else {
-                    return;
-                };
                 tokio::select! {
                     _ = async {
                         if let Some(closed) = &mut closed {
@@ -241,6 +249,9 @@ impl WebSocketHandle {
                             let _ = sender.send(Ok(Incoming::Closed(None))).await;
                             return;
                         }
+                        let Some(handle) = socket.upgrade() else {
+                            return;
+                        };
                         let mut sink = handle.sink.lock().await;
                         if sink.send(Outgoing::Ping(Vec::new())).await.is_err() {
                             let _ = sender.send(Err(Failure::Transport)).await;
@@ -252,6 +263,9 @@ impl WebSocketHandle {
                         Some(Ok(Incoming::Pong)) => awaiting_pong = false,
                         Some(Ok(Incoming::Control)) => {},
                         Some(Ok(Incoming::Ping(payload))) => {
+                            let Some(handle) = socket.upgrade() else {
+                                return;
+                            };
                             let mut sink = handle.sink.lock().await;
                             if sink.send(Outgoing::Pong(payload)).await.is_err() {
                                 let _ = sender.send(Err(Failure::Transport)).await;
@@ -1054,6 +1068,30 @@ fn accept(
     upgrade.on_upgrade(move |socket| serve(handler, socket, protocol, in_flight, going_away))
 }
 
+/// The reference handed to the handler, given back whatever becomes of this
+/// future.
+///
+/// `Arc::into_raw` paired with a `from_raw` at the end of an `async fn` is not
+/// cancellation safe, and this future is cancelled routinely: the server shuts
+/// down, or the connection task is dropped. The end of the function is then
+/// never reached, the strong reference is never given back, and the handle
+/// stays alive with everything it owns, its frame driver and that driver's
+/// buffers among them. It was the one root the whole 1.6 MB of this file's
+/// sanitizer report hung from. A guard gives it back on the way out, on every
+/// way out.
+struct HandlerReference(*const WebSocketHandle);
+
+// The pointer is an `Arc<WebSocketHandle>` in disguise, and the handle is
+// shared across tasks as one already, so moving the guard between threads is
+// moving the `Arc` it stands for.
+unsafe impl Send for HandlerReference {}
+
+impl Drop for HandlerReference {
+    fn drop(&mut self) {
+        unsafe { drop(Arc::from_raw(self.0)) };
+    }
+}
+
 async fn serve(
     handler: WebSocketHandler,
     socket: axum_ws::WebSocket,
@@ -1068,8 +1106,8 @@ async fn serve(
     let socket = WebSocketHandle::from_axum(socket, protocol);
     // The handler borrows this reference for as long as its Promise is pending;
     // it is released only after the Promise settles.
-    let borrowed = Arc::into_raw(Arc::clone(&socket)) as usize;
-    let promise = unsafe { handler(borrowed as *const WebSocketHandle) };
+    let borrowed = HandlerReference(Arc::into_raw(Arc::clone(&socket)));
+    let promise = unsafe { handler(borrowed.0) };
     if !promise.is_null() {
         let held = crate::promise::PromiseReference(promise as usize);
         // Waited for without a thread, so the number of open sockets is
@@ -1108,7 +1146,7 @@ async fn serve(
     // A handler that returned without closing still ends the connection: the
     // route's work for this socket is over.
     socket.close().await;
-    unsafe { drop(Arc::from_raw(borrowed as *const WebSocketHandle)) };
+    drop(borrowed);
 }
 
 #[no_mangle]
