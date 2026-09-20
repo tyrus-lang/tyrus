@@ -83,6 +83,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap_or(declared_index as u32) as usize;
             let storage_type = field_storage_type(field);
             let mut boxed_here = false;
+            let mut cloned_here = false;
             let value = if let Some((_, expression)) = values
                 .iter()
                 .find(|(candidate, _)| candidate == &field.name)
@@ -90,7 +91,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.validation_target_path.push(field.name.clone());
                 let emitted = self.emit_expr_as(expression, &storage_type);
                 self.validation_target_path.pop();
-                let emitted = emitted?;
+                let mut emitted = emitted?;
                 // A `T?` field coerced from a bare value, a literal, a
                 // numeric cast, anything whose own type is not already
                 // `Optional`, passes through `emit_optional_box`, which
@@ -114,15 +115,61 @@ impl<'ctx> Codegen<'ctx> {
                             matches!(transparent_codegen_type(&hint), Type::Optional(_))
                         })
                     && self.pending_owned_native_results.is_empty();
+                // A field reading a place (`{ options: options }`) copies the
+                // value, and the copy is shallow: it carries the very pointers
+                // the binding allocated and still releases at its own scope
+                // exit. Whoever later frees this object walks its type and
+                // frees them a second time, a double free rather than a leak,
+                // and `const a: T = { ... }` with an optional field stored into
+                // another literal is enough to reach it.
+                //
+                // The language settles which of copy and move this is: the
+                // borrow checker refuses `const b: T = a;` as a move and asks
+                // for `&a`, yet accepts `a` inside a literal and leaves the
+                // binding usable afterwards. So it is a copy, and a copy of an
+                // owned value has to be a deep one. This is the clone `return`
+                // already takes when it hands an owned value to a caller, for
+                // exactly the same reason.
+                if self.object_field_copies_a_borrowed_place(expression, &storage_type) {
+                    if let Some(cloned) =
+                        self.emit_owned_object_field_clone(emitted, &storage_type)?
+                    {
+                        if boxed_here {
+                            // `emit_expr_as` boxed the shallow copy on the way
+                            // in and the clone allocated a box of its own, so
+                            // this one is redundant. Freeing the pointer alone
+                            // is the whole job: what it points at was never
+                            // this object's to release.
+                            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                            self.builder
+                                .build_call(
+                                    free,
+                                    &[emitted.into_pointer_value().into()],
+                                    "object.field.shallow.box",
+                                )
+                                .map_err(|error| error.to_string())?;
+                        }
+                        cloned_here = true;
+                        emitted = cloned;
+                    }
+                }
                 emitted
             } else {
                 self.emit_zero(&storage_type)?
             };
-            if boxed_here {
+            if boxed_here || cloned_here {
                 self.record_owned_native_result_with(
                     value,
                     storage_type.clone(),
-                    crate::ReleasePlan::Value,
+                    if cloned_here {
+                        // The clone owns everything its type describes, unlike
+                        // the box around a borrowed copy, which owned only
+                        // itself.
+                        crate::ReleasePlan::Deep
+                    } else {
+                        crate::ReleasePlan::Value
+                    },
                 );
             }
             // Each field is checked as soon as it is built, so the issues come
@@ -167,6 +214,75 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
         Ok(result.into())
+    }
+
+    /// Whether this field takes its value by reading a place that a binding
+    /// owns, which makes the store a shallow copy of allocations that stay the
+    /// binding's.
+    ///
+    /// Only a place expression aliases storage this way. A literal, a call or
+    /// any other expression produces a fresh value the field can simply keep,
+    /// and cloning one would allocate a second copy and leak the first.
+    fn object_field_copies_a_borrowed_place(&mut self, expression: &Expr, storage: &Type) -> bool {
+        if !matches!(
+            expression.kind(),
+            ExprKind::Ident(_) | ExprKind::FieldAccess { .. } | ExprKind::IndexAccess { .. }
+        ) {
+            return false;
+        }
+        let resolved = self.resolve_type(storage);
+        // A `Copy` field stores bytes and owns no allocation, so there is
+        // nothing for two owners to disagree about. A string carries its own
+        // ownership bit and is reference counted, so the copy and the binding
+        // already release exactly what each holds.
+        if resolved.is_copy() || matches!(transparent_codegen_type(&resolved), Type::Str) {
+            return false;
+        }
+        // Synchronous code only. An async function accounts for the same
+        // object by a different mechanism that assumes the field copy is
+        // shallow: the cleanup after an async `return` releases an optional
+        // field by freeing its box alone, deliberately, because the box held
+        // a value borrowed from a parameter or local that the frame still
+        // owns. A clone here puts a counted reference in that box, and the
+        // box free drops it on the floor. Measured: without this guard
+        // `tests/leaks/clean/async-owned-payload-transfer.tyr` leaked the
+        // shared string of its `note: label` field, 30 bytes per iteration.
+        //
+        // Nothing is left unfixed by stopping here. The corrupting shape put
+        // inside an `async` function reports zero bytes and no invalid free,
+        // because the frame's drop glue, not the plan recorded here, is what
+        // releases an async local. An optional chain is excluded for the
+        // plainer reason that `record_owned_native_result_with` discards a
+        // registration made inside one, so the clone would own nothing.
+        if !self.async_results.is_empty() || self.optional_chain_depth > 0 {
+            return false;
+        }
+        self.async_owned_value_supported(&resolved)
+    }
+
+    /// A deep copy of an object field read from a binding, so the object owns
+    /// everything its type says it does. `None` for a type the clone walker
+    /// does not cover, where the caller keeps the shallow copy rather than
+    /// inventing ownership it cannot honour.
+    fn emit_owned_object_field_clone(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        storage: &Type,
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if !self.async_owned_value_supported(storage) {
+            return Ok(None);
+        }
+        let storage_type = self.llvm_type(storage);
+        let slot = self
+            .builder
+            .build_alloca(storage_type, "object.field.owned")
+            .map_err(|error| error.to_string())?;
+        self.emit_async_clone_value_into(slot, value, storage)?;
+        let cloned = self
+            .builder
+            .build_load(storage_type, slot, "object.field.owned.value")
+            .map_err(|error| error.to_string())?;
+        Ok(Some(cloned))
     }
 
     /// Whether building a value of this type can raise a validation issue,
@@ -465,43 +581,13 @@ impl<'ctx> Codegen<'ctx> {
             .any(|segment| matches!(segment, Segment::Spread { .. }));
         let mut owned_elements = 0usize;
         let mut value_elements = 0usize;
-        let mut owned_indices: Vec<(usize, crate::ReleasePlan)> = Vec::new();
+        let mut owned_indices = Vec::new();
         for (index, segment) in segments.iter_mut().enumerate() {
             if let Segment::Value(value) = segment {
                 value_elements += 1;
-                // The plan matters, not merely that there is one. An element
-                // can own *less* than its type describes: an object literal
-                // that stored a binding by value (`[{ options: options }]`)
-                // owns the box it allocated around the copy, while the copy's
-                // own pointers still belong to the binding. Claiming such an
-                // element as fully owned freed those pointers a second time,
-                // a double free rather than a leak, and it reached any
-                // `const a: T = { ... }` with an optional field stored into
-                // another literal.
-                if let Some(plan) = self.take_owned_native_result(*value) {
-                    let plan = if plan == crate::ReleasePlan::Deep || !has_spread {
-                        plan
-                    } else {
-                        // Past a spread the buffer offsets are run-time values,
-                        // so `ArrayElements` cannot name this element and the
-                        // partial plan has nowhere to travel. Cloning gives the
-                        // array an element it genuinely owns all of, and the
-                        // original goes back under the plan it was recorded
-                        // with. A type the clone walker does not cover keeps
-                        // its partial plan and is answered by `Buffer` below,
-                        // which leaks the element rather than freeing what the
-                        // binding still owns.
-                        match self.emit_owned_array_element_clone(*value, element)? {
-                            Some(cloned) => {
-                                self.emit_owned_native_release(*value, element, &plan);
-                                *value = cloned;
-                                crate::ReleasePlan::Deep
-                            }
-                            None => plan,
-                        }
-                    };
+                if self.forget_owned_native_result(*value) {
                     owned_elements += 1;
-                    owned_indices.push((index, plan));
+                    owned_indices.push(index);
                     continue;
                 }
                 // An element named by a binding is not a temporary this literal
@@ -524,7 +610,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_string_clone(value.into_struct_value(), "array.element.share")?;
                     *value = shared;
                     owned_elements += 1;
-                    owned_indices.push((index, crate::ReleasePlan::Deep));
+                    owned_indices.push(index);
                 }
             }
         }
@@ -640,16 +726,9 @@ impl<'ctx> Codegen<'ctx> {
             // and `Buffer` left every element it was given by a later `push` to
             // leak.
             let element_is_string = matches!(transparent_codegen_type(element), Type::Str);
-            // An element claimed under a partial plan cannot go through the
-            // type-driven glue `Deep` routes to, which frees everything the
-            // type says is allocable, including what the element only borrowed.
-            // Naming the elements carries each plan to the release instead.
-            let elements_fully_owned = owned_indices
-                .iter()
-                .all(|(_, plan)| *plan == crate::ReleasePlan::Deep);
-            let plan = if element_is_string || (claims_elements && elements_fully_owned) {
+            let plan = if claims_elements || element_is_string {
                 crate::ReleasePlan::Deep
-            } else if !has_spread && (claims_elements || claims_mixed_elements) {
+            } else if claims_mixed_elements {
                 crate::ReleasePlan::ArrayElements(owned_indices)
             } else {
                 crate::ReleasePlan::Buffer
@@ -664,34 +743,6 @@ impl<'ctx> Codegen<'ctx> {
         // encloses it: the outermost `emit_array_literal` finishes last.
         self.array_literal_on_stack = on_stack;
         Ok(array.into())
-    }
-
-    /// A deep copy of an array element that owns only part of what its type
-    /// describes, so the array can claim all of it. The same clone `return`
-    /// takes when it hands an owned value to a caller, for the same reason:
-    /// the binding the element was copied from keeps its own allocations.
-    ///
-    /// `None` for a type the clone walker does not cover, where the caller
-    /// keeps the element's partial plan rather than inventing ownership.
-    fn emit_owned_array_element_clone(
-        &mut self,
-        value: BasicValueEnum<'ctx>,
-        element: &Type,
-    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
-        if !self.async_owned_value_supported(element) {
-            return Ok(None);
-        }
-        let element_type = self.llvm_type(element);
-        let slot = self
-            .builder
-            .build_alloca(element_type, "array.element.owned")
-            .map_err(|error| error.to_string())?;
-        self.emit_async_clone_value_into(slot, value, element)?;
-        let cloned = self
-            .builder
-            .build_load(element_type, slot, "array.element.owned.value")
-            .map_err(|error| error.to_string())?;
-        Ok(Some(cloned))
     }
 
     pub(super) fn emit_array_repeat_literal(

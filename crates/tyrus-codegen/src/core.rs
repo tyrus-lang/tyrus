@@ -658,7 +658,7 @@ impl<'ctx> Codegen<'ctx> {
                     .build_extract_value(value.into_struct_value(), 0, "native.cleanup.array.data")
                     .unwrap()
                     .into_pointer_value();
-                for (index, element_plan) in indices.clone() {
+                for &index in indices {
                     let offset = usize_type.const_int(index as u64, false);
                     let slot = unsafe {
                         self.builder
@@ -669,7 +669,7 @@ impl<'ctx> Codegen<'ctx> {
                         .builder
                         .build_load(element_type, slot, "native.cleanup.array.element")
                         .unwrap();
-                    self.emit_owned_native_release(element_value, &element, &element_plan);
+                    self.emit_owned_native_release(element_value, &element, &ReleasePlan::Deep);
                 }
                 let free = self.declare_libc_fn("free", &[pointer.into()], None);
                 self.builder.build_call(free, &[data.into()], "").unwrap();

@@ -16,6 +16,15 @@ use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Tells this binary's scratch projects apart. A name built only from a
+/// timestamp collided whenever two tests reached it inside the same tick, and
+/// since `Drop` removes the whole directory, the loser's binary was gone by the
+/// time it tried to run: `NotFound` from a build that had just succeeded. The
+/// process id and this counter make the name unique by construction, and the
+/// timestamp stays to keep a directory left behind by a crashed run, under a
+/// process id the system later reused, from being adopted as if it were ours.
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// One rule, one target type, and two values that must land on opposite sides
 /// of it. Both values are checked twice: once as a literal, by the compiler,
 /// and once as the return of a function, by the code the compiler emits.
@@ -398,10 +407,15 @@ fn accepts_literal(case: &Case, value: &str) -> bool {
 /// What the check the compiler emits says about the same value, reached through
 /// a function so that it is not a literal any more.
 fn accepts_at_runtime(cases: &[Case]) -> Vec<(bool, bool)> {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let suffix = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
     let root = std::env::temp_dir().join(format!("tyrus-validator-agreement-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -487,10 +501,15 @@ fn accepts_at_runtime(cases: &[Case]) -> Vec<(bool, bool)> {
 /// optional carrying a value and an optional carrying none, not two values.
 #[test]
 fn the_presence_validators_agree_about_an_absent_optional() {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let suffix = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
     let root = std::env::temp_dir().join(format!("tyrus-validator-presence-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

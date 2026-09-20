@@ -2,6 +2,15 @@ use std::fs;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Tells this binary's scratch projects apart. A name built only from a
+/// timestamp collided whenever two tests reached it inside the same tick, and
+/// since `Drop` removes the whole directory, the loser's binary was gone by the
+/// time it tried to run: `NotFound` from a build that had just succeeded. The
+/// process id and this counter make the name unique by construction, and the
+/// timestamp stays to keep a directory left behind by a crashed run, under a
+/// process id the system later reused, from being adopted as if it were ours.
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// One validation operation reports every rule the value broke, including the
 /// rules broken inside the objects it contains.
 ///
@@ -12,10 +21,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// README promises held just until the first nesting.
 #[test]
 fn one_operation_reports_every_rule_broken_inside_the_value() {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let suffix = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
     let root = std::env::temp_dir().join(format!("tyrus-validation-nested-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -100,10 +114,15 @@ const main = (): void => {
 
 #[test]
 fn aggregates_parameter_and_object_validation_issues() {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let suffix = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
     let root = std::env::temp_dir().join(format!("tyrus-validation-aggregate-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
@@ -260,10 +279,15 @@ const main = (): void => {
 /// substitution changes what the checker allows, never what the program checks.
 #[test]
 fn a_value_nested_under_a_generic_type_argument_is_validated() {
-    let suffix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
+    let suffix = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
     let root = std::env::temp_dir().join(format!("tyrus-validation-generic-{suffix}"));
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(

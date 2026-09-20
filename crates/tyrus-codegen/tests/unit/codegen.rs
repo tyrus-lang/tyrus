@@ -2988,17 +2988,19 @@ fn object_literal_registers_a_boxed_optional_field_as_owned() {
 }
 
 #[test]
-fn an_array_literal_releases_an_element_under_the_plan_it_was_claimed_with() {
-    // An object literal that stores a binding by value owns the box it
-    // allocated around the copy and nothing the copy points at: those
-    // allocations still belong to the binding. The array literal used to ask
-    // only *whether* an element was owned and then free every claimed element
-    // through the type-driven drop glue, which walks the type and freed the
-    // binding's allocations a second time, a double free rather than a leak.
+fn an_object_field_read_from_a_binding_is_cloned_rather_than_aliased() {
+    // Storing a binding into an object field copies it, and the copy used to
+    // be shallow: it carried the very pointers the binding had allocated and
+    // still released at its own scope exit. Whoever freed the object walked
+    // its type and freed them a second time, a double free rather than a leak,
+    // reached by any `const a: T = { ... }` with an optional field stored into
+    // another literal.
     //
-    // Carrying each element's plan to the release is the fix, so the claimed
-    // element is reached by name (`native.cleanup.array.slot`) instead of by
-    // the whole-array glue.
+    // The language settles that this is a copy, not a move: the borrow checker
+    // refuses `const b: T = a;` and asks for `&a`, yet accepts `a` inside a
+    // literal and leaves the binding usable afterwards. A copy of an owned
+    // value has to be a deep one, so the field takes the same clone `return`
+    // takes when it hands an owned value to a caller.
     let source = r#"
         interface Options {
             path?: string;
@@ -3019,24 +3021,24 @@ fn an_array_literal_releases_an_element_under_the_plan_it_was_claimed_with() {
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!(
-        "tyrus-array-element-release-plan-{}",
+        "tyrus-object-field-borrowed-place-{}",
         std::process::id()
     ));
     compile(
         &program,
-        "array_element_release_plan",
+        "object_field_borrowed_place",
         output.to_str().unwrap(),
         false,
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("native.cleanup.array.slot"),
-        "expected the element to be released under its own plan:\n{ir}"
+        ir.contains("object.field.owned"),
+        "expected the field read from a binding to be cloned:\n{ir}"
     );
     assert!(
-        !ir.contains("tyrus_array_drop_owned_contents"),
-        "expected no type-driven drop glue over an element the binding still owns:\n{ir}"
+        ir.contains("tyrus_string_share"),
+        "expected the clone to reach the string nested in the optional field:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);

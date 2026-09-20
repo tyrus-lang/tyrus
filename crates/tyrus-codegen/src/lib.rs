@@ -108,7 +108,7 @@ pub(crate) enum ReleasePlan {
     /// looked at, such as an array held by an object.
     Fields(Vec<(usize, ReleasePlan)>),
     /// Release an array's buffer, plus the elements at the listed buffer
-    /// offsets, each under its own plan.
+    /// offsets (each freed `Deep` under the array's own element type).
     ///
     /// `Fields` cannot express this: it reaches into an aggregate by
     /// `extract_value` on a fixed struct index, while an array element lives
@@ -118,15 +118,7 @@ pub(crate) enum ReleasePlan {
     /// objects, applied to buffer offsets instead of struct fields, without
     /// it, this shape could only be claimed all-or-nothing, and a mix left
     /// both the buffer and every owned element to leak.
-    ///
-    /// Each element carries a plan rather than all of them being freed `Deep`
-    /// because an element can own *part* of what its type describes. An object
-    /// literal storing a binding by value (`[{ options: options }]`) owns the
-    /// box it allocated around the copy and nothing the copy points at, which
-    /// the binding still owns. Freeing such an element `Deep` walks the type
-    /// and frees the binding's allocations a second time, a double free rather
-    /// than a leak.
-    ArrayElements(Vec<(usize, ReleasePlan)>),
+    ArrayElements(Vec<usize>),
     /// Release an `Optional` box: free what the boxed value owns under the
     /// given inner plan, then free the box pointer itself.
     ///

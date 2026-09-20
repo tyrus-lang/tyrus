@@ -1,11 +1,8 @@
-// The spread half of `object-with-optional-fields-into-array-literal`, and a
-// different code path. Past a spread the buffer offsets are run-time values, so
-// the plan that names owned elements by offset cannot describe this element and
-// the element's partial plan has nowhere to travel.
-//
-// The array takes a deep copy instead, the same one `return` takes when it
-// hands an owned value to a caller, and releases the original under the plan it
-// was recorded with. Both sides then own disjoint allocations.
+// The spread half of `object-with-optional-fields-into-array-literal`. A spread
+// makes the buffer offsets run-time values, which is the shape any fix working
+// at the array's release plan cannot describe, so it is here to keep the fix
+// anchored where it belongs: at the field that copies the binding, before the
+// array ever sees the element.
 interface Options {
     path?: string;
     secure?: boolean;
