@@ -161,7 +161,7 @@ extern "C" {
 /// `needle` should be inserted in order to preserve the sorting, and `exists`
 /// is set to false.
 #define array_search_sorted_with(self, compare, needle, _index, _exists) \
-  _array__search_sorted(self, 0, compare, needle, _index, _exists)
+  _array__search_sorted(self, 0, compare, , needle, _index, _exists)
 
 /// Search a sorted array for a given `needle` value, using integer comparisons
 /// of a given struct field (specified with a leading dot) to determine the order.
