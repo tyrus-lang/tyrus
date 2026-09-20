@@ -2899,7 +2899,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 let hint = self.expr_type_hint(inner);
                 let type_str = if let Some(ty) = hint {
-                    Self::type_string_for_variant(&ty).to_string()
+                    Self::type_string_for_variant(&ty)
                 } else {
                     self.emit_expr(inner)?;
                     "unknown".to_string()

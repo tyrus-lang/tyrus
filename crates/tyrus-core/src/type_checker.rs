@@ -6875,6 +6875,25 @@ impl TypeChecker {
     /// Such a comparison is constant, and it is almost always a spelling taken
     /// from another language (`"number"`, `"bool"`) or a capitalized category.
     /// The literal is the anchor, since it is the part to correct.
+    /// Whether some type of this program answers `typeof` with `name`.
+    ///
+    /// A tyrus type answers with its own name, so the set of producible strings
+    /// is not a fixed table: `i32[]`, `Point` and `string?` are all answers a
+    /// program can get. A name is accepted when it is a type this program has,
+    /// which keeps `"String"` an error while letting `"i32[]"` through.
+    fn is_producible_typeof_name(&self, name: &str) -> bool {
+        if let Some(element) = name.strip_suffix("[]") {
+            return self.is_producible_typeof_name(element);
+        }
+        if let Some(inner) = name.strip_suffix('?') {
+            return self.is_producible_typeof_name(inner);
+        }
+        crate::typeof_category::is_typeof_category(name)
+            || self.interfaces.contains_key(name)
+            || self.type_aliases.contains_key(name)
+            || self.enums.contains_key(name)
+    }
+
     fn check_typeof_category_literal(&mut self, left: &Expr, right: &Expr) {
         let literal = match (left.kind(), right.kind()) {
             (ExprKind::Typeof(_), ExprKind::StrLit(_)) => right,
@@ -6884,7 +6903,8 @@ impl TypeChecker {
         let ExprKind::StrLit(name) = literal.kind() else {
             return;
         };
-        if crate::typeof_category::is_typeof_category(name) {
+        if crate::typeof_category::is_typeof_category(name) || self.is_producible_typeof_name(name)
+        {
             return;
         }
         let mut help = Vec::new();
@@ -25410,7 +25430,7 @@ fn type_from_narrowed_variants(variants: Vec<Type>) -> Option<Type> {
 /// uses to produce the string. Two tables for one question is what let
 /// `decimal` be narrowable by the checker and unproducible by the runtime.
 fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
-    crate::typeof_category::typeof_category(transparent_type(ty)) == type_name
+    crate::typeof_name::matches_typeof_name(transparent_type(ty), type_name)
 }
 
 fn block_always_returns(body: &[Stmt], exhaustive: &HashSet<Span>) -> bool {

@@ -1,5 +1,5 @@
 ```tyrus
-function print(value: string | i32): void {
+function describeValue(value: string | i32): void {
     if (typeof value === "string") {
         print(value.length); // string length
     } else if (typeof value === "i32") {

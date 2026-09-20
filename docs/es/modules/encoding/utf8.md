@@ -13,6 +13,6 @@ description: Conversión de bytes UTF-8.
 
 Importe `utf8` de `tyrus:encoding`. `encode(text)` devuelve los bytes UTF-8 de una string. `decode(bytes)` acepta solo UTF-8 bien formado y lanza `EncodingError` en caso contrario. `decodeLossy(bytes)` sustituye cada secuencia no válida por U+FFFD.
 
-<!-- @include: ../../../.fragments/modules/encoding/utf8-usage.md -->
+<!-- @include: ../../../.fragments/modules/encoding/utf8/utf8.md -->
 
 UTF-8 no tiene forma little-endian ni big-endian: sus valores codificados son secuencias de bytes definidos individualmente. Endianness solo se aplica cuando una codificación usa unidades de código de varios bytes, como UTF-16.

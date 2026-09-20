@@ -586,54 +586,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap_or(0)
     }
 
-    /// The type a value thrown here must be stored as, when the innermost `try`
-    /// of the function being emitted catches `unknown`.
-    ///
-    /// A `catch` reads its binding from a slot of its own type, and an
-    /// `unknown` is a tagged union there. The `throw` writes into that slot
-    /// without knowing the catch's type, so a bare `string` used to land where
-    /// the tag belongs and the handler saw an unrelated variant. A throw that
-    /// leaves the function is excluded, by the same rule as
-    /// [`Self::enclosing_catch_scope_depth`]: the checker only lets an
-    /// `unknown` catch receive the `throw` statements written in its own `try`.
-    pub(super) fn enclosing_unknown_catch_type(&self) -> Option<Type> {
-        let (_, _, depth) = self.catch_context_restores.last()?;
-        if *depth >= self.owned_native_vars.len() {
-            return None;
-        }
-        self.catch_binding_types
-            .last()
-            .filter(|ty| {
-                tyrus_core::typeof_category::is_unknown_runtime_union(transparent_codegen_type(ty))
-            })
-            .cloned()
-    }
-
-    /// Stores an emitted value of type `source` as a member of `variants`.
-    pub(super) fn emit_value_into_union(
-        &mut self,
-        value: BasicValueEnum<'ctx>,
-        source: &Type,
-        variants: &[Type],
-    ) -> Result<BasicValueEnum<'ctx>, String> {
-        if let Type::Union(source_variants) = transparent_codegen_type(source) {
-            let source_variants = source_variants.clone();
-            return self.emit_union_retag(value, &source_variants, variants);
-        }
-        let index = Self::union_retag_target(source, variants).ok_or_else(|| {
-            format!(
-                "internal: `{source}` has no variant in `{}`",
-                Type::Union(variants.to_vec())
-            )
-        })?;
-        let union_ty = self.union_llvm_type(variants);
-        let slot = self.entry_alloca(union_ty, "union.wrap")?;
-        self.store_union_variant(variants, slot, index, value)?;
-        self.builder
-            .build_load(union_ty, slot, "union.wrap.value")
-            .map_err(|error| format!("union wrap load: {error}"))
-    }
-
     /// Releases temporaries and bindings in the scopes a recoverable native
     /// error abandons before it jumps to the nearest catch context. Ownership
     /// outside that try boundary remains live for code that continues after
@@ -3590,8 +3542,8 @@ impl<'ctx> Codegen<'ctx> {
     /// Map a variant to the category `typeof` reports for it. The table is
     /// shared with the type checker, so a narrowed branch and the string
     /// observed at run time always agree.
-    pub(super) fn type_string_for_variant(variant: &Type) -> &'static str {
-        tyrus_core::typeof_category::typeof_category(transparent_codegen_type(variant))
+    pub(super) fn type_string_for_variant(variant: &Type) -> String {
+        tyrus_core::typeof_name::typeof_name(transparent_codegen_type(variant))
     }
 
     /// Re-tags a union value for a union with a different variant list.

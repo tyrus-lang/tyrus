@@ -1229,7 +1229,7 @@ fn rejects_asserts_a_failed_promise() {
         r#"import { describe, it, expect } from "tyrus:test";
 
 const boom = (): Promise<i32> => {
-    return Promise.reject<i32>({ message: "boom" });
+    return Promise.reject<i32>({ message: "boom", code: "ERR_BOOM" });
 };
 
 const fine = (): Promise<i32> => {
@@ -1352,7 +1352,7 @@ const digits = (): Promise<i32[]> => {
 };
 
 const boom = (): Promise<i32> => {
-    return Promise.reject<i32>({ message: "boom" });
+    return Promise.reject<i32>({ message: "boom", code: "ERR_BOOM" });
 };
 
 describe("resolves", () => {

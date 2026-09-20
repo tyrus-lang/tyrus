@@ -6047,30 +6047,8 @@ impl<'ctx> Codegen<'ctx> {
                 return self.emit_throw_union_variants(value, variants, fn_val, owned);
             }
         }
-        // An `unknown` catch reads a tagged union. The value is wrapped only
-        // now, after its pending registration was forgotten above: wrapping it
-        // through `emit_expr_as` instead would register the inner value again,
-        // and a later unrelated cleanup would free what the handler still reads.
-        let caught_value = match self.enclosing_unknown_catch_type() {
-            Some(catch_type) => {
-                let Type::Union(variants) = transparent_codegen_type(&catch_type).clone() else {
-                    return Err("internal: an `unknown` catch type is not a union".to_string());
-                };
-                let source = self.resolve_type(&thrown_ty);
-                Some(self.emit_value_into_union(value, &source, &variants)?)
-            }
-            None => None,
-        };
         let async_throw = self.async_throw_rejection(&thrown_ty, value, thrown)?;
-        self.emit_throw_value_caught_as(
-            value,
-            caught_value,
-            thrown,
-            fn_val,
-            async_throw,
-            owned,
-            &thrown_ty,
-        )
+        self.emit_throw_value_in_async(value, thrown, fn_val, async_throw, owned, &thrown_ty)
     }
 
     /// Whether the catch handler may free the value about to be thrown,
@@ -6831,31 +6809,6 @@ impl<'ctx> Codegen<'ctx> {
         owned: IntValue<'ctx>,
         thrown_type: &Type,
     ) -> Result<(), String> {
-        self.emit_throw_value_caught_as(
-            value,
-            None,
-            thrown,
-            fn_val,
-            async_throw,
-            owned,
-            thrown_type,
-        )
-    }
-
-    /// [`Self::emit_throw_value_in_async`] with the representation the catch
-    /// reads, when it differs from the thrown value's own (an `unknown` catch
-    /// reads a tagged union). Only the caught path stores `caught_value`: the
-    /// uncaught paths report and release the value as the type it was thrown as.
-    pub(super) fn emit_throw_value_caught_as(
-        &mut self,
-        value: BasicValueEnum<'ctx>,
-        caught_value: Option<BasicValueEnum<'ctx>>,
-        thrown: ThrownValue,
-        fn_val: FunctionValue<'ctx>,
-        async_throw: Option<(PointerValue<'ctx>, AsyncRejection<'ctx>)>,
-        owned: IntValue<'ctx>,
-        thrown_type: &Type,
-    ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_ty = self.context.i32_type();
         let catch_top_global = self.get_or_declare_catch_top();
@@ -6884,12 +6837,12 @@ impl<'ctx> Codegen<'ctx> {
         // to the heap. The tag says which type it is, so the catch that takes
         // it never reads it with another type's layout, and frees the cell.
         //
-        // What travels is the representation the *catch* reads: an `unknown`
-        // catch holds a tagged union, so the cell is sized and written for the
-        // union, not for the scalar that was thrown. The uncaught paths below
-        // keep reading `value`, which is the type it was thrown as.
-        let stored = caught_value.unwrap_or(value);
-        let value_size = stored
+        // The value travels as it was thrown, never pre-converted: a `catch`
+        // whose declared type is a union (`catch (error: unknown)`) dispatches
+        // on the tag and wraps the variant itself, in
+        // `emit_receive_thrown_cell`. Wrapping it here as well stored a union
+        // inside a union, and the handler read the tag byte as the payload.
+        let value_size = value
             .get_type()
             .size_of()
             .ok_or("internal: a thrown value has no size")?;
@@ -6902,7 +6855,7 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .ok_or("internal: malloc returned no value")?
             .into_pointer_value();
-        self.builder.build_store(cell, stored).unwrap();
+        self.builder.build_store(cell, value).unwrap();
         let tag = self
             .context
             .i64_type()

@@ -25,6 +25,6 @@ description: Conversão de unidades de código e ordem de bytes UTF-16.
 
 Importe `utf16` de `tyrus:encoding`. `encode(text)` retorna unidades `u16` independentes do host. `encodeLE(text)` e `encodeBE(text)` retornam arrays de bytes na ordem escolhida explicitamente. `decode`, `decodeLE` e `decodeBE` são estritos; os métodos `Lossy` correspondentes substituem sequências surrogate inválidas por U+FFFD.
 
-<!-- @include: ../../../.fragments/modules/encoding/utf16-usage.md -->
+<!-- @include: ../../../.fragments/modules/encoding/utf16/utf16.md -->
 
 Decoders orientados a bytes exigem uma quantidade par de bytes. As variantes estritas lançam `EncodingError` para comprimento ímpar ou sequência surrogate inválida; as variantes lossy reparam apenas sequências surrogate inválidas.

@@ -25,6 +25,6 @@ description: UTF-16 code-unit and byte-order conversion.
 
 Import `utf16` from `tyrus:encoding`. `encode(text)` returns host-independent `u16` code units. `encodeLE(text)` and `encodeBE(text)` return byte arrays in the explicitly selected order. `decode`, `decodeLE`, and `decodeBE` are strict; the matching `Lossy` methods replace malformed surrogate sequences with U+FFFD.
 
-<!-- @include: ../../.fragments/modules/encoding/utf16-usage.md -->
+<!-- @include: ../../.fragments/modules/encoding/utf16/utf16.md -->
 
 Byte-oriented decoders require an even number of bytes. The strict variants throw `EncodingError` for an odd byte length or malformed surrogate sequence; the lossy variants repair malformed surrogate sequences only.

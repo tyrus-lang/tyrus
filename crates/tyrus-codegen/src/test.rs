@@ -246,6 +246,11 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(self.string_type(), "test.wrapper.err")
             .unwrap();
+        // A throw that is not a `string` leaves this untouched, and the runtime
+        // reports a bare "test threw" rather than reading an uninitialized slot.
+        self.builder
+            .build_store(err_slot, self.string_type().const_zero())
+            .unwrap();
         let ctx_slot = self
             .builder
             .build_alloca(ctx_ty, "test.wrapper.ctx")
@@ -396,6 +401,68 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         self.builder
             .build_store(status_field, i32_ty.const_int(1, false))
+            .map_err(|error| error.to_string())?;
+        // The thrown value travels in the catch context's own cell, tagged with
+        // its type, and the catch is what takes it out (`emit_receive_thrown_cell`
+        // does the same for a `catch` written in the language). A failed
+        // assertion throws a `string`, which is the message reported for the
+        // test; any other type leaves the slot empty.
+        let i64_ty = self.context.i64_type();
+        let tag = self
+            .builder
+            .build_load(
+                i64_ty,
+                self.builder
+                    .build_struct_gep(ctx_ty, ctx_slot, 4, "test.wrapper.ctx.tag")
+                    .map_err(|error| error.to_string())?,
+                "test.wrapper.tag",
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let cell = self
+            .builder
+            .build_load(
+                ptr_ty,
+                self.builder
+                    .build_struct_gep(ctx_ty, ctx_slot, 5, "test.wrapper.ctx.cell")
+                    .map_err(|error| error.to_string())?,
+                "test.wrapper.cell",
+            )
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let is_string = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                tag,
+                i64_ty.const_int(self.thrown_type_tag(&Type::Str), false),
+                "test.wrapper.threw_string",
+            )
+            .map_err(|error| error.to_string())?;
+        let take_bb = self
+            .context
+            .append_basic_block(wrapper, "test.wrapper.take");
+        let taken_bb = self
+            .context
+            .append_basic_block(wrapper, "test.wrapper.taken");
+        self.builder
+            .build_conditional_branch(is_string, take_bb, taken_bb)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(take_bb);
+        let thrown = self
+            .builder
+            .build_load(self.string_type(), cell, "test.wrapper.thrown")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(err_slot, thrown)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(taken_bb)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(taken_bb);
+        let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
+        self.builder
+            .build_call(free, &[cell.into()], "")
             .map_err(|error| error.to_string())?;
         let message = self
             .builder
