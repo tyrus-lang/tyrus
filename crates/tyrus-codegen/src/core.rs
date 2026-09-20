@@ -457,11 +457,17 @@ impl<'ctx> Codegen<'ctx> {
         scope_index: usize,
         exclude: Option<&str>,
     ) -> Result<(), String> {
-        let names = self.owned_closure_vars[scope_index]
+        // Sorted because the map is a `Hash{Map,Set}`: its iteration order
+        // changes from one run of the compiler to the next, which made the
+        // order of these releases, and so the generated code, different for
+        // the same source. Ordering by name is arbitrary but stable; what
+        // matters is that it is the same on every compilation.
+        let mut names = self.owned_closure_vars[scope_index]
             .iter()
             .filter(|name| exclude != Some(name.as_str()))
             .cloned()
             .collect::<Vec<_>>();
+        names.sort();
         for name in names {
             let Some((slot, ty)) = self.vars[scope_index].get(&name).cloned() else {
                 continue;
@@ -1108,11 +1114,17 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_owned_native_cleanups_in_scope(&mut self, scope_index: usize, exclude: Option<&str>) {
-        let names = self.owned_native_vars[scope_index]
+        // Sorted because the map is a `Hash{Map,Set}`: its iteration order
+        // changes from one run of the compiler to the next, which made the
+        // order of these releases, and so the generated code, different for
+        // the same source. Ordering by name is arbitrary but stable; what
+        // matters is that it is the same on every compilation.
+        let mut names = self.owned_native_vars[scope_index]
             .iter()
             .filter(|(name, _)| exclude != Some(name.as_str()))
             .map(|(name, plan)| (name.clone(), plan.clone()))
             .collect::<Vec<_>>();
+        names.sort_by(|left, right| left.0.cmp(&right.0));
         for (name, plan) in names {
             let Some((slot, ty)) = self.vars[scope_index].get(&name).cloned() else {
                 continue;
@@ -1175,11 +1187,17 @@ impl<'ctx> Codegen<'ctx> {
         scope_index: usize,
         exclude: Option<&str>,
     ) {
-        let names = self.conditionally_owned_vars[scope_index]
+        // Sorted because the map is a `Hash{Map,Set}`: its iteration order
+        // changes from one run of the compiler to the next, which made the
+        // order of these releases, and so the generated code, different for
+        // the same source. Ordering by name is arbitrary but stable; what
+        // matters is that it is the same on every compilation.
+        let mut names = self.conditionally_owned_vars[scope_index]
             .iter()
             .filter(|(name, _)| exclude != Some(name.as_str()))
             .map(|(name, bit)| (name.clone(), *bit))
             .collect::<Vec<_>>();
+        names.sort_by(|left, right| left.0.cmp(&right.0));
         for (name, bit) in names {
             let Some((slot, ty)) = self.vars[scope_index].get(&name).cloned() else {
                 continue;
@@ -1208,11 +1226,17 @@ impl<'ctx> Codegen<'ctx> {
         scope_index: usize,
         exclude: Option<&str>,
     ) {
-        let names = self.mutable_string_ownership[scope_index]
+        // Sorted because the map is a `Hash{Map,Set}`: its iteration order
+        // changes from one run of the compiler to the next, which made the
+        // order of these releases, and so the generated code, different for
+        // the same source. Ordering by name is arbitrary but stable; what
+        // matters is that it is the same on every compilation.
+        let mut names = self.mutable_string_ownership[scope_index]
             .iter()
             .filter(|(name, _)| exclude != Some(name.as_str()))
             .map(|(name, bit_slot)| (name.clone(), *bit_slot))
             .collect::<Vec<_>>();
+        names.sort_by(|left, right| left.0.cmp(&right.0));
         for (name, bit_slot) in names {
             let Some((slot, _ty)) = self.vars[scope_index].get(&name).cloned() else {
                 continue;
@@ -1340,11 +1364,17 @@ impl<'ctx> Codegen<'ctx> {
         scope_index: usize,
         exclude: Option<&str>,
     ) {
-        let names = self.string_array_ownership[scope_index]
+        // Sorted because the map is a `Hash{Map,Set}`: its iteration order
+        // changes from one run of the compiler to the next, which made the
+        // order of these releases, and so the generated code, different for
+        // the same source. Ordering by name is arbitrary but stable; what
+        // matters is that it is the same on every compilation.
+        let mut names = self.string_array_ownership[scope_index]
             .iter()
             .filter(|(name, _)| exclude != Some(name.as_str()))
             .map(|(name, mode_slot)| (name.clone(), *mode_slot))
             .collect::<Vec<_>>();
+        names.sort_by(|left, right| left.0.cmp(&right.0));
         for (name, mode_slot) in names {
             // Indexed rather than unwrapped: the mode stack and `vars` are
             // pushed and popped together, but a body emitted with a `vars`

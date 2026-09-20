@@ -11894,10 +11894,16 @@ impl<'ctx> Codegen<'ctx> {
             })
             .collect();
         let capture_names = closure_captures(params, body);
-        let captures = capture_names
+        let mut captures = capture_names
             .into_iter()
             .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
             .collect::<Vec<_>>();
+        // `closure_captures` returns a `HashSet`, whose order changes between
+        // runs of the compiler, and this order is the field order of the
+        // environment struct. Without the sort the same closure was laid out
+        // differently from one compilation to the next. The async path below
+        // already sorted; this one had been missed.
+        captures.sort_by(|left, right| left.0.cmp(&right.0));
 
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
 
