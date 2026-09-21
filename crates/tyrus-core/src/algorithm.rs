@@ -12,7 +12,6 @@ pub const UNION_FIND_FIND_TARGET: &str = "__tyrus_algorithm_union_find_find";
 pub const UNION_FIND_UNION_TARGET: &str = "__tyrus_algorithm_union_find_union";
 pub const UNION_FIND_CONNECTED_TARGET: &str = "__tyrus_algorithm_union_find_connected";
 pub const UNION_FIND_SET_COUNT_TARGET: &str = "__tyrus_algorithm_union_find_set_count";
-pub const UNION_FIND_FREE_TARGET: &str = "__tyrus_algorithm_union_find_free";
 
 pub const BINARY_HEAP_NEW_TARGET: &str = "__tyrus_algorithm_binary_heap_new";
 pub const BINARY_HEAP_PUSH_TARGET: &str = "__tyrus_algorithm_binary_heap_push";
@@ -21,7 +20,6 @@ pub const BINARY_HEAP_PEEK_TARGET: &str = "__tyrus_algorithm_binary_heap_peek";
 pub const BINARY_HEAP_LEN_TARGET: &str = "__tyrus_algorithm_binary_heap_len";
 pub const BINARY_HEAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_binary_heap_is_empty";
 pub const BINARY_HEAP_CLEAR_TARGET: &str = "__tyrus_algorithm_binary_heap_clear";
-pub const BINARY_HEAP_FREE_TARGET: &str = "__tyrus_algorithm_binary_heap_free";
 
 pub const BINOMIAL_HEAP_NEW_TARGET: &str = "__tyrus_algorithm_binomial_heap_new";
 pub const BINOMIAL_HEAP_PUSH_TARGET: &str = "__tyrus_algorithm_binomial_heap_push";
@@ -30,7 +28,6 @@ pub const BINOMIAL_HEAP_PEEK_TARGET: &str = "__tyrus_algorithm_binomial_heap_pee
 pub const BINOMIAL_HEAP_LEN_TARGET: &str = "__tyrus_algorithm_binomial_heap_len";
 pub const BINOMIAL_HEAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_binomial_heap_is_empty";
 pub const BINOMIAL_HEAP_CLEAR_TARGET: &str = "__tyrus_algorithm_binomial_heap_clear";
-pub const BINOMIAL_HEAP_FREE_TARGET: &str = "__tyrus_algorithm_binomial_heap_free";
 
 pub const COUNTER_NEW_TARGET: &str = "__tyrus_algorithm_counter_new";
 pub const COUNTER_FROM_ARRAY_TARGET: &str = "__tyrus_algorithm_counter_from_array";
@@ -42,7 +39,6 @@ pub const COUNTER_TOTAL_TARGET: &str = "__tyrus_algorithm_counter_total";
 pub const COUNTER_UNIQUE_TARGET: &str = "__tyrus_algorithm_counter_unique";
 pub const COUNTER_CLEAR_TARGET: &str = "__tyrus_algorithm_counter_clear";
 pub const COUNTER_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_counter_is_empty";
-pub const COUNTER_FREE_TARGET: &str = "__tyrus_algorithm_counter_free";
 
 pub const DEQUE_NEW_TARGET: &str = "__tyrus_algorithm_deque_new";
 pub const DEQUE_PUSH_FRONT_TARGET: &str = "__tyrus_algorithm_deque_push_front";
@@ -54,27 +50,23 @@ pub const DEQUE_PEEK_BACK_TARGET: &str = "__tyrus_algorithm_deque_peek_back";
 pub const DEQUE_LEN_TARGET: &str = "__tyrus_algorithm_deque_len";
 pub const DEQUE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_deque_is_empty";
 pub const DEQUE_CLEAR_TARGET: &str = "__tyrus_algorithm_deque_clear";
-pub const DEQUE_FREE_TARGET: &str = "__tyrus_algorithm_deque_free";
 
 pub const FENWICK_TREE_NEW_TARGET: &str = "__tyrus_algorithm_fenwick_tree_new";
 pub const FENWICK_TREE_ADD_TARGET: &str = "__tyrus_algorithm_fenwick_tree_add";
 pub const FENWICK_TREE_SUM_TARGET: &str = "__tyrus_algorithm_fenwick_tree_sum";
 pub const FENWICK_TREE_LEN_TARGET: &str = "__tyrus_algorithm_fenwick_tree_len";
 pub const FENWICK_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_fenwick_tree_is_empty";
-pub const FENWICK_TREE_FREE_TARGET: &str = "__tyrus_algorithm_fenwick_tree_free";
 
 pub const SEGMENT_TREE_NEW_TARGET: &str = "__tyrus_algorithm_segment_tree_new";
 pub const SEGMENT_TREE_UPDATE_TARGET: &str = "__tyrus_algorithm_segment_tree_update";
 pub const SEGMENT_TREE_QUERY_TARGET: &str = "__tyrus_algorithm_segment_tree_query";
 pub const SEGMENT_TREE_LEN_TARGET: &str = "__tyrus_algorithm_segment_tree_len";
 pub const SEGMENT_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_segment_tree_is_empty";
-pub const SEGMENT_TREE_FREE_TARGET: &str = "__tyrus_algorithm_segment_tree_free";
 
 pub const SPARSE_TABLE_NEW_TARGET: &str = "__tyrus_algorithm_sparse_table_new";
 pub const SPARSE_TABLE_QUERY_TARGET: &str = "__tyrus_algorithm_sparse_table_query";
 pub const SPARSE_TABLE_LEN_TARGET: &str = "__tyrus_algorithm_sparse_table_len";
 pub const SPARSE_TABLE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_sparse_table_is_empty";
-pub const SPARSE_TABLE_FREE_TARGET: &str = "__tyrus_algorithm_sparse_table_free";
 
 pub const SEGMENT_TREE_LAZY_NEW_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_new";
 pub const SEGMENT_TREE_LAZY_UPDATE_RANGE_TARGET: &str =
@@ -82,7 +74,6 @@ pub const SEGMENT_TREE_LAZY_UPDATE_RANGE_TARGET: &str =
 pub const SEGMENT_TREE_LAZY_QUERY_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_query";
 pub const SEGMENT_TREE_LAZY_LEN_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_len";
 pub const SEGMENT_TREE_LAZY_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_is_empty";
-pub const SEGMENT_TREE_LAZY_FREE_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_free";
 
 pub const BIT_SET_NEW_TARGET: &str = "__tyrus_algorithm_bit_set_new";
 pub const BIT_SET_FROM_ARRAY_TARGET: &str = "__tyrus_algorithm_bit_set_from_array";
@@ -98,7 +89,6 @@ pub const BIT_SET_UNION_TARGET: &str = "__tyrus_algorithm_bit_set_union";
 pub const BIT_SET_INTERSECTION_TARGET: &str = "__tyrus_algorithm_bit_set_intersection";
 pub const BIT_SET_DIFFERENCE_TARGET: &str = "__tyrus_algorithm_bit_set_difference";
 pub const BIT_SET_COMPLEMENT_TARGET: &str = "__tyrus_algorithm_bit_set_complement";
-pub const BIT_SET_FREE_TARGET: &str = "__tyrus_algorithm_bit_set_free";
 
 pub const LINKED_LIST_NEW_TARGET: &str = "__tyrus_algorithm_linked_list_new";
 pub const LINKED_LIST_FROM_ARRAY_TARGET: &str = "__tyrus_algorithm_linked_list_from_array";
@@ -111,7 +101,6 @@ pub const LINKED_LIST_BACK_TARGET: &str = "__tyrus_algorithm_linked_list_back";
 pub const LINKED_LIST_LEN_TARGET: &str = "__tyrus_algorithm_linked_list_len";
 pub const LINKED_LIST_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_linked_list_is_empty";
 pub const LINKED_LIST_CLEAR_TARGET: &str = "__tyrus_algorithm_linked_list_clear";
-pub const LINKED_LIST_FREE_TARGET: &str = "__tyrus_algorithm_linked_list_free";
 
 pub const DOUBLE_LINKED_LIST_NEW_TARGET: &str = "__tyrus_algorithm_double_linked_list_new";
 pub const DOUBLE_LINKED_LIST_FROM_ARRAY_TARGET: &str =
@@ -130,35 +119,30 @@ pub const DOUBLE_LINKED_LIST_LEN_TARGET: &str = "__tyrus_algorithm_double_linked
 pub const DOUBLE_LINKED_LIST_IS_EMPTY_TARGET: &str =
     "__tyrus_algorithm_double_linked_list_is_empty";
 pub const DOUBLE_LINKED_LIST_CLEAR_TARGET: &str = "__tyrus_algorithm_double_linked_list_clear";
-pub const DOUBLE_LINKED_LIST_FREE_TARGET: &str = "__tyrus_algorithm_double_linked_list_free";
 
 pub const AVL_TREE_NEW_TARGET: &str = "__tyrus_algorithm_avl_tree_new";
 pub const AVL_TREE_INSERT_TARGET: &str = "__tyrus_algorithm_avl_tree_insert";
 pub const AVL_TREE_CONTAINS_TARGET: &str = "__tyrus_algorithm_avl_tree_contains";
 pub const AVL_TREE_LEN_TARGET: &str = "__tyrus_algorithm_avl_tree_len";
 pub const AVL_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_avl_tree_is_empty";
-pub const AVL_TREE_FREE_TARGET: &str = "__tyrus_algorithm_avl_tree_free";
 
 pub const RED_BLACK_TREE_NEW_TARGET: &str = "__tyrus_algorithm_red_black_tree_new";
 pub const RED_BLACK_TREE_INSERT_TARGET: &str = "__tyrus_algorithm_red_black_tree_insert";
 pub const RED_BLACK_TREE_CONTAINS_TARGET: &str = "__tyrus_algorithm_red_black_tree_contains";
 pub const RED_BLACK_TREE_LEN_TARGET: &str = "__tyrus_algorithm_red_black_tree_len";
 pub const RED_BLACK_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_red_black_tree_is_empty";
-pub const RED_BLACK_TREE_FREE_TARGET: &str = "__tyrus_algorithm_red_black_tree_free";
 
 pub const SPLAY_TREE_NEW_TARGET: &str = "__tyrus_algorithm_splay_tree_new";
 pub const SPLAY_TREE_INSERT_TARGET: &str = "__tyrus_algorithm_splay_tree_insert";
 pub const SPLAY_TREE_CONTAINS_TARGET: &str = "__tyrus_algorithm_splay_tree_contains";
 pub const SPLAY_TREE_LEN_TARGET: &str = "__tyrus_algorithm_splay_tree_len";
 pub const SPLAY_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_splay_tree_is_empty";
-pub const SPLAY_TREE_FREE_TARGET: &str = "__tyrus_algorithm_splay_tree_free";
 
 pub const TREAP_NEW_TARGET: &str = "__tyrus_algorithm_treap_new";
 pub const TREAP_INSERT_TARGET: &str = "__tyrus_algorithm_treap_insert";
 pub const TREAP_CONTAINS_TARGET: &str = "__tyrus_algorithm_treap_contains";
 pub const TREAP_LEN_TARGET: &str = "__tyrus_algorithm_treap_len";
 pub const TREAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_treap_is_empty";
-pub const TREAP_FREE_TARGET: &str = "__tyrus_algorithm_treap_free";
 
 pub const SORTED_SET_NEW_TARGET: &str = "__tyrus_algorithm_sorted_set_new";
 pub const SORTED_SET_INSERT_TARGET: &str = "__tyrus_algorithm_sorted_set_insert";
@@ -169,7 +153,6 @@ pub const SORTED_SET_MAX_TARGET: &str = "__tyrus_algorithm_sorted_set_max";
 pub const SORTED_SET_LEN_TARGET: &str = "__tyrus_algorithm_sorted_set_len";
 pub const SORTED_SET_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_sorted_set_is_empty";
 pub const SORTED_SET_CLEAR_TARGET: &str = "__tyrus_algorithm_sorted_set_clear";
-pub const SORTED_SET_FREE_TARGET: &str = "__tyrus_algorithm_sorted_set_free";
 
 pub const SORTED_MAP_NEW_TARGET: &str = "__tyrus_algorithm_sorted_map_new";
 pub const SORTED_MAP_SET_TARGET: &str = "__tyrus_algorithm_sorted_map_set";
@@ -181,10 +164,8 @@ pub const SORTED_MAP_MAX_TARGET: &str = "__tyrus_algorithm_sorted_map_max";
 pub const SORTED_MAP_LEN_TARGET: &str = "__tyrus_algorithm_sorted_map_len";
 pub const SORTED_MAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_sorted_map_is_empty";
 pub const SORTED_MAP_CLEAR_TARGET: &str = "__tyrus_algorithm_sorted_map_clear";
-pub const SORTED_MAP_FREE_TARGET: &str = "__tyrus_algorithm_sorted_map_free";
 
 pub const GRAPH_NEW_TARGET: &str = "__tyrus_algorithm_graph_new";
-pub const GRAPH_FREE_TARGET: &str = "__tyrus_algorithm_graph_free";
 pub const GRAPH_ADD_NODE_TARGET: &str = "__tyrus_algorithm_graph_add_node";
 pub const GRAPH_ADD_EDGE_TARGET: &str = "__tyrus_algorithm_graph_add_edge";
 pub const GRAPH_REMOVE_NODE_TARGET: &str = "__tyrus_algorithm_graph_remove_node";
@@ -289,7 +270,6 @@ pub const BUBBLE_SORT_PASS_TARGET: &str = "__tyrus_algorithm_bubble_sort_pass";
 pub const BUBBLE_SORT_COMPARISONS_TARGET: &str = "__tyrus_algorithm_bubble_sort_comparisons";
 pub const BUBBLE_SORT_SWAPS_TARGET: &str = "__tyrus_algorithm_bubble_sort_swaps";
 pub const BUBBLE_SORT_RESET_TARGET: &str = "__tyrus_algorithm_bubble_sort_reset";
-pub const BUBBLE_SORT_FREE_TARGET: &str = "__tyrus_algorithm_bubble_sort_free";
 pub const QUICKSELECT_TARGET: &str = "__tyrus_algorithm_quickselect";
 pub const QUICKSELECT_INFO_TARGET: &str = "__tyrus_algorithm_quickselect_info";
 pub const BINARY_SEARCH_TARGET: &str = "__tyrus_algorithm_binary_search";
@@ -327,7 +307,6 @@ pub const TRIE_STARTS_WITH_TARGET: &str = "__tyrus_algorithm_trie_starts_with";
 pub const TRIE_LEN_TARGET: &str = "__tyrus_algorithm_trie_len";
 pub const TRIE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_trie_is_empty";
 pub const TRIE_CLEAR_TARGET: &str = "__tyrus_algorithm_trie_clear";
-pub const TRIE_FREE_TARGET: &str = "__tyrus_algorithm_trie_free";
 
 pub const SUFFIX_ARRAY_TARGET: &str = "__tyrus_algorithm_suffix_array";
 pub const SUFFIX_ARRAY_INFO_TARGET: &str = "__tyrus_algorithm_suffix_array_info";
@@ -337,13 +316,9 @@ pub const SUFFIX_TREE_NEW_TARGET: &str = "__tyrus_algorithm_suffix_tree_new";
 pub const SUFFIX_TREE_GET_SUFFIX_ARRAY_TARGET: &str =
     "__tyrus_algorithm_suffix_tree_get_suffix_array";
 
-pub const SUFFIX_TREE_FREE_TARGET: &str = "__tyrus_algorithm_suffix_tree_free";
-
 pub const LCA_NEW_TARGET: &str = "__tyrus_algorithm_lca_new";
 
 pub const LCA_QUERY_TARGET: &str = "__tyrus_algorithm_lca_query";
-
-pub const LCA_FREE_TARGET: &str = "__tyrus_algorithm_lca_free";
 
 pub const HLD_NEW_TARGET: &str = "__tyrus_algorithm_hld_new";
 
@@ -353,23 +328,17 @@ pub const HLD_POSITION_TARGET: &str = "__tyrus_algorithm_hld_position";
 
 pub const HLD_HEAD_TARGET: &str = "__tyrus_algorithm_hld_head";
 
-pub const HLD_FREE_TARGET: &str = "__tyrus_algorithm_hld_free";
-
 pub const CENTROID_NEW_TARGET: &str = "__tyrus_algorithm_centroid_new";
 
 pub const CENTROID_PARENT_OF_TARGET: &str = "__tyrus_algorithm_centroid_parent_of";
 
 pub const CENTROID_DEPTH_TARGET: &str = "__tyrus_algorithm_centroid_depth";
 
-pub const CENTROID_FREE_TARGET: &str = "__tyrus_algorithm_centroid_free";
-
 pub const BLOOM_FILTER_NEW_TARGET: &str = "__tyrus_algorithm_bloom_filter_new";
 
 pub const BLOOM_FILTER_INSERT_TARGET: &str = "__tyrus_algorithm_bloom_filter_insert";
 
 pub const BLOOM_FILTER_CONTAINS_TARGET: &str = "__tyrus_algorithm_bloom_filter_contains";
-
-pub const BLOOM_FILTER_FREE_TARGET: &str = "__tyrus_algorithm_bloom_filter_free";
 
 pub const SKIP_LIST_NEW_TARGET: &str = "__tyrus_algorithm_skip_list_new";
 
@@ -388,8 +357,6 @@ pub const SKIP_LIST_LEN_TARGET: &str = "__tyrus_algorithm_skip_list_len";
 pub const SKIP_LIST_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_skip_list_is_empty";
 
 pub const SKIP_LIST_CLEAR_TARGET: &str = "__tyrus_algorithm_skip_list_clear";
-
-pub const SKIP_LIST_FREE_TARGET: &str = "__tyrus_algorithm_skip_list_free";
 
 // ─── Helpers ───
 
@@ -761,88 +728,6 @@ pub fn segment_tree_interface_fields() -> Vec<Field> {
             Type::Function {
                 params: vec![],
                 ret: Box::new(Type::Bool),
-            },
-        ),
-    ]
-}
-
-pub fn bubble_sort_interface_fields() -> Vec<Field> {
-    vec![
-        algorithm_field(
-            "step",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(Type::Bool),
-            },
-        ),
-        algorithm_field(
-            "run",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(i32_array()),
-            },
-        ),
-        algorithm_field(
-            "values",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(i32_array()),
-            },
-        ),
-        algorithm_field(
-            "done",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(Type::Bool),
-            },
-        ),
-        algorithm_field(
-            "left",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(Type::Usize),
-            },
-        ),
-        algorithm_field(
-            "right",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(Type::Usize),
-            },
-        ),
-        algorithm_field(
-            "swapped",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(Type::Bool),
-            },
-        ),
-        algorithm_field(
-            "pass",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(Type::Usize),
-            },
-        ),
-        algorithm_field(
-            "comparisons",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(Type::Usize),
-            },
-        ),
-        algorithm_field(
-            "swaps",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(Type::Usize),
-            },
-        ),
-        algorithm_field(
-            "reset",
-            Type::Function {
-                params: vec![],
-                ret: Box::new(Type::Void),
             },
         ),
     ]
@@ -3679,185 +3564,6 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("Centroid", "depth") => Some(CENTROID_DEPTH_TARGET),
         ("BloomFilter", "insert") => Some(BLOOM_FILTER_INSERT_TARGET),
         ("BloomFilter", "contains") => Some(BLOOM_FILTER_CONTAINS_TARGET),
-        _ => None,
-    }
-}
-
-/// Returns whether a synchronous native algorithm method can raise a catchable `Error`.
-pub fn algorithm_method_throws(_type_name: &str, _method: &str) -> bool {
-    false
-}
-
-/// Returns parameter names for a given method, for LSP signature help.
-pub fn algorithm_method_parameter_names(
-    type_name: &str,
-    method: &str,
-) -> Option<&'static [&'static str]> {
-    match (type_name, method) {
-        ("UnionFind", "find") => Some(&["x"]),
-        ("UnionFind", "union") => Some(&["x", "y"]),
-        ("UnionFind", "connected") => Some(&["x", "y"]),
-        ("UnionFind", "setCount") => Some(&[]),
-        ("BinaryHeap", "push") => Some(&["item"]),
-        ("BinaryHeap", "pop") => Some(&[]),
-        ("BinaryHeap", "peek") => Some(&[]),
-        ("BinaryHeap", "len") => Some(&[]),
-        ("BinaryHeap", "isEmpty") => Some(&[]),
-        ("BinaryHeap", "clear") => Some(&[]),
-        ("BinomialHeap", "push") => Some(&["item"]),
-        ("BinomialHeap", "pop") => Some(&[]),
-        ("BinomialHeap", "peek") => Some(&[]),
-        ("BinomialHeap", "len") => Some(&[]),
-        ("BinomialHeap", "isEmpty") => Some(&[]),
-        ("BinomialHeap", "clear") => Some(&[]),
-        ("Counter", "add") => Some(&["item", "count"]),
-        ("Counter", "remove") => Some(&["item", "count"]),
-        ("Counter", "count") => Some(&["item"]),
-        ("Counter", "mostCommon") => Some(&["k"]),
-        ("Counter", "total") => Some(&[]),
-        ("Counter", "unique") => Some(&[]),
-        ("Counter", "isEmpty") => Some(&[]),
-        ("Counter", "clear") => Some(&[]),
-        ("Deque", "pushFront") => Some(&["item"]),
-        ("Deque", "pushBack") => Some(&["item"]),
-        ("Deque", "popFront") => Some(&[]),
-        ("Deque", "popBack") => Some(&[]),
-        ("Deque", "peekFront") => Some(&[]),
-        ("Deque", "peekBack") => Some(&[]),
-        ("Deque", "len") => Some(&[]),
-        ("Deque", "isEmpty") => Some(&[]),
-        ("Deque", "clear") => Some(&[]),
-        ("FenwickTree", "add") => Some(&["index", "delta"]),
-        ("FenwickTree", "sum") => Some(&["index"]),
-        ("FenwickTree", "len") => Some(&[]),
-        ("FenwickTree", "isEmpty") => Some(&[]),
-        ("BubbleSort", "step") => Some(&[]),
-        ("BubbleSort", "run") => Some(&[]),
-        ("BubbleSort", "values") => Some(&[]),
-        ("BubbleSort", "done") => Some(&[]),
-        ("BubbleSort", "left") => Some(&[]),
-        ("BubbleSort", "right") => Some(&[]),
-        ("BubbleSort", "swapped") => Some(&[]),
-        ("BubbleSort", "pass") => Some(&[]),
-        ("BubbleSort", "comparisons") => Some(&[]),
-        ("BubbleSort", "swaps") => Some(&[]),
-        ("BubbleSort", "reset") => Some(&[]),
-        ("SegmentTree", "update") => Some(&["index", "value"]),
-        ("SegmentTree", "query") => Some(&["from", "to"]),
-        ("SegmentTree", "len") => Some(&[]),
-        ("SegmentTree", "isEmpty") => Some(&[]),
-        ("SparseTable", "query") => Some(&["from", "to"]),
-        ("SparseTable", "len") => Some(&[]),
-        ("SparseTable", "isEmpty") => Some(&[]),
-        ("SegmentTreeLazy", "updateRange") => Some(&["from", "to", "delta"]),
-        ("SegmentTreeLazy", "query") => Some(&["from", "to"]),
-        ("SegmentTreeLazy", "len") => Some(&[]),
-        ("SegmentTreeLazy", "isEmpty") => Some(&[]),
-        ("BitSet", "set") => Some(&["index", "value"]),
-        ("BitSet", "flip") => Some(&["index"]),
-        ("BitSet", "clear") => Some(&[]),
-        ("BitSet", "get") => Some(&["index"]),
-        ("BitSet", "count") => Some(&[]),
-        ("BitSet", "isEmpty") => Some(&[]),
-        ("BitSet", "isSubset") => Some(&["other"]),
-        ("BitSet", "isSuperset") => Some(&["other"]),
-        ("BitSet", "union") => Some(&["other"]),
-        ("BitSet", "intersection") => Some(&["other"]),
-        ("BitSet", "difference") => Some(&["other"]),
-        ("BitSet", "complement") => Some(&[]),
-        ("LinkedList", "pushFront") => Some(&["item"]),
-        ("LinkedList", "pushBack") => Some(&["item"]),
-        ("LinkedList", "popFront") => Some(&[]),
-        ("LinkedList", "popBack") => Some(&[]),
-        ("LinkedList", "front") => Some(&[]),
-        ("LinkedList", "back") => Some(&[]),
-        ("LinkedList", "len") => Some(&[]),
-        ("LinkedList", "isEmpty") => Some(&[]),
-        ("LinkedList", "clear") => Some(&[]),
-        ("DoubleLinkedList", "pushFront") => Some(&["item"]),
-        ("DoubleLinkedList", "pushBack") => Some(&["item"]),
-        ("DoubleLinkedList", "popFront") => Some(&[]),
-        ("DoubleLinkedList", "popBack") => Some(&[]),
-        ("DoubleLinkedList", "front") => Some(&[]),
-        ("DoubleLinkedList", "back") => Some(&[]),
-        ("DoubleLinkedList", "len") => Some(&[]),
-        ("DoubleLinkedList", "isEmpty") => Some(&[]),
-        ("DoubleLinkedList", "clear") => Some(&[]),
-        ("AvlTree", "insert") => Some(&["key"]),
-        ("AvlTree", "contains") => Some(&["key"]),
-        ("AvlTree", "len") => Some(&[]),
-        ("AvlTree", "isEmpty") => Some(&[]),
-        ("RedBlackTree", "insert") => Some(&["key"]),
-        ("RedBlackTree", "contains") => Some(&["key"]),
-        ("RedBlackTree", "len") => Some(&[]),
-        ("RedBlackTree", "isEmpty") => Some(&[]),
-        ("SplayTree", "insert") => Some(&["key"]),
-        ("SplayTree", "contains") => Some(&["key"]),
-        ("SplayTree", "len") => Some(&[]),
-        ("SplayTree", "isEmpty") => Some(&[]),
-        ("Treap", "insert") => Some(&["key"]),
-        ("Treap", "contains") => Some(&["key"]),
-        ("Treap", "len") => Some(&[]),
-        ("Treap", "isEmpty") => Some(&[]),
-        ("SortedSet", "insert") => Some(&["item"]),
-        ("SortedSet", "remove") => Some(&["item"]),
-        ("SortedSet", "contains") => Some(&["item"]),
-        ("SortedSet", "min") => Some(&[]),
-        ("SortedSet", "max") => Some(&[]),
-        ("SortedSet", "len") => Some(&[]),
-        ("SortedSet", "isEmpty") => Some(&[]),
-        ("SortedSet", "clear") => Some(&[]),
-        ("SkipList", "insert") => Some(&["item"]),
-        ("SkipList", "remove") => Some(&["item"]),
-        ("SkipList", "contains") => Some(&["item"]),
-        ("SkipList", "min") => Some(&[]),
-        ("SkipList", "max") => Some(&[]),
-        ("SkipList", "len") => Some(&[]),
-        ("SkipList", "isEmpty") => Some(&[]),
-        ("SkipList", "clear") => Some(&[]),
-        ("SortedMap", "set") => Some(&["key", "value"]),
-        ("SortedMap", "get") => Some(&["key"]),
-        ("SortedMap", "has") => Some(&["key"]),
-        ("SortedMap", "delete") => Some(&["key"]),
-        ("SortedMap", "min") => Some(&[]),
-        ("SortedMap", "max") => Some(&[]),
-        ("SortedMap", "len") => Some(&[]),
-        ("SortedMap", "isEmpty") => Some(&[]),
-        ("SortedMap", "clear") => Some(&[]),
-        ("Graph", "addEdge") => Some(&["source", "target", "weight"]),
-        ("Graph", "addNode") => Some(&["node"]),
-        ("Graph", "removeNode") => Some(&["node"]),
-        ("Graph", "removeEdge") => Some(&["source", "target"]),
-        ("Graph", "hasNode") => Some(&["node"]),
-        ("Graph", "hasEdge") => Some(&["source", "target"]),
-        ("Graph", "edge") => Some(&["source", "target"]),
-        ("Graph", "neighbors") => Some(&["node"]),
-        ("Graph", "degree") => Some(&["node"]),
-        ("Graph", "nodeCount") => Some(&[]),
-        ("Graph", "edgeCount") => Some(&[]),
-        ("Graph", "isEmpty") => Some(&[]),
-        ("Graph", "nodes") => Some(&[]),
-        ("Graph", "edges") => Some(&[]),
-        ("Graph", "reverse") => Some(&[]),
-        ("Graph", "mapEdges") => Some(&["callback"]),
-        ("Graph", "mapNodes") => Some(&["callback"]),
-        ("Graph", "toDot") => Some(&[]),
-        ("Graph", "toString") => Some(&[]),
-        ("Trie", "insert") => Some(&["word"]),
-        ("Trie", "search") => Some(&["word"]),
-        ("Trie", "startsWith") => Some(&["prefix"]),
-        ("Trie", "len") => Some(&[]),
-        ("Trie", "isEmpty") => Some(&[]),
-        ("Trie", "clear") => Some(&[]),
-        ("SuffixTree", "getSuffixArray") => Some(&[]),
-        ("Lca", "query") => Some(&["u", "v"]),
-        ("Hld", "queryPath") => Some(&["u", "v"]),
-        ("Hld", "position") => Some(&["v"]),
-        ("Hld", "head") => Some(&["v"]),
-        ("Centroid", "parentOf") => Some(&["v"]),
-        ("Centroid", "depth") => Some(&["v"]),
-        ("BloomFilter", "insert") => Some(&["key"]),
-        ("BloomFilter", "contains") => Some(&["key"]),
         _ => None,
     }
 }

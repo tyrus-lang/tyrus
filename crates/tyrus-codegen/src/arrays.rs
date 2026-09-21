@@ -2406,9 +2406,10 @@ impl<'ctx> Codegen<'ctx> {
                             let struct_type = match element_llvm_type {
                                 BasicTypeEnum::StructType(s) => s,
                                 _ => {
-                                    return Err(format!(
+                                    return Err(
                                         "error: `toggle` key requires a struct element type"
-                                    ))
+                                            .to_string(),
+                                    )
                                 }
                             };
                             let offset_ptr = self

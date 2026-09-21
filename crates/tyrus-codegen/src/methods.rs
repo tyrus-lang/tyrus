@@ -2360,7 +2360,7 @@ impl<'ctx> Codegen<'ctx> {
             // written as.
             Type::Lit(literal) => {
                 let underlying = self.lit_underlying_type(literal);
-                return self.emit_automatic_json_builder_add(builder, field, value, &underlying);
+                self.emit_automatic_json_builder_add(builder, field, value, &underlying)
             }
             // A discriminated union writes as the object its live variant
             // already is. There is no envelope: the discriminant is a field
@@ -2443,7 +2443,7 @@ impl<'ctx> Codegen<'ctx> {
                         .map_err(|error| error.to_string())?;
                 }
                 self.builder.position_at_end(done);
-                return Ok(());
+                Ok(())
             }
             Type::Named(_) | Type::Object(_) => {
                 let text = self.emit_automatic_json_encode(value.into_struct_value(), ty, false)?;

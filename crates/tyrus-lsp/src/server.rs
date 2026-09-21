@@ -2429,8 +2429,8 @@ fn function_type_annotation_tokens(
     let mut depth = 0i32;
     let mut current = 0usize;
     let mut colon = None;
-    for position in parameters + 1..tokens.len() {
-        match tokens[position].token {
+    for (position, spanned) in tokens.iter().enumerate().skip(parameters + 1) {
+        match spanned.token {
             Token::LParen | Token::LBracket | Token::LBrace | Token::Lt => depth += 1,
             Token::RParen | Token::RBracket | Token::RBrace | Token::Gt if depth > 0 => depth -= 1,
             Token::RParen | Token::Comma | Token::Eq if depth == 0 => {

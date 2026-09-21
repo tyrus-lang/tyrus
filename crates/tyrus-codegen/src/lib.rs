@@ -705,5 +705,4 @@ pub use repl_session::ReplJitSession;
 
 #[cfg(test)]
 #[path = "../tests/unit/codegen.rs"]
-#[allow(clippy::needless_borrows_for_generic_args)]
 mod tests;

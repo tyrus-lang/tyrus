@@ -1113,7 +1113,6 @@ fn cmd_check(dir: &Path) {
     println!("  Finished, no errors");
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Reads `--pgo-generate` / `--pgo-use` off a build's arguments.
 ///
 /// Both are refused without `--release`: an instrumented `-O0` build measures a

@@ -4,10 +4,6 @@ use crate::ast::*;
 use crate::module_loader::ExportInfo;
 use std::collections::HashMap;
 
-pub fn time_zone_names() -> impl Iterator<Item = &'static str> {
-    tyrus_temporal_data::TIME_ZONES.iter().map(|zone| zone.id)
-}
-
 fn temporal_function(target: &str, params: Vec<Type>, ret: Type, throws: bool) -> ExportInfo {
     ExportInfo {
         target: target.to_string(),
@@ -25,6 +21,17 @@ fn temporal_function(target: &str, params: Vec<Type>, ret: Type, throws: bool) -
             Vec::new()
         },
     }
+}
+
+/// The member name of every timezone in the checked in catalog.
+///
+/// Only the tests read this today, which is why the compiler reports it as
+/// unused when the crate is built without `cfg(test)`.
+#[cfg(test)]
+fn time_zone_names() -> impl Iterator<Item = &'static str> {
+    tyrus_temporal_data::TIME_ZONES
+        .iter()
+        .map(|zone| zone.member)
 }
 
 pub fn time_zone_enum() -> ResolvedEnum {

@@ -558,7 +558,6 @@ pub struct DocsOptions {
 
 /// `app.docs({ path?, title?, version?, description?, auth?, css?, preHandler? })`.
 #[no_mangle]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn tyrus_http_router_docs(
     router: *mut HttpRouter,
     options: *const DocsOptions,

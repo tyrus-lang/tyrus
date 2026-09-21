@@ -275,9 +275,7 @@ const main = (): void => {{
     );
     let wrong_media_type = send(
         port,
-        &format!(
-            "POST /users/user-1?limit=25 HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nAuthorization: Bearer token\r\nCookie: session=abcd\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope"
-        ),
+        "POST /users/user-1?limit=25 HTTP/1.1\r\nHost: localhost\r\nContent-Type: text/plain\r\nAuthorization: Bearer token\r\nCookie: session=abcd\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope",
     );
 
     let _ = server.kill();

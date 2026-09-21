@@ -522,7 +522,6 @@ fn request_body(body: RequestBody) -> reqwest::Body {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn perform(
     url: String,
     method: Option<String>,
@@ -605,7 +604,6 @@ async fn perform(
 }
 
 /// Starts a streamed response after its status and headers have arrived.
-#[allow(clippy::too_many_arguments)]
 async fn perform_stream(
     url: String,
     method: Option<String>,

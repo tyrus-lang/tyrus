@@ -1708,6 +1708,20 @@ pub(super) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic)
                 .contains("declared but never assigned a value"))
 }
 
+/// The fields of the interface `name` that `analysis` exports, if it does.
+fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<Vec<Field>> {
+    analysis
+        .symbols
+        .iter()
+        .find(|symbol| {
+            symbol.exported && symbol.kind == SymbolKind::Interface && symbol.name == name
+        })
+        .and_then(|symbol| match &symbol.semantic_type {
+            Some(Type::Object(fields)) => Some(fields.clone()),
+            _ => None,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::automatic_data_call_signature;
@@ -1731,18 +1745,4 @@ mod tests {
             Some("(options?: { pretty: boolean }) => string".to_string())
         );
     }
-}
-
-/// The fields of the interface `name` that `analysis` exports, if it does.
-fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<Vec<Field>> {
-    analysis
-        .symbols
-        .iter()
-        .find(|symbol| {
-            symbol.exported && symbol.kind == SymbolKind::Interface && symbol.name == name
-        })
-        .and_then(|symbol| match &symbol.semantic_type {
-            Some(Type::Object(fields)) => Some(fields.clone()),
-            _ => None,
-        })
 }

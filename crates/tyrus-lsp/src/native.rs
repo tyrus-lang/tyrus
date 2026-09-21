@@ -1870,9 +1870,7 @@ pub(super) fn native_static_member_names(
                 .collect(),
         );
     }
-    match (module, name) {
-        _ => None,
-    }
+    None
 }
 
 pub(super) fn native_namespace_member_documentation(

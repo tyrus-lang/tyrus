@@ -8433,7 +8433,6 @@ impl<'ctx> Codegen<'ctx> {
         groups
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// Whether *this task* was told to stop.
     ///
     /// Deliberately not "was the promise I awaited cancelled". The two look
@@ -8582,6 +8581,10 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    // Eighteen parameters, all of them pieces of one await site's recovery
+    // state. Grouping them into a struct is a change of shape, not of dead
+    // code, so it belongs to the function splitting phase of the refactor.
+    #[allow(clippy::too_many_arguments)]
     fn emit_async_failure_recovery(
         &mut self,
         await_site: &AsyncAwaitSite,
@@ -10896,7 +10899,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(AsyncSegmentFlow::Proceed)
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// Installs a jump target for the synchronous stretch of a suspending
     /// `try`, when its `catch` can run without suspending.
     ///
@@ -11200,6 +11202,9 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    // Ten parameters describing one `try` inside an async function; same
+    // reasoning as `emit_async_failure_recovery`.
+    #[allow(clippy::too_many_arguments)]
     fn emit_async_catch_only_try(
         &mut self,
         group: &AsyncCatchAwaitGroup,
@@ -16606,7 +16611,6 @@ impl<'ctx> Codegen<'ctx> {
             if let StmtKind::TryCatch {
                 catch_binding,
                 catch_type,
-                catch_type_span: _,
                 ..
             } = statement.kind()
             {

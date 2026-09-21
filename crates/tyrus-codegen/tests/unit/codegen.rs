@@ -9318,7 +9318,7 @@ fn emits_else_if_chain() {
 
     let output = std::env::temp_dir().join(format!("tyrus-else-if-{}", std::process::id()));
     compile(&program, "else_if", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("br label"),
         "expected at least one branch in LLVM IR"
@@ -9342,7 +9342,7 @@ fn emits_unary_minus() {
 
     let output = std::env::temp_dir().join(format!("tyrus-unary-minus-{}", std::process::id()));
     compile(&program, "unary_minus", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("sub i64 0"),
         "expected i64 negation via `sub i64 0, %val`"
@@ -9362,7 +9362,7 @@ fn emits_div_by_zero_check() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-div-zero-{}", std::process::id()));
     compile(&program, "div_zero", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("integer division by zero"),
         "expected div-by-zero check for `/`"
@@ -10246,7 +10246,7 @@ fn emits_overflow_check_for_add_in_debug() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-overflow-add-{}", std::process::id()));
     compile(&program, "overflow_add", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("overflow.error"),
         "expected overflow check for `+` in debug mode"
@@ -10265,7 +10265,7 @@ fn emits_overflow_check_for_sub_in_debug() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-overflow-sub-{}", std::process::id()));
     compile(&program, "overflow_sub", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("overflow.error"),
         "expected overflow check for `-` in debug mode"
@@ -10286,7 +10286,7 @@ fn emits_narrowing_cast_range_check_in_debug() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-narrow-cast-{}", std::process::id()));
     compile(&program, "narrow_cast", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("cast.range.error"),
         "expected range check for narrowing cast in debug mode"
@@ -10313,7 +10313,7 @@ fn keeps_overflow_and_range_checks_in_release() {
     let output =
         std::env::temp_dir().join(format!("tyrus-overflow-release-{}", std::process::id()));
     compile(&program, "overflow_release", output.to_str().unwrap(), true).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
         ir.contains("overflow.error"),
         "release must keep the signed overflow check"
@@ -10337,7 +10337,7 @@ fn emits_destructured_array_parameter() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-destructure-arr-{}", std::process::id()));
     compile(&program, "destructure_arr", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("sumPair"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -10356,7 +10356,7 @@ fn emits_destructured_object_parameter() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-destructure-obj-{}", std::process::id()));
     compile(&program, "destructure_obj", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("getX"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -10377,7 +10377,7 @@ fn emits_for_of_loop_over_array() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-for-of-{}", std::process::id()));
     compile(&program, "for_of", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("forof.cond"));
     assert!(ir.contains("forof.body"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -10395,7 +10395,7 @@ fn emits_typeof_as_string_constant() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-typeof-{}", std::process::id()));
     compile(&program, "typeof_example", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("i32"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -10412,7 +10412,7 @@ fn emits_tagged_union_struct_type() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-union-struct-{}", std::process::id()));
     compile(&program, "union_example", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("{ i8, [2 x i64] }"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -10430,7 +10430,7 @@ fn emits_runtime_typeof_on_union_var() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-union-typeof-{}", std::process::id()));
     compile(&program, "union_typeof", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     // Since typeof val has a known concrete type (i32), it should
     // resolve at compile time to the global constant "i32".
     assert!(ir.contains(r#"c"i32""#));
@@ -10453,7 +10453,7 @@ fn emits_runtime_narrowing_with_typeof() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-union-narrow-{}", std::process::id()));
     compile(&program, "union_narrow", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("call i32 @memcmp"));
     assert!(ir.contains("then:"));
     assert!(ir.contains("merge:"));
@@ -10474,7 +10474,7 @@ fn emits_wide_numeric_union_payload_without_truncating_storage() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-union-u128-{}", std::process::id()));
     compile(&program, "union_u128", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     // Sixteen bytes of payload, in an element wide enough to carry `u128`'s
     // own alignment: a bag of `i64` is only 8-aligned, and storing a 16-aligned
     // value through it reads back as garbage rather than failing.
@@ -10533,7 +10533,7 @@ fn try_catch_emits_setjmp_and_context() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-try-catch-{}", std::process::id()));
     compile(&program, "try_catch", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("_setjmp"), "expected _setjmp call in IR");
     assert!(
         ir.contains("tyrus.catch.top"),
@@ -10560,7 +10560,7 @@ fn try_catch_finally_emits_after_block() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-try-finally-{}", std::process::id()));
     compile(&program, "try_finally", output.to_str().unwrap(), false).unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("try.after"), "expected after block in IR");
     assert!(ir.contains("try.merge"), "expected merge block in IR");
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -10602,7 +10602,7 @@ fn finally_runs_for_early_return_and_rethrow_paths() {
         false,
     )
     .unwrap();
-    let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("return cleanup"));
     assert!(ir.contains("throw cleanup"));
     assert!(ir.contains("throw.longjmp"));

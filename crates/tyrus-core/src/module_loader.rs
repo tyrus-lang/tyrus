@@ -2941,8 +2941,6 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     }
 }
 
-/// Every native module `native_builtins` answers for.
-
 /// The native module that exports `name` as an interface type, if any.
 ///
 /// Such a type must be imported by name before an annotation can use it, so a

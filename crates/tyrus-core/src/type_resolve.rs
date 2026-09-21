@@ -10,30 +10,6 @@ use crate::ast::{
 use crate::span::Span;
 use std::collections::{HashMap, HashSet};
 
-/// The built-in utility type names, resolved by the mapped-type/conditional
-/// phases rather than here. Left untouched (not flagged as unknown) so those
-/// phases can lower them.
-pub const UTILITY_NAMES: &[&str] = &[
-    "Partial",
-    "Required",
-    "Readonly",
-    "Pick",
-    "Omit",
-    "Record",
-    "Exclude",
-    "Extract",
-    "ReturnType",
-    "Parameters",
-    "PickByType",
-    "OmitByType",
-    "CamelCaseKeys",
-    "SnakeCaseKeys",
-    "DataOnly",
-    "DeepPartial",
-    "Require",
-    "AtLeastOne",
-];
-
 /// A diagnostic produced while resolving a type. `subject` feeds the analysis
 /// layer's token-based range resolution (the AST has no spans).
 #[derive(Debug, Clone)]
@@ -1742,15 +1718,6 @@ fn contains_optional(ty: &Type) -> bool {
         Type::Object(fields) => fields.iter().any(|field| contains_optional(&field.ty)),
         _ => false,
     }
-}
-
-/// Resolves every generic application and `keyof` in every type annotation of
-/// `program` in place (variable declarations, parameters, returns, fields, alias
-/// bodies, `as` assertions, `<...>` call type arguments, …). Returns the
-/// diagnostics collected. Interface inheritance is merged separately, at
-/// registration, because it changes field lookup by name rather than a type.
-pub fn normalize_program(program: &mut Program) -> Vec<ResolveDiag> {
-    normalize_program_with_imports(program, &HashMap::new())
 }
 
 /// Resolves a program while preserving aliases introduced by native imports.

@@ -164,6 +164,10 @@ pub struct ValidatorDiagnostic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidatorDiagnosticSeverity {
     Error,
+    // Never constructed today: no validator warns, they all reject. The arm
+    // exists because the type checker and the env checker both map this enum
+    // onto their own severity, and dropping it there would silently turn a
+    // future warning into an error.
     Warning,
 }
 

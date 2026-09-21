@@ -172,8 +172,14 @@ fn a_cors_origin_with_a_path_offers_to_lose_it() {
         ..Diagnostic::default()
     };
 
-    let actions =
-        quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &[], &[diagnostic.clone()]);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        &current_path,
+        &[],
+        &[],
+        std::slice::from_ref(&diagnostic),
+    );
     let action = actions
         .iter()
         .find_map(|action| match action {
@@ -235,8 +241,14 @@ fn an_unimported_native_type_offers_its_import_as_a_quick_fix() {
         ..Diagnostic::default()
     };
 
-    let actions =
-        quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &[], &[diagnostic.clone()]);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        &current_path,
+        &[],
+        &[],
+        std::slice::from_ref(&diagnostic),
+    );
     let action = actions
         .iter()
         .find_map(|action| match action {
@@ -5977,8 +5989,14 @@ fn an_unimported_task_handle_type_offers_its_import_as_a_quick_fix() {
         ..Diagnostic::default()
     };
 
-    let actions =
-        quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &[], &[diagnostic.clone()]);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        &current_path,
+        &[],
+        &[],
+        std::slice::from_ref(&diagnostic),
+    );
     let action = actions
         .iter()
         .find_map(|action| match action {

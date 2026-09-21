@@ -3236,8 +3236,9 @@ fn encode_string(s: &str, quote: char) -> String {
 
 #[cfg(test)]
 mod tests {
+    // These tests build a config by assigning one field at a time, which
+    // reads better here than repeating every other field of the default.
     #![allow(clippy::field_reassign_with_default)]
-
     use super::*;
     use crate::config::{Config, PipelineChainLayout};
 

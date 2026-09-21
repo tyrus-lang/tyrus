@@ -648,14 +648,6 @@ pub fn crypto_type_to_import_name(ty_name: &str) -> Option<&'static str> {
     }
 }
 
-/// Maps nested namespace access (e.g., cipher.aes) to the inner namespace fields.
-pub fn nested_namespace_fields(ty_name: &str, method: &str) -> Option<Vec<Field>> {
-    match (ty_name, method) {
-        ("CipherNamespace", "aes") => Some(cipher_aes_namespace_fields()),
-        _ => None,
-    }
-}
-
 /// Returns the inner type name for a nested crypto namespace.
 /// E.g., ("CipherNamespace", "aes") → Some("CipherAesNamespace")
 pub fn nested_crypto_inner_type_name(outer_type_name: &str, field: &str) -> Option<&'static str> {

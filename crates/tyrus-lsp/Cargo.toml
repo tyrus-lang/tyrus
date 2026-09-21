@@ -7,7 +7,6 @@ repository.workspace = true
 description = "Language Server Protocol implementation for Tyrus."
 
 [dependencies]
-logos.workspace = true
 tyrus-core = { path = "../tyrus-core" }
 tyrus-fmt = { path = "../tyrus-fmt" }
 tyrus-lint = { path = "../tyrus-lint" }

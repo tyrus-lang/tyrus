@@ -2420,7 +2420,7 @@ mod tests {
     fn toggle_adds_element_not_present() {
         unsafe {
             let values: [i32; 3] = [1, 2, 3];
-            let mut array = TyrusArray {
+            let array = TyrusArray {
                 data: values.as_ptr().cast_mut().cast(),
                 length: 3,
                 capacity: 3,
@@ -2434,7 +2434,7 @@ mod tests {
             let element_size = std::mem::size_of::<i32>() as u64;
             assert_eq!(
                 tyrus_array_toggle(
-                    &mut array,
+                    &array,
                     (&new_value as *const i32).cast(),
                     element_size,
                     0,
@@ -2455,7 +2455,7 @@ mod tests {
     fn toggle_removes_element_present() {
         unsafe {
             let values: [i32; 3] = [1, 2, 3];
-            let mut array = TyrusArray {
+            let array = TyrusArray {
                 data: values.as_ptr().cast_mut().cast(),
                 length: 3,
                 capacity: 3,
@@ -2469,7 +2469,7 @@ mod tests {
             let element_size = std::mem::size_of::<i32>() as u64;
             assert_eq!(
                 tyrus_array_toggle(
-                    &mut array,
+                    &array,
                     (&target as *const i32).cast(),
                     element_size,
                     0,
@@ -2490,7 +2490,7 @@ mod tests {
     fn toggle_preserves_order() {
         unsafe {
             let values: [i32; 4] = [10, 20, 30, 40];
-            let mut array = TyrusArray {
+            let array = TyrusArray {
                 data: values.as_ptr().cast_mut().cast(),
                 length: 4,
                 capacity: 4,
@@ -2504,7 +2504,7 @@ mod tests {
             let element_size = std::mem::size_of::<i32>() as u64;
             assert_eq!(
                 tyrus_array_toggle(
-                    &mut array,
+                    &array,
                     (&target as *const i32).cast(),
                     element_size,
                     0,
@@ -2524,7 +2524,7 @@ mod tests {
     #[test]
     fn toggle_empty_array_adds() {
         unsafe {
-            let mut array = TyrusArray {
+            let array = TyrusArray {
                 data: std::ptr::null_mut(),
                 length: 0,
                 capacity: 0,
@@ -2538,7 +2538,7 @@ mod tests {
             let element_size = std::mem::size_of::<i32>() as u64;
             assert_eq!(
                 tyrus_array_toggle(
-                    &mut array,
+                    &array,
                     (&value as *const i32).cast(),
                     element_size,
                     0,
@@ -2577,7 +2577,7 @@ mod tests {
                     name: *b"cccc",
                 },
             ];
-            let mut array = TyrusArray {
+            let array = TyrusArray {
                 data: items.as_ptr().cast_mut().cast(),
                 length: 3,
                 capacity: 3,
@@ -2594,7 +2594,7 @@ mod tests {
             let element_size = std::mem::size_of::<Item>() as u64;
             assert_eq!(
                 tyrus_array_toggle(
-                    &mut array,
+                    &array,
                     (&target as *const Item).cast(),
                     element_size,
                     0,
@@ -2624,7 +2624,7 @@ mod tests {
                 id: 1,
                 name: *b"aaaa",
             }];
-            let mut array = TyrusArray {
+            let array = TyrusArray {
                 data: items.as_ptr().cast_mut().cast(),
                 length: 1,
                 capacity: 1,
@@ -2641,7 +2641,7 @@ mod tests {
             let element_size = std::mem::size_of::<Item>() as u64;
             assert_eq!(
                 tyrus_array_toggle(
-                    &mut array,
+                    &array,
                     (&target as *const Item).cast(),
                     element_size,
                     0,

@@ -1621,6 +1621,11 @@ unsafe fn reject_promise(promise: *mut TyrusPromise, code: &'static str) {
     );
 }
 
+fn crypto_malloc(size: usize) -> *mut u8 {
+    let layout = std::alloc::Layout::from_size_align(size, 8).unwrap();
+    unsafe { std::alloc::alloc(layout) }
+}
+
 #[cfg(test)]
 mod stream_tests {
     use super::*;
@@ -1741,9 +1746,4 @@ mod stream_tests {
         assert_eq!(error.code, "ERR_STREAM_DESTINATION_FAILED");
         unsafe { crate::stream::tyrus_writable_stream_free(destination) };
     }
-}
-
-fn crypto_malloc(size: usize) -> *mut u8 {
-    let layout = std::alloc::Layout::from_size_align(size, 8).unwrap();
-    unsafe { std::alloc::alloc(layout) }
 }

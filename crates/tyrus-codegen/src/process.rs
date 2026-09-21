@@ -211,7 +211,7 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         let exec = self.declare_libc_fn(
             "tyrus_process_exec",
-            &[self.string_abi_type().into(), pointer.into()],
+            &[self.string_abi_type(), pointer.into()],
             Some(pointer.into()),
         );
         let child = self

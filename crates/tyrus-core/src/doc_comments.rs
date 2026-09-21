@@ -46,17 +46,6 @@ impl DocComment {
         }
         parts.join("\n\n")
     }
-
-    /// Short text suitable for completion list detail overflow.
-    pub fn summary_text(&self) -> Option<&str> {
-        if !self.summary.is_empty() {
-            Some(&self.summary)
-        } else if !self.description.is_empty() {
-            Some(&self.description)
-        } else {
-            None
-        }
-    }
 }
 
 /// Scans `source` and returns every documentation comment in source order.

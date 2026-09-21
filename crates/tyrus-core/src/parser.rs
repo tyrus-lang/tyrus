@@ -322,7 +322,6 @@ impl Parser {
     /// The span of the token about to be consumed, or a dummy span at the end of
     /// input.
     // Wired into the AST nodes when `Expr` and `Stmt` start carrying a span.
-    #[allow(dead_code)]
     pub(crate) fn current_span(&self) -> Span {
         self.token_ranges
             .get(self.pos)
@@ -418,7 +417,6 @@ impl Parser {
 
     /// The span of the token just consumed. A node that ends on the token the
     /// parser has already moved past closes its span here.
-    #[allow(dead_code)]
     pub(crate) fn previous_span(&self) -> Span {
         self.pos
             .checked_sub(1)
@@ -430,14 +428,12 @@ impl Parser {
     /// Opens a span at the current token. Pair it with [`Parser::finish_span`],
     /// which closes it on the last token the node consumed, so the node covers
     /// exactly the text it was built from.
-    #[allow(dead_code)]
     pub(crate) fn start_span(&self) -> Span {
         self.current_span()
     }
 
     /// Closes a span opened by [`Parser::start_span`], covering every token the
     /// node consumed.
-    #[allow(dead_code)]
     pub(crate) fn finish_span(&self, start: Span) -> Span {
         start.join(self.previous_span())
     }

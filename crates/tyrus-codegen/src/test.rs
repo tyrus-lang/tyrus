@@ -78,7 +78,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.emit_expr(&args[0])?;
         let assertion = self.llvm_type(&Type::Named(tyrus_core::test::ASSERTION_TYPE.to_string()));
-        Ok(assertion.const_zero().into())
+        Ok(assertion.const_zero())
     }
 
     /// `test`/`it`/`beforeAll`/`afterAll`/`beforeEach`/`afterEach` with `kind`
@@ -1448,7 +1448,7 @@ impl<'ctx> Codegen<'ctx> {
                         actual,
                         expected,
                         actual_ty,
-                        &element,
+                        element,
                         matcher_name,
                     );
                 }
@@ -1777,7 +1777,7 @@ impl<'ctx> Codegen<'ctx> {
                 actual,
                 &args[0],
                 actual_ty,
-                &element,
+                element,
                 matcher_name,
             );
         }

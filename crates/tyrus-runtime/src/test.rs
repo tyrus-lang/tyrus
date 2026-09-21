@@ -251,7 +251,7 @@ unsafe fn invoke_closure(closure: &TestClosure) -> Result<(), String> {
             // A wrapper that returns "threw" must not also hand back a promise;
             // if it somehow did, release it rather than leaking the handle.
             if !result.promise.is_null() {
-                let _ = crate::promise::tyrus_promise_free(result.promise);
+                crate::promise::tyrus_promise_free(result.promise);
             }
             return Err(message.unwrap_or_else(|| "test threw".to_string()));
         }
@@ -265,10 +265,10 @@ unsafe fn invoke_closure(closure: &TestClosure) -> Result<(), String> {
                 } else {
                     error.as_str().to_string()
                 };
-                let _ = crate::promise::tyrus_promise_free(promise);
+                crate::promise::tyrus_promise_free(promise);
                 return Err(text);
             }
-            let _ = crate::promise::tyrus_promise_free(promise);
+            crate::promise::tyrus_promise_free(promise);
         }
         if let Some(failures) = take_assertion_failures() {
             return Err(failures);

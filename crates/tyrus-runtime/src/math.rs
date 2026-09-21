@@ -785,6 +785,18 @@ pub extern "C" fn tyrus_math_to_cartesian(r: f64, theta: f64) -> CartesianCoords
     }
 }
 
+#[repr(C)]
+pub struct PolarCoords {
+    pub r: f64,
+    pub theta: f64,
+}
+
+#[repr(C)]
+pub struct CartesianCoords {
+    pub x: f64,
+    pub y: f64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -834,16 +846,4 @@ mod tests {
         repeated_factors.sort_unstable();
         assert_eq!(repeated_factors, [2, 2, 2, 2, 2, 3, 3, 3, 1_000_000_007]);
     }
-}
-
-#[repr(C)]
-pub struct PolarCoords {
-    pub r: f64,
-    pub theta: f64,
-}
-
-#[repr(C)]
-pub struct CartesianCoords {
-    pub x: f64,
-    pub y: f64,
 }

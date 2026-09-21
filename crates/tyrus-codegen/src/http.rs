@@ -1127,8 +1127,7 @@ impl<'ctx> Codegen<'ctx> {
             .llvm_type(&Type::Named("HttpResponse".to_string()))
             .into_struct_type();
         let content_type = self.emit_optional_box(
-            self.const_string_abi(content_type, "http.reply.content_type")
-                .into(),
+            self.const_string_abi(content_type, "http.reply.content_type"),
             &Type::Str,
         )?;
         let content_type_ptr = self
@@ -1333,12 +1332,12 @@ impl<'ctx> Codegen<'ctx> {
                     let inner = this.emit_expr_as(expr, &ty)?;
                     this.emit_optional_box(inner, &ty)
                 }
-                None => Ok(pointer.const_null().into()),
+                None => Ok(pointer.const_null()),
             }
         };
         if let Some(verb_method) = verb_method {
             let literal = self.const_string_abi(verb_method, "http.fetch.method");
-            let boxed = self.emit_optional_box(literal.into(), &Type::Str)?;
+            let boxed = self.emit_optional_box(literal, &Type::Str)?;
             value = self
                 .builder
                 .build_insert_value(value, boxed, 0, "http.fetch.method")
@@ -3561,6 +3560,10 @@ impl<'ctx> Codegen<'ctx> {
             .map(|value| value.into_struct_value())
     }
 
+    // The JSON field emitters take the document, the response and the
+    // description of one field; the shape is the refactor's business, not
+    // this phase's.
+    #[allow(clippy::too_many_arguments)]
     fn emit_http_json_field(
         &mut self,
         document: PointerValue<'ctx>,
@@ -3906,6 +3909,7 @@ impl<'ctx> Codegen<'ctx> {
     /// the one the required path has no room for, and conflating it with wrong
     /// is what made an optional field impossible to express, a schema could
     /// only demand a value or not mention it at all.
+    #[allow(clippy::too_many_arguments)]
     fn emit_http_json_optional_field(
         &mut self,
         document: PointerValue<'ctx>,
@@ -4040,6 +4044,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(phi.as_basic_value())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_http_json_status_check(
         &mut self,
         status: IntValue<'ctx>,

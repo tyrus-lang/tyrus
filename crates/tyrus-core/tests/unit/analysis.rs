@@ -3479,11 +3479,13 @@ fn plain_field(name: &str, ty: Type) -> Field {
     }
 }
 
-fn reachable_address_context() -> (
+type ReachableAddressContext = (
     HashMap<String, Type>,
     HashMap<String, Vec<Field>>,
     HashMap<String, Vec<Field>>,
-) {
+);
+
+fn reachable_address_context() -> ReachableAddressContext {
     let address = vec![plain_field("city", Type::Str)];
     let person = vec![
         plain_field("name", Type::Str),

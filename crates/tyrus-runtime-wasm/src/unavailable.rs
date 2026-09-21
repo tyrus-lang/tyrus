@@ -1996,7 +1996,6 @@ pub unsafe extern "C" fn tyrus_http_router_describe(
 
 /// Unavailable in the sandbox - see the module docs.
 #[no_mangle]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn tyrus_http_router_docs(
     router: *mut HttpRouter,
     options: *const DocsOptions,

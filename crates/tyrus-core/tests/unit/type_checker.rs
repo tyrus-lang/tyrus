@@ -4296,7 +4296,7 @@ fn a_well_formed_websocket_route_and_handler_are_accepted() {
         found.iter().all(|diagnostic| {
             (diagnostic.code == "E0412" && diagnostic.message.contains("HttpRouter"))
                 || !matches!(
-                    diagnostic.code.as_ref(),
+                    diagnostic.code,
                     "E0308" | "E0412" | "E0599" | "E0609" | "E2741" | "E3011"
                 )
         }),
@@ -4325,7 +4325,7 @@ fn docs_options_are_checked_and_an_unknown_one_is_refused() {
     assert!(
         found
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_ref(), "E0308" | "E0609" | "E0061")),
+            .all(|diagnostic| !matches!(diagnostic.code, "E0308" | "E0609" | "E0061")),
         "unexpected diagnostics: {found:#?}"
     );
     assert_error(
@@ -4345,7 +4345,7 @@ fn docs_auth_is_a_literal_naming_its_schemes() {
     assert!(
         found
             .iter()
-            .all(|diagnostic| !matches!(diagnostic.code.as_ref(), "E0308" | "E0609" | "E2741")),
+            .all(|diagnostic| !matches!(diagnostic.code, "E0308" | "E0609" | "E2741")),
         "unexpected diagnostics: {found:#?}"
     );
     let router = "const app: HttpRouter = __tyrus_http_createRouter();\n";

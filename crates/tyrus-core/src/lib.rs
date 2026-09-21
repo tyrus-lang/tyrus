@@ -10,7 +10,7 @@
 //!   and type-check a document, returning [`analysis::DocumentAnalysis`] with
 //!   symbols, references, diagnostics, call sites and expression types;
 //! - [`analysis::DocumentAnalysis::symbol_at`] / [`analysis::DocumentAnalysis::type_at`],
-//! resolve the symbol or type at a byte offset (definition, hover, rename);
+//!   resolve the symbol or type at a byte offset (definition, hover, rename);
 //! - [`parser::Parser`] and [`ast`], the parser and the syntax tree;
 //! - [`lexer::lex`] / [`lexer::lex_spanned`], tokens with source ranges;
 //! - [`keywords`], the language lexicon (`ACTIVE_KEYWORDS`, `RESERVED_FUTURE`,

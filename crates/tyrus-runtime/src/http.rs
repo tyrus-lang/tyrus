@@ -225,7 +225,7 @@ fn query_method() -> Method {
 }
 
 fn is_query_method(method: &Method) -> bool {
-    method == &query_method()
+    *method == query_method()
 }
 
 /// The response a route hands to generated code, with a lifetime independent of
@@ -304,8 +304,9 @@ impl Drop for ResponseSlot {
 /// Response headers are metadata owned by the native reply API, rather than a
 /// field in the public `HttpResponse` ABI. Keeping them out of the ABI avoids
 /// exposing a newline-delimited wire representation to generated programs.
-static REPLY_HEADERS: LazyLock<Mutex<HashMap<usize, Vec<(HeaderName, HeaderValue)>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+type ReplyHeaders = HashMap<usize, Vec<(HeaderName, HeaderValue)>>;
+
+static REPLY_HEADERS: LazyLock<Mutex<ReplyHeaders>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The names of the cookies a request carried, filed under each response a
 /// handler or preHandler writes, so `reply.clearCookies()` can expire them. A
@@ -1434,7 +1435,7 @@ fn forwarded_addresses_from_header(headers: &axum::http::HeaderMap, header: &str
 fn forwarded_element_address(element: &str) -> Option<IpAddr> {
     element.split(';').find_map(|pair| {
         let (name, value) = pair.split_once('=')?;
-        name.trim().eq_ignore_ascii_case("for").then(|| ())?;
+        name.trim().eq_ignore_ascii_case("for").then_some(())?;
         parse_forwarded_address(value.trim().trim_matches('"'))
     })
 }
@@ -1474,7 +1475,7 @@ pub(crate) fn stream_request_body(
     body: Body,
     body_limit: usize,
 ) -> *const crate::stream::TyrusReadableStream {
-    let capacity = body_limit.min(HTTP_STREAM_BUFFER_BYTES).max(1);
+    let capacity = body_limit.clamp(1, HTTP_STREAM_BUFFER_BYTES);
     let (readable, producer) = crate::stream::byte_readable_stream(capacity);
     executor().spawn(async move {
         let mut received = 0usize;
@@ -2183,7 +2184,9 @@ enum HttpResponseStreamEncoder {
         emitted: usize,
     },
     Brotli {
-        encoder: brotli::CompressorWriter<Vec<u8>>,
+        // Boxed because the brotli window makes this variant about 5 KiB,
+        // which every `HttpResponseStreamEncoder` would otherwise carry.
+        encoder: Box<brotli::CompressorWriter<Vec<u8>>>,
         emitted: usize,
     },
 }
@@ -2196,7 +2199,7 @@ impl HttpResponseStreamEncoder {
                 emitted: 0,
             }),
             Some(ResponseEncoding::Brotli) => Some(Self::Brotli {
-                encoder: brotli::CompressorWriter::new(Vec::new(), 4096, 5, 22),
+                encoder: Box::new(brotli::CompressorWriter::new(Vec::new(), 4096, 5, 22)),
                 emitted: 0,
             }),
             None => None,
@@ -2233,7 +2236,7 @@ impl HttpResponseStreamEncoder {
                 Ok(output[emitted..].to_vec())
             }
             Self::Brotli { encoder, emitted } => {
-                let output = encoder.into_inner();
+                let output = (*encoder).into_inner();
                 Ok(output[emitted..].to_vec())
             }
         }
@@ -2372,9 +2375,7 @@ fn brotli_compress(body: &[u8]) -> std::io::Result<Vec<u8>> {
 }
 
 fn preferred_response_encoding(accept_encoding: Option<&str>) -> Option<ResponseEncoding> {
-    let Some(accept_encoding) = accept_encoding else {
-        return None;
-    };
+    let accept_encoding = accept_encoding?;
     let mut wildcard_quality = None;
     let mut gzip_quality = None;
     let mut brotli_quality = None;
@@ -2411,10 +2412,11 @@ fn accept_encoding_quality<'a>(parts: impl Iterator<Item = &'a str>) -> f32 {
         let Ok(quality) = value.trim().parse::<f32>() else {
             return 0.0;
         };
-        return (0.0..=1.0)
-            .contains(&quality)
-            .then_some(quality)
-            .unwrap_or(0.0);
+        return if (0.0..=1.0).contains(&quality) {
+            quality
+        } else {
+            0.0
+        };
     }
     1.0
 }
@@ -2793,7 +2795,6 @@ unsafe fn add_route(
 macro_rules! route_function {
     ($name:ident, $method:expr) => {
         #[no_mangle]
-        #[allow(clippy::too_many_arguments)]
         pub unsafe extern "C" fn $name(
             router: *mut HttpRouter,
             path: TyrusString,
@@ -3659,7 +3660,7 @@ where
     drop(servers);
     tokio::select! {
         outcomes = futures_util::future::join_all(closing) => {
-            let cut = outcomes.iter().any(|outcome| *outcome == CloseOutcome::Cut);
+            let cut = outcomes.contains(&CloseOutcome::Cut);
             exit_now(if cut { 1 } else { 0 });
         }
         code = second => exit_now(code),
@@ -4193,7 +4194,7 @@ pub unsafe extern "C" fn tyrus_http_reply_remove_header(
     }
     let mut headers = reply_headers_lock();
     if let Some(entries) = headers.get_mut(&reply_header_key(response)) {
-        entries.retain(|(entry_name, _)| entry_name != &name);
+        entries.retain(|(entry_name, _)| *entry_name != name);
     }
     0
 }
@@ -4430,7 +4431,7 @@ unsafe fn set_reply_header(
     let mut headers = reply_headers_lock();
     let entries = headers.entry(reply_header_key(response)).or_default();
     if !append {
-        entries.retain(|(entry_name, _)| entry_name != &name);
+        entries.retain(|(entry_name, _)| *entry_name != name);
     }
     entries.push((name, value));
     0
@@ -4922,9 +4923,9 @@ mod route_params_tests {
         let limiter = RateLimiter::new_with_global(1, 1_000, -1);
         let peer = IpAddr::V4(Ipv4Addr::LOCALHOST);
         let start = StdInstant::now();
-        assert!(limiter.allow_at(peer.clone(), start).is_ok());
+        assert!(limiter.allow_at(peer, start).is_ok());
         assert!(limiter
-            .allow_at(peer.clone(), start + Duration::from_millis(999))
+            .allow_at(peer, start + Duration::from_millis(999))
             .is_err());
         assert!(limiter
             .allow_at(peer, start + Duration::from_millis(1_000))

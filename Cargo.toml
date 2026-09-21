@@ -144,7 +144,6 @@ notify = { version = "8", default-features = false, features = ["crossbeam-chann
 libc.workspace = true
 reedline = "0.50"
 nu-ansi-term = "0.50"
-serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile = "3"

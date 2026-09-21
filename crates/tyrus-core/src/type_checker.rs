@@ -703,10 +703,14 @@ impl TypeChecker {
         .diagnostics
     }
 
+    /// Checks a program whose imported value types are already resolved.
+    ///
+    /// Used by the integration tests, which build the import table by hand
+    /// instead of going through the module loader.
     pub fn check_program_with_imports(
         self,
         program: &Program,
-        import_types: &HashMap<String, Type>,
+        imports: &HashMap<String, Type>,
     ) -> Vec<CheckDiagnostic> {
         let interfaces = HashMap::new();
         let behaviors = HashMap::new();
@@ -717,7 +721,7 @@ impl TypeChecker {
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
-                types: import_types,
+                types: imports,
                 interfaces: &interfaces,
                 behaviors: &behaviors,
                 type_aliases: &type_aliases,
@@ -15065,7 +15069,7 @@ impl TypeChecker {
 
     fn known_integer_value(&self, expr: &Expr) -> Option<i128> {
         match expr.kind() {
-            ExprKind::IntLit(value) => Some(i128::from(*value)),
+            ExprKind::IntLit(value) => Some(*value),
             ExprKind::UIntLit(value) => i128::try_from(*value).ok(),
             ExprKind::Neg(inner) => self.known_integer_value(inner).and_then(i128::checked_neg),
             ExprKind::Ident(name) => self
@@ -17054,13 +17058,15 @@ impl TypeChecker {
                 Some("rateLimit"),
             );
         }
-        if ban_window.is_some() && !seen_ban {
-            self.error_at_with_help(
-                "E2741",
-                format!("{subject} `rateLimit.banWindow` requires `ban`"),
-                ban_window.expect("checked above").span,
-                vec!["add `ban` or remove `banWindow`".to_string()],
-            );
+        if let Some(ban_window) = ban_window {
+            if !seen_ban {
+                self.error_at_with_help(
+                    "E2741",
+                    format!("{subject} `rateLimit.banWindow` requires `ban`"),
+                    ban_window.span,
+                    vec!["add `ban` or remove `banWindow`".to_string()],
+                );
+            }
         }
     }
 
@@ -17856,17 +17862,17 @@ impl TypeChecker {
                 // `methods` is absent on purpose: it is a union of method
                 // literals, so `"*"` is already a type error there and a second
                 // diagnostic for the same token would only be noise.
-                "origin" | "allowedHeaders" => {
+                "origin" | "allowedHeaders" if credentials.is_some() => {
                     // `Access-Control-Allow-Credentials: true` beside a wildcard
                     // is not a stricter-of-the-two situation: a browser refuses
                     // the pair outright, so the request fails rather than being
                     // narrowed. Writing both is always a mistake about what one
                     // of them means.
-                    if credentials.is_some() {
-                        if let Some(wildcard) = entries.iter().find(
-                            |entry| matches!(entry.kind(), ExprKind::StrLit(text) if text == "*"),
-                        ) {
-                            self.error_at_with_help(
+                    if let Some(wildcard) = entries
+                        .iter()
+                        .find(|entry| matches!(entry.kind(), ExprKind::StrLit(text) if text == "*"))
+                    {
+                        self.error_at_with_help(
                                 "E2742",
                                 format!(
                                     "CORS `{name}` cannot be `\"*\"` while `credentials` is `true`"
@@ -17879,7 +17885,6 @@ impl TypeChecker {
                                     ),
                                 ],
                             );
-                        }
                     }
                 }
                 _ => {}

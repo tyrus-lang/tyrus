@@ -3039,13 +3039,12 @@ fn locate_last_field_access(
     let span = wanted.len() * 2 - 1;
     tokens
         .windows(span)
-        .filter(|window| {
+        .rfind(|window| {
             wanted.iter().enumerate().all(|(index, expected)| {
                 matches!(&window[index * 2].token, Token::Ident(found) if found == expected)
                     && (index + 1 == wanted.len() || window[index * 2 + 1].token == Token::Dot)
             })
         })
-        .last()
         .map(|window| window[0].range.start..window[span - 1].range.end)
 }
 
@@ -4020,18 +4019,6 @@ pub fn render_diagnostic(path: &Path, source: &str, diagnostic: &AnalysisDiagnos
     rendered
 }
 
-pub fn render_diagnostic_message(source: &str, diagnostic: &AnalysisDiagnostic) -> String {
-    let mut rendered = diagnostic.message.clone();
-    rendered.push('\n');
-    rendered.push_str(&render_compact_diagnostic_label(
-        source,
-        &diagnostic.range,
-        None,
-    ));
-    append_compact_related_and_help(&mut rendered, source, diagnostic);
-    rendered
-}
-
 fn append_related_and_help(
     rendered: &mut String,
     path: Option<&Path>,
@@ -4087,59 +4074,6 @@ fn render_diagnostic_label(
     } else {
         format!("{header}\n{body}")
     }
-}
-
-fn append_compact_related_and_help(
-    rendered: &mut String,
-    source: &str,
-    diagnostic: &AnalysisDiagnostic,
-) {
-    for related in &diagnostic.related {
-        rendered.push('\n');
-        rendered.push_str(&render_compact_diagnostic_label(
-            source,
-            &related.range,
-            Some(&related.message),
-        ));
-    }
-    for help in &diagnostic.help {
-        rendered.push('\n');
-        rendered.push_str(&format_compact_help(help));
-    }
-}
-
-fn format_compact_help(help: &str) -> String {
-    let Some(example) = help.strip_prefix("for example: `") else {
-        return format!("help: {help}");
-    };
-    let Some(example) = example.strip_suffix('`') else {
-        return format!("help: {help}");
-    };
-    format!("help: for example:\n\n```tyrus\n{example}\n```")
-}
-
-fn render_compact_diagnostic_label(
-    source: &str,
-    range: &Range<usize>,
-    label: Option<&str>,
-) -> String {
-    let offset = range.start.min(source.len());
-    let prefix = &source[..offset];
-    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
-    let column = source[line_start..offset].chars().count() + 1;
-    let line_text = source[offset..]
-        .find('\n')
-        .map(|length| &source[line_start..offset + length])
-        .unwrap_or(&source[line_start..]);
-    let underline_width = range.end.saturating_sub(range.start).max(1);
-    let underline = format!(
-        "{}{}{}",
-        " ".repeat(column.saturating_sub(1)),
-        "^".repeat(underline_width),
-        label.map_or(String::new(), |message| format!(" {message}"))
-    );
-    format!("line {line}:{column}\n{line_text}\n{underline}")
 }
 
 fn collect_import_symbols(
