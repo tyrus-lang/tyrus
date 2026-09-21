@@ -2,6 +2,11 @@ use super::*;
 use crate::parser::Parser;
 use crate::span::Span;
 
+#[path = "type_checker/array_tests/array_tests.rs"]
+mod array_tests;
+#[path = "type_checker/async_tests/async_tests.rs"]
+mod async_tests;
+
 fn diagnostics(source: &str) -> Vec<CheckDiagnostic> {
     let tokens = crate::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
@@ -1265,394 +1270,6 @@ fn rejects_missing_return_path() {
 }
 
 #[test]
-fn accepts_async_function_returning_promise_payload() {
-    let source = r#"
-        async function load(): Promise<i32> {
-            return 42;
-        }
-
-        const useLoad = async (value: Promise<i32>): Promise<i32> => {
-            return await value;
-        };
-
-        const inferred = async () => 42;
-        const inferredVoid = async (): Promise<void> => {};
-
-        async function direct(value: Promise<i32>): Promise<i32> {
-            return value;
-        }
-
-        const inferredDirect = async (value: Promise<i32>) => value;
-        const adopted: Promise<i32> = inferredDirect(direct(Promise.resolve(42)));
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_owned_string_arrays_and_nested_objects_as_async_payloads() {
-    let source = r#"
-        interface Metadata { label: string; aliases: string[]; }
-        interface Result { status: i32; metadata: Metadata; }
-
-        async function labels(): Promise<string[]> {
-            return ["ready", "done"];
-        }
-
-        async function result(): Promise<Result> {
-            return {
-                status: 200,
-                metadata: { label: "ready", aliases: ["ok"] },
-            };
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn reports_async_closure_captures_before_codegen() {
-    let source = r#"
-        function setup(): void {
-            const values: Set<i32> = Set<i32>();
-            const calculate = async (): Promise<i32> => values.size;
-            console.log(values.size);
-        }
-    "#;
-    let diagnostics = diagnostics(source);
-    let diagnostic = diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E3085")
-        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
-    assert!(diagnostic.message.contains("`values`"));
-    assert_eq!(diagnostic.subject.as_deref(), Some("values"));
-}
-
-#[test]
-fn accepts_mutable_owned_async_string_locals() {
-    let source = r#"
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let message: string = "before".toUpperCase();
-            await load();
-            message = "static";
-            message = "after".toUpperCase();
-            await load();
-            console.log(message);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_mutable_async_string_assignment_from_owned_function_return() {
-    let source = r#"
-        function message(): string { return "static"; }
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let value: string = "before";
-            await load();
-            value = message();
-            console.log(value);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_owned_const_string_async_locals() {
-    let source = r#"
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            const message: string = "before".toUpperCase();
-            await load();
-            console.log(message);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_const_string_async_locals_from_owned_function_return() {
-    let source = r#"
-        function message(): string { return "static"; }
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            const value: string = message();
-            await load();
-            console.log(value);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_const_array_literals_across_async_suspensions() {
-    let source = r#"
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            const numbers: i32[] = [20, 22];
-            const labels: string[] = ["twenty", "two"];
-            await load();
-            console.log(numbers[0] + numbers[1]);
-            console.log(labels[0]);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_owned_dynamic_array_async_locals() {
-    let source = r#"
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            const labels: string[] = "twenty,two".split(",");
-            const source: i32[] = [20, 22];
-            const reversed: i32[] = source.toReversed();
-            await load();
-            console.log(labels[0]);
-            console.log(reversed[0] + reversed[1]);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_mutable_owned_copy_array_async_locals() {
-    let source = r#"
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let values: i32[] = [20, 22];
-            await load();
-            values = values.toReversed();
-            await load();
-            console.log(values[0]);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_mutable_copy_array_assignment_from_owned_function_return() {
-    let source = r#"
-        function values(): i32[] { return [20, 22]; }
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let current: i32[] = [20, 22];
-            await load();
-            current = values();
-            console.log(current[0]);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_mutable_string_array_async_locals_with_tracked_ownership() {
-    let source = r#"
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let labels: string[] = ["static", "array"];
-            await load();
-            labels = "owned,array".split(",");
-            await load();
-            labels = ["final", "static"];
-            console.log(labels[0]);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_mutable_string_array_assignment_from_owned_function_return() {
-    let source = r#"
-        function labels(): string[] { return ["dynamic"]; }
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let current: string[] = ["static"];
-            await load();
-            current = labels();
-            console.log(current[0]);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_owned_string_array_mutations_across_async_suspension() {
-    let indexed = r#"
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let labels: string[] = ["static"];
-            await load();
-            labels[0] = "changed";
-            console.log(labels[0]);
-        }
-    "#;
-    assert_eq!(diagnostics(indexed), Vec::<CheckDiagnostic>::new());
-
-    let pushed = r#"
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let labels: string[] = ["static"];
-            await load();
-            labels.push("changed");
-            labels.unshift("first");
-            labels.reverse();
-            const last: string? = labels.pop();
-            const first: string? = labels.shift();
-            console.log(last ?? "missing");
-            console.log(first ?? "missing");
-        }
-    "#;
-    assert_eq!(diagnostics(pushed), Vec::<CheckDiagnostic>::new());
-
-    let in_place = r#"
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let labels: string[] = ["static", "array", "values"];
-            await load();
-            labels.fill("changed");
-            labels.copyWithin(1, 0, 1);
-            labels.sort();
-            const removed: string[] = labels.splice(0, 1, "replacement");
-            console.log(removed[0]);
-            console.log(labels[0]);
-        }
-    "#;
-    assert_eq!(diagnostics(in_place), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_static_object_literals_across_async_suspensions() {
-    let source = r#"
-        interface Snapshot {
-            count: i32;
-            label: string;
-            tags: string[];
-        }
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            const snapshot: Snapshot = {
-                count: 42,
-                label: "ready",
-                tags: ["async", "frame"],
-            };
-            await load();
-            console.log(snapshot.count);
-            console.log(snapshot.label);
-            console.log(snapshot.tags[0]);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_mutable_copy_object_locals_across_async_suspensions() {
-    let source = r#"
-        interface Cursor {
-            row: i32;
-            column: i32;
-            visible: boolean;
-        }
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let cursor: Cursor = { row: 1, column: 2, visible: true };
-            await load();
-            cursor.row = 3;
-            cursor = { row: 4, column: 5, visible: false };
-            await load();
-            console.log(cursor.row);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_whole_reassignment_of_mutable_owned_objects_across_async_suspensions() {
-    let source = r#"
-        interface Snapshot {
-            count: i32;
-            label: string;
-            tags: string[];
-            note?: string;
-        }
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            let snapshot: Snapshot = { count: 1, label: "first", tags: ["static"] };
-            await load();
-            snapshot.count = 2;
-            snapshot = {
-                count: 3,
-                label: "second".toUpperCase(),
-                tags: "owned,array".split(","),
-                note: "present".toUpperCase(),
-            };
-            await load();
-            console.log(snapshot.label);
-            console.log(snapshot.tags[0]);
-            console.log(snapshot.note ?? "missing");
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_direct_owned_field_replacement_on_async_objects() {
-    let source = r#"
-        interface Snapshot { label: string; tags: string[]; }
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            const seed: Snapshot = { label: "first", tags: ["static"] };
-            let snapshot: Snapshot = seed;
-            await load();
-            snapshot.label = snapshot.label.toUpperCase();
-            snapshot.tags = "changed,value".split(",");
-            snapshot.tags.push("tail");
-            console.log(snapshot.tags[0]);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_recursive_owned_object_locals_across_async_suspensions() {
-    let dynamic = r#"
-        interface Snapshot { label: string; }
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            const snapshot: Snapshot = { label: "ready".toUpperCase() };
-            await load();
-            console.log(snapshot.label);
-        }
-    "#;
-    assert_eq!(diagnostics(dynamic), Vec::<CheckDiagnostic>::new());
-
-    let optional = r#"
-        interface Snapshot { count?: i32; }
-        async function load(): Promise<void> {}
-        async function main(): Promise<void> {
-            const snapshot: Snapshot = {};
-            await load();
-            console.log(snapshot.count ?? 0);
-        }
-    "#;
-    assert_eq!(diagnostics(optional), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_copy_awaits_nested_in_async_expressions() {
-    let source = r#"
-        async function value(): Promise<i32> { return 20; }
-        function add(left: i32, right: i32): i32 { return left + right; }
-        async function total(): Promise<i32> {
-            const doubled: i32 = (await value()) * 2;
-            console.log(add(doubled, await value()));
-            return add(await value(), 2);
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
 fn accepts_a_suspending_if_nested_in_a_while_with_break_and_continue() {
     let source = r#"
         async function pause(): Promise<void> {}
@@ -1689,24 +1306,6 @@ fn accepts_suspending_if_branches_in_every_supported_loop() {
 }
 
 #[test]
-fn accepts_recursively_nested_async_control_flow() {
-    let source = r#"
-        async function pause(): Promise<void> {}
-        async function nestedIf(flag: boolean): Promise<void> {
-            if (flag) { if (flag) { await pause(); } }
-        }
-        async function nestedLoops(): Promise<void> {
-            let outer: i32 = 0;
-            while (outer < 1) { let inner: i32 = 0; while (inner < 1) { await pause(); inner += 1; } outer += 1; }
-        }
-        async function bothBranchesInLoop(flag: boolean): Promise<void> {
-            while (flag) { if (flag) { await pause(); break; } else { await pause(); break; } }
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
 fn accepts_abrupt_completions_through_suspending_finally() {
     let source = r#"
         async function pause(): Promise<void> {}
@@ -1726,99 +1325,6 @@ fn accepts_abrupt_completions_through_suspending_finally() {
         }
         async function throwsThroughFinally(): Promise<void> throws Error {
             try { throw { message: "boom", code: "ERR_BOOM" }; } catch (error: Error) { throw error; } finally { await pause(); }
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_recursive_async_try_with_synchronous_handlers() {
-    let source = r#"
-        async function step(): Promise<void> {}
-        async function run(flag: boolean): Promise<i32> {
-            let result: i32 = 0;
-            while (flag) {
-                try {
-                    if (flag) { await step(); return 7; }
-                } catch (error: Error) { result = -1; }
-                finally { result += 1; }
-            }
-            return result;
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_recursive_async_try_with_a_suspending_catch() {
-    let source = r#"
-        async function step(shouldFail: boolean): Promise<void> throws Error {
-            if (shouldFail) { const failure: Error = { message: "boom", code: "ERR_BOOM" }; throw failure; }
-        }
-        async function pause(): Promise<void> {}
-        async function run(): Promise<i32> {
-            let result: i32 = 0;
-            while (result < 1) {
-                try {
-                    await step(true);
-                } catch (error: Error) {
-                    await pause();
-                    await pause();
-                    result += 1;
-                } finally {
-                    console.log("cleanup");
-                }
-            }
-            return result;
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_recursive_async_try_with_a_suspending_finally() {
-    let source = r#"
-        async function pause(): Promise<void> {}
-        async function run(): Promise<i32> {
-            let result: i32 = 0;
-            while (result < 2) {
-                try {
-                    await pause();
-                    if (result === 0) { continue; }
-                    return result;
-                } catch (error: Error) {
-                    await pause();
-                } finally {
-                    await pause();
-                    await pause();
-                    result += 1;
-                }
-            }
-            return result;
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_switches_inside_recursive_async_control_flow() {
-    let source = r#"
-        async function step(shouldFail: boolean): Promise<void> throws Error {
-            if (shouldFail) { const failure: Error = { message: "boom", code: "ERR_BOOM" }; throw failure; }
-        }
-        async function run(shouldFail: boolean): Promise<i32> {
-            let result: i32 = 0;
-            while (result < 2) {
-                result += 1;
-                try {
-                    switch (result) {
-                        case 1: { await step(shouldFail); }
-                        default: { await step(false); }
-                    }
-                } catch (error: Error) { console.log(error.message); }
-                finally { console.log("cleanup"); }
-            }
-            return result;
         }
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
@@ -1857,69 +1363,6 @@ fn accepts_a_direct_await_inside_a_while_body() {
 }
 
 #[test]
-fn accepts_a_direct_await_inside_a_copy_array_for_of_body() {
-    let source = r#"
-        async function pause(): Promise<void> {}
-        async function run(): Promise<void> {
-            const values: i32[] = [1, 2, 3];
-            for (const value of values) {
-                await pause();
-                console.log(value);
-            }
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_recursive_owned_async_parameter_frames() {
-    let source = r#"
-        async function optional(value?: i32): Promise<void> {}
-        async function rest(...values: i32[]): Promise<void> {}
-        async function destructured([value]: i32[]): Promise<void> {}
-        async function stringArray(values: string[]): Promise<void> {}
-        async function stringRest(...values: string[]): Promise<void> {}
-        async function stringPattern([value]: string[]): Promise<void> {}
-        async function nativeSize(value: usize): Promise<usize> { return value; }
-        interface Point { x: i32; y: i32; }
-        async function object({ x, y }: Point): Promise<void> {}
-        interface User { name: string; }
-        async function owned(value: User): Promise<void> {}
-        async function ownedPattern({ name }: User): Promise<void> {}
-        interface OwnedList { values: string[]; }
-        async function ownedList(value: OwnedList): Promise<void> {}
-        interface OwnedGroup { users: User[]; }
-        async function ownedGroup(value: OwnedGroup): Promise<void> {}
-        async function optionalOwned(value?: User): Promise<void> {}
-    "#;
-    let diagnostics = diagnostics(source);
-    assert!(
-        !diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E3086"),
-        "{diagnostics:#?}"
-    );
-    assert!(!diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.code == "E3087"));
-}
-
-#[test]
-fn accepts_non_async_promise_delegation_and_rejects_a_non_promise_value() {
-    assert_eq!(
-        diagnostics(
-            r#"
-                function forward(value: Promise<i32>): Promise<i32> {
-                    return value;
-                }
-            "#,
-        ),
-        Vec::<CheckDiagnostic>::new()
-    );
-    assert_error("function invalid(): Promise<i32> { return 1; }", "E0308");
-}
-
-#[test]
 fn narrows_optional_and_union_payloads_before_the_owned_local_codegen_boundary() {
     let source = r#"
         async function inspectOptional(value: Promise<i32?>): Promise<void> {
@@ -1952,12 +1395,6 @@ fn rejects_user_declared_promise_type_name() {
     assert_error("type Promise<T> = T;", "E3049");
     assert_error("interface Promise<T> { value: T; }", "E3049");
     assert_error("const Promise = 1;", "E3049");
-}
-
-#[test]
-fn reserves_native_async_error_type_names() {
-    assert_error("interface Error { message: string; }", "E3009");
-    assert_error("type AggregateError = string;", "E3009");
 }
 
 #[test]
@@ -2051,27 +1488,6 @@ fn rejects_panic_redeclaration_as_an_ambient_builtin() {
 }
 
 #[test]
-fn rejects_async_function_without_promise_return() {
-    assert_error("async function load(): i32 { return 42; }", "E3003");
-}
-
-#[test]
-fn rejects_await_outside_async_function() {
-    assert_error(
-        "const load = (value: Promise<i32>): i32 => await value;",
-        "E3000",
-    );
-}
-
-#[test]
-fn rejects_await_in_a_synchronous_function_nested_in_an_async_function() {
-    assert_error(
-        "async function outer(): Promise<void> { function inner(value: Promise<i32>): i32 { return await value; } }",
-        "E3000",
-    );
-}
-
-#[test]
 fn rejects_await_on_non_promise_value() {
     assert_error(
         "async function load(value: i32): Promise<i32> { return await value; }",
@@ -2120,50 +1536,6 @@ fn types_native_promise_static_and_instance_methods() {
 }
 
 #[test]
-fn reports_async_specific_return_diagnostics() {
-    assert_error(
-        "async function load(): Promise<i32> { return \"wrong\"; }",
-        "E3296",
-    );
-    assert_error(
-        "async function load(flag: boolean): Promise<i32> { if (flag) { return 42; } }",
-        "E3004",
-    );
-}
-
-#[test]
-fn keeps_sync_return_diagnostics_inside_async_functions() {
-    assert_error(
-        "async function load(): Promise<void> { const nested = (): i32 => { return \"wrong\"; }; }",
-        "E0308",
-    );
-}
-
-#[test]
-fn rejects_a_discarded_async_function_promise() {
-    assert_error(
-        "async function load(): Promise<void> {} async function main(): Promise<void> { load(); }",
-        "E3005",
-    );
-    assert_eq!(
-        diagnostics(
-            "async function load(): Promise<void> {} async function main(): Promise<void> { await load(); }"
-        ),
-        Vec::<CheckDiagnostic>::new()
-    );
-}
-
-#[test]
-fn accepts_async_try_with_rejection_propagation() {
-    assert_eq!(
-        diagnostics(
-            "async function load(): Promise<void> { try { return; } catch (error: Error) { console.log(error.message); } }"
-        ),
-        Vec::<CheckDiagnostic>::new()
-    );
-}
-
-#[test]
 fn promise_reject_requires_a_native_error_reason() {
     assert_error("const rejected = Promise.reject(42);", "E0308");
     assert_eq!(
@@ -2185,34 +1557,6 @@ fn rejects_duplicate_declaration_in_scope() {
         "const main = (): void => { const x: i32 = 1; const x: i32 = 2; };",
         "E0428",
     );
-}
-
-#[test]
-fn accepts_for_of_over_array() {
-    let source = r#"
-        const main = (): void => {
-            const values: i32[] = [1, 2, 3];
-            let total: i32 = 0;
-            for (const value of values) {
-                total += value;
-            }
-            console.log(total);
-        };
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn rejects_for_of_over_non_array() {
-    let source = r#"
-        const main = (): void => {
-            const value: i32 = 1;
-            for (const item of value) {
-                console.log(item);
-            }
-        };
-    "#;
-    assert_error(source, "E0308");
 }
 
 #[test]
@@ -2376,74 +1720,6 @@ fn accepts_const_assertions_with_literal_and_readonly_types() {
 }
 
 #[test]
-fn rejects_mutation_of_const_asserted_array() {
-    let source = r#"
-        let ports: readonly i32[] = [3000, 3001] as const;
-        ports.push(3002);
-    "#;
-    assert_error(source, "E2540");
-}
-
-#[test]
-fn rejects_assigning_a_readonly_array_to_a_mutable_array() {
-    // A readonly array must not be laundered into a mutable binding that could
-    // then mutate it.
-    let source = r#"
-        const readonlyPorts: readonly i32[] = [3000, 3001];
-        let ports: i32[] = readonlyPorts;
-    "#;
-    assert_error(source, "E0308");
-}
-
-#[test]
-fn rejects_assigning_a_const_asserted_array_to_a_mutable_array() {
-    let source = r#"
-        const ports: i32[] = [3000, 3001] as const;
-    "#;
-    assert_error(source, "E0308");
-}
-
-#[test]
-fn accepts_a_const_asserted_array_without_an_annotation() {
-    // Without an annotation the declared type is the one `as const` produces, so
-    // the check is `readonly [3000, 3001]` against itself. It used to fail with a
-    // mismatch that printed the same type on both sides, because assignability
-    // peeled `readonly` off the target but not off the value.
-    let source = r#"
-        const ports = [3000, 3001] as const;
-        const first: i32 = ports[0];
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn rejects_assigning_an_inferred_const_asserted_array_to_a_mutable_array() {
-    let source = r#"
-        const ports = [3000, 3001] as const;
-        let mutablePorts: i32[] = ports;
-    "#;
-    assert_error(source, "E0308");
-}
-
-#[test]
-fn rejects_writing_through_an_inferred_const_asserted_array() {
-    let source = r#"
-        const ports = [3000, 3001] as const;
-        ports[0] = 3002;
-    "#;
-    assert_error(source, "E2540");
-}
-
-#[test]
-fn accepts_assigning_a_readonly_array_to_a_readonly_array() {
-    let source = r#"
-        const readonlyPorts: readonly i32[] = [3000, 3001];
-        const alias: readonly i32[] = readonlyPorts;
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
 fn accepts_a_const_asserted_object_assigned_to_a_mutable_interface() {
     // Readonly object properties stay assignable to a mutable interface, matching
     // TypeScript; only readonly arrays/tuples are held back.
@@ -2481,40 +1757,6 @@ fn reads_fields_through_a_deeply_readonly_value() {
         const present: boolean = user.tags.includes("a");
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn rejects_mutating_method_on_a_readonly_array_field() {
-    let source = r#"
-        interface User {
-            tags: string[];
-        }
-
-        function getUser(): User {
-            return { tags: ["a"] };
-        }
-
-        const user: readonly User = getUser();
-        user.tags.push("b");
-    "#;
-    assert_error(source, "E2540");
-}
-
-#[test]
-fn rejects_mutating_method_through_a_readonly_array_index() {
-    let source = r#"
-        interface User {
-            tags: string[];
-        }
-
-        function getUsers(): User[] {
-            return [{ tags: ["a"] }];
-        }
-
-        const users: readonly User[] = getUsers();
-        users[0].tags.push("b");
-    "#;
-    assert_error(source, "E2540");
 }
 
 #[test]
@@ -2560,75 +1802,6 @@ fn classifies_an_empty_tuple_as_having_no_element() {
 }
 
 #[test]
-fn exposes_the_array_read_surface_on_a_tuple() {
-    let source = r#"
-        const point: [i32, i32, i32] = [10, 20, 30];
-        const has: boolean = point.includes(20);
-        const at: i64 = point.indexOf(30);
-        const size: usize = point.length;
-        const doubled: i32[] = point.map((value: i32): i32 => value * 2);
-        const big: boolean = point.some((value: i32): boolean => value > 25);
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn fills_an_array_from_a_tuple() {
-    let source = r#"
-        const point: [i32, i32] = [1, 2];
-        const mutable: i32[] = point;
-        const frozen: readonly i32[] = point;
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn fills_a_readonly_array_from_a_readonly_tuple() {
-    let source = r#"
-        const point: readonly [i32, i32] = [1, 2];
-        const frozen: readonly i32[] = point;
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn rejects_filling_a_mutable_array_from_a_readonly_tuple() {
-    // Rule 5 holds for tuples too: a readonly value must not reach a binding
-    // that could mutate it.
-    let source = r#"
-        const point: readonly [i32, i32] = [1, 2];
-        let mutable: i32[] = point;
-    "#;
-    assert_error(source, "E0308");
-}
-
-#[test]
-fn rejects_filling_an_array_from_a_tuple_whose_positions_do_not_fit() {
-    let source = r#"
-        const pair: [i32, string] = [1, "a"];
-        const numbers: i32[] = pair;
-    "#;
-    assert_error(source, "E0308");
-}
-
-#[test]
-fn transforming_methods_on_a_tuple_return_an_array() {
-    // The result may have a different length than the receiver, so the fixed
-    // length is not carried over: these produce a normal, growable array.
-    let source = r#"
-        const point: [i32, i32, i32] = [10, 20, 30];
-        const part: i32[] = point.slice(1);
-        const more: i32[] = point.concat([40]);
-        const patched: i32[] = point.with(0, 99);
-        const flipped: i32[] = point.toReversed();
-        const ordered: i32[] = point.toSorted();
-        const doubled: i32[] = point.map((value: i32): i32 => value * 2);
-        const large: i32[] = point.filter((value: i32): boolean => value > 15);
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
 fn a_transforming_method_on_a_tuple_does_not_produce_a_tuple() {
     // `slice` returns an array, so it cannot be bound back to a tuple type.
     let source = r#"
@@ -2636,17 +1809,6 @@ fn a_transforming_method_on_a_tuple_does_not_produce_a_tuple() {
         const same: [i32, i32, i32] = point.slice(0);
     "#;
     assert_error(source, "E0308");
-}
-
-#[test]
-fn exposes_the_array_surface_on_a_string_tuple() {
-    let source = r#"
-        const names: [string, string] = ["Ada", "Grace"];
-        const joined: string = names.join(", ");
-        const has: boolean = names.includes("Ada");
-        const upper: string[] = names.map((name: string): string => name.toUpperCase());
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }
 
 #[test]
@@ -2667,17 +1829,6 @@ fn rejects_sort_on_a_tuple_through_the_functional_path() {
         point.sort();
     "#;
     assert_error(source, "E2543");
-}
-
-#[test]
-fn rejects_sort_on_a_readonly_array_bound_mutably() {
-    // The functional path used to skip the readonly gate entirely, so a readonly
-    // array could be sorted in place through a `let` binding.
-    let source = r#"
-        let ports: readonly i32[] = [3, 1, 2];
-        ports.sort();
-    "#;
-    assert_error(source, "E2540");
 }
 
 #[test]
@@ -2919,88 +2070,6 @@ fn rejects_unknown_object_update_property() {
         const renamed: User = { ...user, nickname: "Ada" };
     "#;
     assert_error(source, "E0609");
-}
-
-#[test]
-fn accepts_typed_array_match_bindings_before_codegen() {
-    let source = r#"
-        const values: i32[] = [1, 2];
-        match (values) {
-            ([first, ...rest]) => {
-                const second: i32 = rest[0];
-                console.log(first + second);
-            }
-        }
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn rejects_array_match_patterns_for_non_array_subjects() {
-    let source = r#"
-        const value: i32 = 1;
-        match (value) {
-            [item] => { console.log(item); }
-        }
-    "#;
-    assert_error(source, "E0529");
-}
-
-#[test]
-fn array_match_subject_diagnostic_anchors_the_entire_pattern() {
-    let source = "const value: i32 = 1; match (value) { [] => { return; } }";
-    let diagnostics = spanned_diagnostics(source);
-    let diagnostic = diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0529")
-        .expect("expected array match subject diagnostic");
-    assert_eq!(
-        &source[diagnostic
-            .span
-            .expect("missing array pattern span")
-            .to_range()],
-        "[]"
-    );
-}
-
-#[test]
-fn rejects_incompatible_array_match_literal() {
-    let source = r#"
-        const values: i32[] = [1, 2];
-        match (values) {
-            ["one"] => { return; }
-        }
-    "#;
-    let diagnostics = spanned_diagnostics(source);
-    let diagnostic = diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0308")
-        .expect("expected incompatible array element diagnostic");
-    assert_eq!(
-        &source[diagnostic
-            .span
-            .expect("missing literal diagnostic span")
-            .to_range()],
-        "\"one\""
-    );
-}
-
-#[test]
-fn rejects_nested_array_match_patterns_until_they_have_safe_codegen() {
-    let source =
-        "const values: i32[][] = [[1]]; match (values) { [[value]] => { console.log(value); } }";
-    let diagnostics = spanned_diagnostics(source);
-    let diagnostic = diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0658")
-        .expect("expected nested array pattern diagnostic");
-    assert_eq!(
-        &source[diagnostic
-            .span
-            .expect("missing nested pattern span")
-            .to_range()],
-        "[value]"
-    );
 }
 
 #[test]
@@ -3289,29 +2358,6 @@ fn assert_no_diagnostic(source: &str, code: &str) {
     assert!(
         !diagnostics.iter().any(|diagnostic| diagnostic.code == code),
         "expected no {code}, got {diagnostics:#?}"
-    );
-}
-
-#[test]
-fn warns_about_a_loop_in_an_async_function_that_never_yields() {
-    let source = r#"
-        async function main(): Promise<void> {
-            let total: i32 = 0;
-            while (true) {
-                total += 1;
-            }
-        }
-    "#;
-    let diagnostics = diagnostics(source);
-    let warning = diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E3032")
-        .unwrap_or_else(|| panic!("expected E3032, got {diagnostics:#?}"));
-    assert_eq!(warning.severity, CheckSeverity::Warning);
-    assert!(
-        warning.help.iter().any(|help| help.contains("`await`")),
-        "expected a help line naming the fix, got {:#?}",
-        warning.help
     );
 }
 
@@ -3610,24 +2656,6 @@ fn rejects_surface_mutation_through_the_readonly_utility_type() {
     assert_error(source, "E2542");
 }
 
-/// An array field of a `Readonly<T>` becomes a readonly array, so the mutating
-/// methods are refused as well. Without the recursive wrap this pushed happily
-/// into a value the type had frozen.
-#[test]
-fn rejects_mutating_an_array_field_of_the_readonly_utility_type() {
-    let source = r#"
-        interface Cfg {
-            tags: string[];
-        }
-
-        type Frozen = Readonly<Cfg>;
-
-        let config: Frozen = { tags: ["a"] };
-        config.tags.push("b");
-    "#;
-    assert_error(source, "E2540");
-}
-
 #[test]
 fn accepts_reading_through_a_readonly_const_binding() {
     let source = r#"
@@ -3644,15 +2672,6 @@ fn rejects_a_mutating_method_on_a_readonly_const_binding() {
         DAYS.push(4);
     "#;
     assert_error(source, "E2540");
-}
-
-#[test]
-fn rejects_assigning_a_readonly_const_binding_to_a_mutable_array() {
-    let source = r#"
-        readonly const DAYS: i32[] = [1, 2, 3];
-        let days: i32[] = DAYS;
-    "#;
-    assert_error(source, "E0308");
 }
 
 #[test]
@@ -3820,222 +2839,9 @@ function birthday(): void {
 
 // Array repeat: [value; count]
 
-#[test]
-fn accepts_array_repeat_with_literal_count() {
-    let source = r#"
-        const main = (): void => {
-            const zeros: i32[] = [0; 5];
-            console.log(zeros.length);
-        };
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_array_repeat_with_expression_value() {
-    let source = r#"
-        const main = (): void => {
-            const xs: i32[] = [1 + 2; 3];
-            console.log(xs[0]);
-        };
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn rejects_array_repeat_with_negative_literal_count() {
-    assert_error(
-        r#"
-            const main = (): void => {
-                const xs: i32[] = [0; -1];
-            };
-        "#,
-        "E0308",
-    );
-}
-
-#[test]
-fn rejects_array_repeat_with_zero_or_excessive_count() {
-    for count in ["0", "65537"] {
-        assert_error(
-            &format!("const main = (): void => {{ const xs: i32[] = [0; {count}]; }};"),
-            "E0308",
-        );
-    }
-}
-
-#[test]
-fn accepts_array_repeat_with_constant_count_expression() {
-    let source = r#"
-        const main = (): void => {
-            const xs: i32[] = [0; 1 + 2];
-            console.log(xs.length);
-        };
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn rejects_array_repeat_with_non_integer_count() {
-    assert_error(
-        r#"
-            const main = (): void => {
-                const xs: i32[] = [0; 3.14];
-            };
-        "#,
-        "E0308",
-    );
-}
-
-#[test]
-fn rejects_array_repeat_with_variable_count() {
-    assert_error(
-        r#"
-            const main = (): void => {
-                const n: i32 = 5;
-                const xs: i32[] = [0; n];
-            };
-        "#,
-        "E0308",
-    );
-}
-
-#[test]
-fn rejects_array_repeat_with_string_value_and_int_array_type() {
-    assert_error(
-        r#"
-            const main = (): void => {
-                const xs: i32[] = ["hello"; 3];
-            };
-        "#,
-        "E0308",
-    );
-}
-
 // Array repeat + comptime integration
 
-#[test]
-fn accepts_comptime_array_repeat_with_literal() {
-    let source = r#"
-        const TABLE = comptime([0; 10]);
-        const main = (): void => {
-            console.log(TABLE.length);
-        };
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_comptime_array_repeat_with_expression() {
-    let source = r#"
-        const TABLE = comptime([1 + 2; 5]);
-        const main = (): void => {
-            console.log(TABLE[0]);
-        };
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_comptime_array_repeat_nested() {
-    let source = r#"
-        const MATRIX: i32[][] = comptime([[0; 3]; 3]);
-        const main = (): void => {
-            console.log(MATRIX.length);
-        };
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
 // Array.withCapacity integration
-
-#[test]
-fn accepts_array_with_capacity_with_annotation() {
-    let source = r#"
-        const main = (): void => {
-            const xs: i32[] = Array.withCapacity(10);
-            console.log(xs.length);
-        };
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn accepts_array_with_capacity_with_string_element() {
-    let source = r#"
-        const main = (): void => {
-            const xs: string[] = Array.withCapacity(5);
-            console.log(xs.length);
-        };
-    "#;
-    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
-}
-
-#[test]
-fn rejects_array_with_capacity_with_non_usize_arg() {
-    assert_error(
-        r#"
-            const main = (): void => {
-                const xs: i32[] = Array.withCapacity("ten");
-            };
-        "#,
-        "E0308",
-    );
-}
-
-#[test]
-fn rejects_array_with_capacity_with_wrong_arg_count() {
-    assert_error(
-        r#"
-            const main = (): void => {
-                const xs: i32[] = Array.withCapacity();
-            };
-        "#,
-        "E0061",
-    );
-}
-
-#[test]
-fn rejects_a_constant_index_after_an_unconditional_array_reassignment() {
-    let source = r#"
-        const main = (): void => {
-            const index = 1;
-            let array = [1, 2, 3, 4, 5];
-            if (index === 1) {
-                array = [];
-            }
-            console.log(array[2]);
-        };
-    "#;
-    let diagnostic = diagnostics(source)
-        .into_iter()
-        .find(|diagnostic| diagnostic.code == "E0606")
-        .expect("the definitely empty array must reject index 2");
-    assert_eq!(
-        diagnostic.message,
-        "array index 2 is out of bounds: the array is empty (length 0)"
-    );
-}
-
-#[test]
-fn does_not_use_a_shadowed_constant_to_prove_an_array_reassignment() {
-    let source = r#"
-        const index = 1;
-        const read = (index: i32): i32 => {
-            let array = [1, 2, 3];
-            if (index === 1) {
-                array = [];
-            }
-            return array[2];
-        };
-    "#;
-    assert!(
-        !diagnostics(source)
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E0606"),
-        "a parameter may differ from the outer constant"
-    );
-}
 
 /// `exec(command, args?)` is documented with an optional argument list, and
 /// the loader declares it as `Type::Optional`, but native arity comes from the
@@ -4408,16 +3214,6 @@ fn a_catch_without_an_annotation_does_not_handle_a_thrown_string() {
         }
     "#;
     assert_error(source, "E3011");
-}
-
-#[test]
-fn an_async_return_literal_missing_a_field_names_the_field() {
-    // The same `E2741` a synchronous `return` reports, instead of a bare
-    // mismatch that does not say which field is absent.
-    assert_error(
-        "async function reason(): Promise<Error> { return { message: \"async failure\" }; }",
-        "E2741",
-    );
 }
 
 #[test]

@@ -1,7 +1,10 @@
 use tyrus_core::ast::ExprKind;
 use tyrus_core::ast::StmtKind;
+#[path = "comments/comments.rs"]
 pub mod comments;
+#[path = "config/config.rs"]
 pub mod config;
+#[path = "printer/printer.rs"]
 pub mod printer;
 
 use std::collections::{BTreeMap, BTreeSet};

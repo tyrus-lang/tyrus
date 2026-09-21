@@ -108,7 +108,7 @@ else
     echo >&2
     echo "The usual cause is a native runtime function that gained or changed a" >&2
     echo "signature without its wasm counterpart following. Compare the symbol" >&2
-    echo "against crates/tyrus-runtime-wasm/src/stubs.rs, which has to declare" >&2
+    echo "against crates/tyrus-runtime-wasm/src/stubs/stubs.rs, which has to declare" >&2
     echo "every symbol the codegen emits with the same argument types, and the" >&2
     echo "modules that crate shares by #[path] with crates/tyrus-runtime." >&2
     echo >&2

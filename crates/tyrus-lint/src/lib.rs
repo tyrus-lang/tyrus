@@ -16,7 +16,9 @@ use tyrus_core::ast::{ExprKind, Field, Item, Program, StmtKind, Type};
 use tyrus_core::lexer::Token;
 use tyrus_core::parser::Parser;
 
+#[path = "config/config.rs"]
 pub mod config;
+#[path = "rules/rules.rs"]
 mod rules;
 
 pub use config::{Category, LintConfig, RuleMeta, Severity, RULES};
@@ -922,5 +924,5 @@ fn severity_config_label(severity: Severity) -> &'static str {
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
+#[path = "tests/tests.rs"]
 mod tests;

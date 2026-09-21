@@ -197,7 +197,7 @@ The documentation maintenance checklist and review policy live in `docs/tooling/
 
 #### 1. Lexer (Lexical Analyzer)
 
-**File:** `crates/tyrus-core/src/lexer.rs`
+**File:** `crates/tyrus-core/src/lexer/lexer.rs`
 
 **Acronym:** *Lexical Analyzer*, breaks source text into **tokens**, the smallest meaningful units (keywords, identifiers, literals, operators).
 
@@ -209,7 +209,7 @@ The lexer scans the source string character by character and emits a flat list o
 
 #### 2. Parser (Syntactic Analyzer)
 
-**File:** `crates/tyrus-core/src/parser.rs`
+**File:** `crates/tyrus-core/src/parser/parser.rs`
 
 **Acronym:** *Parser*, consumes tokens and builds an **AST** (Abstract Syntax Tree).
 
@@ -221,7 +221,7 @@ A hand-written recursive-descent parser that follows the grammar of the language
 
 #### 3. AST (Abstract Syntax Tree)
 
-**File:** `crates/tyrus-core/src/ast.rs`
+**File:** `crates/tyrus-core/src/ast/ast.rs`
 
 **Acronym:** *Abstract Syntax Tree*, a tree data structure that represents the program's syntactic structure, omitting superficial details like parentheses, semicolons, and whitespace.
 
@@ -233,7 +233,7 @@ The AST is the central data structure of the compiler. Every downstream stage (t
 
 #### 4. Type Checker (Semantic Analyzer)
 
-**File:** `crates/tyrus-core/src/type_checker.rs`
+**File:** `crates/tyrus-core/src/type_checker/type_checker.rs`
 
 The type checker walks the AST and performs semantic analysis:
 
@@ -251,7 +251,7 @@ All diagnostics carry stable error codes (e.g. `E0308` for type mismatch, `E0425
 
 #### 5. Borrow Checker
 
-**File:** `crates/tyrus-core/src/borrow_checker.rs`
+**File:** `crates/tyrus-core/src/borrow_checker/borrow_checker.rs`
 
 Walks the AST and enforces Rust-style ownership and borrowing rules at compile time:
 
@@ -362,7 +362,7 @@ The formatter parses the source into an AST and then prints every node back with
 
 #### 8. Project Loader
 
-**File:** `crates/tyrus-core/src/project.rs`
+**File:** `crates/tyrus-core/src/project/project.rs`
 
 Reads the `tyrus.json` manifest file from the project root. Provides the project name, build flags, and dependencies to the CLI and the compiler pipeline.
 

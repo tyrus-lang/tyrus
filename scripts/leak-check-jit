@@ -6,7 +6,7 @@
 # takes ~9 minutes regardless of what changed, bundling it into every
 # `.tyr`-corpus run made even a single-category check
 # (`scripts/leak-check clean NAME`) pay that cost. Only relevant when the JIT
-# path in `src/compile.rs` changes (also exercised through `src/repl.rs`); run
+# path in `src/compile/compile.rs` changes (also exercised through `src/repl/repl.rs`); run
 # it then, and as part of `scripts/validate`'s full gate.
 #
 # Usage:

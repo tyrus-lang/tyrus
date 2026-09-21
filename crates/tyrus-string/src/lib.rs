@@ -81,6 +81,7 @@ use std::ffi::{c_char, CString};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[cfg(kani)]
+#[path = "kani_proofs/kani_proofs.rs"]
 mod kani_proofs;
 
 /// Marks the buffer as owned by the value holding it, in the high bit of the

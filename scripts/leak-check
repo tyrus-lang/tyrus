@@ -35,7 +35,7 @@
 #           measured run, more than every non-fs case put together. Run it when
 #           `tyrus:fs` or the ownership of native string/array results changes.
 #   repl/jit `scripts/leak-check-repl`/`scripts/leak-check-jit`, ~9 minutes
-#           each. Run them when `src/repl.rs`/`src/compile.rs` change.
+#           each. Run them when `src/repl/repl.rs`/`src/compile/compile.rs` change.
 #
 # `scripts/validate` runs all four, so the full gate still covers everything.
 #

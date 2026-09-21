@@ -15,12 +15,19 @@ use tyrus_core::analysis::{
 use tyrus_core::ast::{Expr, Field, Item, Stmt, Type};
 use tyrus_core::parser::Parser;
 
+#[path = "backend/backend.rs"]
 mod backend;
+#[path = "completion/completion.rs"]
 mod completion;
+#[path = "imports/imports.rs"]
 mod imports;
+#[path = "native/native.rs"]
 mod native;
+#[path = "positions/positions.rs"]
 mod positions;
+#[path = "server/server.rs"]
 mod server;
+#[path = "workspace/workspace.rs"]
 mod workspace;
 
 use completion::*;

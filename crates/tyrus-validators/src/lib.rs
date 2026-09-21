@@ -3,6 +3,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[cfg(kani)]
+#[path = "kani_proofs/kani_proofs.rs"]
 mod kani_proofs;
 
 pub fn is_email(value: &str) -> bool {

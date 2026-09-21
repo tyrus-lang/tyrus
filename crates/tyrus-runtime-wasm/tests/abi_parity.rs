@@ -178,12 +178,20 @@ fn exports_of(files: &[PathBuf]) -> BTreeMap<String, Vec<Signature>> {
 }
 
 fn rust_sources(directory: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = fs::read_dir(directory)
+    // Recursive: every module lives in a folder of its own, so a flat listing
+    // of the directory would find the folders and none of the sources.
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in fs::read_dir(directory)
         .unwrap_or_else(|error| panic!("cannot list {}: {error}", directory.display()))
         .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
-        .collect();
+    {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(rust_sources(&path));
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
     files.sort();
     files
 }

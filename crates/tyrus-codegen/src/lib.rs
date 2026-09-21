@@ -44,28 +44,50 @@ impl CompileTarget {
     }
 }
 
+#[path = "algorithm/algorithm.rs"]
 mod algorithm;
+#[path = "arrays/arrays.rs"]
 mod arrays;
+#[path = "cli/cli.rs"]
 mod cli;
+#[path = "core/core.rs"]
 mod core;
+#[path = "crypto/crypto.rs"]
 mod crypto;
+#[path = "encoding/encoding.rs"]
 mod encoding;
+#[path = "env/env.rs"]
 mod env;
+#[path = "expressions/expressions.rs"]
 mod expressions;
+#[path = "filesystem/filesystem.rs"]
 mod filesystem;
+#[path = "functional_arrays/functional_arrays.rs"]
 mod functional_arrays;
+#[path = "helpers/helpers.rs"]
 mod helpers;
+#[path = "http/http.rs"]
 mod http;
+#[path = "maps/maps.rs"]
 mod maps;
+#[path = "memory/memory.rs"]
 mod memory;
+#[path = "methods/methods.rs"]
 mod methods;
+#[path = "process/process.rs"]
 mod process;
+#[path = "repl_session/repl_session.rs"]
 mod repl_session;
+#[path = "statements/statements.rs"]
 mod statements;
 use statements::{AsyncRejection, ThrownValue};
+#[path = "string_repr/string_repr.rs"]
 mod string_repr;
+#[path = "strings/strings.rs"]
 mod strings;
+#[path = "test/test.rs"]
 mod test;
+#[path = "validators/validators.rs"]
 mod validators;
 
 use helpers::{

@@ -477,6 +477,7 @@ pub fn radix_parse_u64(text: &[u8], base: i32) -> Result<u64, RadixFailure> {
 }
 
 #[cfg(kani)]
+#[path = "kani_proofs/kani_proofs.rs"]
 mod kani_proofs;
 
 #[cfg(test)]

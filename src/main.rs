@@ -7,10 +7,15 @@ use std::process;
 use tyrus_codegen as codegen;
 use tyrus_core::{diagnostics, env as tyrus_env, module_loader, project};
 
+#[path = "compile/compile.rs"]
 mod compile;
+#[path = "repl/repl.rs"]
 mod repl;
+#[path = "repl_transform/repl_transform.rs"]
 mod repl_transform;
+#[path = "sealed_env/sealed_env.rs"]
 mod sealed_env;
+#[path = "watch/watch.rs"]
 mod watch;
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
