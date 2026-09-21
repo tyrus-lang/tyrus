@@ -7,8 +7,6 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
         pretty: bool,
     ) -> Result<StructValue<'ctx>, String> {
-        // A named interface and a union variant's object type are the same
-        // thing here: a list of fields read out of a struct value.
         let fields = self
             .declared_fields_with_index(ty)
             .ok_or_else(|| format!("error: `{ty}` has no fields to encode as a JSON object"))?;
@@ -97,9 +95,6 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
-        // Enums are nominal but travel as their declared scalar value. Handle
-        // them before the general named-object arm, or an enum field is
-        // mistaken for an interface with fields.
         if let Type::Named(name) = transparent_codegen_type(ty) {
             if let Some(repr) = self.http_schema_enum_repr(name) {
                 return self.emit_automatic_json_builder_add(builder, field, value, &repr);
@@ -130,17 +125,10 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_string_release(text)?;
                 Ok(())
             }
-            // A literal type carries its value in the type, but the struct
-            // still stores it, so it renders as whatever primitive it is
-            // written as.
             Type::Lit(literal) => {
                 let underlying = self.lit_underlying_type(literal);
                 self.emit_automatic_json_builder_add(builder, field, value, &underlying)
             }
-            // A discriminated union writes as the object its live variant
-            // already is. There is no envelope: the discriminant is a field
-            // like any other, and it is what tells a reader which variant the
-            // object is.
             Type::Union(variants) => {
                 let variants = variants.clone();
                 let function = self
@@ -165,8 +153,6 @@ impl<'ctx> Codegen<'ctx> {
                 let done = self
                     .context
                     .append_basic_block(function, "automatic.json.union.done");
-                // Tag 0 is the default arm: every tag a union can hold names a
-                // variant, so no arm is left for an impossible value.
                 let cases = blocks
                     .iter()
                     .enumerate()
@@ -461,17 +447,10 @@ impl<'ctx> Codegen<'ctx> {
                     pointer.into(),
                 )
             }
-            // A literal type carries its value in the type, but the struct
-            // still stores it, so it renders as whatever primitive it is
-            // written as.
             Type::Lit(literal) => {
                 let underlying = self.lit_underlying_type(literal);
                 return self.emit_automatic_json_array_add(builder, value, &underlying);
             }
-            // A discriminated union writes as the object its live variant
-            // already is. There is no envelope: the discriminant is a field
-            // like any other, and it is what tells a reader which variant the
-            // object is.
             Type::Union(variants) => {
                 let variants = variants.clone();
                 let function = self
@@ -496,8 +475,6 @@ impl<'ctx> Codegen<'ctx> {
                 let done = self
                     .context
                     .append_basic_block(function, "automatic.json.union.done");
-                // Tag 0 is the default arm: every tag a union can hold names a
-                // variant, so no arm is left for an impossible value.
                 let cases = blocks
                     .iter()
                     .enumerate()
@@ -622,11 +599,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_automatic_json_decode_type(&Type::Named(type_name.to_string()), input)
     }
 
-    /// The same decoding, for a shape that has no name of its own.
-    ///
-    /// A union variant is an object type written inline, and reading one back
-    /// is reading its fields: the only thing the named path adds is the name in
-    /// the diagnostics.
     pub(super) fn emit_automatic_json_decode_type(
         &mut self,
         value_type: &Type,
@@ -758,11 +730,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
 
         self.builder.position_at_end(known);
-        // Zeroed rather than undefined, because a failure part way through the
-        // fields now releases what the earlier ones decoded, and that release
-        // reads every field: an undefined one would be freed as whatever
-        // happened to be in the register. Zero is the value a `string` release
-        // treats as owning nothing, so the fields not reached cost nothing.
         let mut decoded = self.llvm_type(&value_type).into_struct_type().const_zero();
         // One slot for every failure exit below to release through. A field
         // that fails leaves the fields before it decoded and owned by nobody,
@@ -952,9 +919,6 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
 
             self.builder.position_at_end(type_error);
-            // A discriminant naming no declared variant is its own answer, not
-            // a type mismatch: the field is an object of the right general
-            // shape, and what it says it is names nothing this union declares.
             let unknown_variant = self
                 .builder
                 .build_int_compare(
@@ -1127,9 +1091,6 @@ impl<'ctx> Codegen<'ctx> {
                 let variants = variants.clone();
                 return self.emit_automatic_json_union_field(document, field, &variants);
             }
-            // A literal-typed field stores its underlying value, and reads back
-            // as one. That the value is the declared literal was settled before
-            // this point, by the discriminant comparison that chose the variant.
             Type::Lit(literal) => {
                 let underlying = self.lit_underlying_type(literal);
                 return self.emit_automatic_json_field(document, field, &underlying);
@@ -1279,16 +1240,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok((out, status.as_basic_value().into_int_value()))
     }
 
-    /// Reads a discriminated union field back out of a JSON object.
-    ///
-    /// The discriminant is what says which variant arrived, so it is read
-    /// first, as text: `"done"`, `2` and `true` all compare the same way
-    /// against the literal each variant declares. A value matching no variant
-    /// is refused rather than guessed at, which is the whole point of writing
-    /// the discriminant on the wire.
-    ///
-    /// Reports through the same `(slot, status)` contract as the other field
-    /// readers: 0 decoded, 1 missing, 2 present but unusable.
     pub(crate) fn emit_automatic_json_union_field(
         &mut self,
         document: PointerValue<'ctx>,
@@ -1344,12 +1295,6 @@ impl<'ctx> Codegen<'ctx> {
         let done = self
             .context
             .append_basic_block(function, "automatic.json.union.done");
-        // The tag is read on one path and released on the path everything
-        // converges to, and those are not the same block: `missing` reaches
-        // `done` without ever having a tag. Parked in a slot for that reason,
-        // and emptied here, before the branch, because this is the last point
-        // that dominates both. Releasing a value that owns nothing costs
-        // nothing, so the path with no tag pays for none of it.
         let tag_slot =
             self.entry_alloca(self.string_abi_type(), "automatic.json.union.tag.slot")?;
         self.builder
@@ -1391,17 +1336,9 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .ok_or("internal: JSON variant tag reader did not return text")?
             .into_struct_value();
-        // `tyrus_json_variant_tag` renders the discriminant into a fresh string
-        // and hands it over. Nothing released it, so every union decoded from
-        // JSON leaked its tag: a handful of bytes per document, and a service
-        // decoding one per request grows until it is killed.
         self.builder
             .build_store(tag_slot, tag_text)
             .map_err(|error| error.to_string())?;
-        // No discriminant to read means the field is not a variant object at
-        // all: a number, an array, an object without the field. That is a type
-        // mismatch, and keeping it apart from "the discriminant names nothing"
-        // is what makes the second answer worth having.
         let tag_data = self
             .builder
             .build_extract_value(tag_text, 0, "automatic.json.union.tag.data")
@@ -1425,8 +1362,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_unconditional_branch(done)
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(compare);
-        // Each variant in turn: compare the discriminant, and on a match decode
-        // that variant's object shape from the same text.
         let mut next_test = self
             .context
             .append_basic_block(function, "automatic.json.union.variant0");
@@ -1514,7 +1449,6 @@ impl<'ctx> Codegen<'ctx> {
 
             next_test = following;
         }
-        // No variant claimed the discriminant.
         self.builder.position_at_end(next_test);
         self.builder
             .build_store(status_slot, i32_type.const_int(3, false))

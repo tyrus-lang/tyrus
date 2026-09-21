@@ -1,5 +1,3 @@
-//! Native sorting algorithms exposed by `tyrus:algorithm`.
-
 use crate::TyrusArray;
 use std::ffi::c_void;
 use std::ptr;

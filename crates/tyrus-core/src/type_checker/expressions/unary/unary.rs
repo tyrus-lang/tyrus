@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// The single operand expressions: borrow, unwrap, `try`, and the four operators.
     pub(super) fn check_unary_expr(&mut self, expr: &Expr) -> ValueType {
         match expr.kind() {
             ExprKind::Borrow {
@@ -9,17 +8,12 @@ impl TypeChecker {
                 name,
                 place,
             } => {
-                // The reference is to the part that was written, while the
-                // binding that must outlive it is the root. Reading the place
-                // is also what reports a field that does not exist, at the
-                // field rather than at the `&`.
                 let borrowed = match place {
                     Some(place) => self.check_expr(place),
                     None => self.read_symbol(name),
                 };
                 match borrowed {
                     ValueType::Known(ty) if *mutable => {
-                        // A mutable borrow can grow or shrink the array elsewhere.
                         self.invalidate_array_len(name);
                         ValueType::Known(Type::MutRef(Box::new(ty)))
                     }
@@ -112,7 +106,6 @@ impl TypeChecker {
             }
             ExprKind::Not(inner) => {
                 let actual = self.check_expr(inner);
-                // `!opt` tests absence, so an optional operand is accepted.
                 if !is_optional_value(&actual) && !is_result_value(&actual) {
                     self.require_bool(&actual, "operand of `!`");
                 }

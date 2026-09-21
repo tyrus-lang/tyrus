@@ -90,7 +90,6 @@ pub unsafe extern "C" fn tyrus_array_drop_string_contents(array: *mut TyrusArray
 pub type TyrusArrayCloneElement = Option<unsafe extern "C" fn(*mut c_void, *const c_void)>;
 pub type TyrusArrayDropElement = Option<unsafe extern "C" fn(*mut c_void)>;
 
-/// Deep-clone an array whose element lifecycle is supplied by generated code.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_clone_owned(
     source: *const TyrusArray,
@@ -135,18 +134,6 @@ pub unsafe extern "C" fn tyrus_array_clone_owned(
     0
 }
 
-/// Give every element of `array` an allocation of its own, replacing it with a
-/// deep clone of itself.
-///
-/// The byte-copying array methods, `slice`, `concat`, `toReversed`, `with`,
-/// `values`, duplicate each element's bytes. For an element that owns memory,
-/// an inner array or a struct holding a `string`, that copies the pointer and
-/// not what it points at, so the source and the copy end up sharing one
-/// allocation and both free it. Running this over the copy breaks the sharing.
-///
-/// `clone_element` is generated per element type and reads its source fully
-/// before writing, so passing the same slot as source and destination is what
-/// it is meant for here.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_own_elements(
     array: *mut TyrusArray,
@@ -171,7 +158,6 @@ pub unsafe extern "C" fn tyrus_array_own_elements(
     0
 }
 
-/// Drop every owned element and release an array buffer without freeing the array struct itself.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_drop_owned_contents(
     array: *mut TyrusArray,
@@ -193,15 +179,6 @@ pub unsafe extern "C" fn tyrus_array_drop_owned_contents(
     array.capacity = 0;
 }
 
-/// How generated code says two elements of an array should be compared.
-///
-/// Most values are their bytes, but two kinds are not. A `string` slot holds a
-/// pointer, so equality is about the text it points at and not about the
-/// address. A float is a *number*, and its bytes lie about it in both
-/// directions: `-0.0` and `0.0` are the same number written with different
-/// bits, and two `NaN`s are different numbers, `NaN !== NaN`, written with
-/// the same bits. Comparing a float bytewise made the array methods disagree
-/// with the language's own `===`. Kind `0` is the bytes, and is the default.
 const STRING_ELEMENT: i32 = 1;
 const F32_ELEMENT: i32 = 2;
 const F64_ELEMENT: i32 = 3;
@@ -506,18 +483,12 @@ unsafe fn array_values_equal(left: *const u8, right: *const u8, size: usize, kin
             let right = &*(right.cast::<TyrusString>());
             !left.is_null() && !right.is_null() && left.as_bytes() == right.as_bytes()
         }
-        // Float comparison, which is what `===` does: `0.0 == -0.0` despite the
-        // different bits, and `NaN != NaN` despite the identical ones.
         F32_ELEMENT => *(left.cast::<f32>()) == *(right.cast::<f32>()),
         F64_ELEMENT => *(left.cast::<f64>()) == *(right.cast::<f64>()),
         _ => std::slice::from_raw_parts(left, size) == std::slice::from_raw_parts(right, size),
     }
 }
 
-/// The key that decides whether a float has been seen before, matching `===`.
-///
-/// `NaN` is equal to nothing, not even to itself, so it never has a key and can
-/// never collide. `-0.0` is the same number as `0.0`, so both must hash alike.
 unsafe fn float_unique_key(element: *const u8, kind: i32) -> Option<u64> {
     if kind == F32_ELEMENT {
         let value = *(element.cast::<f32>());
@@ -535,17 +506,6 @@ unsafe fn float_unique_key(element: *const u8, kind: i32) -> Option<u64> {
     Some(value.to_bits())
 }
 
-/// Whether two arrays hold the same elements in the same order, using the
-/// comparison `.includes()`/`.indexOf()` already use (`array_values_equal`).
-///
-/// This is what `expect(a).toEqual(b)` lowers to. The language has no `===`
-/// for arrays, so the matcher needs a definition of its own; taking the one
-/// the array methods already answer with keeps a single notion of element
-/// equality, `NaN` and `-0.0` included, instead of a second one that could
-/// disagree with `includes`.
-///
-/// A malformed array is never equal to anything, the same way `index_of`
-/// reports "not found" for one rather than reading past its buffer.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_equals(
     left: *const TyrusArray,
@@ -607,12 +567,6 @@ pub unsafe extern "C" fn tyrus_array_index_of(
     -1
 }
 
-/// `array.count(value)`: how many elements equal `value`, using the same
-/// comparison `.includes()`/`.indexOf()` already use (`array_values_equal`),
-/// unlike those, every element is visited rather than stopping at the first
-/// match. Returns `-1` on a malformed array or a null `value`, the same
-/// not-found sentinel `tyrus_array_index_of` uses, since a count can never
-/// itself be negative.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_count_equal(
     array: *const TyrusArray,
@@ -641,15 +595,6 @@ pub unsafe extern "C" fn tyrus_array_count_equal(
     count
 }
 
-/// Whether every element of the array is distinct.
-///
-/// One pass with a hash set, not a comparison of every pair: `@unique` on ten
-/// thousand elements used to cost about fifty million comparisons, and the cost
-/// grew with the square of the length.
-///
-/// The key is exactly the bytes that decided equality before, the raw bytes of
-/// a scalar element, the contents of a `string` element, so the notion of
-/// "equal" is unchanged and only the cost of finding it out is different.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_unique(
     array: *const TyrusArray,
@@ -681,8 +626,6 @@ pub unsafe extern "C" fn tyrus_array_unique(
         let element = array.data.add(index * element_size);
         let key: &[u8] = if kind == STRING_ELEMENT {
             let text = &*(element.cast::<TyrusString>());
-            // A null string was equal to nothing, not even to another null, so
-            // it can never make the array non-unique. Skipping it keeps that.
             if text.is_null() {
                 continue;
             }
@@ -697,9 +640,6 @@ pub unsafe extern "C" fn tyrus_array_unique(
     1
 }
 
-/// Builds a stable array containing the first occurrence of every distinct
-/// element. Equality uses the same scalar/string/float policy as
-/// `tyrus_array_unique`, while the output owns copied elements.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_unique_values(
     array: *const TyrusArray,
@@ -835,7 +775,6 @@ pub unsafe extern "C" fn tyrus_array_slice(
     copy_array_range(array, start, end, element_size, output)
 }
 
-/// Return a uniformly distributed valid array index, or -1 for an empty array.
 #[no_mangle]
 pub extern "C" fn tyrus_array_random_index(length: i64) -> i64 {
     let Ok(length) = usize::try_from(length) else {
@@ -847,7 +786,6 @@ pub extern "C" fn tyrus_array_random_index(length: i64) -> i64 {
     random_array_index(length) as i64
 }
 
-/// Copy `source` into `output` and apply Fisher-Yates to the copy.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_shuffle(
     source: *const TyrusArray,
@@ -879,10 +817,6 @@ pub unsafe extern "C" fn tyrus_array_shuffle(
     0
 }
 
-/// Copy a uniformly selected sample from `source` into `output`.
-///
-/// `repeat` permits repeated source positions. Without it, a sparse partial
-/// Fisher-Yates mapping selects each source position at most once.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_sample(
     source: *const TyrusArray,
@@ -939,14 +873,6 @@ pub unsafe extern "C" fn tyrus_array_sample(
     0
 }
 
-/// `array.slice(start, end)` (and the shared `toReversed`/`values` path) for a
-/// `string[]` receiver, a plain byte copy (`copy_array_range`) would only
-/// duplicate the pointers, leaving the source and the result aliasing the
-/// same heap (or, for a literal array, `.rodata`) strings; the destination
-/// array unconditionally frees its own elements at scope exit, so an aliased
-/// pointer gets freed twice, or a static one gets freed at all. Each element
-/// is `strdup`ed instead, via the same `TyrusArray`-view trick as
-/// `tyrus_array_clone_strings`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_slice_owned_strings(
     array: *const TyrusArray,
@@ -1017,8 +943,6 @@ pub unsafe extern "C" fn tyrus_array_concat(
     0
 }
 
-/// `array.concat(other)` for a `string[]` receiver, see
-/// `tyrus_array_slice_owned_strings` for why a raw byte copy is unsafe here.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_concat_owned_strings(
     left: *const TyrusArray,
@@ -1443,10 +1367,6 @@ pub unsafe extern "C" fn tyrus_array_with(
     0
 }
 
-/// `array.with(index, value)` for a `string[]` receiver, see
-/// `tyrus_array_slice_owned_strings` for why a raw byte copy is unsafe here.
-/// Every element is cloned via `tyrus_array_clone_strings`, then the clone at
-/// `index` is freed and replaced with a fresh `strdup` of `value`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_with_owned_strings(
     array: *const TyrusArray,
@@ -1490,9 +1410,6 @@ pub unsafe extern "C" fn tyrus_array_with_owned_strings(
     0
 }
 
-/// `array.at(index)`, a freshly allocated copy of the element at `index`
-/// (negative indices count from the end), or null when out of bounds. The
-/// nullable pointer matches the compiler's `T?` representation.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_at(
     array: *const TyrusArray,
@@ -1520,7 +1437,6 @@ pub unsafe extern "C" fn tyrus_array_at(
     storage
 }
 
-/// `array.keys()`, a new `usize[]` holding `0..length`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_keys(array: *const TyrusArray, output: *mut TyrusArray) {
     let Some(output) = output.as_mut() else {
@@ -1578,11 +1494,6 @@ pub unsafe extern "C" fn tyrus_array_join(
     crate::strings::alloc_string(&joined)
 }
 
-/// `array.toggle(item)` / `array.toggle(item, "key")`: adds `item` if not
-/// present, removes it if present. Returns a new array (never mutates the
-/// receiver). When `key_offset` and `key_size` are both non-zero, comparison
-/// uses only the bytes at that offset within each element (computed by the
-/// codegen from the struct layout). Preserves original order.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_toggle(
     array: *const TyrusArray,
@@ -1668,8 +1579,6 @@ pub unsafe extern "C" fn tyrus_array_toggle(
     0
 }
 
-/// `array.toggleAll(items)`: for each element in `items`, toggles it in the
-/// receiver (adds if absent, removes if present). Returns a new array.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_toggle_all(
     array: *const TyrusArray,
@@ -1840,9 +1749,6 @@ mod tests {
         }
     }
 
-    /// Two equal strings live at different addresses, so `@unique` has to look
-    /// at what they hold. Hashing the pointer instead of the text would call
-    /// them distinct.
     #[test]
     fn string_elements_are_compared_by_their_text_and_not_their_address() {
         let first = TyrusString::from_str_owned("ada").expect("within the limit");
@@ -1871,16 +1777,12 @@ mod tests {
                 tyrus_array_unique(&array(&distinct), size as u64, STRING_ELEMENT),
                 1
             );
-            // The vectors above hold borrows, so the three owners release here.
             first.release();
             second.release();
             third.release();
         }
     }
 
-    /// A float is a number, not its bytes, and its bytes lie in both directions.
-    /// Comparing them bytewise made `@unique` and `includes` disagree with the
-    /// `===` of the language that emits them.
     #[test]
     fn float_elements_are_compared_as_numbers_and_not_as_bytes() {
         let size = std::mem::size_of::<f64>();
@@ -1890,7 +1792,6 @@ mod tests {
             capacity: values.len(),
         };
 
-        // `0.0 == -0.0` is true, though the sign bit differs: the same number.
         let signed_zeros = vec![0.0_f64, -0.0];
         assert_ne!(0.0_f64.to_bits(), (-0.0_f64).to_bits());
         unsafe {
@@ -1907,7 +1808,6 @@ mod tests {
             ));
         }
 
-        // `NaN != NaN` is true, though the bits are identical: different numbers.
         let nans = vec![f64::NAN, f64::NAN];
         assert_eq!(f64::NAN.to_bits(), f64::NAN.to_bits());
         unsafe {
@@ -1924,7 +1824,6 @@ mod tests {
             ));
         }
 
-        // And the ordinary case still works.
         unsafe {
             assert_eq!(
                 tyrus_array_unique(&array(&vec![1.5, 2.5]), size as u64, F64_ELEMENT),
@@ -1937,10 +1836,6 @@ mod tests {
         }
     }
 
-    /// The guard on the cost, not on the answer: comparing every pair of a
-    /// hundred thousand elements is five billion comparisons, and this test
-    /// would never finish. It passing is the proof that `@unique` no longer
-    /// grows with the square of the length.
     #[test]
     fn a_large_array_is_checked_in_one_pass() {
         let values: Vec<i64> = (0..100_000).collect();
@@ -1950,7 +1845,6 @@ mod tests {
             capacity: values.len(),
         };
         let mut with_duplicate = values.clone();
-        // The duplicate is the last element, so a correct check reads them all.
         with_duplicate.push(0);
         let duplicate = TyrusArray {
             data: with_duplicate.as_ptr() as *mut u8,
@@ -2173,11 +2067,6 @@ mod tests {
                 0
             );
             let filled = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length);
-            // The two elements may now share one buffer. What the test is
-            // guarding is that neither can be freed out from under the other,
-            // and a reference count answers that where distinct allocations
-            // used to: each element holds its own reference, and dropping the
-            // array's contents releases each exactly once.
             assert!(filled[1].is_owned() && filled[2].is_owned());
             assert_eq!(filled[1].as_bytes(), b"fill");
             assert_eq!(filled[2].as_bytes(), b"fill");
@@ -2380,9 +2269,6 @@ mod tests {
             capacity: strings.len(),
         };
         let needle = TyrusString::literal("ada");
-        // A `string` element is itself a pointer, so, matching how codegen
-        // always passes `value` through a stack slot, the needle must be a
-        // pointer *to* the `char*` slot, not the `char*` itself.
         let needle_ptr = needle.borrow();
         let floats = [0.0_f64, -0.0, 1.5];
         let float_size = std::mem::size_of::<f64>();

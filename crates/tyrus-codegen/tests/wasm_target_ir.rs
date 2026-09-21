@@ -1,18 +1,3 @@
-//! Code generation for `wasm32` must emit IR that passes LLVM verification.
-//!
-//! The wasm target differs from native in one way that is easy to get wrong:
-//! `usize` is 32-bit, so every length and capacity stored in an array struct is
-//! an `i32` there while the surrounding index arithmetic is written in `i64`.
-//! Mixing the two produces IR that fails verification, and because nothing
-//! compiled the wasm target in CI the breakage reached the playground instead:
-//! `map`, `filter`, `reduce` and `sort` all failed to build for wasm while
-//! working natively.
-//!
-//! Every program below is emitted for both targets. Native is the control, a
-//! failure there is an ordinary codegen bug, and wasm is the case that
-//! regressed. Add a program here whenever a construct does index or length
-//! arithmetic over a heap-backed value.
-
 use std::path::PathBuf;
 use tyrus_codegen::CompileTarget;
 
@@ -60,8 +45,6 @@ fn emits_for(label: &str, source: &str, target: CompileTarget) {
     let _ = ir_for(label, source, target);
 }
 
-/// Programs whose lowering reads a length or capacity out of an array struct
-/// and then does arithmetic on it.
 const LENGTH_ARITHMETIC: &[(&str, &str)] = &[
     (
         "map",
@@ -119,9 +102,6 @@ const LENGTH_ARITHMETIC: &[(&str, &str)] = &[
             };
         "#,
     ),
-    // The collection constructors hand the runtime a `usize` element size, but
-    // `size_of` is always an `i64`: on wasm that is an argument wider than the
-    // parameter, which LLVM rejects. `Set` did not compile for wasm at all.
     (
         "set-literal",
         r#"
@@ -150,10 +130,6 @@ const LENGTH_ARITHMETIC: &[(&str, &str)] = &[
             };
         "#,
     ),
-    // Element sizes reach the array helpers as `u64` on both targets while the
-    // collection constructors take `usize`. Getting either direction wrong is
-    // the same invalid-IR failure, so both widths are exercised here: an array
-    // of owned elements drives `clone_owned`/`own_elements`/`drop_owned_contents`.
     (
         "owned-element-array",
         r#"
@@ -193,11 +169,6 @@ fn length_arithmetic_emits_valid_ir_for_native() {
     }
 }
 
-/// Builtins that used to be missing from the wasm runtime entirely: the
-/// hand-written copy implemented a subset of the native one, so a program
-/// using any of these failed to link (`undefined symbol`) for wasm while
-/// working natively. They are shared source now, so the gap cannot reopen
-/// silently, but emitting them keeps that wired up.
 const SHARED_RUNTIME_BUILTINS: &[(&str, &str)] = &[
     (
         "array-slice-splice-with",
@@ -265,13 +236,6 @@ fn shared_runtime_builtins_emit_for_native() {
     }
 }
 
-/// Programs the playground ships as its own examples.
-///
-/// These reached users broken twice, and both times the cause was the same
-/// shape: a length added up in `i64` handed to a runtime entry point declared
-/// with `usize`, which is 32-bit here. Nothing native notices. Each example
-/// that regressed is kept here so the next one is a failing test rather than a
-/// bug report from the playground.
 const PLAYGROUND_EXAMPLES: &[(&str, &str)] = &[
     (
         "fibonacci",

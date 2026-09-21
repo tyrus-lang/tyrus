@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The statements that leave a block early: `return`, `break`, and `continue`.
     pub(super) fn emit_flow_exit_stmt(
         &mut self,
         stmt: &Stmt,
@@ -138,12 +137,6 @@ impl<'ctx> Codegen<'ctx> {
                         .returned_catch_binding(value)
                         .filter(|_| self.async_owned_value_supported(&expected))
                     {
-                        // The Promise receives a clone, so returning a catch
-                        // binding from an async function does not move it the
-                        // way a synchronous `return` does. The handler still owns
-                        // whatever the thrower handed over, and releasing it has
-                        // to follow the clone: this is the last point before the
-                        // frame leaves, and until now it was never released.
                         let slot = self
                             .builder
                             .build_alloca(self.llvm_type(&expected), "catch.async.return")
@@ -167,9 +160,6 @@ impl<'ctx> Codegen<'ctx> {
                     if self.async_owned_value_supported(&expected)
                         && !self.validation_cleanup_scopes.is_empty()
                     {
-                        // `error.issues` is borrowed from the catch binding.
-                        // Clone it before catch cleanup releases the original,
-                        // then transfer that clone directly into the Promise.
                         let slot = self
                             .builder
                             .build_alloca(self.llvm_type(&expected), "owned.async.return")
@@ -204,10 +194,6 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         self.emit_pending_validation_cleanups(None);
                         self.emit_owned_closure_cleanups(None)?;
-                        // `return;` in a `Promise<T?>` function resolves with an
-                        // empty optional, not with a void payload: the awaiting side
-                        // reads the value through the payload box, so fulfilling with
-                        // a null box would make it dereference null.
                         match self.return_types.last().cloned() {
                             Some(payload)
                                 if matches!(
@@ -275,28 +261,14 @@ impl<'ctx> Codegen<'ctx> {
                                 .builder
                                 .build_load(self.llvm_type(expected), slot, "owned.return.value")
                                 .unwrap();
-                            // The return value must be cloned before cleanup of
-                            // a `ValidationError` catch releases `error.issues`.
                             self.emit_pending_validation_cleanups(None);
                             self.emit_async_cleanup_source_expression(val, expected, e)?;
                             self.emit_owned_closure_cleanups(None)?;
-                            // Like every other `return` path, release any owned
-                            // native temporaries still pending, most notably
-                            // the array of a `for...of` whose iterable is an
-                            // owned native result and whose body returns before
-                            // the loop's exit block (where that array would
-                            // otherwise be released) is ever reached.
                             self.discard_all_owned_native_results();
                             self.emit_for_of_iterable_cleanups();
                             self.builder.build_return(Some(&owned)).unwrap();
                         } else {
                             self.emit_pending_validation_cleanups(None);
-                            // A closure returned by borrow (a parameter) or by
-                            // copy (a field, a ternary) hands the caller a new
-                            // owner, so a reference is added for it. A fresh
-                            // closure already carries one, and an owned local is
-                            // moved (`transferred_local` skips its release) so
-                            // neither of those is retained.
                             if expected.as_ref().is_some_and(|ty| {
                                 matches!(transparent_codegen_type(ty), Type::Function { .. })
                             }) {
@@ -364,9 +336,6 @@ impl<'ctx> Codegen<'ctx> {
                                 .build_return(Some(&self.context.i32_type().const_zero()))
                                 .unwrap();
                         } else if returns_optional {
-                            // `return;` in an optional-returning function yields
-                            // the absent value (a null pointer). tyrus has no
-                            // `null` literal, so this is how absence is returned.
                             let null = self
                                 .context
                                 .ptr_type(inkwell::AddressSpace::default())
@@ -391,11 +360,6 @@ impl<'ctx> Codegen<'ctx> {
                         .value_slot
                         .ok_or("internal: break with a value outside a loop expression")?;
                     if self.async_owned_value_supported(&expected) {
-                        // The slot outlives the loop body scope, so the value
-                        // stored into it must be an independent owned copy:
-                        // release the source right here instead of letting the
-                        // break's owned-value cleanup sweep a pointer that the
-                        // slot now also holds.
                         let emitted = self.emit_expr_as(value_expr, &expected)?;
                         self.emit_async_clone_value_into(slot, emitted, &expected)?;
                         self.emit_async_cleanup_source_expression(emitted, &expected, value_expr)?;

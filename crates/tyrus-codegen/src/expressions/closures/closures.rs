@@ -36,52 +36,20 @@ impl<'ctx> Codegen<'ctx> {
             .into_iter()
             .filter_map(|name| self.load_var(&name).map(|(slot, ty)| (name, slot, ty)))
             .collect::<Vec<_>>();
-        // `closure_captures` returns a `HashSet`, whose order changes between
-        // runs of the compiler, and this order is the field order of the
-        // environment struct. Without the sort the same closure was laid out
-        // differently from one compilation to the next. The async path below
-        // already sorted; this one had been missed.
         captures.sort_by(|left, right| left.0.cmp(&right.0));
 
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
 
-        // Build the closure environment. Two strategies depending on escape status:
-        //
-        // Escaping (stored in a variable, returned, etc.):
-        //   - Heap-allocated struct whose fields hold copies of each captured value.
-        //   - Caller is responsible for freeing the environment when the closure is
-        //     dropped.  Non-Copy captures are moved; the outer binding is invalidated
-        //     by the borrow checker.
-        //
-        // Non-escaping (direct argument to a synchronous array method):
-        //   - Stack-allocated struct whose fields hold *pointers* to the outer slots.
-        //   - No malloc/free; the environment is automatically reclaimed with the
-        //     stack frame.  Captures are borrowed by reference and the outer binding
-        //     remains valid after the call returns.
-        // Destructor for the escaping environment, published to the binding that
-        // owns the closure. Set inside the escaping branch, where the layout it
-        // must match is known.
         let mut env_drop: Option<FunctionValue<'ctx>> = None;
-        // Cleared rather than trusted: a stale `true` from an earlier closure
-        // would suppress an ownership claim this one needs.
         self.closure_env_on_stack = false;
         let (environment_type, environment) = if captures.is_empty() {
             (self.context.struct_type(&[], false), pointer.const_null())
         } else if is_escaping {
-            // Escaping heap layout: `{ i64 refcount, drop_fn, capture0, ... }`.
-            // The count at slot 0 and the destructor at slot 1 are the header
-            // the runtime's retain/release reads, so a closure aliased into
-            // several owners shares one environment freed once. Captures start
-            // at index 2; the three loops that walk them, this store, the
-            // body's load, and the destructor, all add that offset.
             let i64_type = self.context.i64_type();
             let mut field_types = vec![i64_type.into(), pointer.into()];
             field_types.extend(captures.iter().map(|(_, _, ty)| self.llvm_type(ty)));
             let env_ty = self.context.struct_type(&field_types, false);
 
-            // Built before the environment is filled so its pointer can be
-            // stored into the header. `None` when no capture owns a clone: the
-            // slot stays null and release just frees the struct.
             env_drop = self.emit_escaping_env_drop(&symbol, env_ty, &captures)?;
 
             let size = env_ty.size_of().unwrap();
@@ -95,7 +63,6 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
                 .into_pointer_value();
 
-            // The creating binding is the first owner, so the count starts at 1.
             let count_slot = self
                 .builder
                 .build_struct_gep(env_ty, env, 0, "closure_env_refcount")
@@ -122,20 +89,9 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_load(self.llvm_type(ty), *slot, "capture_value")
                     .unwrap();
-                // A non-Copy capture is stored by *value*, which for a `string`
-                // is the buffer pointer. Copying the pointer let the environment
-                // outlive the buffer: the outer scope freed its own binding on
-                // exit and the escaped closure was left reading freed memory.
-                // Cloning gives the environment its own copy, released by the
-                // destructor, so the two ownerships never overlap.
                 if self.escaping_capture_is_owned(ty) {
                     self.emit_async_clone_value_into(field, value, ty)?;
                 } else if self.capture_is_closure(ty) {
-                    // A captured closure is stored by value, both share one
-                    // environment, so the capture adds a reference the
-                    // destructor releases. Without it, the captured closure was
-                    // freed when the outer scope exited while this one still
-                    // held it.
                     self.builder.build_store(field, value).unwrap();
                     self.emit_closure_retain(value);
                 } else {
@@ -144,9 +100,6 @@ impl<'ctx> Codegen<'ctx> {
             }
             (env_ty, env)
         } else {
-            // Non-escaping: one opaque pointer field per capture, pointing at the
-            // outer alloca slot.  All fields have the same LLVM type (ptr) so the
-            // struct layout is uniform regardless of the captured value types.
             let ptr_fields: Vec<inkwell::types::BasicTypeEnum<'ctx>> =
                 captures.iter().map(|_| pointer.into()).collect();
             let env_ty = self.context.struct_type(&ptr_fields, false);
@@ -178,62 +131,24 @@ impl<'ctx> Codegen<'ctx> {
         let outer_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
-        // A `for...of` in the *caller* must not be released from inside this
-        // body: its array is a value in another LLVM function, and emitting
-        // that release here is a cross-function reference, invalid IR, the
-        // same reason every stack above is swapped.
         let outer_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
-        // A closure's own body needs its own conditionally-owned bookkeeping
-        // exactly like every other scope-shaped field above it, without
-        // this, a `.reduce()` callback compiled while the *outer* scope
-        // already held a conditionally-owned binding (from an earlier
-        // `.reduce()` call, say) pushed its own transient scope onto the
-        // shared stack and never popped it back off before this function
-        // returned, since nothing here ever restores it the way `vars` is
-        // restored below. Two such calls in the same scope left
-        // `conditionally_owned_vars` permanently one scope deeper than
-        // `vars`, and the next scope-exit cleanup indexed into `vars` with
-        // that stale, too-large scope index, caught as an index-out-of-
-        // bounds panic before it could touch memory it does not own.
         let outer_conditionally_owned_vars =
             std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::new()]);
         let outer_conditionally_owned_results =
             std::mem::take(&mut self.pending_conditionally_owned_results);
-        // Same gap, same fix, for a `let`-declared `string` reassigned from
-        // inside this closure's own body: its ownership bit lives in a scope
-        // stack this function never resets either.
         let outer_mutable_string_ownership =
             std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::new()]);
-        // And again for a `string[]` local's ownership mode. The closure body
-        // resets `vars` to a stack of its own, so leaving the enclosing
-        // function's mode stack in place left the two indexed by the same scope
-        // number while describing different scopes, the cleanup then read
-        // `vars[3]` out of a one-deep stack and panicked outright.
         let outer_string_array_ownership =
             std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
         let outer_async_results = std::mem::take(&mut self.async_results);
-        // A closure is a function of its own, so its `defer` registrations
-        // belong to its own body and must not reach the enclosing one. Every
-        // other per-function stack above is swapped for exactly this reason;
-        // this one was missed, and the miss was invisible for as long as the
-        // finalizers of an implicit exit were never emitted at all, the
-        // registration landed in the caller's scope and then nobody ran it.
-        // With that exit fixed, the caller started running the closure's
-        // finalizers at the caller's own exit, which is how it surfaced.
         let outer_deferred_scopes = std::mem::replace(&mut self.deferred_scopes, vec![Vec::new()]);
         self.return_types.push(ret_type.clone());
-        // A throw inside the closure is not caught by a `try` around it.
         self.push_throw_frame(Vec::new());
         self.builder.position_at_end(entry);
 
         let result: Result<(), String> = (|| {
             let env_param = fn_val.get_nth_param(0).unwrap().into_pointer_value();
             if is_escaping {
-                // Escaping path: load each captured value from the env struct, copy
-                // it into a fresh alloca so the closure body can mutate it locally
-                // without aliasing the (already-freed, from the outer perspective)
-                // original slot. Captures start at index 2, after the refcount
-                // and destructor header.
                 for (index, (name, _, ty)) in captures.iter().enumerate() {
                     let field = self
                         .builder
@@ -248,9 +163,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_var(name, slot, ty.clone());
                 }
             } else {
-                // Non-escaping path: each env field is a pointer to the outer alloca.
-                // Load the pointer and use it directly as the variable slot, reads
-                // and writes go straight to the outer stack frame.
                 for (index, (name, _, ty)) in captures.iter().enumerate() {
                     let field = self
                         .builder
@@ -391,17 +303,6 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
 
-            // The body gets a scope of its own, above the one holding the
-            // captures and parameters, for the same reason a named function
-            // pushes one before its body: every cleanup walk stops at scope 1
-            // when the function being emitted is not `main`, since scope 0 is
-            // where the module globals live and only `main` may release those.
-            // A closure left its locals in scope 0 and so released none of
-            // them: `const held: string = "ab".toUpperCase();` inside an arrow
-            // leaked its buffer on every call, while the same line in a named
-            // function did not. The captures stay behind in scope 0, which is
-            // right: the environment's destructor owns those, and releasing
-            // them here as well would free them twice.
             self.push_scope();
 
             for stmt in body {
@@ -412,8 +313,6 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             if !self.current_block_terminated() {
-                // Falling off the end of a closure is a normal scope exit and
-                // runs its finalizers, the same as in a named function.
                 self.emit_deferred_finalizers_in_current_scope(ScopeExitReason::Normal)?;
                 self.emit_owned_closure_cleanups(None)?;
                 if matches!(ret_type, Type::Void) {
@@ -466,11 +365,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(closure, environment, 1, "closure.env")
             .unwrap()
             .into_struct_value();
-        // A synchronous closure carries its destructor in the environment
-        // header and is released by reference count, so, unlike the async path,
-        // it does not publish a pending drop. `env_drop` is already stored in
-        // the header; binding it must not also route it through the direct-drop
-        // path, which would free it once per owner.
         let _ = env_drop;
         Ok(closure.into())
     }
@@ -483,8 +377,6 @@ impl<'ctx> Codegen<'ctx> {
         !ty.is_copy() && self.async_owned_value_supported(ty)
     }
 
-    /// Whether a capture is itself a closure, stored by value so that both this
-    /// environment and the outer scope reference one environment.
     pub(super) fn capture_is_closure(&self, ty: &Type) -> bool {
         matches!(
             transparent_codegen_type(&self.resolve_type(ty)),

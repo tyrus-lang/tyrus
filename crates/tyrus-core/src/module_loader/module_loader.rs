@@ -19,15 +19,6 @@ pub use native_modules::{
     native_target_return_type,
 };
 
-/// A parse error rendered the way every other diagnostic is: code frame,
-/// `^^^^` under the offending token, and `help:` when the parser had one.
-///
-/// The structured half of a `ParseError`, its code, its span and its help,
-/// was being discarded here by formatting the error as a plain message. The
-/// parser had all three: a reserved keyword stashes `E0003`, the range of the
-/// name and a concrete rename suggestion. What reached the terminal was one
-/// unanchored line, while a type error two lines below in the same file
-/// reported `file:line:column` with a frame.
 pub fn render_parse_error(path: &Path, source: &str, error: &ParseError) -> String {
     let Some(range) = error.span.clone() else {
         return format!("error[parse] in `{}`: {}", path.display(), error.message);
@@ -403,53 +394,17 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
         "SQRT2" => Some(consts::SQRT_2),
         "EPSILON" => Some(f64::EPSILON),
         "TAU" => Some(consts::TAU),
-        // The golden ratio, `(1 + sqrt(5)) / 2`. Written out rather than
-        // computed because `std::f64::consts` has no `PHI` on stable, and
-        // rather than folded from a `sqrt` call because a constant the compiler
-        // hands to every program should not depend on the host's rounding of an
-        // intermediate. The digits are exact to well past what an `f64` keeps,
-        // so the literal rounds to the nearest representable value once, here.
-        // The digits past what an `f64` keeps are deliberate, see the note
-        // above, so the literal, not the host, decides the rounding.
         #[allow(clippy::excessive_precision)]
         "PHI" => Some(1.618_033_988_749_894_848_204_586_834_365_638_118),
         _ => None,
     }
 }
 
-/// Native modules a sandboxed build may not import.
-///
-/// These reach the operating system, files, sockets, processes, the terminal,
-/// an HTTP listener, none of which exist inside the playground's WASM
-/// instance. The runtime already answers "unavailable" for each of them, but
-/// that answer arrives at *run* time, after the compiler has already parsed and
-/// evaluated the program on the server. Refusing the import is the earlier and
-/// stronger line.
-///
-/// It is also the only line that cannot be talked around. The playground used
-/// to filter these with a regular expression over the request body, which a
-/// comment defeats, `from /* x */ "tyrus:fs"` never matched, and compiled.
-/// Deciding here means the check runs against resolved imports rather than
-/// against text that merely looks like one.
-///
-/// `tyrus:math`, `tyrus:temporal` and `tyrus:utils` are absent on purpose: they
-/// are pure computation and work in the sandbox exactly as they do natively.
-/// Why a build refuses the capability modules, and what to tell the author.
-///
-/// The two reasons forbid the same modules for the same underlying fact, that
-/// the target cannot provide operating system access, but they are different
-/// situations and a single message would be wrong for one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ModuleRestriction {
-    /// Every module is available: an ordinary native build.
     #[default]
     None,
-    /// `tyrus build --sandbox`: the playground compiles untrusted code.
     Sandbox,
-    /// `tyrus build --compile-target wasm`: the WASM runtime has stubs for
-    /// some of these and no symbol at all for others, so a program that got
-    /// past this point would fail in `wasm-ld` with an undefined symbol
-    /// instead of a diagnostic naming the module it cannot have.
     WasmTarget,
 }
 
@@ -487,15 +442,6 @@ pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:task",
 ];
 
-/// Every name a native module exports, sorted.
-///
-/// Editor support keeps its own tables of these names, and a name missing from
-/// one of them is invisible rather than wrong: no hover, no completion, no
-/// import snippet, and nothing fails to build. Listing the exports is what lets
-/// a test compare the two.
-/// Every `tyrus:*` module a program can import.
-///
-/// Kept next to `native_builtins`, which must answer for each of these.
 pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:algorithm",
     "tyrus:cli",
@@ -514,12 +460,6 @@ pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:utils",
 ];
 
-/// The module that exports `name`, if a native one does.
-///
-/// A native type is only in scope when the file imports it by name, so a
-/// program that writes `HttpError` without the import gets "cannot find type".
-/// That message is true but unhelpful: the name exists, it is just not here
-/// yet. This is what lets the diagnostic say which import would fix it.
 fn task_handle_type_export(name: &str) -> (String, ExportInfo) {
     (
         name.to_string(),
@@ -539,12 +479,6 @@ pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Prog
     load_program_sandboxed(entry, env_schema, ModuleRestriction::None)
 }
 
-/// Load a program, optionally refusing the modules a sandbox cannot provide.
-///
-/// `sandbox` is what `tyrus build --sandbox` passes: the playground compiles
-/// untrusted code on a shared server, so a program that reaches for the
-/// filesystem or the network is rejected before the compiler does any work on
-/// it, rather than after.
 pub fn load_program_sandboxed(
     entry: &Path,
     env_schema: Option<&EnvSchema>,
@@ -554,10 +488,6 @@ pub fn load_program_sandboxed(
         .canonicalize()
         .map_err(|error| format!("error: could not resolve `{}`: {error}", entry.display()))?;
     ensure_tyrus_source(&entry)?;
-    // Confine imports to the project: the nearest ancestor with `tyrus.json`,
-    // else the entry's own directory. An import that resolves outside this root
-    // (`../../etc/...`) is rejected, so a compiled file cannot read arbitrary
-    // paths on the machine.
     let root = project_root(&entry);
     let imports = ImportMap::load(&root)?;
     let mut loader = ModuleLoader {
@@ -575,8 +505,6 @@ pub fn load_program_sandboxed(
     })
 }
 
-/// The project root that imports must stay within: the nearest ancestor of
-/// `entry` containing `tyrus.json`, else the entry's directory.
 fn project_root(entry: &Path) -> PathBuf {
     let mut dir = entry.parent();
     while let Some(current) = dir {
@@ -594,19 +522,13 @@ fn project_root(entry: &Path) -> PathBuf {
 #[derive(Default)]
 struct ModuleLoader<'a> {
     cache: HashMap<PathBuf, HashMap<String, ExportInfo>>,
-    /// Directory that every imported module must stay within (path traversal
-    /// guard). Empty only in the `Default` used by tests that never import.
     root: PathBuf,
-    /// Aliases declared by the project's `tyrus.json`, parsed once for the
-    /// complete module graph so every import observes identical precedence.
     imports: ImportMap,
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
     next_module_id: usize,
 
-    /// Any module may read `process.env`, so the schema applies to all of them.
     env_schema: Option<&'a EnvSchema>,
-    /// Reject imports of capability modules (see [`SANDBOX_FORBIDDEN_MODULES`]).
     sandbox: ModuleRestriction,
 }
 
@@ -621,27 +543,16 @@ pub(crate) struct ExportInfo {
     pub(crate) throws: Vec<Type>,
 }
 
-/// Internal binding a namespace member resolves to. Never written by a user
-/// and never lexed: it only ever exists in symbol tables and the AST. `$` is
-/// the separator because an identifier cannot contain one, which keeps the
-/// namespace and member unambiguous however many `_` either of them has.
 pub fn namespace_member_binding(namespace: &str, member: &str) -> String {
     format!("__tyrus_ns${namespace}${member}")
 }
 
-/// Renders an internal namespace binding back as the `m.member` the author
-/// wrote, so diagnostics never show the synthesized name.
 pub fn namespace_member_display(binding: &str) -> Option<String> {
     let rest = binding.strip_prefix("__tyrus_ns$")?;
     let (namespace, member) = rest.split_once('$')?;
     Some(format!("{namespace}.{member}"))
 }
 
-/// Local bindings an import specifier introduces. A named or default import
-/// binds exactly its local name; `import * as m` binds one flat name per
-/// export of the source module, which is what member accesses were rewritten
-/// to. `import_types` is the loader's record of those, so it is the authority
-/// on which members exist.
 pub fn specifier_bindings(
     specifier: &ImportSpecifier,
     import_types: &HashMap<String, Type>,
@@ -659,7 +570,6 @@ pub fn specifier_bindings(
     bindings
 }
 
-/// Namespace locals declared by `import * as m` in this program.
 pub(crate) fn namespace_locals(program: &Program) -> HashSet<String> {
     program
         .imports
@@ -670,11 +580,6 @@ pub(crate) fn namespace_locals(program: &Program) -> HashSet<String> {
         .collect()
 }
 
-/// Rewrites `m.member` into the flat binding introduced for it, so a namespace
-/// needs no type of its own: after this pass every use looks like an ordinary
-/// named import. Runs on both paths that parse a module, the analyzer (for
-/// checking) and the loader (for codegen), which parse the same source
-/// independently and must agree on the rewritten shape.
 pub(crate) fn desugar_namespace_imports(program: &mut Program) {
     let namespaces = namespace_locals(program);
     if namespaces.is_empty() {
@@ -690,11 +595,6 @@ pub(crate) fn desugar_namespace_imports(program: &mut Program) {
 }
 
 impl ModuleLoader<'_> {
-    /// Refuse a capability module when this build is sandboxed.
-    ///
-    /// The message names the module and says where the limit comes from, so the
-    /// author is not left guessing whether their code or the environment is at
-    /// fault.
     fn reject_if_sandboxed(&self, source: &str) -> Result<(), String> {
         if self.sandbox.forbids(source) {
             return Err(self.sandbox.explain(source));
@@ -702,12 +602,6 @@ impl ModuleLoader<'_> {
         Ok(())
     }
 
-    /// Refuse `tyrus:test` outside a test file.
-    ///
-    /// The module arms a runner that executes when the program exits, so a
-    /// file that is not a test must not reach it: importing it anywhere else
-    /// would put the runner in a production binary. The file name is the whole
-    /// rule, which is why the diagnostic names the file and the rename.
     fn reject_test_framework_outside_test_file(
         importer: &Path,
         source: &str,
@@ -729,7 +623,6 @@ impl ModuleLoader<'_> {
         ))
     }
 
-    /// Exports of the module a reexport clause points at, native or local.
     fn resolve_export_source(
         &mut self,
         importer: &Path,
@@ -752,7 +645,6 @@ impl ModuleLoader<'_> {
         is_entry: bool,
     ) -> Result<HashMap<String, ExportInfo>, String> {
         ensure_tyrus_source(path)?;
-        // An import may not resolve outside the project root (path traversal).
         if !is_entry && !self.root.as_os_str().is_empty() && !path.starts_with(&self.root) {
             return Err(format!(
                 "error: import `{}` resolves outside the project root `{}`",
@@ -778,17 +670,10 @@ impl ModuleLoader<'_> {
         self.visiting.push(path.to_path_buf());
         let source = fs::read_to_string(path)
             .map_err(|error| format!("error: could not read `{}`: {error}", path.display()))?;
-        // An imported module is parsed from its own source, so its nodes carry
-        // spans into that file rather than dummy ones.
         let mut program = Parser::from_source(&source)
             .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?
             .parse_program()
             .map_err(|error| render_parse_error(path, &source, &error))?;
-        // Analysis reparses and desugars namespace imports independently. The
-        // AST retained by the loader must receive the same normalization for
-        // code generation: otherwise `fs.readFileStream()` remains a method
-        // call on an unknown `fs` value even though semantic analysis accepted
-        // and typed it as the native export.
         desugar_namespace_imports(&mut program);
 
         let module_id = self.next_module_id;
@@ -829,8 +714,6 @@ impl ModuleLoader<'_> {
                         path.display()
                     ));
                 }
-                // `import * as m` binds every export at once under the flat
-                // names the namespace desugaring rewrites member accesses to.
                 if specifier.kind == ImportKind::Namespace {
                     for (name, target) in &imported_symbols {
                         let local = namespace_member_binding(&specifier.local, name);
@@ -874,11 +757,6 @@ impl ModuleLoader<'_> {
                         import.source, specifier.imported
                     )
                 })?;
-                // A type-only import (`import { type X }`) is not available as a
-                // runtime symbol, so it is excluded from the `symbols` map that
-                // codegen uses to resolve bare identifiers at runtime. It still
-                // participates in type resolution via `import_types` and the
-                // interface/alias/enum/thrown-type maps below.
                 if specifier.kind != ImportKind::Type {
                     symbols.insert(specifier.local.clone(), target.target.clone());
                 }
@@ -915,9 +793,6 @@ impl ModuleLoader<'_> {
                     import_throws.insert(specifier.local.clone(), target.throws.clone());
                 }
             }
-            // An interface imported from a module reaches that module's other
-            // interfaces through its fields; reading those fields must not need
-            // an import of every type along the way.
             if !is_native {
                 let roots = import
                     .specifiers
@@ -951,9 +826,6 @@ impl ModuleLoader<'_> {
             AnalyzeContext {
                 import_types: Some(&import_types),
                 import_targets: Some(&symbols),
-                // The rule belongs to a project's entry module, not to any file
-                // that happens to be loaded first: a fragment compiled on its
-                // own has no `main` to declare.
                 entry_point: is_entry && crate::project::is_entry_module(path),
                 import_interfaces: Some(&import_interfaces),
                 import_behaviors: Some(&import_behaviors),
@@ -967,8 +839,6 @@ impl ModuleLoader<'_> {
         let errors = analysis
             .diagnostics
             .iter()
-            // Definite-assignment violations are a warning in the editor but a
-            // hard error at build time, so promote that code here.
             .filter(|diagnostic| {
                 diagnostic.severity == DiagnosticSeverity::Error
                     || diagnostic.code == crate::definite_assignment::USE_BEFORE_ASSIGN
@@ -983,9 +853,6 @@ impl ModuleLoader<'_> {
             return Err(rendered);
         }
 
-        // The analyzer keeps source AST and CTFE values separate for editor
-        // provenance. Codegen receives the normalized projection, with every
-        // successfully evaluated wrapper replaced by an ordinary literal.
         crate::ctfe::apply_evaluations(&mut program, &analysis.ctfe.evaluations);
 
         let mut local_declarations = Vec::new();
@@ -1009,11 +876,6 @@ impl ModuleLoader<'_> {
             symbols.insert(name.to_string(), target);
         }
 
-        // `export const n = 42;` carries `Type::Infer` on the declaration, so
-        // the exported type has to come from the analysis that just ran;
-        // otherwise importers see `<inferred>` and every use fails. Top-level
-        // names are unique here, but an inner binding may shadow one, so the
-        // widest scope wins.
         let mut inferred_types: HashMap<&str, &Type> = HashMap::new();
         let mut inferred_scopes: HashMap<&str, usize> = HashMap::new();
         for symbol in &analysis.symbols {
@@ -1078,9 +940,6 @@ impl ModuleLoader<'_> {
                     })?;
                     publish(exported, target.clone())?;
                 }
-                // A reexport forwards the source module's symbol without
-                // binding it here, so the dependency is resolved but nothing
-                // enters this module's scope.
                 ExportDecl::Re {
                     exported,
                     imported,
@@ -1093,9 +952,6 @@ impl ModuleLoader<'_> {
                     })?;
                     publish(exported, target.clone())?;
                 }
-                // `export *` forwards every named export of the source.
-                // ECMAScript deliberately does not forward `default`, and a
-                // collision is an error rather than a silent last-wins.
                 ExportDecl::All { source, .. } => {
                     let forwarded = self.resolve_export_source(path, source)?;
                     let mut names = forwarded.keys().cloned().collect::<Vec<_>>();
@@ -1188,11 +1044,6 @@ fn item_name(item: &Item) -> Option<&str> {
             ..
         })
         | Item::TypeAlias { name, .. }
-        // An enum has to be listed here like any other declaration. Without it
-        // a local enum was never renamed per module, so two modules each
-        // declaring `enum Status` merged into one name: the member lookup then
-        // resolved against the wrong enum and code generation failed with
-        // `cannot infer object type for field ...`, while `tyrus check` passed.
         | Item::EnumDecl { name, .. }
         | Item::InterfaceDecl { name, .. }
         | Item::BehaviorInterfaceDecl { name, .. } => Some(name),
@@ -1213,7 +1064,6 @@ fn item_type(item: &Item) -> Option<Type> {
             ..
         }) => Some(ty.clone()),
         Item::TypeAlias { ty, .. } => Some(ty.clone()),
-        // An enum's own name is its type; members are read through `enum_info`.
         Item::EnumDecl { name, .. }
         | Item::InterfaceDecl { name, .. }
         | Item::BehaviorInterfaceDecl { name, .. } => Some(Type::Named(name.clone())),
@@ -1229,26 +1079,12 @@ fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
     }
 }
 
-/// Module id of the entry file. `resolve_module` numbers modules in the order
-/// it visits them and the entry is always visited first, before any of its
-/// imports, so its declarations are prefixed with a fixed, predictable id.
 pub const ENTRY_MODULE_ID: usize = 0;
 
-/// The emitted symbol for a top-level declaration of module `module_id`.
-///
-/// Every user declaration is prefixed. Two modules may declare the same name,
-/// but more importantly an unprefixed name would be emitted into the object
-/// file verbatim: a user function called `read`, `write` or `malloc` would then
-/// take precedence over the libc symbol of that name for the whole process,
-/// the tyrus runtime included, and silently hijack it.
 pub(crate) fn module_symbol(module_id: usize, name: &str) -> String {
     format!("__tyrus_module_{module_id}_{name}")
 }
 
-/// The emitted symbol for a top-level declaration of the entry file.
-///
-/// `main` is the one name that must survive unmangled: it is the entry point
-/// the linker looks for. Everything else is prefixed like any other module.
 pub fn entry_symbol(name: &str) -> String {
     if name == "main" {
         name.to_string()
@@ -1257,15 +1093,6 @@ pub fn entry_symbol(name: &str) -> String {
     }
 }
 
-/// The user-visible name behind a global symbol, undoing the module-unique
-/// prefix (`__tyrus_module_<id>_`) [`rename_global`] applies to every
-/// top-level declaration.
-///
-/// Needed wherever a renamed symbol is also the name a user writes in source.
-/// A behavior binding is the case that motivates it: `interface A at T { f; }`
-/// stores one string that plays both roles, the symbol to call and the method
-/// name in `value.f()`, and renaming makes them diverge. `main` is never
-/// prefixed, so this is a no-op for it.
 pub fn original_global_name(symbol: &str) -> &str {
     symbol
         .strip_prefix("__tyrus_module_")
@@ -1385,8 +1212,6 @@ fn item_enum_info(item: &Item) -> Option<ResolvedEnum> {
 struct Renamer {
     symbols: HashMap<String, String>,
     scopes: Vec<HashSet<String>>,
-    /// Locals bound by `import * as m`. A member access on one of these is
-    /// rewritten to the flat binding before the usual renaming applies.
     namespaces: HashSet<String>,
 }
 
@@ -1399,8 +1224,6 @@ impl Renamer {
         }
     }
 
-    /// The namespace a bare identifier names, if it is one and is not shadowed
-    /// by a local binding of the same name.
     fn namespace_of(&self, expr: &Expr) -> Option<String> {
         match &expr.kind {
             ExprKind::Ident(name)
@@ -1587,9 +1410,6 @@ impl Renamer {
                     span,
                 }
             }
-            // Renaming a module's globals rewrites what the declaration says, not
-            // where it was written, so the original span carries over to the new
-            // node instead of being dropped.
             Item::Stmt(Stmt {
                 kind:
                     StmtKind::VarDecl {
@@ -1630,7 +1450,6 @@ impl Renamer {
     }
 
     fn rename_stmt(&mut self, statement: &mut Stmt) {
-        // Rewriting in place keeps the node's span: only the kind changes.
         match &mut statement.kind {
             StmtKind::VarDecl {
                 name, ty, value, ..
@@ -1727,9 +1546,6 @@ impl Renamer {
             } => {
                 self.rename_expr(expr);
                 for case in cases {
-                    // A case label is an ordinary expression, not a pattern:
-                    // `case await next():` may call a renamed global just like
-                    // the case body does.
                     self.rename_expr(&mut case.value);
                     for stmt in &mut case.body {
                         self.rename_stmt(stmt);
@@ -1765,11 +1581,6 @@ impl Renamer {
                 finally_body,
                 ..
             } => {
-                // The handler's type is an annotation like any other. Leaving it
-                // out kept the declared name while the declaration itself was
-                // renamed, so codegen could not find a program's own error
-                // interface: a panic in a synchronous `catch`, and a refused
-                // binding in an `async` one.
                 self.rename_type(catch_type);
                 self.rename_stmts(try_body);
                 self.rename_stmts(catch_body);
@@ -1786,13 +1597,9 @@ impl Renamer {
     }
 
     fn rename_expr(&mut self, expr: &mut Expr) {
-        // A member access on an `import * as m` binding collapses to the flat
-        // binding first, so the renaming below sees an ordinary identifier.
-        // Done before the match because it replaces the node's whole kind.
         if !self.namespaces.is_empty() {
             self.collapse_namespace_access(expr);
         }
-        // Rewriting in place keeps the node's span: only the kind changes.
         match &mut expr.kind {
             ExprKind::ObjectLit(fields) => {
                 for (_, value) in fields {
@@ -2011,11 +1818,6 @@ impl Renamer {
     fn rename_type(&mut self, ty: &mut Type) {
         match ty {
             Type::Named(name) => {
-                // `Semaphore` has no type parameter, so it is `Type::Named`
-                // rather than `Type::Apply`, but it is still both the
-                // ambient type name and its own importable constructor
-                // function, exactly like `Mutex`/`RwLock` above, so it needs
-                // the same rename exemption.
                 if name == "Semaphore" {
                     return;
                 }
@@ -2082,20 +1884,6 @@ impl Renamer {
                 }
             }
             Type::Apply { name, args } => {
-                // `Mutex`/`MutexGuard`/`RwLock`/`RwReadGuard`/`RwWriteGuard`
-                // are the ambient native types whose own name doubles as an
-                // imported *value* (`Mutex`/`RwLock`'s own constructor call):
-                // `symbols` maps that import to its native target
-                // (`__tyrus_task_mutex_new`/`__tyrus_task_rwlock_new`), but
-                // a `Type::Apply` here is the *type* position, which must
-                // keep reading these names literally, renaming it here is
-                // what corrupted every `Mutex<T>`/`MutexGuard<T>` annotation
-                // into `Type::Unknown` once codegen's own type resolution no
-                // longer recognized the substituted name. `Sender`/
-                // `Receiver`/`Promise`/`JoinHandle` never hit this because
-                // none of them are ever imported by name (only the functions
-                // that produce them, `channel`/`spawn`, are), so `symbols`
-                // never has an entry keyed by their own name to begin with.
                 if !matches!(
                     name.as_str(),
                     "Mutex" | "MutexGuard" | "RwLock" | "RwReadGuard" | "RwWriteGuard"

@@ -15,10 +15,6 @@ fn parse_errors(source: &str) -> Vec<AnalysisDiagnostic> {
     diagnostics
 }
 
-/// A `.env` holds secrets and a failing build prints its diagnostics straight
-/// into a CI log. Neither the message nor the code frame may carry the value:
-/// the frame prints the line it points at, so it leaked the secret one line
-/// below a message that was careful not to.
 #[test]
 fn a_env_diagnostic_never_prints_the_value_it_rejects() {
     const SECRET: &str = "sk-live-super-secret-abc123";
@@ -48,9 +44,6 @@ fn a_env_diagnostic_never_prints_the_value_it_rejects() {
 
 #[test]
 fn redacting_a_value_keeps_the_other_ranges_pointing_at_the_right_place() {
-    // The placeholder is a different length than the value it replaces, so every
-    // range after it shifts. A diagnostic about the second variable must still
-    // land on the second variable.
     let source = "@type(i32)\nFIRST=a-very-long-invalid-value\n\n@type(i32)\nSECOND=also-invalid\n";
     let vars = parse_ok(source);
     let diagnostics = check_env_schema(&vars);
@@ -341,8 +334,6 @@ fn parses_boolean_and_float_values() {
 fn bare_key_without_equals_requires_a_value() {
     let source = "@type(string)\nGOOGLE_SECRET_KEY\n";
     let (vars, diagnostics) = parse_env_source(source);
-    // Parsing recognizes the declaration, so `process.env` stays typed, but the
-    // missing value is reported by the schema check.
     assert!(diagnostics.is_empty(), "unexpected: {diagnostics:?}");
     assert_eq!(vars.len(), 1);
     assert_eq!(vars[0].name, "GOOGLE_SECRET_KEY");
@@ -365,7 +356,6 @@ fn strips_surrounding_quotes_from_values() {
     let vars = parse_ok("@type(string)\nA=\"hello world\"\n@type(string)\nB='literal'\n");
     assert_eq!(vars[0].raw_value, "hello world");
     assert_eq!(vars[1].raw_value, "literal");
-    // The value range still covers the quoted source.
     let source = "@type(string)\nA=\"hello world\"\n";
     let (v, _) = parse_env_source(source);
     assert_eq!(&source[v[0].value_range.clone()], "\"hello world\"");
@@ -384,7 +374,6 @@ fn expands_variable_interpolation() {
         "@type(string)\nHOST=localhost\n@type(u32)\nPORT=3000\n@type(string)\nURL=http://${HOST}:${PORT}/api\n",
     );
     assert_eq!(vars[2].raw_value, "http://localhost:3000/api");
-    // The interpolated value is validated: it satisfies its type.
     assert!(check_env_schema(&vars).is_empty());
 }
 
@@ -414,7 +403,6 @@ fn reports_cyclic_interpolation() {
 
 #[test]
 fn interpolated_value_is_validated_against_the_type() {
-    // ${A} expands to a non-numeric value, so the u32 type fails.
     let source = "@type(string)\nA=abc\n@type(u32)\nPORT=${A}\n";
     let (vars, _) = parse_env_source(source);
     let diagnostics = check_env_schema(&vars);
@@ -428,22 +416,18 @@ fn accepts_export_prefix_with_commented_decorators() {
     assert_eq!(vars.len(), 1);
     assert_eq!(vars[0].name, "PORT");
     assert_eq!(vars[0].raw_value, "3000");
-    // The name range covers `PORT`, not the `export` keyword.
     assert_eq!(&source[vars[0].name_range.clone()], "PORT");
     assert!(check_env_schema(&vars).is_empty());
 }
 
 #[test]
 fn export_flags_every_raw_decorator_in_the_file() {
-    // `export` on PORT makes the file shell-sourced, so every raw decorator,
-    // including HOST's, which has no `export` of its own, is flagged.
     let source = "@type(string)\nHOST=localhost\n\n@type(u32)\n@port()\nexport PORT=3000\n";
     let diagnostics = parse_errors(source);
     assert_eq!(diagnostics.len(), 3);
     assert!(diagnostics
         .iter()
         .all(|diagnostic| diagnostic.code == "E3152"));
-    // Each diagnostic anchors on its own decorator.
     assert_eq!(&source[diagnostics[0].range.clone()], "@type(string)");
     assert_eq!(&source[diagnostics[1].range.clone()], "@type(u32)");
     assert_eq!(&source[diagnostics[2].range.clone()], "@port()");

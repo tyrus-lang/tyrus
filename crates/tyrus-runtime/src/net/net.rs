@@ -1,5 +1,3 @@
-//! Native address parsing for `tyrus:net`.
-
 use crate::strings::alloc_string;
 use std::ffi::c_char;
 use std::net::{IpAddr, SocketAddr};
@@ -35,8 +33,6 @@ fn ip_address_value(address: IpAddr) -> Option<IpAddress> {
         family: alloc_string(family),
     };
     if value.address.is_null() || value.family.is_null() {
-        // Releasing a value that owns nothing is a no-op, so the partial case
-        // needs no branch of its own.
         unsafe {
             value.address.release();
             value.family.release();
@@ -47,9 +43,6 @@ fn ip_address_value(address: IpAddr) -> Option<IpAddress> {
     }
 }
 
-/// Parses a textual IPv4 or IPv6 address and returns an owned `IpAddress?`.
-/// Invalid UTF-8, invalid address text and allocation failure all produce the
-/// absent optional value; this parser does not perform I/O and does not throw.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_parse_ip_address(input: TyrusString) -> *mut c_char {
     if input.is_null() {
@@ -74,8 +67,6 @@ pub unsafe extern "C" fn tyrus_net_parse_ip_address(input: TyrusString) -> *mut 
     result
 }
 
-/// Parses an IPv4 or IPv6 socket address such as `127.0.0.1:8080` or
-/// `[2001:db8::1]:443` and returns an owned `SocketAddress?`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_parse_socket_address(input: TyrusString) -> *mut c_char {
     if input.is_null() {

@@ -1,36 +1,14 @@
-//! Compile-time parsing and validation of HTTP route `config` string values.
-//!
-//! `bodyLimit` and `rateLimit.timeWindow` are written as human-readable string
-//! literals (`"5mb"`, `"1m"`); these helpers validate the format during semantic
-//! analysis and lower each literal to the concrete value the runtime consumes
-//! (a byte count / a [`Duration`]). Sizes reuse the `bytesize` crate; durations
-//! are parsed by a small hand-rolled matcher to keep the dependency surface lean.
-
 use std::str::FromStr;
 use std::time::Duration;
 
-/// Result of parsing a `bodyLimit` string literal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyLimit {
-    /// A concrete byte limit applied to the request body.
     Bytes(u64),
-    /// The limit is disabled (`"off"`): any body size is accepted.
     Off,
 }
 
-/// The smallest `maxHeaderSize` the HTTP/1 parser accepts.
-///
-/// Not a preference: the parser refuses to run below it, so a smaller value
-/// would take the server down on its first connection rather than tighten
-/// anything. Reported here, where the literal is still visible, instead of at
-/// startup.
 pub const MIN_MAX_HEADER_BYTES: u64 = 8 * 1024;
 
-/// Parses a `bodyLimit` string such as `"5mb"`, `"512kib"`, or `"off"`.
-///
-/// Sizes follow the `bytesize` convention: decimal units (`kb`, `mb`, `gb`) are
-/// powers of 1000 and binary units (`kib`, `mib`, `gib`) are powers of 1024.
-/// Parsing is case-insensitive.
 pub fn parse_body_limit(value: &str) -> Result<BodyLimit, String> {
     let trimmed = value.trim();
     if trimmed.eq_ignore_ascii_case("off") {
@@ -44,12 +22,8 @@ pub fn parse_body_limit(value: &str) -> Result<BodyLimit, String> {
     }
 }
 
-/// Parses a `timeWindow` duration string such as `"10s"`, `"1m"`, `"500ms"`, or
-/// the verbose `"10 seconds"`. Accepts an integer amount followed by a unit;
-/// parsing is case-insensitive and tolerant of a space before the unit.
 pub fn parse_time_window(value: &str) -> Result<Duration, String> {
     let trimmed = value.trim();
-    // The unit starts at the first character that is not part of the number.
     let boundary = trimmed
         .find(|character: char| !character.is_ascii_digit())
         .ok_or_else(|| invalid_time_window(value))?;
@@ -83,7 +57,6 @@ mod tests {
     fn parses_body_limit_units_and_off() {
         assert_eq!(parse_body_limit("off"), Ok(BodyLimit::Off));
         assert_eq!(parse_body_limit("OFF"), Ok(BodyLimit::Off));
-        // Decimal (SI) vs binary (IEC) follow the bytesize convention.
         assert_eq!(parse_body_limit("2mb"), Ok(BodyLimit::Bytes(2_000_000)));
         assert_eq!(parse_body_limit("2mib"), Ok(BodyLimit::Bytes(2_097_152)));
         assert_eq!(parse_body_limit("512kib"), Ok(BodyLimit::Bytes(524_288)));

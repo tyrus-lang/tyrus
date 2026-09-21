@@ -1,5 +1,3 @@
-//! Validation-failure handling exposed to generated tyrus programs.
-
 use super::panic::abort_with;
 use std::cell::RefCell;
 use std::ptr;
@@ -9,10 +7,6 @@ thread_local! {
     static VALIDATION_ISSUES: RefCell<Vec<TyrusValidationIssue>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A single structured validation issue.
-///
-/// Generated code collects these values during one validation operation and
-/// transfers the resulting allocation to the caught `ValidationError`.
 #[repr(C)]
 #[derive(Debug)]
 pub struct TyrusValidationIssue {
@@ -21,7 +15,6 @@ pub struct TyrusValidationIssue {
     pub message: TyrusString,
 }
 
-/// A structured validation error exposed to generated programs.
 #[repr(C)]
 #[derive(Debug)]
 pub struct TyrusValidationError {
@@ -30,11 +23,6 @@ pub struct TyrusValidationError {
     pub issue_count: usize,
 }
 
-/// Return whether a structured validation error contains at least one issue.
-///
-/// # Safety
-///
-/// `error` must be null or point to a valid `TyrusValidationError`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_validation_error_has_issues(
     error: *const TyrusValidationError,
@@ -42,21 +30,6 @@ pub unsafe extern "C" fn tyrus_validation_error_has_issues(
     !error.is_null() && (*error).issue_count > 0
 }
 
-/// Render an uncaught `ValidationError` for the abort message.
-///
-/// An uncaught throw used to print `uncaught exception: <error>` for anything
-/// that was not a string, which told the developer that validation failed but
-/// not which field, which rule, or why. The returned string is leaked on
-/// purpose: the caller is on its way to `exit`.
-///
-/// The error is passed field by field rather than as a struct, because
-/// generated code holds a `ValidationError` by value and its layout is the
-/// compiler's, not this crate's.
-///
-/// # Safety
-///
-/// `message` must be null or a valid C string, and `issues` must be null or
-/// point to `issue_count` initialized issues.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_validation_error_describe(
     message: TyrusString,
@@ -87,15 +60,11 @@ pub unsafe extern "C" fn tyrus_validation_error_describe(
     let target = read(&first.target).unwrap_or_else(|| "value".to_string());
     let message = read(&first.message).unwrap_or_else(|| "value is invalid".to_string());
     let mut text = format!("ValidationError: `{validator}` failed for `{target}`: {message}");
-    // The issues beyond the first are counted rather than printed, so the abort
-    // line stays one line; a `catch` can still read every one of them.
     if issues.len() > 1 {
         let rest = issues.len() - 1;
         let plural = if rest == 1 { "issue" } else { "issues" };
         text.push_str(&format!(" (and {rest} more {plural})"));
     }
-    // `alloc_string` returns null for the one case `CString::new` rejects,
-    // an interior NUL, which is where the fallback text belongs.
     let allocated = crate::strings::alloc_string(&text);
     if allocated.is_null() {
         fallback()
@@ -124,16 +93,6 @@ pub extern "C" fn tyrus_validation_issue_add(
     });
 }
 
-/// Drains the collected issues as `(target, validator, message)` triples.
-///
-/// The HTTP runtime reports them in a rejected request's body, which is what
-/// tells a client which field failed which rule instead of only that something
-/// did. Reading them here, rather than through a second collector of its own,
-/// is what keeps route validation and Validator Decorations one mechanism.
-// This module is shared with the WASM runtime through `#[path]`, and the only
-// caller is the HTTP server, which has no counterpart there: the sandbox has no
-// network. So the function is unused in that crate however it is built, which
-// is a fact about which runtime includes a server rather than dead code.
 #[allow(dead_code)]
 pub(crate) fn take_validation_issues() -> Vec<(String, String, String)> {
     VALIDATION_ISSUES.with(|issues| {
@@ -165,10 +124,6 @@ pub extern "C" fn tyrus_validation_issues_take() -> *mut TyrusValidationIssue {
     })
 }
 
-/// # Safety
-///
-/// `issues` and `count` must describe an allocation returned by
-/// `tyrus_validation_issues_take`, and the allocation must be released once.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_validation_issues_free(
     issues: *mut TyrusValidationIssue,
@@ -180,16 +135,6 @@ pub unsafe extern "C" fn tyrus_validation_issues_free(
     drop(Box::from_raw(ptr::slice_from_raw_parts_mut(issues, count)));
 }
 
-/// Abort the program after a validator decoration fails at runtime.
-///
-/// `message` is the fully formatted diagnostic produced by codegen (validator,
-/// target and detail). The message is written to standard error and the process
-/// exits with a non-zero status, so shells and parent processes observe the
-/// failure. This path is reserved for invalid typed `.env` startup state.
-///
-/// # Safety
-///
-/// `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_panic_validation(message: TyrusString) -> ! {
     abort_with(message, "tyrus validation error")
@@ -198,8 +143,6 @@ pub unsafe extern "C" fn tyrus_panic_validation(message: TyrusString) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    // Only the tests build C strings directly now; the module itself allocates
-    // through `alloc_string`.
 
     use std::ptr;
 
@@ -217,8 +160,6 @@ mod tests {
 
     #[test]
     fn an_uncaught_validation_error_names_the_field_and_the_rule() {
-        // The abort line used to read `uncaught exception: <error>`, which said
-        // that validation failed but not which field, which rule, or why.
         let target = TyrusString::literal("age");
         let validator = TyrusString::literal("@min(18)");
         let message = TyrusString::literal("value must be at least 18");

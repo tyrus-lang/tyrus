@@ -62,8 +62,6 @@ fn tokenizes_logical_assignment_operators() {
 
 #[test]
 fn written_logical_operators_lex_to_the_same_tokens_as_symbols() {
-    // `and`/`or`/`not` are the written equivalents of `&&`/`||`/`!`, same
-    // token, so the parser needs no awareness of which spelling was used.
     let symbolic = Token::lexer("&& || !")
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
@@ -119,11 +117,7 @@ fn tokenizes_full_numeric_type_set() {
     );
 }
 
-// `3.14` below is the source text this test feeds the lexer, not an
-// approximation of pi: the point is that `3.14f32` becomes one token.
 #[test]
-// `3.14` here is the literal text the lexer is being asked to tokenize, paired
-// with the string it must keep. It is not an approximation of pi.
 #[allow(clippy::approx_constant)]
 fn tokenizes_typed_numeric_literals_as_single_tokens() {
     assert_eq!(
@@ -267,9 +261,6 @@ fn tokenizes_scientific_notation() {
     let tokens = Token::lexer("1.5e10 2.5E-3 1e5 3E+2")
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    // The literal keeps the text the author wrote alongside its `f64` value:
-    // an `f128` binding is materialized from that text, because rounding into
-    // `f64` first would leave the wider type's extra mantissa bits as zeros.
     let literals = tokens
         .iter()
         .map(|token| match token {
@@ -385,8 +376,6 @@ fn tokenizes_multiline_string_with_first_line_empty() {
 
 #[test]
 fn tokenizes_multiline_string_ignoring_tab_indentation() {
-    // Only spaces count as indentation for dedent purposes; a tab-indented
-    // closing delimiter measures as zero margin, so no columns are stripped.
     let source = "const x = \"\"\"\n\tline1\n\tline2\n\t\"\"\";";
     let tokens = crate::lexer::lex(source).unwrap();
     assert_eq!(
@@ -403,9 +392,6 @@ fn tokenizes_multiline_string_ignoring_tab_indentation() {
 
 #[test]
 fn tokenizes_multiline_string_dedent_ignores_trailing_source() {
-    // The dedent margin comes from the closing delimiter's own line, not
-    // from whatever line happens to be last in the file. A differently
-    // indented statement after the string must not skew the margin.
     let source = r#"function run(): void {
     const query = """
         SELECT id

@@ -1,11 +1,3 @@
-//! Shared definitions for the `tyrus:cli` interactive-prompt builtins and the
-//! `isTTY` terminal query.
-//!
-//! This is the single source of truth for the prompt option interfaces and the
-//! prompt function signatures, consumed by the type checker (semantic seeding),
-//! the code generator (LLVM struct layout) and the module loader (import
-//! resolution). Keeping it here prevents the definitions from drifting apart.
-
 use crate::ast::{Field, Type};
 use crate::span::Span;
 
@@ -17,8 +9,6 @@ pub struct OptionInterface {
     pub fields: Vec<Field>,
 }
 
-/// A prompt builtin: the imported name, the runtime symbol it lowers to, its
-/// single options-interface parameter and its return type.
 pub struct PromptBuiltin {
     pub name: &'static str,
     pub target: &'static str,
@@ -52,7 +42,6 @@ fn string_array() -> Type {
     Type::Array(Box::new(Type::Str))
 }
 
-/// The option interfaces for every prompt, seeded globally like `CorsOptions`.
 pub fn option_interfaces() -> Vec<OptionInterface> {
     vec![
         OptionInterface {
@@ -132,7 +121,6 @@ pub fn option_interfaces() -> Vec<OptionInterface> {
     ]
 }
 
-/// The prompt functions exported by `tyrus:cli`.
 pub fn prompt_builtins() -> Vec<PromptBuiltin> {
     vec![
         PromptBuiltin {
@@ -180,7 +168,6 @@ pub fn prompt_builtins() -> Vec<PromptBuiltin> {
     ]
 }
 
-/// The function type of a prompt builtin: `(options: <Options>) => <ret>`.
 pub fn prompt_type(builtin: &PromptBuiltin) -> Type {
     Type::Function {
         params: vec![Type::Named(builtin.options.to_string())],
@@ -188,11 +175,8 @@ pub fn prompt_type(builtin: &PromptBuiltin) -> Type {
     }
 }
 
-/// The runtime symbol `isTTY()` lowers to: a direct libc declaration calling
-/// `std::io::IsTerminal` on stdout, so it never sees a prompt options struct.
 pub const IS_TTY_TARGET: &str = "__tyrus_cli_is_tty";
 
-/// The function type of `isTTY`: `() => boolean`.
 pub fn is_tty_type() -> Type {
     Type::Function {
         params: Vec::new(),

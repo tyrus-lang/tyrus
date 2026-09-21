@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// The four loop statements and their bindings.
     pub(super) fn check_loop_stmt(&mut self, statement: &Stmt) {
         match statement.kind() {
             StmtKind::While { cond, body } => {
@@ -38,15 +37,8 @@ impl TypeChecker {
             } => {
                 self.push_scope();
                 self.invalidate_loop_mutations(body);
-                // A counter written without an annotation (`let i = 0`) would
-                // settle on `i32` and then fail to compare against the `usize`
-                // that `length` yields. Read the bound's type off the condition
-                // and start the counter there instead.
                 self.for_index_hint = self.for_index_hint(init, cond);
                 self.check_stmt(init);
-                // Cleared unconditionally: an initializer that is not a
-                // declaration never consumes the hint, and it must not survive
-                // into the condition or the body.
                 self.for_index_hint = None;
                 let condition = self.check_expr(cond);
                 if !is_optional_value(&condition) {
@@ -67,10 +59,6 @@ impl TypeChecker {
                 body,
             } => {
                 let iterable_ty = self.check_expr(iterable);
-                // A mixed tuple has no single element to bind, and no contiguous
-                // run for the lowering to walk. It is reported here with a reason
-                // of its own, instead of falling through to the generic "requires
-                // an array" message or, worse, reaching codegen.
                 if let Some(elements) = tuple_positions(&iterable_ty) {
                     if matches!(tuple_sequence(elements), TupleSequence::Mixed { .. }) {
                         self.error(
@@ -86,14 +74,10 @@ impl TypeChecker {
                 }
                 let element_ty = match &iterable_ty {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
-                    // A tuple iterates its fixed positions, so only a uniform one
-                    // has a single element to bind.
                     ValueType::Known(Type::Tuple(elements)) => match tuple_sequence(elements) {
                         TupleSequence::Uniform { element } => Some(element),
                         TupleSequence::Mixed { .. } | TupleSequence::Empty => None,
                     },
-                    // Iterating a deeply readonly array or tuple yields readonly
-                    // elements, keeping `readonly` transitive through `for...of`.
                     ValueType::Known(Type::Readonly(inner)) => match inner.as_ref() {
                         Type::Array(element) => Some(deep_readonly(element.as_ref().clone())),
                         Type::Tuple(elements) => match tuple_sequence(elements) {
@@ -103,8 +87,6 @@ impl TypeChecker {
                         _ => None,
                     },
                     ValueType::Array(values) => infer_array_element_type(values),
-                    // A `Set<T>` iterates its values; a `Map<K, V>` iterates its
-                    // `[K, V]` entries (matching JavaScript).
                     ValueType::Known(Type::Set(element))
                     | ValueType::Known(Type::BinaryHeap(element))
                     | ValueType::Known(Type::BinomialHeap(element))
@@ -115,7 +97,6 @@ impl TypeChecker {
                         key.as_ref().clone(),
                         value.as_ref().clone(),
                     ])),
-                    // A `Range<T>` iterates its numeric values.
                     ValueType::Known(Type::Range(element)) => Some(element.as_ref().clone()),
                     ValueType::Error | ValueType::Unknown => Some(Type::Unknown),
                     _ => None,

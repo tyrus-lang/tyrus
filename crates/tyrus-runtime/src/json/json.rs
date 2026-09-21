@@ -1,13 +1,3 @@
-//! JSON helpers used by generated HTTP schema wrappers and typed JWT claims.
-//!
-//! # FFI safety contract
-//!
-//! Generated callers must pass live `TyrusString` values, whose buffers are not NUL-terminated
-//! and must not be read as C strings, along with valid builder/document handles created by this
-//! module and correctly aligned writable output pointers. Handles have unique ownership and must be
-//! freed exactly once. A returned string owns its buffer, and that ownership transfers to generated
-//! code, which releases it through the value's ownership bit.
-
 use super::*;
 use serde_json::{Number, Value};
 use tyrus_string::TyrusString;
@@ -56,23 +46,12 @@ fn field_value(body: TyrusString, key: TyrusString) -> Result<Option<Value>, i32
 #[repr(C)]
 pub struct TyrusJsonDocument {
     object: serde_json::Map<String, Value>,
-    /// Whether every value in this document arrived as text.
-    ///
-    /// A request body is JSON: `{"limit": 25}` carries a number because the
-    /// sender wrote one. Path params, query, headers and cookies are not:
-    /// `?limit=25` is the two characters `2` and `5`, and `/users/123` says
-    /// nothing about whether `123` is an identifier or a count. Guessing a type
-    /// from the characters is what made `id: string` reject `/users/123`, so
-    /// the channel records that its values are text and each getter reads them
-    /// as the type the schema declares.
     text_sourced: bool,
 }
 
 #[repr(C)]
 pub struct TyrusJsonArray {
     values: Vec<Value>,
-    /// See [`TyrusJsonDocument::text_sourced`]: a repeated query key such as
-    /// `?tag=1&tag=2` is an array of text, not an array of numbers.
     text_sourced: bool,
 }
 
@@ -84,8 +63,6 @@ pub unsafe extern "C" fn tyrus_json_document_parse(
     parse_document(body, status, false)
 }
 
-/// Parses a document whose values all came from a text channel: path params,
-/// query string, headers or cookies. See [`TyrusJsonDocument::text_sourced`].
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_parse_text(
     body: TyrusString,
@@ -174,17 +151,6 @@ pub unsafe extern "C" fn tyrus_json_document_get_raw(
     }
 }
 
-/// The discriminant of a JSON object, as text.
-///
-/// A discriminated union is told apart by one field holding a distinct literal
-/// in each variant, and the reader has to know which variant it got before it
-/// can decode the rest. Rendering the value as text, `"done"` for a string,
-/// `2` for a number, `true` for a boolean, lets the generated code compare it
-/// against each variant's literal with one comparison, whatever the literal's
-/// type is.
-///
-/// Returns a null string when the text is not an object, when the field is
-/// absent, or when it holds something a literal type cannot be.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_variant_tag(
     body: TyrusString,
@@ -264,8 +230,6 @@ pub unsafe extern "C" fn tyrus_json_array_len(array: *const TyrusJsonArray) -> u
     array.as_ref().map_or(0, |array| array.values.len())
 }
 
-/// Reads one element, reporting whether the array's values came from a text
-/// channel. See [`TyrusJsonDocument::text_sourced`].
 unsafe fn array_value<'a>(
     array: *const TyrusJsonArray,
     index: usize,
@@ -398,8 +362,6 @@ pub unsafe extern "C" fn tyrus_json_array_get_raw(
     }
 }
 
-/// Returns an owned unexpected field name, or the null string when every field
-/// belongs to the comma-separated set emitted by the compiler.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_unknown_field(
     document: *const TyrusJsonDocument,
@@ -422,8 +384,6 @@ pub unsafe extern "C" fn tyrus_json_document_unknown_field(
         .unwrap_or_else(TyrusString::null)
 }
 
-/// Checks a parsed JSON object against the comma-separated field names emitted
-/// by the compiler without allocating an unexpected field name.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_has_only_fields(
     document: *const TyrusJsonDocument,
@@ -445,10 +405,6 @@ pub unsafe extern "C" fn tyrus_json_document_has_only_fields(
         .all(|field| known.contains(field.as_str()))
 }
 
-/// Looks a field up, reporting alongside it whether the document's values came
-/// from a text channel. The flag travels with the value because only the getter
-/// knows the declared type, and the declared type is what decides how text is
-/// read: `"123"` stays text for `string` and becomes a number for `i32`.
 unsafe fn document_field_value<'a>(
     document: *const TyrusJsonDocument,
     key: TyrusString,
@@ -467,9 +423,6 @@ unsafe fn document_field_value<'a>(
         .map(|value| (document.text_sourced, value)))
 }
 
-/// Reads a text-channel value as a number, mirroring the range rules the JSON
-/// path applies. Returns `None` when the value is not text from a text channel,
-/// which leaves the caller's own type error in place.
 fn text_number(text_sourced: bool, value: &Value) -> Option<Result<Number, i32>> {
     if !text_sourced {
         return None;
@@ -494,8 +447,6 @@ fn text_number(text_sourced: bool, value: &Value) -> Option<Result<Number, i32>>
     Some(Err(JSON_TYPE_ERROR))
 }
 
-/// Reads a text-channel value as a boolean. Only the two JSON spellings are
-/// accepted; `?active=1` is a number, not a boolean, and must be declared as one.
 fn text_bool(text_sourced: bool, value: &Value) -> Option<Result<bool, i32>> {
     if !text_sourced {
         return None;
@@ -514,8 +465,6 @@ fn decimal_value(value: &Value) -> Option<TyrusDecimal> {
     TyrusDecimal::parse(&value.as_number()?.to_string())
 }
 
-/// Resolves a field to the number a numeric getter converts, accepting the text
-/// spelling when the value came from a text channel.
 fn field_number(text_sourced: bool, value: &Value) -> Result<Number, i32> {
     match value {
         Value::Number(number) => Ok(number.clone()),
@@ -544,12 +493,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_string(
     out: *mut TyrusString,
 ) -> i32 {
     match document_field_value(document, key) {
-        // A `string` field keeps the characters it was given, whichever channel
-        // they came from. This is the arm that lets `/users/123` reach a handler
-        // declaring `id: string`.
         Ok(Some((_, Value::String(value)))) => {
-            // A null here means the text held an interior NUL, which the caller
-            // distinguishes from an absent field by the error code.
             let allocated = crate::strings::alloc_string(value.as_str());
             if allocated.is_null() {
                 JSON_TYPE_ERROR
@@ -1144,8 +1088,6 @@ pub unsafe extern "C" fn tyrus_json_builder_finish(builder: *mut TyrusJsonBuilde
     let Some(builder) = builder.as_ref() else {
         return TyrusString::null();
     };
-    // `alloc_string` already answers null for an interior NUL, so the only
-    // failure left to fold in is serialization itself.
     json_text(serde_json::to_string(&builder.object), false)
 }
 
@@ -1193,10 +1135,6 @@ mod tests {
         }
     }
 
-    /// A text channel carries characters, and the declared type is what reads
-    /// them. The same `"123"` is an identifier for `string` and a count for
-    /// `i32`, which is why a document records the channel it came from instead
-    /// of guessing a JSON type per value.
     #[test]
     fn a_text_channel_reads_each_value_as_the_declared_type() {
         let body = TyrusString::literal(
@@ -1267,9 +1205,6 @@ mod tests {
         }
     }
 
-    /// Coercion belongs to the channel, not to JSON. A request body is written
-    /// by the sender, so `"25"` there is text the sender chose and stays a type
-    /// error for `i32`.
     #[test]
     fn a_json_body_never_reads_text_as_a_number() {
         let body = TyrusString::literal(r#"{"limit": "25", "flag": "true"}"#);
@@ -1300,8 +1235,6 @@ mod tests {
         }
     }
 
-    /// Malformed text is a type error and out-of-range text keeps the range
-    /// code, so a rejected value reports the same reason it would in a body.
     #[test]
     fn text_that_is_not_the_declared_type_is_rejected() {
         let body = TyrusString::literal(r#"{"limit": "abc", "wide": "99999999999", "flag": "1"}"#);
@@ -1341,8 +1274,6 @@ mod tests {
         }
     }
 
-    /// A repeated query key such as `?tag=1&tag=2` is an array of text, and its
-    /// elements follow the same rule as a scalar field.
     #[test]
     fn a_text_channel_array_reads_its_elements_as_the_declared_type() {
         let body = TyrusString::literal(r#"{"tags": ["1", "2"]}"#);
@@ -1460,8 +1391,6 @@ mod tests {
                 JSON_OK
             );
             let output = tyrus_json_builder_finish(builder);
-            // The number goes back out as the text it came in as: plain
-            // notation, all 34 digits, no `f64` in the middle.
             assert_eq!(
                 text(&output).unwrap(),
                 r#"{"amount": 0.1000000000000000000000000000000001}"#

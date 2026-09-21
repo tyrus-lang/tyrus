@@ -1,14 +1,3 @@
-//! Native AVL tree runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusAvlTree` allocations.
-//! `insert`/`contains` receive a pointer to `element_size` bytes describing one
-//! element; the bytes are copied into the tree, so the caller retains ownership
-//! of its buffer. Duplicate keys are ignored: inserting an existing key leaves
-//! the tree unchanged.
-
-/// Opaque AVL tree handle shared with generated code through a raw pointer.
 pub struct TyrusAvlTree {
     root: Option<Box<AvlNode>>,
     len: usize,
@@ -150,10 +139,6 @@ fn avl_contains(
     }
 }
 
-/// Creates a new empty AVL tree.
-///
-/// `element_size` is the size in bytes of each element.
-/// `compare` is an optional comparison function: returns > 0 if a > b, < 0 if a < b, 0 if equal.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_avl_tree_new(
     element_size: usize,
@@ -168,7 +153,6 @@ pub unsafe extern "C" fn tyrus_avl_tree_new(
     Box::into_raw(tree)
 }
 
-/// Inserts a copy of the element. Duplicates are ignored.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_avl_tree_insert(tree: *mut TyrusAvlTree, element: *const u8) {
     let tree = &mut *tree;
@@ -185,7 +169,6 @@ pub unsafe extern "C" fn tyrus_avl_tree_insert(tree: *mut TyrusAvlTree, element:
     }
 }
 
-/// Returns true if the tree contains the given element.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_avl_tree_contains(
     tree: *const TyrusAvlTree,
@@ -201,19 +184,16 @@ pub unsafe extern "C" fn tyrus_avl_tree_contains(
     avl_contains(&tree.root, key, compare)
 }
 
-/// Returns the number of distinct elements in the tree.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_avl_tree_len(tree: *const TyrusAvlTree) -> usize {
     (*tree).len
 }
 
-/// Returns true if the tree is empty.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_avl_tree_is_empty(tree: *const TyrusAvlTree) -> bool {
     (*tree).len == 0
 }
 
-/// Frees the tree and all of its nodes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_avl_tree_free(tree: *mut TyrusAvlTree) {
     if !tree.is_null() {

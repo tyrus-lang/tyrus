@@ -377,9 +377,6 @@ fn keeps_stored_borrows_until_binding_leaves_scope() {
 
 #[test]
 fn releases_stored_borrows_after_their_last_use() {
-    // Non-lexical lifetimes: the borrow ends where `borrowed` stops being
-    // mentioned, not at the closing brace. Nothing reads the reference after
-    // the assignment, so nothing can observe a stale one.
     let errors = errors_for(
         r#"
             const main = (): void => {
@@ -395,11 +392,6 @@ fn releases_stored_borrows_after_their_last_use() {
 
 #[test]
 fn keeps_a_borrow_alive_through_a_later_loop() {
-    // The last mention is inside the loop body, and the body runs again after
-    // the assignment. Shortening the borrow to "the assignment comes after the
-    // declaration textually" would accept this; liveness must see the whole
-    // loop as one statement of the enclosing block, which keeps the borrow live
-    // across it.
     let errors = errors_for(
         r#"
             const main = (): void => {
@@ -424,9 +416,6 @@ fn keeps_a_borrow_alive_through_a_later_loop() {
 
 #[test]
 fn keeps_a_borrow_alive_while_a_closure_still_captures_it() {
-    // The only mention after the assignment is inside a closure body. A walker
-    // that stopped at the closure boundary would end the borrow too early and
-    // accept this.
     let errors = errors_for(
         r#"
             const main = (): void => {
@@ -450,11 +439,6 @@ fn keeps_a_borrow_alive_while_a_closure_still_captures_it() {
 
 #[test]
 fn keeps_a_borrow_alive_while_a_closure_declared_earlier_still_holds_it() {
-    // The mirror of the test above, and the one that catches the harder bug:
-    // here the closure is created *before* the assignment, so the last textual
-    // mention of `borrowed` comes first and a purely textual liveness would
-    // have released the borrow and accepted this. `show` carries the reference
-    // to its own last use, and the borrow has to live that far.
     let errors = errors_for(
         r#"
             const main = (): void => {
@@ -478,10 +462,6 @@ fn keeps_a_borrow_alive_while_a_closure_declared_earlier_still_holds_it() {
 
 #[test]
 fn keeps_a_borrow_alive_until_scope_exit_when_a_defer_reads_it() {
-    // A `defer` body runs on the way out of the block, not where it is written.
-    // Counting its mentions at the defer's own index would release the borrow
-    // before the assignment below, and the finalizer would then read through a
-    // reference to a value that had been replaced.
     let errors = errors_for(
         r#"
             function work(): void {
@@ -505,8 +485,6 @@ fn keeps_a_borrow_alive_until_scope_exit_when_a_defer_reads_it() {
 
 #[test]
 fn a_defer_that_does_not_read_the_borrow_still_releases_it() {
-    // The other half: pinning to scope exit applies to what the finalizer
-    // actually names, not to every binding alive when a `defer` appears.
     let errors = errors_for(
         r#"
             function work(): void {
@@ -526,17 +504,6 @@ fn a_defer_that_does_not_read_the_borrow_still_releases_it() {
 
 #[test]
 fn accepts_borrow_that_ends_before_await_without_a_nested_block() {
-    // The same shortening applies to the `await` rule: a borrow whose last
-    // mention precedes the suspension point is not held across it, so the
-    // borrow checker no longer objects to it.
-    //
-    // This is about the borrow checker alone. The program above still does not
-    // compile end to end, because a separate rule in the type checker
-    // (`async-owned-local-unsupported`) rejects any non-Copy local declared
-    // before the last lowerable `await` on the grounds that the async frame has
-    // nowhere to store it, a positional rule that shares a contract with code
-    // generation and knows nothing about liveness. Relaxing it the same way is
-    // a change to that contract, not to this file.
     let errors = errors_for(
         r#"
             async function main(ready: Promise<void>): Promise<void> {
@@ -760,8 +727,6 @@ fn switch_break_prevents_a_false_fallthrough_move_error() {
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
 }
 
-// ── Closure capture tests ─────────────────────────────────────────────────────
-
 #[test]
 fn rejects_use_of_non_copy_after_escaping_closure_capture() {
     let errors = errors_for(
@@ -928,7 +893,6 @@ fn finally_body_is_checked() {
 
 #[test]
 fn tuple_of_copy_types_is_copy_not_moved() {
-    // `[i32, i32]` is Copy (like Rust `(i32, i32)`): the source stays usable.
     let errors = errors_for(
         "const a: [i32, i32] = [1, 2]; const b: [i32, i32] = a; console.log(a[0]); console.log(b[0]);",
     );
@@ -937,7 +901,6 @@ fn tuple_of_copy_types_is_copy_not_moved() {
 
 #[test]
 fn tuple_with_non_copy_element_moves() {
-    // A tuple containing a `string` moves; using it after the move is an error.
     let errors = errors_for(
         "const a: [i32, string] = [1, \"x\"]; const b: [i32, string] = a; console.log(a[1]);",
     );
@@ -998,8 +961,6 @@ fn returning_non_copy_result_moves_parameter() {
 
 #[test]
 fn call_returning_a_function_stays_callable_without_an_annotation() {
-    // `const add5 = makeAdder(5)` used to be rejected as "not callable": the
-    // binding inferred no function type from the call, so invoking it failed.
     let errors = errors_for(
         "const makeAdder = (base: i32): (value: i32) => i32 => { return (value: i32): i32 => base + value; };\
          const main = (): void => { const add5 = makeAdder(5); console.log(add5(3)); };",
@@ -1029,10 +990,6 @@ fn native_promise_static_methods_are_not_treated_as_undeclared_variables() {
 
 #[test]
 fn chained_comparison_reads_a_non_copy_middle_term_only_once() {
-    // `b` (a non-Copy `string`) takes part in both `a === b` and `b === c`.
-    // Codegen emits it exactly once and reuses the value for both
-    // comparisons, so the borrow checker must not treat the second use as a
-    // read-after-move just because `b` appears twice in the chain.
     let errors = errors_for(
         "const main = (): void => { \
             const a: string = \"x\"; \
@@ -1144,8 +1101,6 @@ fn a_move_on_one_branch_counts_after_the_branch() {
 
 #[test]
 fn moving_a_binding_from_outside_a_loop_is_refused() {
-    // The body runs again with the value already moved: both passes released
-    // the same buffer, and the program hung without printing anything.
     let errors = errors_for(
         "const main = (): void => { const names: string[] = [\"a\"]; let round: i32 = 0; while (round < 2) { const taken: string[] = names; round += 1; } };",
     );

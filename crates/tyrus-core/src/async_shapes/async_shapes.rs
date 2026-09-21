@@ -1,10 +1,3 @@
-//! Shape predicates over `await` inside an expression.
-//!
-//! The analyzer decides whether a suspension has a lowering, and code generation
-//! then produces it. When each side answers with its own copy of the rule they
-//! drift, and the program type-checks but fails to build, so both read the rules
-//! from here.
-
 use crate::ast::{BinOp, Expr, ExprKind, TemplatePart};
 use crate::span::Span;
 
@@ -355,10 +348,6 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
     }
 }
 
-/// Whether a loop condition suspends through an `await` nested inside it, rather
-/// than being the `await` itself. The suspension must be the first thing the
-/// condition evaluates: everything before it would otherwise run *after* the
-/// promise was created, which is not the order the source asks for.
 pub fn nested_condition_await(condition: &Expr) -> Option<&Expr> {
     if matches!(condition.kind(), ExprKind::Await(_)) {
         return None;
@@ -385,9 +374,6 @@ pub fn nested_condition_await(condition: &Expr) -> Option<&Expr> {
     Some(only)
 }
 
-/// A short-circuiting `guard && continuation` whose continuation has one
-/// lowerable nested await. The guard must run before the dependency is created;
-/// when false, the loop exits without suspending.
 pub fn guarded_nested_condition_await(condition: &Expr) -> Option<(&Expr, &Expr, &Expr)> {
     let ExprKind::BinOp {
         op: BinOp::And,

@@ -38,9 +38,6 @@ const COMMANDS: &[&str] = &[
     "exit", "quit", "q",
 ];
 
-/// The control keywords of the language. Every token-style match in this list
-/// is a dedicated lexer token except `when`, which is a match-arm keyword that
-/// lexes as an identifier and is colored in [`ident_style`].
 const CONTROL_KEYWORDS: &[&str] = &[
     "as", "async", "break", "case", "catch", "continue", "default", "do", "else", "export",
     "finally", "for", "from", "function", "if", "import", "in", "match", "of", "return", "switch",
@@ -51,42 +48,22 @@ fn is_control_keyword(word: &str) -> bool {
     CONTROL_KEYWORDS.contains(&word)
 }
 
-// The palette is the exact 24-bit RGB of the classic Monokai color scheme
-// (as shipped by VS Code's "Monokai" theme), not an approximation from the
-// 16-color ANSI palette: truecolor is effectively universal in terminals
-// today (iTerm2, Windows Terminal, GNOME Terminal, Alacritty, kitty, VS
-// Code's own integrated terminal, ...), so matching the editor exactly costs
-// nothing in practice.
-// Monokai has no fine-grained sub-rule for `keyword.control.*`,
-// `keyword.operator.*`, `keyword.other.*` or `storage.modifier.*`: they all
-// fall back to its single generic `keyword`/`storage` rule, which is this
-// same pink/red. Only `storage.type.*` gets its own (cyan) rule.
-const CONTROL_KEYWORD_COLOR: Color = Color::Rgb(0xF9, 0x26, 0x72); // keyword.* / storage.modifier.* (pink/red)
-const KEYWORD_COLOR: Color = Color::Rgb(0x66, 0xD9, 0xEF); // storage.type.* (cyan)
-const STRING_COLOR: Color = Color::Rgb(0xE6, 0xDB, 0x74); // string (yellow)
-const REGEX_COLOR: Color = STRING_COLOR; // string.regexp (Monokai does not special-case regex)
-const NUMBER_COLOR: Color = Color::Rgb(0xAE, 0x81, 0xFF); // constant.numeric / constant.language (purple)
-const FUNCTION_COLOR: Color = Color::Rgb(0xA6, 0xE2, 0x2E); // entity.name.function (green)
-const IDENTIFIER_COLOR: Color = Color::Rgb(0xF8, 0xF8, 0xF2); // variable (off-white)
-const OPERATOR_COLOR: Color = CONTROL_KEYWORD_COLOR; // keyword.operator.* (same pink/red as control keywords)
-const COMMENT_COLOR: Color = Color::Rgb(0x88, 0x84, 0x6F); // comment (gray)
-/// VS Code's default bracket-pair-colorization cycle
-/// (`editorBracketHighlight.foreground1/2/3`). This is a core editor
-/// feature independent of the color theme, so it stays the same under
-/// Monokai as under any other theme. Indexed by nesting depth modulo 3,
-/// matching the editor's own cycling behavior for deeply nested brackets.
+const CONTROL_KEYWORD_COLOR: Color = Color::Rgb(0xF9, 0x26, 0x72);
+const KEYWORD_COLOR: Color = Color::Rgb(0x66, 0xD9, 0xEF);
+const STRING_COLOR: Color = Color::Rgb(0xE6, 0xDB, 0x74);
+const REGEX_COLOR: Color = STRING_COLOR;
+const NUMBER_COLOR: Color = Color::Rgb(0xAE, 0x81, 0xFF);
+const FUNCTION_COLOR: Color = Color::Rgb(0xA6, 0xE2, 0x2E);
+const IDENTIFIER_COLOR: Color = Color::Rgb(0xF8, 0xF8, 0xF2);
+const OPERATOR_COLOR: Color = CONTROL_KEYWORD_COLOR;
+const COMMENT_COLOR: Color = Color::Rgb(0x88, 0x84, 0x6F);
 const BRACKET_COLORS: [Color; 3] = [
-    Color::Rgb(0xFF, 0xD7, 0x00), // gold
-    Color::Rgb(0xDA, 0x70, 0xD6), // orchid
-    Color::Rgb(0x17, 0x9F, 0xFF), // blue
+    Color::Rgb(0xFF, 0xD7, 0x00),
+    Color::Rgb(0xDA, 0x70, 0xD6),
+    Color::Rgb(0x17, 0x9F, 0xFF),
 ];
-/// Template interpolation marker (`${` / `}`), matching the editor's
-/// `punctuation.section.embedded` (same pink/red as `keyword.*`).
 const INTERPOLATION_COLOR: Color = CONTROL_KEYWORD_COLOR;
 
-/// The bracket color for a given nesting depth (1 = outermost), cycling
-/// through [`BRACKET_COLORS`] the way VS Code's bracket-pair-colorization
-/// does for deeply nested brackets.
 fn bracket_color(depth: usize) -> Color {
     BRACKET_COLORS[depth.saturating_sub(1) % BRACKET_COLORS.len()]
 }
@@ -95,15 +72,11 @@ struct TyrusHighlighter;
 
 impl Highlighter for TyrusHighlighter {
     fn highlight(&self, line: &str, _cursor: usize) -> StyledText {
-        // A line that opens with `:name` is a REPL meta-command, not code.
         if line.trim_start().starts_with(':') {
             return command_highlight(line);
         }
         match lex_spanned(line) {
             Ok(tokens) => lexed_highlight(line, &tokens),
-            // The line is not finished code yet (an unterminated string or
-            // template, for example): fall back to a lenient character scan so
-            // partial input keeps its colors while being typed.
             Err(_) => fallback_highlight(line),
         }
     }
@@ -131,9 +104,6 @@ fn command_highlight(line: &str) -> StyledText {
     styled
 }
 
-/// Highlights `line` from its lexer tokens. The lexer skips whitespace and
-/// comments, so every range the tokens do not cover is a comment gap (or plain
-/// whitespace) and is styled as such.
 fn lexed_highlight(line: &str, tokens: &[(Token, Range<usize>)]) -> StyledText {
     let depths = bracket_depths(tokens);
     let mut styled = StyledText::new();
@@ -159,8 +129,6 @@ fn lexed_highlight(line: &str, tokens: &[(Token, Range<usize>)]) -> StyledText {
     styled
 }
 
-/// Nesting depth (1-based) of each bracket token, so brackets can cycle
-/// through [`BRACKET_COLORS`] by depth. Non-bracket tokens get depth 0.
 fn bracket_depths(tokens: &[(Token, Range<usize>)]) -> Vec<usize> {
     let mut depths = vec![0; tokens.len()];
     let mut depth = 0usize;
@@ -180,9 +148,6 @@ fn bracket_depths(tokens: &[(Token, Range<usize>)]) -> Vec<usize> {
     depths
 }
 
-/// Pushes the styled segment for one token, splitting template literals so the
-/// `${` interpolation marker renders red, and typed numeric literals so the
-/// type suffix renders like a type keyword.
 fn push_token(
     line: &str,
     token: &Token,
@@ -199,8 +164,6 @@ fn push_token(
         | Token::TypedFloatLit((_, ty)) => {
             push_typed_numeric(line, range, numeric_type_suffix_len(ty), styled)
         }
-        // `DecimalLit` is only ever lexed with its one-character `d`/`D`
-        // suffix (see `crates/tyrus-core/src/lexer/lexer.rs`'s `DecimalLit` regex).
         Token::DecimalLit(_) => push_typed_numeric(line, range, 1, styled),
         _ => styled.push((
             token_style(token, index, tokens, depth),
@@ -209,9 +172,6 @@ fn push_token(
     }
 }
 
-/// Byte length of the type suffix the lexer requires for a typed
-/// integer/float literal (`5u32`, `3.14f64`, ...), mirroring
-/// `numeric_suffix` in `crates/tyrus-core/src/lexer/lexer.rs`.
 fn numeric_type_suffix_len(ty: &Type) -> usize {
     match ty {
         Type::U8 | Type::I8 => 2,
@@ -229,10 +189,6 @@ fn numeric_type_suffix_len(ty: &Type) -> usize {
     }
 }
 
-/// Splits a typed numeric literal into digits and type suffix, matching the
-/// grammar's two-scope capture (`constant.numeric.*` for the digits,
-/// `storage.type` for the suffix): the digits render like plain numbers
-/// (purple), the suffix renders like a type keyword (cyan).
 fn push_typed_numeric(
     line: &str,
     range: &Range<usize>,
@@ -247,12 +203,6 @@ fn push_typed_numeric(
     }
 }
 
-/// Splits a template literal on `${...}` interpolations: the `${`/`}`
-/// markers render in `INTERPOLATION_COLOR`, the surrounding text stays a
-/// string color, and the interpolated expression itself is re-lexed and
-/// highlighted as real code (mirroring `Parser::parse_template_literal` in
-/// `crates/tyrus-core/src/parser/parser.rs`, including its brace-depth and
-/// quote-aware scan for the matching `}` and its `\` escape handling).
 fn push_template(line: &str, range: &Range<usize>, styled: &mut StyledText) {
     let text = &line[range.clone()];
     let bytes = text.as_bytes();
@@ -304,9 +254,6 @@ fn push_template(line: &str, range: &Range<usize>, styled: &mut StyledText) {
     }
 }
 
-/// Highlights the source inside a `${...}` interpolation as real code,
-/// falling back to a plain string color if it does not lex cleanly yet
-/// (e.g. while it is still being typed).
 fn push_interpolation_body(body: &str, styled: &mut StyledText) {
     match lex_spanned(body) {
         Ok(tokens) => styled.buffer.extend(lexed_highlight(body, &tokens).buffer),
@@ -314,7 +261,6 @@ fn push_interpolation_body(body: &str, styled: &mut StyledText) {
     }
 }
 
-/// Styles the part of the line the lexer skipped: whitespace and comments.
 fn style_gap(line: &str, range: Range<usize>, styled: &mut StyledText) {
     let gap = &line[range];
     let mut start = 0;
@@ -328,7 +274,6 @@ fn style_gap(line: &str, range: Range<usize>, styled: &mut StyledText) {
             (None, _) => false,
         };
         if line_first {
-            // A line comment runs to the end of the line.
             let line_start = line_comment.expect("line_first implies a line comment");
             if line_start > 0 {
                 styled.push((Style::new(), rest[..line_start].to_string()));
@@ -369,15 +314,8 @@ fn token_style(
     depth: usize,
 ) -> Style {
     match token {
-        // `true`/`false`/`null` are `constant.numeric.boolean`/`.null` in the
-        // grammar, matched by the theme's generic `constant.numeric` rule.
         Token::True | Token::False | Token::Null => Style::new().fg(NUMBER_COLOR),
-        // `None` has no dedicated grammar rule yet, so the editor renders it
-        // as a plain identifier.
         Token::None => Style::new().fg(IDENTIFIER_COLOR),
-        // `DecimalLit`/`TypedUIntLit`/`TypedIntLit`/`TypedFloatLit` are
-        // intercepted by `push_token` before reaching here, since their type
-        // suffix needs its own (cyan) color.
         Token::IntLit(_)
         | Token::IntOverflowLit(_)
         | Token::FloatLit(_)
@@ -389,7 +327,6 @@ fn token_style(
         | Token::TypedFloatLit(_) => Style::new().fg(NUMBER_COLOR),
         Token::StringLit(_) | Token::TemplateLit(_) => Style::new().fg(STRING_COLOR),
         Token::RegexLit(_) => Style::new().fg(REGEX_COLOR),
-        // Primitive types (`storage.type` in the TextMate grammar)
         Token::TyI8
         | Token::TyI16
         | Token::TyI32
@@ -412,8 +349,6 @@ fn token_style(
         | Token::TyVoid
         | Token::TyUnknown
         | Token::TyNever => Style::new().fg(KEYWORD_COLOR),
-        // Control keywords (`keyword.control.*` in the grammar), including the
-        // `import`/`export` family and `function`/`async`
         Token::If
         | Token::Else
         | Token::Return
@@ -445,19 +380,12 @@ fn token_style(
         | Token::Function
         | Token::Comptime
         | Token::Async => Style::new().fg(CONTROL_KEYWORD_COLOR),
-        // Declaration/storage keywords and the arrow (`storage.type.*` /
-        // `storage.type.function.arrow` in the grammar)
         Token::Const | Token::Let | Token::Interface | Token::Enum | Token::Type | Token::Arrow => {
             Style::new().fg(KEYWORD_COLOR)
         }
-        // `at`/`typeof`/`await` fall through to the grammar's generic
-        // `keyword.other`/`keyword.operator.expression` rule, and
-        // `extends`/`readonly` are `storage.modifier`, both resolve to the
-        // theme's generic (pink) rule, same as control keywords.
         Token::At | Token::Typeof | Token::Await | Token::Extends | Token::Readonly => {
             Style::new().fg(CONTROL_KEYWORD_COLOR)
         }
-        // Operators, including the `and`/`or`/`not` word operators
         Token::EqEqEq
         | Token::NotEqEq
         | Token::Eq
@@ -505,36 +433,24 @@ fn token_style(
         | Token::Ellipsis
         | Token::DotDotEq
         | Token::DotDot => Style::new().fg(OPERATOR_COLOR),
-        // Brackets cycle through VS Code's bracket-pair-colorization palette.
         Token::LParen
         | Token::RParen
         | Token::LBrace
         | Token::RBrace
         | Token::LBracket
         | Token::RBracket => Style::new().fg(bracket_color(depth)),
-        // `:` matches the grammar's `keyword.control.type.annotation` /
-        // generic operator rule (pink), unlike the other plain punctuation
-        // below which has no grammar rule and stays the default foreground.
         Token::Colon => Style::new().fg(CONTROL_KEYWORD_COLOR),
-        // Plain punctuation
         Token::Dot | Token::Comma | Token::Semicolon | Token::AtSign => Style::new(),
         Token::Ident(name) => ident_style(name, index, tokens),
-        // Skipped by the lexer (never produced by `lex_spanned`), present only
-        // to keep the match exhaustive.
         Token::LineComment | Token::BlockComment | Token::Whitespace => Style::new(),
     }
 }
 
 fn ident_style(name: &str, index: usize, tokens: &[(Token, Range<usize>)]) -> Style {
-    // `when` lexes as an identifier but is a match-arm control keyword.
     if is_control_keyword(name) {
         return Style::new().fg(CONTROL_KEYWORD_COLOR);
     }
     let previous_is_dot = matches!(tokens.get(index.wrapping_sub(1)), Some((Token::Dot, _)));
-    // Words reserved for future features are `keyword.other.reserved` in the
-    // grammar (the theme's generic, pink `keyword` rule), unless they appear
-    // as a member after `.` (mirroring the grammar's reserved rule, which
-    // also skips member access).
     if is_reserved_future(name) && !previous_is_dot {
         return Style::new().fg(CONTROL_KEYWORD_COLOR);
     }
@@ -547,7 +463,6 @@ fn ident_style(name: &str, index: usize, tokens: &[(Token, Range<usize>)]) -> St
     }
 }
 
-/// Lenient character scanner used while the line is still incomplete code.
 fn fallback_highlight(line: &str) -> StyledText {
     let mut styled = StyledText::new();
     let chars: Vec<char> = line.chars().collect();
@@ -660,7 +575,6 @@ impl ReplCompleter {
         Self { buffer }
     }
 
-    /// Analyzes the session buffer, if it already holds any code.
     fn buffer_analysis(&self) -> Option<analysis::DocumentAnalysis> {
         let locked = self.buffer.lock().ok()?;
         if locked.is_empty() {
@@ -671,30 +585,16 @@ impl ReplCompleter {
 }
 
 impl ReplCompleter {
-    /// The suggestions themselves, separate from the trait method that hands
-    /// them to the line editor.
-    ///
-    /// `Completer::complete` answers with a `CompletionResult`, which also
-    /// carries whether the set is final and what prefix it was computed
-    /// against, reedline can now ask for completions without blocking. None of
-    /// that concerns the tyrus side, which computes synchronously and always
-    /// has a final answer, and the tests want the suggestions rather than the
-    /// wrapper. So the work stays here and the trait impl is the adapter.
     pub(crate) fn suggestions_for(&mut self, line: &str, pos: usize) -> Vec<Suggestion> {
         let line_before = &line[..pos];
         let trimmed = line_before.trim_start();
 
-        // If the line (before cursor) starts with ':', complete as a command
         if let Some(cmd_line) = trimmed.strip_prefix(':') {
             let leading = line_before.len() - trimmed.len();
             let cmd_word = cmd_line.split_whitespace().next().unwrap_or("");
             let after_cmd = cmd_line.trim_start_matches(cmd_word).trim_start();
 
-            // If there's already a token after the command word → file-path completion
             if !cmd_word.is_empty() && !after_cmd.is_empty() {
-                // `:load` takes a project file; `:save` takes a bare session
-                // name; `:restore` a session name or a file path; `:delete` a
-                // bare session name.
                 let file_cmds = ["load", "restore"];
                 let session_cmds = ["restore", "delete"];
                 if file_cmds.contains(&cmd_word) || session_cmds.contains(&cmd_word) {
@@ -702,7 +602,6 @@ impl ReplCompleter {
                     if file_cmds.contains(&cmd_word) {
                         suggestions.extend(complete_path(after_cmd, pos));
                     }
-                    // `:restore`/`:delete` also complete the names of saved sessions.
                     if session_cmds.contains(&cmd_word) {
                         suggestions.extend(complete_saved_sessions(
                             after_cmd,
@@ -715,7 +614,6 @@ impl ReplCompleter {
                 return vec![];
             }
 
-            // Complete the command name itself
             let prefix = cmd_word;
             let span_start = leading;
             return COMMANDS
@@ -734,18 +632,13 @@ impl ReplCompleter {
                 .collect();
         }
 
-        // Inside `receiver.` complete the receiver's members (console methods,
-        // session enums, imported native enums); otherwise suggest keywords,
-        // types, and symbols from the buffer.
         if let Some((receiver, partial)) = member_context(trimmed) {
             let analysis = self.buffer_analysis();
             return member_completions(receiver, partial, analysis.as_ref(), pos);
         }
 
-        // Code context: suggest keywords, types, and symbols from the buffer
         let mut suggestions = code_completions(trimmed, pos);
 
-        // Add symbols from the session buffer if we have enough context
         if trimmed.len() >= 2 {
             if let Ok(locked) = self.buffer.lock() {
                 if !locked.is_empty() {
@@ -765,9 +658,6 @@ impl Completer for ReplCompleter {
     }
 }
 
-/// Splits a member-access suffix (`console.`, `console.l`, `enum?.m`) into the
-/// receiver and the member prefix being typed. Returns `None` when the input is
-/// not in member-access context.
 fn member_context(trimmed: &str) -> Option<(&str, &str)> {
     let bytes = trimmed.as_bytes();
     let mut end = bytes.len();
@@ -797,7 +687,6 @@ fn member_context(trimmed: &str) -> Option<(&str, &str)> {
     Some((receiver, partial))
 }
 
-/// Completes the members of `receiver` filtered by the `partial` prefix.
 fn member_completions(
     receiver: &str,
     partial: &str,
@@ -887,7 +776,6 @@ fn add_symbol_completions(
     trimmed: &str,
     pos: usize,
 ) {
-    // Find the partial word the cursor is on
     let word_start = trimmed
         .rfind(|c: char| !c.is_alphanumeric() && c != '_')
         .map(|i| i + 1)
@@ -934,7 +822,6 @@ fn code_completions(trimmed: &str, pos: usize) -> Vec<Suggestion> {
         return vec![];
     }
 
-    // Find the partial word the cursor is on
     let word_start = trimmed
         .rfind(|c: char| !c.is_alphanumeric() && c != '_')
         .map(|i| i + 1)
@@ -946,9 +833,6 @@ fn code_completions(trimmed: &str, pos: usize) -> Vec<Suggestion> {
 
     let word_abs_start = pos - trimmed.len() + word_start;
 
-    // Active keywords, primitive types, and literal keywords come from
-    // `tyrus_core::keywords` (the single source also used for the editor
-    // artifacts), so the REPL never drifts from the language.
     let mut suggestions: Vec<Suggestion> = ACTIVE_KEYWORDS
         .iter()
         .filter(|k| !PRIMITIVE_TYPES.contains(k) && !LITERAL_KEYWORDS.contains(k))
@@ -1001,7 +885,6 @@ fn code_completions(trimmed: &str, pos: usize) -> Vec<Suggestion> {
 fn complete_path(partial: &str, pos: usize) -> Vec<Suggestion> {
     let path_start = pos - partial.len();
 
-    // Use the directory part of partial for listing, the file part for filtering
     let (dir_part, file_prefix) = match std::path::Path::new(partial).parent() {
         Some(p) if !p.as_os_str().is_empty() => {
             let dir = p.to_string_lossy().to_string();
@@ -1053,8 +936,6 @@ fn complete_path(partial: &str, pos: usize) -> Vec<Suggestion> {
         .collect()
 }
 
-/// Completions for the names of saved sessions (`.tyr` files in the sessions
-/// directory), used by `:restore`.
 fn complete_saved_sessions(partial: &str, pos: usize, dir: &Path) -> Vec<Suggestion> {
     let span_start = pos - partial.len();
     let Ok(entries) = fs::read_dir(dir) else {
@@ -1089,10 +970,6 @@ struct ReplPrompt {
     continuation: bool,
 }
 
-/// Keeps input in the same raw, LF-to-CR-normalizing mode between line reads.
-/// Reedline otherwise restores canonical mode while the host evaluates a line,
-/// allowing input received in that interval to be converted and later batched
-/// as Ctrl+J submissions. The original attributes are restored on every exit.
 #[cfg(unix)]
 struct ReplTerminalMode {
     fd: std::os::fd::RawFd,
@@ -1116,12 +993,6 @@ impl ReplTerminalMode {
     }
 }
 
-/// Enables raw input without changing terminal output processing.
-///
-/// `cfmakeraw` clears `c_oflag`, including `OPOST`. That makes a newline move
-/// down without returning to column zero, which garbles the multi-line banner
-/// and every subsequent REPL message. The REPL needs raw input only, so retain
-/// the terminal's existing output flags.
 #[cfg(unix)]
 fn raw_input_attributes(original: libc::termios) -> libc::termios {
     let mut active = original;
@@ -1148,32 +1019,6 @@ impl ReplTerminalMode {
     }
 }
 
-/// Reads one line without letting reedline collapse a raw LF-delimited burst.
-///
-/// In raw mode crossterm exposes LF as Ctrl+J. Reedline's Emacs mode maps that
-/// key to Submit, but its input batcher only stops collecting at a CR-derived
-/// Enter event. A burst containing several LF-delimited lines is consequently
-/// parsed as one batch, and processing the first Submit drops the rest. Enabling
-/// the terminal's NL-to-CR input mapping makes both submission paths reach the
-/// batcher as Enter without changing interactive Ctrl+J behavior.
-///
-/// # This is one of two halves, and neither covers the other
-///
-/// This one handles input that is *already* LF: a paste into a terminal without
-/// bracketed-paste support. [`ReplTerminalMode`] handles input that only
-/// becomes LF on the way in, while a line is being evaluated, reedline has
-/// restored canonical mode, where `ICRNL` is on by default and rewrites every
-/// arriving CR into LF. Anything typed during an evaluation therefore reaches
-/// the next read as Ctrl+J and hits the same batcher defect, even though the
-/// terminal sent CR. Holding the mode across evaluations is what stops that.
-///
-/// The two are easy to mistake for one because they end at the same symptom.
-/// Removing this call leaves a burst of LF lines broken; removing
-/// [`ReplTerminalMode`] leaves ordinary typing during an evaluation broken, and
-/// that one only shows up when an evaluation is slow enough for a key to land
-/// inside it, a loaded machine is enough. Both were verified by reverting each
-/// on its own: without this call one test fails and the other forty-three pass;
-/// the ICRNL rewrite was confirmed by reading the flag back from a fresh pty.
 fn read_repl_line(editor: &mut Reedline, prompt: &dyn Prompt) -> std::io::Result<Signal> {
     terminal::enable_raw_mode()?;
     if let Err(error) = map_line_feed_to_carriage_return() {
@@ -1229,35 +1074,18 @@ impl Prompt for ReplPrompt {
     }
 }
 
-/// The outcome of previewing the accumulated REPL input with the real parser.
 #[derive(Debug)]
 enum InputStatus {
-    /// The input parses as a complete program and can be evaluated.
     Ready,
-    /// The input is an incomplete prefix that more lines may complete.
     Incomplete,
-    /// The input has a genuine parse error that more input cannot fix.
     Error(String),
 }
 
-/// Whether a parse error happened because the input ran out mid-construct (an
-/// incomplete prefix) rather than because of a wrong token.
-///
-/// The parser answers this structurally, in `ParseError::at_end_of_input`. It
-/// used to be answered here by searching the message for `found EOF`, which
-/// made diagnostic wording load bearing without saying so anywhere: renaming
-/// that message to `found end of file` turned every continuation prompt in the
-/// REPL into an error, and only the test suite noticed.
 fn eof_error(error: &ParseError) -> bool {
     error.at_end_of_input
 }
 
-/// Previews the accumulated input with the real parser, so a genuine parse
-/// error (for example a stray `;` inside an unclosed call) is reported
-/// immediately instead of leaving the prompt waiting on a continuation line.
 fn input_status(source: &str) -> InputStatus {
-    // The parser only sees well-formed tokens; a lexer failure means the input
-    // is still open (an unterminated string, template or comment).
     let Ok(parser) = Parser::from_source(source) else {
         return InputStatus::Incomplete;
     };
@@ -1275,16 +1103,12 @@ fn history_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".tyrus_repl_history"))
 }
 
-/// Directory where `:save` stores session files, one `.tyr` file per session.
-/// It lives in the user's config directory so sessions survive across REPL
-/// invocations and are independent of the current working directory.
 fn sessions_dir() -> PathBuf {
     directories::BaseDirs::new()
         .map(|d| d.home_dir().join(".tyrus").join("repl"))
         .unwrap_or_else(|| PathBuf::from(".tyrus/repl"))
 }
 
-/// One saved session, described by a `.tyr` file in the sessions directory.
 struct SavedSession {
     name: String,
     path: PathBuf,
@@ -1293,8 +1117,6 @@ struct SavedSession {
     modified: u64,
 }
 
-/// Validates a `:save` argument and returns the target file. Sessions are
-/// stored as `.tyr` files named by the developer in the sessions directory.
 fn session_dest(dir: &Path, name: &str) -> Result<PathBuf, String> {
     if !name.ends_with(".tyr") {
         return Err(":save requires a `.tyr` extension (e.g. `:save session.tyr`)".to_string());
@@ -1308,8 +1130,6 @@ fn session_dest(dir: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(dir.join(name))
 }
 
-/// Resolves a `:restore` argument to a session file in the sessions directory,
-/// appending `.tyr` when the name has no extension.
 fn session_file(dir: &Path, arg: &str) -> PathBuf {
     let name = if arg.ends_with(".tyr") {
         arg.to_string()
@@ -1319,7 +1139,6 @@ fn session_file(dir: &Path, arg: &str) -> PathBuf {
     dir.join(name)
 }
 
-/// Human-friendly age of a file, e.g. `just now`, `5m ago`, `3h ago`, `2d ago`.
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1340,8 +1159,6 @@ fn relative_time(now: u64, epoch_secs: u64) -> String {
     }
 }
 
-/// Renders the `:list` output from the `.tyr` files in the sessions directory,
-/// newest first.
 fn display_sessions(dir: &Path) -> String {
     let mut sessions: Vec<SavedSession> = match fs::read_dir(dir) {
         Ok(entries) => entries
@@ -1349,9 +1166,6 @@ fn display_sessions(dir: &Path) -> String {
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|ext| ext == "tyr"))
             .filter_map(|path| {
-                // Only the byte size and line count are needed, so stream the
-                // file instead of reading it whole: `:list` should stay cheap
-                // even with many large saved sessions.
                 let metadata = fs::metadata(&path).ok()?;
                 let file = fs::File::open(&path).ok()?;
                 let lines = std::io::BufReader::new(file).lines().count();
@@ -1392,9 +1206,6 @@ fn display_sessions(dir: &Path) -> String {
     out
 }
 
-/// Names of top-level variables, functions, and types declared in `source`,
-/// used by `:restore --merge` to detect conflicts with the current session
-/// before executing anything.
 fn declared_names(source: &str) -> std::collections::HashSet<String> {
     analysis::analyze(source)
         .symbols
@@ -1413,7 +1224,6 @@ fn declared_names(source: &str) -> std::collections::HashSet<String> {
         .collect()
 }
 
-/// Wraps the session buffer in a `const main = (): void => { ... };` module.
 fn wrap_buffer(buffer: &str) -> String {
     let mut code = String::new();
     code.push_str("const main = (): void => {\n");
@@ -1432,19 +1242,11 @@ struct Session {
     temp_dir: TempDir,
     temp_path: PathBuf,
     compiler: ReplCompiler,
-    /// The accumulated inputs, one per evaluation. The buffer keeps its text
-    /// form for display/save/restore; the units drive the incremental compile.
     units: Vec<String>,
-    /// Where `:save` stores session `.tyr` files (`~/.tyrus/repl` by default).
-    /// Kept on the session so tests can redirect it away from the user's home
-    /// directory.
     sessions_dir: PathBuf,
-    /// The persistent JIT engine. `None` when it could not be created, in
-    /// which case evaluations fall back to whole-buffer compilation.
     repl: Option<ReplJitSession>,
 }
 
-/// The session state rolled back when an evaluation fails.
 struct Snapshot {
     buffer: String,
     units: Vec<String>,
@@ -1492,12 +1294,9 @@ impl Session {
         self.sync_buffer();
         self.temp_dir = TempDir::new().expect("failed to create temp directory");
         self.temp_path = self.temp_dir.path().to_path_buf();
-        // A fresh session must start from a fresh JIT: the step and symbol
-        // names would otherwise collide with the previous session's modules.
         self.repl = ReplJitSession::new().ok();
     }
 
-    /// Write the transformed source as the entry file, returning its path.
     fn write_entry(&self, source: &str) -> Result<PathBuf, String> {
         let src_dir = self.temp_path.join("src");
         fs::create_dir_all(&src_dir).map_err(|e| format!("failed to create src/: {e}"))?;
@@ -1506,14 +1305,7 @@ impl Session {
         Ok(entry)
     }
 
-    /// Compile the accumulated units once and run the latest step through the
-    /// persistent JIT engine. Declaration-only evaluations are still compiled
-    /// (so invalid code is rejected and symbols are registered) but run nothing.
     fn compile_incremental(&mut self) -> Result<String, String> {
-        // Module-scope declarations are rewritten bare (`let x: <type>;`) and
-        // their initializer runs only in the step; declarations without an
-        // annotation resolve their type from the initializer in the session
-        // context so the emitted module compiles.
         let transform = repl_transform::transform_units(&self.units, |_name, initializer| {
             self.cmd_type(initializer).ok()
         });
@@ -1533,16 +1325,11 @@ impl Session {
         }
     }
 
-    /// Compile and run the current buffer as a whole (used when the persistent
-    /// JIT engine is unavailable).
     fn compile_whole_buffer(&self) -> Result<String, String> {
         let source = wrap_buffer(&self.buffer);
         self.compiler.compile_and_run(&source, &self.temp_path)
     }
 
-    /// Reset the JIT engine so the next evaluation registers the accumulated
-    /// units again from scratch. Used after a JIT-level failure or when the
-    /// buffer was replaced wholesale.
     fn reset_jit(&mut self) {
         self.repl = ReplJitSession::new().ok();
     }
@@ -1570,8 +1357,6 @@ impl Session {
             Err(stderr) => {
                 self.restore_snapshot(saved);
                 if stderr.starts_with("error[jit]") {
-                    // The JIT may have partially absorbed the failed module;
-                    // the next evaluation re-registers every unit from scratch.
                     self.reset_jit();
                 }
                 Err(stderr)
@@ -1624,9 +1409,6 @@ impl Session {
     }
 
     fn cmd_type(&self, expr: &str) -> Result<String, String> {
-        // Analyze the expression in the context of the session buffer so that
-        // symbols declared by earlier evaluations resolve (analyzing the bare
-        // expression leaves every reference `unknown`).
         let mut source = self.buffer.clone();
         source.push('\n');
         source.push_str(&format!("const __tyrus_type_result = {};\n", expr));
@@ -1636,9 +1418,6 @@ impl Session {
                 return Ok(sym.ty.to_string());
             }
         }
-        // The type could not be determined (`unknown`): report diagnostics
-        // inside the wrapped expression, not stale ones from the session
-        // buffer.
         let mut msgs = Vec::new();
         let expr_offset = self.buffer.len() + 1;
         for d in &analysis.diagnostics {
@@ -1678,13 +1457,10 @@ impl Session {
         }
     }
 
-    /// Renders the list of sessions saved via `:save`, newest first.
     fn list(&self) -> String {
         display_sessions(&self.sessions_dir)
     }
 
-    /// Removes a saved session file from the sessions directory. Only bare
-    /// names are accepted so `:delete` can never reach a file outside it.
     fn delete(&self, name: &str) {
         if name.contains('/') || name.contains('\\') {
             eprintln!(
@@ -1707,16 +1483,7 @@ impl Session {
         }
     }
 
-    /// Restores a saved session or file. By default this resets the
-    /// environment first, so the restored code always runs the way it did at
-    /// `:save` time. With `merge`, the current environment is kept and the
-    /// restored code is merged into it; a name already defined in either side
-    /// aborts the whole operation before anything is executed, leaving the
-    /// session unchanged.
     fn restore(&mut self, arg: &str, merge: bool) {
-        // An existing literal path wins (loading a project `.tyr` file);
-        // otherwise the argument names a saved session in the sessions
-        // directory, and `.tyr` is appended when the name has no extension.
         let path = if fs::metadata(arg).is_ok() {
             Cow::Borrowed(arg)
         } else {
@@ -1759,13 +1526,6 @@ impl Session {
         self.replay_source(path.as_ref(), &content, saved);
     }
 
-    /// Replays `content` (read from `path`) the way it was typed: splits it
-    /// into units with the same completeness detection the run loop uses,
-    /// echoes each unit as a `tyrus> ` transcript with syntax highlighting,
-    /// and runs it, so every program output appears right below the line
-    /// that produced it. Used by `:restore` and `:load` alike. On any
-    /// failure, rolls back to `saved` and reports the error, leaving the
-    /// session unchanged.
     fn replay_source(&mut self, path: &str, content: &str, saved: Snapshot) {
         let mut pending = String::new();
         let mut pending_lines: Vec<&str> = Vec::new();
@@ -1800,9 +1560,6 @@ impl Session {
         }
     }
 
-    /// Echoes one restored unit the way it was typed (main prompt on the first
-    /// line, continuation prompt on the rest, syntax-highlighted) and evaluates
-    /// it, returning whether it succeeded.
     fn replay_unit(&mut self, code: &str, lines: &[&str]) -> bool {
         for (index, line) in lines.iter().enumerate() {
             let prompt = if index == 0 { PROMPT_MAIN } else { PROMPT_CONT };
@@ -1888,9 +1645,6 @@ impl Session {
     }
 }
 
-/// The `:help` command list. Descriptions are aligned to the longest command
-/// (`:restore <name|file> [--merge|-m]`), so every description starts at the
-/// same column.
 fn help_lines() -> Vec<String> {
     let commands = [
         (":help", "Show this help"),
@@ -1938,10 +1692,6 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// Resolve module-scope declaration types from the analysis of the
-    /// accumulated units, mirroring `Session::cmd_type` for the transform's
-    /// bare declarations. Test units only use unique global names, so a name
-    /// lookup cannot collide with shadowed locals.
     fn test_type_resolver(units: &[String]) -> impl FnMut(&str, &str) -> Option<String> + '_ {
         let analysis = analysis::analyze(&units.join("\n"));
         move |name, _initializer| {
@@ -2029,8 +1779,8 @@ mod tests {
         let mut c = make_completer();
         let suggestions = c.suggestions_for("  :he", 5);
         assert_eq!(suggestions.len(), 1);
-        assert_eq!(suggestions[0].span.start, 2); // ':' position
-        assert_eq!(suggestions[0].span.end, 5); // cursor position
+        assert_eq!(suggestions[0].span.start, 2);
+        assert_eq!(suggestions[0].span.end, 5);
     }
 
     #[test]
@@ -2087,7 +1837,6 @@ mod tests {
             suggestions[0].description.as_deref(),
             Some("write to stdout")
         );
-        // The span covers only the member prefix, not the `console.` receiver.
         assert_eq!(suggestions[0].span.start, 8);
         assert_eq!(suggestions[0].span.end, 9);
     }
@@ -2111,7 +1860,6 @@ mod tests {
     #[test]
     fn completer_does_not_offer_keywords_inside_member_context() {
         let mut c = make_completer();
-        // Inside `console.` only members are suggested, no `let`/`lo*` keywords.
         let suggestions = c.suggestions_for("console.l", 9);
         assert!(
             suggestions.iter().all(|s| s.value != "let "),
@@ -2176,7 +1924,6 @@ mod tests {
         ));
         let mut c = ReplCompleter::new(buf);
         let suggestions = c.suggestions_for("__", 2);
-        // __tyrus_ symbols should be filtered out
         assert!(
             !suggestions.iter().any(|s| s.value.starts_with("__tyrus")),
             "internal symbols should not appear in completions",
@@ -2291,9 +2038,7 @@ mod tests {
             .iter()
             .map(|line| line.find("  ").unwrap_or(line.len()) + 2)
             .collect();
-        // Every description starts at the same column...
         assert!(columns.iter().all(|c| *c == columns[0]), "{lines:?}");
-        // ...set by the longest command, `:restore <name|file>`.
         assert!(lines
             .iter()
             .any(|l| l.trim_start().starts_with(":restore <name|file>")));
@@ -2301,8 +2046,6 @@ mod tests {
 
     #[test]
     fn delete_removes_saved_session_file() {
-        // A `Session` evaluates through the shared JIT engine, which is not
-        // thread-safe: take the same lock every other test that runs code takes.
         let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
@@ -2310,9 +2053,7 @@ mod tests {
         fs::write(dir.path().join("session.tyr"), "let a = 1;").unwrap();
         session.delete("session.tyr");
         assert!(!dir.path().join("session.tyr").exists());
-        // Deleting a missing session reports the error and does not panic.
         session.delete("session.tyr");
-        // A bare name resolves with the `.tyr` extension appended.
         fs::write(dir.path().join("other.tyr"), "let b = 2;").unwrap();
         session.delete("other");
         assert!(!dir.path().join("other.tyr").exists());
@@ -2330,8 +2071,6 @@ mod tests {
 
         session.restore("state1", false);
 
-        // `y` was declared after the save, so the implicit reset dropped it;
-        // only the restored `x` survives.
         assert!(session.buffer.contains("let x: i32 = 10;"));
         assert!(!session.buffer.contains("let y: i32 = 20;"));
     }
@@ -2349,8 +2088,6 @@ mod tests {
 
         session.restore("state1", true);
 
-        // `x` is defined both in the saved session and the current buffer:
-        // the merge is rejected and the session is left untouched.
         assert_eq!(session.buffer, buffer_before);
     }
 
@@ -2389,8 +2126,6 @@ mod tests {
             .buffer
             .contains("const message: string = \"Hello World\";"));
         assert!(session.buffer.contains("console.log(message);"));
-        // Each statement replays as its own unit, matching `:restore`, rather
-        // than the whole file being pushed as a single incremental step.
         assert_eq!(session.units.len(), 2);
     }
 
@@ -2429,11 +2164,8 @@ mod tests {
 
     #[test]
     fn highlighter_colors_keywords() {
-        // Control keywords render pink/red, matching the editor's `keyword.control`.
         let styled = highlight_line("catch (error: unknown) {");
         assert_eq!(fg_color(&styled, "catch"), Some(CONTROL_KEYWORD_COLOR));
-        // Storage/declaration keywords and primitives render cyan, matching
-        // the editor's `storage.type`.
         assert_eq!(fg_color(&styled, "unknown"), Some(KEYWORD_COLOR));
         assert_eq!(
             fg_color(&highlight_line("try { } finally { }"), "finally"),
@@ -2451,28 +2183,19 @@ mod tests {
             fg_color(&highlight_line("import { x } from \"mod\";"), "from"),
             Some(CONTROL_KEYWORD_COLOR)
         );
-        // `when` lexes as an identifier but is a match-arm control keyword.
         assert_eq!(
             fg_color(&highlight_line("match (v) { when 1 => ok, }"), "when"),
             Some(CONTROL_KEYWORD_COLOR)
         );
-        // `:` is `keyword.control.type.annotation`/the generic operator rule
-        // in the grammar, so it renders pink, not as plain punctuation.
         assert_eq!(fg_color(&styled, ":"), Some(CONTROL_KEYWORD_COLOR));
     }
 
     #[test]
     fn highlighter_colors_keyword_family_edge_cases() {
-        // `=>` is `storage.type.function.arrow` in the grammar (cyan, like
-        // other `storage.type.*`), not an operator.
         assert_eq!(
             fg_color(&highlight_line("const f = () => 1;"), "=>"),
             Some(KEYWORD_COLOR)
         );
-        // `typeof`/`at`/`await`/`extends`/`readonly` fall back to the
-        // grammar's generic `keyword`/`storage.modifier` rule (pink), unlike
-        // `const`/`let`/`interface`/`enum`/`type` which get the more
-        // specific (cyan) `storage.type` rule.
         assert_eq!(
             fg_color(&highlight_line("const t = typeof x;"), "typeof"),
             Some(CONTROL_KEYWORD_COLOR)
@@ -2496,8 +2219,6 @@ mod tests {
             ),
             Some(CONTROL_KEYWORD_COLOR)
         );
-        // `None` has no dedicated grammar rule, so it renders as a plain
-        // identifier, unlike `true`/`false`/`null`.
         assert_eq!(
             fg_color(&highlight_line("const n = None;"), "None"),
             Some(IDENTIFIER_COLOR)
@@ -2520,9 +2241,6 @@ mod tests {
             fg_color(&highlight_line("const c = 'x';"), "'x'"),
             Some(STRING_COLOR)
         );
-        // Template interpolation markers render in the interpolation color,
-        // the interpolated expression is highlighted as real code, and the
-        // surrounding text stays a string.
         let styled = highlight_line("const t = `hi ${name}`;");
         assert_eq!(fg_color(&styled, "`hi "), Some(STRING_COLOR));
         assert_eq!(fg_color(&styled, "${"), Some(INTERPOLATION_COLOR));
@@ -2533,7 +2251,6 @@ mod tests {
             fg_color(&highlight_line("const r = /ab+c/;"), "/ab+c/"),
             Some(REGEX_COLOR)
         );
-        // A comment marker inside a string is not a comment.
         let styled = highlight_line(r#"console.log("// not a comment");"#);
         assert_eq!(
             fg_color(&styled, r#""// not a comment""#),
@@ -2547,26 +2264,16 @@ mod tests {
 
     #[test]
     fn highlighter_colors_template_interpolation() {
-        // `${`/`}` are `punctuation.section.embedded.begin/end` in the
-        // grammar, so both markers use the same interpolation color, not
-        // just the opening one.
         let styled = highlight_line(r#"console.log(`PI = ${y}`);"#);
         assert_eq!(fg_color(&styled, "${"), Some(INTERPOLATION_COLOR));
         assert_eq!(fg_color(&styled, "}"), Some(INTERPOLATION_COLOR));
         assert_eq!(fg_color(&styled, "y"), Some(IDENTIFIER_COLOR));
 
-        // The interpolated expression is real code: calls, numbers, strings
-        // and nested braces inside it all get their normal colors, not the
-        // surrounding string color.
         let styled = highlight_line(r#"`${add(1, "x")}`"#);
         assert_eq!(fg_color(&styled, "add"), Some(FUNCTION_COLOR));
         assert_eq!(fg_color(&styled, "1"), Some(NUMBER_COLOR));
         assert_eq!(fg_color(&styled, r#""x""#), Some(STRING_COLOR));
 
-        // A `}` that closes a nested object literal inside the interpolation
-        // does not end the interpolation early (it cycles the normal bracket
-        // colors, like any other brace in code); only the matching outer `}`
-        // ends it, rendering as the interpolation color.
         let styled = highlight_line(r#"`${f({ a: 1 })}`"#);
         let close_brace_colors: Vec<Color> = styled
             .buffer
@@ -2579,7 +2286,6 @@ mod tests {
             vec![BRACKET_COLORS[1], INTERPOLATION_COLOR]
         );
 
-        // An escaped `\${` is not an interpolation marker.
         let styled = highlight_line(r#"`price: \${amount}`"#);
         assert!(styled.buffer.iter().all(|(_, segment)| segment != "${"));
     }
@@ -2598,8 +2304,6 @@ mod tests {
             fg_color(&highlight_line("const h = 0xFF;"), "0xFF"),
             Some(NUMBER_COLOR)
         );
-        // `true`/`false`/`null` are `constant.numeric.boolean`/`.null` in the
-        // grammar, so they render like numbers, not like keywords.
         let styled = highlight_line("const ok = true;");
         assert_eq!(fg_color(&styled, "true"), Some(NUMBER_COLOR));
         assert_eq!(
@@ -2610,9 +2314,6 @@ mod tests {
 
     #[test]
     fn highlighter_colors_typed_numeric_suffix() {
-        // The type suffix of a typed numeric literal is a separate
-        // `storage.type` capture in the grammar (cyan), distinct from the
-        // digits (`constant.numeric.*`, purple).
         let styled = highlight_line("const x = 5u32;");
         assert_eq!(fg_color(&styled, "5"), Some(NUMBER_COLOR));
         assert_eq!(fg_color(&styled, "u32"), Some(KEYWORD_COLOR));
@@ -2633,8 +2334,6 @@ mod tests {
         assert_eq!(fg_color(&styled, "2"), Some(NUMBER_COLOR));
         assert_eq!(fg_color(&styled, "d"), Some(KEYWORD_COLOR));
 
-        // A hex literal's `f`/`d`-looking digits must not be mistaken for a
-        // type suffix: the whole thing is `constant.numeric`.
         let styled = highlight_line("const x = 0xdeadu32;");
         assert_eq!(fg_color(&styled, "0xdead"), Some(NUMBER_COLOR));
         assert_eq!(fg_color(&styled, "u32"), Some(KEYWORD_COLOR));
@@ -2671,8 +2370,6 @@ mod tests {
 
     #[test]
     fn highlighter_colors_brackets_and_interpolation() {
-        // Brackets cycle through VS Code's bracket-pair-colorization palette
-        // by nesting depth.
         let styled = highlight_line("f(x[y]) { }");
         assert_eq!(fg_color(&styled, "("), Some(BRACKET_COLORS[0]));
         assert_eq!(fg_color(&styled, "["), Some(BRACKET_COLORS[1]));
@@ -2680,7 +2377,6 @@ mod tests {
         assert_eq!(fg_color(&styled, ")"), Some(BRACKET_COLORS[0]));
         assert_eq!(fg_color(&styled, "{"), Some(BRACKET_COLORS[0]));
         assert_eq!(fg_color(&styled, "}"), Some(BRACKET_COLORS[0]));
-        // Nested brackets cycle to the next color in the palette.
         let styled = highlight_line("a((b))");
         let lparen_colors: Vec<Color> = styled
             .buffer
@@ -2702,9 +2398,6 @@ mod tests {
     fn highlighter_colors_reserved_future_keywords() {
         let styled = highlight_line("const class = 1;");
         assert_eq!(fg_color(&styled, "class"), Some(CONTROL_KEYWORD_COLOR));
-        // Reserved words used as members render as plain identifiers
-        // (mirroring the TextMate grammar's `(?<!\.)` skip), even when the
-        // member is a function call.
         let styled = highlight_line("settings.delete");
         assert_eq!(fg_color(&styled, "delete"), Some(IDENTIFIER_COLOR));
     }
@@ -2718,15 +2411,10 @@ mod tests {
 
     #[test]
     fn highlighter_fallback_colors_brackets_and_interpolation() {
-        // Unterminated templates still split `${` markers in the
-        // interpolation color and highlight the (incomplete) expression as
-        // code, even with no closing `}` yet.
         let styled = highlight_line(r#"const t = `hi ${na"#);
         assert_eq!(fg_color(&styled, "`hi "), Some(STRING_COLOR));
         assert_eq!(fg_color(&styled, "${"), Some(INTERPOLATION_COLOR));
         assert_eq!(fg_color(&styled, "na"), Some(IDENTIFIER_COLOR));
-        // Brackets still cycle colors while typing an unterminated string
-        // (which forces the fallback scanner).
         let styled = highlight_line(r#"f((x); "oops"#);
         let lparen_colors: Vec<Color> = styled
             .buffer
@@ -2745,7 +2433,6 @@ mod tests {
             input_status("console.log(numbers[1]);"),
             InputStatus::Ready
         ));
-        // Closing delimiters inside string literals do not confuse the parser.
         assert!(matches!(
             input_status(r#"console.log(")");"#),
             InputStatus::Ready
@@ -2774,10 +2461,6 @@ mod tests {
 
     #[test]
     fn input_status_errors_on_stray_tokens() {
-        // The `;` arrives before the input runs out, so the parser trips on a
-        // token rather than on the end, `Error`, not `Incomplete`. Reaching
-        // `Error` at all is the assertion now: the classification moved into
-        // `ParseError::at_end_of_input`, so there is no message to re-inspect.
         match input_status("console.log(numbers[1];") {
             InputStatus::Error(_) => {}
             other => panic!("expected Error, got {other:?}"),
@@ -2789,11 +2472,6 @@ mod tests {
         ));
     }
 
-    /// REPL incremental semantics regression: every evaluation must print only
-    /// its own output (the old REPL re-ran the whole buffer, so a later
-    /// `console.log` reprinted everything typed before it), declarations must
-    /// persist across evaluations, and a failed evaluation must not corrupt
-    /// the session.
     #[test]
     fn repl_incremental_eval_semantics() {
         let _guard = crate::compile::acquire_jit_lock();
@@ -2819,14 +2497,11 @@ mod tests {
                 let step_symbol = repl_transform::step_symbol(units.len());
                 session.add_and_run(&program, "__repl__", &step_symbol)
             } else {
-                // A declaration-only unit contributes no output, matching
-                // `Session::compile_incremental`.
                 session.add_module(&program, "__repl__")?;
                 Ok(String::new())
             }
         }
 
-        // Each evaluation prints exactly its own output.
         assert_eq!(
             run_step(&mut session, &dir, &mut units, "console.log(1);")
                 .unwrap()
@@ -2846,7 +2521,6 @@ mod tests {
             "3"
         );
 
-        // Declarations persist across evaluations.
         assert_eq!(
             run_step(
                 &mut session,
@@ -2865,7 +2539,6 @@ mod tests {
             "3"
         );
 
-        // A `let` binding is mutable across evaluations.
         run_step(&mut session, &dir, &mut units, "let x: i32 = 5;").unwrap();
         run_step(&mut session, &dir, &mut units, "x = x + 10;").unwrap();
         assert_eq!(
@@ -2875,7 +2548,6 @@ mod tests {
             "15"
         );
 
-        // A failed evaluation rolls back; the session keeps working.
         let err = run_step(&mut session, &dir, &mut units, "let bad: i32 = ;");
         assert!(err.is_err(), "broken input should be rejected");
         units.pop();
@@ -2887,9 +2559,6 @@ mod tests {
         );
     }
 
-    /// `:type` regression: an expression that references symbols declared in
-    /// the session must resolve in the context of the session buffer, not in
-    /// isolation.
     #[test]
     fn cmd_type_resolves_session_symbols() {
         let _guard = crate::compile::acquire_jit_lock();
@@ -2904,8 +2573,6 @@ mod tests {
         assert_eq!(session.cmd_type("x + 10").unwrap(), "i32");
         assert_eq!(session.cmd_type("add(1, 2)").unwrap(), "i32");
 
-        // An unresolved reference reports an error scoped to the expression,
-        // not diagnostics from the session buffer.
         let err = session.cmd_type("missing").unwrap_err();
         assert!(
             err.contains("missing"),
@@ -2943,9 +2610,6 @@ mod tests {
             let program =
                 module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
             if transform.last_has_step {
-                // The JIT resolves the *mangled* symbol: a step is an ordinary
-                // top-level declaration of the entry file and goes through the
-                // same mangling as any other one.
                 let step_symbol = repl_transform::step_symbol(units.len());
                 session.add_and_run(&program, "__repl__", &step_symbol)
             } else {
@@ -3056,11 +2720,6 @@ mod tests {
         );
     }
 
-    /// Phantom-move regression: `let newName = name;` must not report
-    /// `E0382 use of moved value: name`. The transform declares module-scope
-    /// globals bare and runs the initializer only in the step, so `name` is
-    /// moved exactly once there, like in a file, and a genuine post-move use
-    /// still errors, keeping the move semantics of a .tyr file.
     #[test]
     fn repl_declaration_referencing_global_is_not_a_phantom_move() {
         let _guard = crate::compile::acquire_jit_lock();
@@ -3125,18 +2784,12 @@ mod tests {
             "Thomas Anderson\n"
         );
 
-        // The regression itself: declaring from a module global used to
-        // report a phantom E0382 because the module-scope declaration and the
-        // step both read `name`.
         run_step(&mut session, &dir, &mut units, r#"let newName = name;"#).unwrap();
         assert_eq!(
             run_step(&mut session, &dir, &mut units, r#"console.log(newName);"#).unwrap(),
             "Thomas\n"
         );
 
-        // The move is real, exactly like in a file: using `name` after moving
-        // it into `newName` errors, and the failed evaluation does not corrupt
-        // the session.
         let err = run_step(&mut session, &dir, &mut units, r#"console.log(name);"#).unwrap_err();
         assert!(
             err.contains("E0382"),
@@ -3149,9 +2802,6 @@ mod tests {
         );
     }
 
-    /// The same scenario through `Session::eval`, which resolves declaration
-    /// types with `cmd_type` (in the session buffer context) instead of the
-    /// test's analysis lookup.
     #[test]
     fn repl_session_declaration_from_global_compiles() {
         let _guard = crate::compile::acquire_jit_lock();
@@ -3176,8 +2826,6 @@ mod tests {
     ///   valgrind --leak-check=summary <test-binary> repl_leak_loop --nocapture
     #[test]
     fn repl_leak_loop() {
-        // Share the JIT lock: the JIT execution engine is not thread-safe and
-        // cannot run concurrently with the JIT tests in compile::tests.
         let _guard = crate::compile::acquire_jit_lock();
 
         let load_dir = TempDir::new().unwrap();
@@ -3196,20 +2844,14 @@ mod tests {
             let mut session = Session::new();
             session.sessions_dir = sessions_dir.clone();
 
-            // eval: statement
             session
                 .eval("let x: i32 = 10;")
                 .unwrap_or_else(|e| panic!("iteration {i}: eval statement failed: {e}"));
 
-            // eval: bare expression statement
             session
                 .eval("x")
                 .unwrap_or_else(|e| panic!("iteration {i}: eval expression failed: {e}"));
 
-            // eval: owned (heap-allocated) module-scope declaration, through
-            // the same repl_transform rewrite (`let name: string;` at module
-            // scope, assigned only in its step) and persistent JIT session
-            // as an `i32`, which never exercises string ownership at all.
             session
                 .eval(r#"let name: string = "hello world";"#)
                 .unwrap_or_else(|e| panic!("iteration {i}: eval string decl failed: {e}"));
@@ -3217,8 +2859,6 @@ mod tests {
                 .eval("console.log(name);")
                 .unwrap_or_else(|e| panic!("iteration {i}: eval string use failed: {e}"));
 
-            // eval: reassignment of an owned module-scope global, the
-            // previous value must be dropped by each step that reassigns it.
             session
                 .eval(r#"let mutableName: string = "first";"#)
                 .unwrap_or_else(|e| panic!("iteration {i}: eval mutable decl failed: {e}"));
@@ -3226,24 +2866,18 @@ mod tests {
                 .eval(r#"mutableName = "second";"#)
                 .unwrap_or_else(|e| panic!("iteration {i}: eval reassign failed: {e}"));
 
-            // Error recovery: invalid code is rejected, buffer reverted
             let _ = session.eval("let z: i32 = ");
 
-            // load_file: reads a .tyr file and appends to buffer
             session.load_file(&load_str);
 
-            // save + restore: persist and reload session buffer
             session.save("session.tyr");
             session.restore("session.tyr", false);
 
-            // reset: clears buffer, creates new TempDir
             session.reset();
         }
     }
 }
 
-/// The FIGlet "Tyrus REPL" banner rendered with the `slant` font, falling back
-/// to the plain text when the font cannot render.
 fn banner_text() -> String {
     figlet_rs::FIGlet::slant()
         .ok()
@@ -3251,13 +2885,10 @@ fn banner_text() -> String {
         .unwrap_or_else(|| "Tyrus REPL".to_string())
 }
 
-/// Prints the startup banner colored cyan, matching the documented `figlet` +
-/// `styleText` appearance.
 fn print_banner() {
     eprintln!("{}", Style::new().fg(Color::Cyan).paint(banner_text()));
 }
 
-/// A `(open, close)` delimiter pair that the REPL auto-closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Delimiter {
     open: char,
@@ -3280,10 +2911,6 @@ impl Delimiter {
         )
     }
 
-    /// Whether the opener and the closer are the same character (quotes and
-    /// backticks). For these the same key both opens and closes the pair, so
-    /// opener/closer classification must consider the pending pair, not just
-    /// the character.
     fn is_symmetric(self) -> bool {
         self.open == self.close
     }
@@ -3316,8 +2943,6 @@ impl Delimiter {
     };
 }
 
-/// Returns the auto-close pair a printable character belongs to, matching both
-/// the opener and the closer of each pair.
 fn delimiter_of(c: char) -> Option<Delimiter> {
     match c {
         '(' | ')' => Some(Delimiter::PAREN),
@@ -3330,38 +2955,14 @@ fn delimiter_of(c: char) -> Option<Delimiter> {
     }
 }
 
-/// Returns true for modifier states that produce a printable character. Shift
-/// alone is typing (uppercase, `)` etc.); control/alt-key chords are navigation
-/// and must not be treated as buffer content.
 fn is_typing_modifier(modifiers: KeyModifiers) -> bool {
     modifiers == KeyModifiers::NONE || modifiers == KeyModifiers::SHIFT
 }
 
-/// Edit mode that adds smart auto-closing of delimiter pairs on top of the
-/// default emacs bindings. It intercepts key events before the inner emacs
-/// mode, tracking which pairs it inserted, so it can:
-///
-/// - skip a typing closer that matches the pending auto-inserted one
-///   (`(` + `)` yields `()` instead of `())`),
-/// - remove the pending closer on Enter so an empty open like `{` can
-///   continue on the next line as an incomplete buffer,
-/// - undo an empty pair on backspace, and
-/// - leave delimiters typed inside strings alone.
-///
-/// The inner `Emacs` still owns the keybindings (including the completion-menu
-/// Tab), so key handling stays in the editor library.
 struct AutoCloseEmacs {
     inner: Emacs,
-    /// Pending auto-inserted delimiters, innermost last. `(`, `[`, `{` push
-    /// their pair; typing the matching closer pops it (skip) and typing a
-    /// printable character between a skip moves the pair to the top.
     stack: Vec<Delimiter>,
-    /// Depth of ordinary characters typed inside the current innermost pair,
-    /// used to decide whether backspace undoes the whole pair or just content.
     depths: Vec<usize>,
-    /// Whether the cursor is right before an auto-inserted closer. Reset on
-    /// any non-typing event (navigation, Tab, history) to avoid skipping a
-    /// closer the user actually navigated away from and came back to.
     cursor_before_closer: bool,
 }
 
@@ -3381,7 +2982,6 @@ impl AutoCloseEmacs {
         self.cursor_before_closer = false;
     }
 
-    /// Whether the pending auto-inserted closer sits right after the cursor.
     fn cursor_before_closer(&self) -> bool {
         self.cursor_before_closer
     }
@@ -3389,9 +2989,6 @@ impl AutoCloseEmacs {
     fn on_typing_char(&mut self, c: char) -> Option<ReedlineEvent> {
         match delimiter_of(c) {
             Some(delim) if delim.is_symmetric() => {
-                // Quotes and backticks: the same key closes the pending pair
-                // only when that exact pair is pending; otherwise it opens a
-                // new one (so `"` after `(` nests instead of ending the call).
                 if self.cursor_before_closer() && self.stack.last() == Some(&delim) {
                     self.on_closer(delim)
                 } else {
@@ -3411,19 +3008,13 @@ impl AutoCloseEmacs {
         }
     }
 
-    /// An opener (`(`, `[`, `{`, `"`, `'`, `` ` ``) inserts its pair, unless it
-    /// is content inside a string that is currently auto-closed.
     fn on_opener(&mut self, delim: Delimiter) -> Option<ReedlineEvent> {
         if self.cursor_before_closer() {
             if let Some(top) = self.stack.last().copied() {
                 if top.is_quote() {
-                    // Inside a string the delimiters are content; never
-                    // auto-close there.
                     self.bump_depth();
                     return None;
                 }
-                // An opener typed right after the pending closer opens a new
-                // pair nested inside the previous one.
                 self.stack.push(delim);
                 self.depths.push(0);
                 return Some(self.auto_close(delim));
@@ -3435,15 +3026,10 @@ impl AutoCloseEmacs {
         Some(self.auto_close(delim))
     }
 
-    /// A closer (`)`, `]`, `}`, or a closing quote) skips over the matching
-    /// auto-inserted closer when the cursor sits right before it; otherwise it
-    /// is inserted literally.
     fn on_closer(&mut self, delim: Delimiter) -> Option<ReedlineEvent> {
         if self.cursor_before_closer() {
             if let Some(top) = self.stack.last().copied() {
                 if top == delim {
-                    // Typing the matching closer skips over the auto-inserted
-                    // one instead of doubling it.
                     self.stack.pop();
                     self.depths.pop();
                     self.cursor_before_closer = !self.stack.is_empty();
@@ -3452,12 +3038,9 @@ impl AutoCloseEmacs {
                     }]));
                 }
                 if top.is_quote() {
-                    // Inside a string the closer is content.
                     self.bump_depth();
                     return None;
                 }
-                // A mismatched closer ends the auto-closed pair: drop the
-                // pending closer and insert the typed one in its place.
                 self.stack.pop();
                 self.depths.pop();
                 self.cursor_before_closer = !self.stack.is_empty();
@@ -3476,7 +3059,6 @@ impl AutoCloseEmacs {
         }
     }
 
-    /// Auto-close a pair, leaving the cursor between the two characters.
     fn auto_close(&self, delim: Delimiter) -> ReedlineEvent {
         ReedlineEvent::Edit(vec![
             EditCommand::InsertString(format!("{}{}", delim.open(), delim.close())),
@@ -3488,12 +3070,10 @@ impl AutoCloseEmacs {
         if self.cursor_before_closer() {
             if let Some(depth) = self.depths.last().copied() {
                 if depth > 0 {
-                    // Backspace consumed content inside the pair.
                     let stack_len = self.stack.len();
                     self.depths[stack_len - 1] -= 1;
                     return None;
                 }
-                // The pair is empty: undo the auto-close entirely.
                 self.stack.pop();
                 self.depths.pop();
                 self.cursor_before_closer = !self.stack.is_empty();
@@ -3513,9 +3093,6 @@ impl AutoCloseEmacs {
 
     fn on_enter(&mut self) -> Option<ReedlineEvent> {
         if self.cursor_before_closer() {
-            // Enter must submit the buffer as typed: drop every pending
-            // auto-inserted closer first so an unclosed opener like `{`
-            // stays incomplete and continues on the next line.
             let pending = self.stack.len();
             let mut commands = Vec::with_capacity(pending + 1);
             for _ in 0..pending {
@@ -3545,15 +3122,11 @@ impl EditMode for AutoCloseEmacs {
                 (KeyModifiers::NONE, KeyCode::Delete) => self.on_delete(),
                 (KeyModifiers::NONE, KeyCode::Enter) => self.on_enter(),
                 _ => {
-                    // Navigation (arrows, Tab, history, Ctrl-/Alt- chords)
-                    // invalidates the pending-pair tracking.
                     self.reset();
                     None
                 }
             },
             Event::Paste(_) => {
-                // A bracketed paste inserts the whole body as one literal
-                // chunk; it never auto-closes and invalidates tracking.
                 self.reset();
                 None
             }
@@ -3593,14 +3166,7 @@ pub fn run() {
         .ok()
         .map(|h| Box::new(h) as Box<dyn History>);
     let input_buffer = session.buffer_arc.clone();
-    // An interactive completion menu shown on Tab, driven by the completer
-    // (`with_menu` is what makes suggestions appear at all: without a menu,
-    // reedline's Tab completion is a no-op).
     let completion_menu = Box::new(ColumnarMenu::default().with_name("completion_menu"));
-    // Default emacs bindings extended with a completion-menu Tab; smart
-    // auto-closing of pairs (`()`, `[]`, `{}`, `""`, `''`, backticks) lives in
-    // the AutoCloseEmacs edit mode, which wraps these bindings and intercepts
-    // the key stream (see its doc comment for the exact behavior).
     let mut keybindings = default_emacs_keybindings();
     keybindings.add_binding(
         KeyModifiers::NONE,
@@ -3640,11 +3206,6 @@ pub fn run() {
                     break;
                 }
                 Ok(Signal::CtrlD) => return,
-                // Neither can reach this REPL: `HostCommand` is only produced
-                // by `ReedlineEvent::ExecuteHostCommand`, which nothing here
-                // binds, and `ExternalBreak` by an external interrupt this
-                // session never installs. Named anyway, so the reason they are
-                // ignored is written down rather than inferred from a silence.
                 Ok(Signal::HostCommand(_)) | Ok(Signal::ExternalBreak(_)) => continue,
                 Ok(Signal::Success(line)) => {
                     let trimmed = line.trim();
@@ -3762,14 +3323,6 @@ pub fn run() {
                         }
                     }
                 }
-                // `Signal` is `#[non_exhaustive]`, so this arm is required
-                // whatever is named above, and a variant added upstream lands
-                // here without breaking the build. That is a real gap rather
-                // than a decision: a future signal this REPL ought to handle
-                // would be ignored in silence, and only a review at the next
-                // reedline upgrade would notice. It sits last so it cannot
-                // shadow a real arm, placed before `Success` it swallowed
-                // every line the user typed, and the REPL answered nothing.
                 Ok(_) => continue,
                 Err(e) => {
                     eprintln!("error reading input: {e}");

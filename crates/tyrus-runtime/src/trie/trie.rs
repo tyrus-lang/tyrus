@@ -1,17 +1,6 @@
-//! Native trie runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusTrie` allocations.
-//! `insert`, `search`, and `startsWith` receive a pointer to a stack slot that
-//! holds a NUL-terminated C string; the runtime copies the bytes on insert, so
-//! the caller retains ownership of its buffer. The trie stores strings as raw
-//! UTF-8 bytes.
-
 use std::collections::HashMap;
 use tyrus_string::TyrusString;
 
-/// Opaque trie handle shared with generated code through a raw pointer.
 pub struct TyrusTrie {
     root: TrieNode,
     len: usize,
@@ -50,7 +39,6 @@ fn find_node<'a>(node: &'a TrieNode, bytes: &[u8]) -> Option<&'a TrieNode> {
     Some(node)
 }
 
-/// Creates a new empty trie.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_trie_new() -> *mut TyrusTrie {
     Box::into_raw(Box::new(TyrusTrie {
@@ -59,7 +47,6 @@ pub unsafe extern "C" fn tyrus_trie_new() -> *mut TyrusTrie {
     }))
 }
 
-/// Inserts a copy of the word. Duplicate insertions are ignored.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_trie_insert(trie: *mut TyrusTrie, word: TyrusString) {
     let trie = &mut *trie;
@@ -71,7 +58,6 @@ pub unsafe extern "C" fn tyrus_trie_insert(trie: *mut TyrusTrie, word: TyrusStri
     }
 }
 
-/// Returns true if the trie contains the word.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_trie_search(trie: *const TyrusTrie, word: TyrusString) -> bool {
     let trie = &*trie;
@@ -81,7 +67,6 @@ pub unsafe extern "C" fn tyrus_trie_search(trie: *const TyrusTrie, word: TyrusSt
         .unwrap_or(false)
 }
 
-/// Returns true if the trie contains any word with the given prefix.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_trie_starts_with(
     trie: *const TyrusTrie,
@@ -92,19 +77,16 @@ pub unsafe extern "C" fn tyrus_trie_starts_with(
     find_node(&trie.root, &bytes).is_some()
 }
 
-/// Returns the number of distinct words in the trie.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_trie_len(trie: *const TyrusTrie) -> usize {
     (*trie).len
 }
 
-/// Returns true if the trie is empty.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_trie_is_empty(trie: *const TyrusTrie) -> bool {
     (*trie).len == 0
 }
 
-/// Removes all words from the trie.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_trie_clear(trie: *mut TyrusTrie) {
     let trie = &mut *trie;
@@ -113,7 +95,6 @@ pub unsafe extern "C" fn tyrus_trie_clear(trie: *mut TyrusTrie) {
     trie.len = 0;
 }
 
-/// Frees the trie and all of its nodes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_trie_free(trie: *mut TyrusTrie) {
     if !trie.is_null() {

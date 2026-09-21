@@ -1,22 +1,5 @@
-//! Native treap (randomized balanced tree) runtime for `tyrus:algorithm`.
-//!
-//! Each node carries a random priority; the tree is a binary search tree by
-//! key and a heap by priority, so rotations keep it balanced in expectation.
-//! Priorities come from a per-tree xorshift64* PRNG seeded from a process-wide
-//! atomic counter, so a tree's insert stream is reproducible for the same
-//! build sequence and randomized across trees.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusTreap` allocations.
-//! `insert`/`contains` receive a pointer to `element_size` bytes describing one
-//! element; the bytes are copied into the tree, so the caller retains ownership
-//! of its buffer. Duplicate keys are ignored: inserting an existing key leaves
-//! the tree unchanged.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Opaque treap handle shared with generated code through a raw pointer.
 pub struct TyrusTreap {
     root: Option<Box<TreapNode>>,
     len: usize,
@@ -105,7 +88,6 @@ fn treap_insert(
             false
         }
     };
-    // Rotate while the inserted subtree violates the heap property on priority.
     if let Some(left) = &node.left {
         if left.priority > node.priority {
             node = rotate_right(node);
@@ -137,10 +119,6 @@ fn treap_contains(
     }
 }
 
-/// Creates a new empty treap.
-///
-/// `element_size` is the size in bytes of each element.
-/// `compare` is an optional comparison function: returns > 0 if a > b, < 0 if a < b, 0 if equal.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_treap_new(
     element_size: usize,
@@ -157,7 +135,6 @@ pub unsafe extern "C" fn tyrus_treap_new(
     Box::into_raw(tree)
 }
 
-/// Inserts a copy of the element. Duplicates are ignored.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_treap_insert(tree: *mut TyrusTreap, element: *const u8) {
     let tree = &mut *tree;
@@ -175,7 +152,6 @@ pub unsafe extern "C" fn tyrus_treap_insert(tree: *mut TyrusTreap, element: *con
     }
 }
 
-/// Returns true if the tree contains the given element.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_treap_contains(tree: *const TyrusTreap, element: *const u8) -> bool {
     let tree = &*tree;
@@ -188,19 +164,16 @@ pub unsafe extern "C" fn tyrus_treap_contains(tree: *const TyrusTreap, element: 
     treap_contains(&tree.root, key, compare)
 }
 
-/// Returns the number of distinct elements in the tree.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_treap_len(tree: *const TyrusTreap) -> usize {
     (*tree).len
 }
 
-/// Returns true if the tree is empty.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_treap_is_empty(tree: *const TyrusTreap) -> bool {
     (*tree).len == 0
 }
 
-/// Frees the tree and all of its nodes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_treap_free(tree: *mut TyrusTreap) {
     if !tree.is_null() {

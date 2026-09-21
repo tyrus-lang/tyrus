@@ -1,15 +1,3 @@
-//! Native Lowest Common Ancestor (binary lifting) runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! `adj_data` must point to `adj_length` readable `TyrusArray` rows: row `i`
-//! holds the neighbors of vertex `i` (an undirected tree, `data`/`length`
-//! describing a slice of `usize`). The `Lca` handle is built once from the
-//! adjacency list with an iterative DFS and binary lifting tables; `root` must
-//! be within `[0, adj_length)`. `tyrus_lca_query` only ever reads the handle.
-//! The handle is heap-allocated and owned by the caller, which releases it
-//! through `tyrus_lca_free`.
-
 use std::ffi::CString;
 
 use crate::tyrus_panic;
@@ -21,17 +9,11 @@ fn panic_out_of_bounds(what: &str) -> ! {
     unsafe { tyrus_panic(message.as_ptr()) }
 }
 
-/// Opaque LCA handle shared with generated code through a raw pointer.
-///
-/// `up[k][v]` is the `2^k`-th ancestor of vertex `v` (or `None` at the root);
-/// `depth[v]` is the distance from the root. `up` has `levels` rows where
-/// `levels = floor(log2(n)) + 1`, which covers every depth up to `n - 1`.
 pub struct TyrusLca {
     up: Vec<Vec<Option<usize>>>,
     depth: Vec<usize>,
 }
 
-/// Builds the binary lifting tables from `adj[0..adj_length]` rooted at `root`.
 fn build(adjacency: &[Vec<usize>], root: usize) -> TyrusLca {
     let n = adjacency.len();
     let levels = if n == 0 {
@@ -42,7 +24,6 @@ fn build(adjacency: &[Vec<usize>], root: usize) -> TyrusLca {
     let mut up = vec![vec![None; n]; levels];
     let mut depth = vec![0usize; n];
 
-    // Iterative DFS: `(vertex, parent)` pairs, visiting every neighbor once.
     let mut stack = vec![(root, None)];
     while let Some((u, parent)) = stack.pop() {
         up[0][u] = parent;
@@ -63,9 +44,6 @@ fn build(adjacency: &[Vec<usize>], root: usize) -> TyrusLca {
     TyrusLca { up, depth }
 }
 
-/// Builds an LCA handle for the tree described by `adj_data` (a row per
-/// vertex) with `root` as the root. Returns a heap-allocated handle the caller
-/// owns.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_lca_new(
     adj_data: *const TyrusArray,
@@ -90,15 +68,12 @@ pub unsafe extern "C" fn tyrus_lca_new(
     Box::into_raw(Box::new(build(&adjacency, root)))
 }
 
-/// Returns the lowest common ancestor of vertices `u` and `v`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_lca_query(lca: *const TyrusLca, u: usize, v: usize) -> usize {
     let lca = &*lca;
     query(lca, u, v)
 }
 
-/// Core LCA query: climbs `u` with binary lifting until both vertices are at
-/// the same depth, then lifts both together until they share a parent.
 fn query(lca: &TyrusLca, u: usize, v: usize) -> usize {
     let n = lca.depth.len();
     if u >= n {
@@ -135,7 +110,6 @@ fn query(lca: &TyrusLca, u: usize, v: usize) -> usize {
     lca.up[0][u].unwrap_or(u)
 }
 
-/// Frees the LCA handle and all of its allocations.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_lca_free(lca: *mut TyrusLca) {
     if !lca.is_null() {

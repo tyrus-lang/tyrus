@@ -209,9 +209,6 @@ impl<'ctx> Codegen<'ctx> {
                         );
                     };
                     let error_type = self.expr_type_hint(error).map(|ty| self.resolve_type(&ty));
-                    // An `Error` rejects with its `code` as well as its message, so
-                    // an awaiting `catch (error)` reads the code that was given
-                    // instead of `ERR_RUNTIME`.
                     if matches!(&error_type, Some(Type::Named(name)) if name == "Error")
                         || (error_type.is_none() && matches!(error.kind(), ExprKind::ObjectLit(_)))
                     {
@@ -326,14 +323,6 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             emitted
                         };
-                        // The box now owns the payload, and the drop function
-                        // below is what releases it. A `string` was cloned just
-                        // above, so the original stays with whoever produced it;
-                        // everything else is moved in as it stands, which means
-                        // the end-of-statement sweep must let go of it.
-                        // `Promise.resolve<i32[]>([1, 2, 3])` had the sweep free
-                        // the literal's buffer while the promise still pointed
-                        // at it, and awaiting it read freed memory.
                         if !matches!(transparent_codegen_type(&ty), Type::Str) {
                             self.forget_owned_native_result(emitted);
                         }
@@ -403,9 +392,6 @@ impl<'ctx> Codegen<'ctx> {
                             "error: cannot infer `Promise.all` payload type".to_string()
                         })?;
                         let (element_size, _) = self.type_layout(&payload);
-                        // Only `void` may be unsized: its result is a `void[]`
-                        // with the input count as length and no buffer, which
-                        // is what waiting on several `pipeTo()` calls produces.
                         let void_payload = matches!(
                             transparent_codegen_type(&self.resolve_type(&payload)),
                             Type::Void
@@ -423,9 +409,6 @@ impl<'ctx> Codegen<'ctx> {
                                 "error: `Promise.all` payload `{payload}` is not supported by native code generation"
                             ));
                         }
-                        // A `void[]` owns only its box: the buffer is null and
-                        // there are no elements to release, which is exactly
-                        // what the drop glue of a Copy array does.
                         let drop_payload = if void_payload {
                             Type::U8
                         } else {
@@ -461,19 +444,12 @@ impl<'ctx> Codegen<'ctx> {
                         let (result_size, _) = self.type_layout(&settled);
                         let (_, fulfilled_align) = self.type_layout(&variants[0]);
                         let payload_offset = 1_usize.div_ceil(fulfilled_align) * fulfilled_align;
-                        // The `"fulfilled"`/`"rejected"` status sits at
-                        // `payload_offset`, and what follows it starts after
-                        // the status's own size, asked of the representation
-                        // rather than assumed to be a pointer's width, which is
-                        // what it stopped being.
                         let (status_size, _) = self.type_layout(&Type::Str);
                         let fulfilled_value_offset =
                             payload_offset + status_size.div_ceil(element_align) * element_align;
                         let (_, error_align) = self.type_layout(&Type::Named("Error".to_string()));
                         let rejected_reason_offset =
                             payload_offset + status_size.div_ceil(error_align) * error_align;
-                        // `Error` is `message` then `code`; the runtime writes the
-                        // code a rejection without one has at this offset.
                         let rejected_code_offset = rejected_reason_offset
                             + status_size.div_ceil(error_align) * error_align;
                         let drop_array =
@@ -854,9 +830,6 @@ impl<'ctx> Codegen<'ctx> {
 
             let adapter_name = format!("__tyrus_promise_{method}_{}", self.arrow_fn_count);
             self.arrow_fn_count += 1;
-            // `catch` receives the rejection message by value, the runtime
-            // hands the callback a string, not a pointer to one, while `then`
-            // receives a pointer to the boxed payload.
             let adapter_type = match method {
                 "finally" => pointer.fn_type(&[pointer.into()], false),
                 "catch" => pointer.fn_type(&[self.string_abi_type().into(), pointer.into()], false),
@@ -904,8 +877,6 @@ impl<'ctx> Codegen<'ctx> {
                         "promise.catch.error",
                     )
                     .map_err(|error| error.to_string())?;
-                // The callback receives only the rejection's text, so the
-                // code is the one a rejection that named none has.
                 let error = self
                     .builder
                     .build_insert_value(
@@ -1085,14 +1056,6 @@ impl<'ctx> Codegen<'ctx> {
         Some((|| {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let stream = self.emit_expr(object)?.into_pointer_value();
-            // Composite and process stream accessors return a retained
-            // capability. A method call only needs that reference until the
-            // runtime has cloned the handle into its operation, so release a
-            // temporary receiver immediately after dispatch. In async code a
-            // generic pending-result registration is intentionally suppressed
-            // because it cannot cross suspension; leaving this accessor-owned
-            // reference to the statement-end sweep therefore leaked every
-            // `duplex.readable.read()` and `duplex.writable.write()` receiver.
             let receiver_is_owned = self.forget_owned_native_result(stream.into())
                 || self.owned_stream_capability_expression(object);
             let result = match (name.as_str(), method) {
@@ -1151,16 +1114,10 @@ impl<'ctx> Codegen<'ctx> {
                             self.builder
                                 .build_store(boxed, clone)
                                 .map_err(|error| error.to_string())?;
-                            // The clone now belongs to the stream, which drops
-                            // it after consumption. The source remains borrowed.
                             self.forget_owned_native_result(clone);
                             clone
                         }
                         Type::Array(element) if element.is_copy() => {
-                            // Calls borrow their arguments. Give the stream an
-                            // independent buffer instead of transferring a
-                            // local's allocation: the operation may consume it
-                            // before the async frame drops that local.
                             self.emit_async_clone_value_into(boxed, value, &payload_ty)?;
                             self.emit_async_cleanup_source_expression(
                                 value,
@@ -1355,10 +1312,6 @@ impl<'ctx> Codegen<'ctx> {
             .chain(params.iter().cloned())
             .collect::<Vec<_>>();
         self.forward_declare_fn(&symbol, &all_params, ret_type);
-        // The closure body is a function of its own: it sees the captures as
-        // parameters and nothing else. Leaving the enclosing scopes in place would
-        // make the poll function emit cleanups for locals that live in the *caller's*
-        // frame, which is a cross-function reference and invalid IR.
         let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::new()]);
         let outer_owned_closures =
             std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
@@ -1367,10 +1320,6 @@ impl<'ctx> Codegen<'ctx> {
         let outer_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
-        // A `for...of` in the *caller* must not be released from inside this
-        // body: its array is a value in another LLVM function, and emitting
-        // that release here is a cross-function reference, invalid IR, the
-        // same reason every stack above is swapped.
         let outer_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         let outer_conditionally_owned_vars =
             std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::new()]);
@@ -1380,10 +1329,6 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::new()]);
         let outer_string_array_ownership =
             std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
-        // The captures lead `all_params`, and the environment owns them: its
-        // drop function releases each one. Telling the frame how many leading
-        // parameters are captures is what stops the frame's own drop from
-        // releasing the same references a second time.
         let outer_capture_params =
             std::mem::replace(&mut self.async_capture_param_count, captures.len());
         let emitted = self.emit_async_function(&symbol, &all_params, ret_type, body);
@@ -1555,8 +1500,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(closure.into())
     }
 
-    /// The payload a `Promise` combinator settles with, read off the promises it is
-    /// given: `Promise.all([task()])` is a `Promise<T[]>` without anyone writing `T`.
     pub(super) fn promise_combinator_payload(&self, args: &[Expr]) -> Option<Type> {
         let iterable = args.first().and_then(|arg| self.expr_type_hint(arg))?;
         let Type::Array(element) = transparent_codegen_type(&iterable) else {

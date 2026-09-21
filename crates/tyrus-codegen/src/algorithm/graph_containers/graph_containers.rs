@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Runtime calls of the `Graph` container: nodes, edges, and its exports.
     pub(super) fn emit_graph_container_call(
         &mut self,
         target: &str,
@@ -11,7 +10,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let result = match target {
-            // Graph.new() -> *mut TyrusGraph
             tyrus_core::algorithm::GRAPH_NEW_TARGET => {
                 if !args.is_empty() {
                     return Err("error: `Graph` expects 0 arguments".into());
@@ -60,7 +58,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Graph.addNode(node) -> void
             tyrus_core::algorithm::GRAPH_ADD_NODE_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `addNode` expects 1 argument".into());
@@ -80,7 +77,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // Graph.addEdge(source, target, weight) -> void
             tyrus_core::algorithm::GRAPH_ADD_EDGE_TARGET => {
                 if args.len() != 4 {
                     return Err("error: `addEdge` expects 3 arguments".into());
@@ -120,7 +116,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // Graph.removeNode(node) -> bool
             tyrus_core::algorithm::GRAPH_REMOVE_NODE_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `removeNode` expects 1 argument".into());
@@ -142,7 +137,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Graph.removeEdge(source, target) -> bool
             tyrus_core::algorithm::GRAPH_REMOVE_EDGE_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `removeEdge` expects 2 arguments".into());
@@ -170,7 +164,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Graph.hasNode(node) -> bool
             tyrus_core::algorithm::GRAPH_HAS_NODE_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `hasNode` expects 1 argument".into());
@@ -192,7 +185,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Graph.hasEdge(source, target) -> bool
             tyrus_core::algorithm::GRAPH_HAS_EDGE_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `hasEdge` expects 2 arguments".into());
@@ -220,7 +212,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Graph.edge(source, target) -> W? (freshly allocated box)
             tyrus_core::algorithm::GRAPH_EDGE_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `edge` expects 2 arguments".into());
@@ -248,7 +239,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Graph.neighbors(node) -> N[] (freshly allocated, including strings)
             tyrus_core::algorithm::GRAPH_NEIGHBORS_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `neighbors` expects 1 argument".into());
@@ -282,7 +272,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(result, array_ty);
                 result
             }
-            // Graph.degree(node) -> usize
             tyrus_core::algorithm::GRAPH_DEGREE_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `degree` expects 1 argument".into());
@@ -304,7 +293,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Graph.nodeCount()/edgeCount() -> usize
             tyrus_core::algorithm::GRAPH_NODE_COUNT_TARGET
             | tyrus_core::algorithm::GRAPH_EDGE_COUNT_TARGET => {
                 if args.len() != 1 {
@@ -329,7 +317,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Graph.isEmpty() -> bool
             tyrus_core::algorithm::GRAPH_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -347,7 +334,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Graph.nodes() -> N[] (freshly allocated, including strings)
             tyrus_core::algorithm::GRAPH_NODES_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `nodes` expects 0 arguments".into());
@@ -360,9 +346,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(result, Type::Array(Box::new(node_ty.clone())));
                 result
             }
-            // Graph edgesSources()/edgesTargets() -> N[] (internal: `edges()`).
-            // These deliberately do *not* register ownership: `edges()` frees
-            // the buffers itself and moves the elements into its tuples.
             tyrus_core::algorithm::GRAPH_EDGES_SOURCES_TARGET
             | tyrus_core::algorithm::GRAPH_EDGES_TARGETS_TARGET => {
                 if args.len() != 1 {
@@ -381,7 +364,6 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 self.emit_graph_fill_nodes(graph, node_ty, runtime_name, label)?
             }
-            // Graph edgesWeights() -> W[] (internal: `edges()`).
             tyrus_core::algorithm::GRAPH_EDGES_WEIGHTS_TARGET => {
                 if args.len() != 1 {
                     return Err("error: internal `edgesWeights` takes the graph".into());
@@ -414,7 +396,6 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .map_err(|e| e.to_string())?
             }
-            // Graph.reverse() -> Graph<N, W> (fresh handle the caller owns)
             tyrus_core::algorithm::GRAPH_REVERSE_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `reverse` expects 0 arguments".into());
@@ -441,7 +422,6 @@ impl<'ctx> Codegen<'ctx> {
                 );
                 result
             }
-            // Graph.toDot()/toString() -> string (freshly allocated C string)
             tyrus_core::algorithm::GRAPH_TO_DOT_TARGET
             | tyrus_core::algorithm::GRAPH_TO_STRING_TARGET => {
                 if args.len() != 1 {

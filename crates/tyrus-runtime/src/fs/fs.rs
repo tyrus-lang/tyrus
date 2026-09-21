@@ -1,5 +1,3 @@
-//! Native filesystem operations for `tyrus:fs`.
-
 use super::abi::FsErrorTaken;
 use super::os::BoxedPayload;
 use crate::promise::TyrusPromise;
@@ -37,12 +35,6 @@ macro_rules! fs_error {
     }};
 }
 
-/// Field layout mirrors `FsError` (`crates/tyrus-core/src/builtin_interfaces/builtin_interfaces.rs`)
-/// exactly: `code` and `message`, each a pointer into immutable
-/// process-lifetime storage.
-///
-/// Consumes the current thread's pending `tyrus:fs` error, if any, filling
-/// `out`. Leaves `out` untouched when nothing is pending.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_take_error(out: *mut FsErrorTaken) {
     if out.is_null() {
@@ -79,7 +71,6 @@ fn resolve_path(raw: &str) -> String {
         return raw.to_string();
     }
     let text = unsafe { resolved.as_str() }.to_owned();
-    // The resolved path is ours: we asked for it, so we release it.
     unsafe { resolved.release() };
     text
 }
@@ -841,21 +832,11 @@ pub unsafe extern "C" fn tyrus_fs_disk_usage(path: TyrusString, out: *mut FsDisk
     }
 }
 
-/// Boxes a present `string?` payload the way every other native `Optional<Str>`
-/// result does (`box_optional_pointer` in `os.rs`): the codegen-wide
-/// `Optional<T>` contract is a pointer to a box holding the payload, with
-/// absence itself being a null pointer, never the raw payload pointer
-/// standing in for the box. Passing the raw pointer straight through, as
-/// `mime` once did, let a present value's own bytes be misread as a nested
-/// pointer by drop glue that unconditionally dereferences the box,
-/// corrupting memory on the first non-null result.
 fn box_optional_string(value: TyrusString) -> BoxedPayload {
     let storage = unsafe { libc::malloc(std::mem::size_of::<TyrusString>()) } as *mut TyrusString;
     if storage.is_null() {
         return std::ptr::null_mut();
     }
-    // `write` rather than assignment: the slot is uninitialized, and assigning
-    // would drop whatever the malloc happened to leave there.
     unsafe { std::ptr::write(storage, value) };
     storage.cast()
 }
@@ -946,18 +927,7 @@ pub struct FsTempDir {
     pub path: TyrusString,
 }
 
-/// Owns the platform watcher (`inotify`/`kqueue`/`ReadDirectoryChanges`,
-/// picked by `notify::recommended_watcher` per-target) for the lifetime of a
-/// tyrus-level `FSWatcher`. There is no event-delivery API on the tyrus side
-/// yet (the handler discards every event) but the watch itself is real:
-/// unlike the earlier stub (a thread that only blocked on a channel and never
-/// registered with the OS at all), `close()` here actually tears down the
-/// platform watch, matching `docs/modules/fs/watch.md`'s "stops watching and
-/// releases all resources".
 pub struct FsFSWatcher {
-    // Never read: kept alive only so its `Drop` runs on `close()`, tearing
-    // down the platform watch. `#[allow]` because the field genuinely has no
-    // reader, it is not dead code, its destructor is the whole point.
     #[allow(dead_code)]
     watcher: notify::RecommendedWatcher,
 }
@@ -1023,9 +993,6 @@ pub unsafe extern "C" fn tyrus_fs_watcher_close(watcher: *mut std::os::raw::c_vo
         return;
     }
     let handle = watcher as *mut FsFSWatcher;
-    // Dropping the boxed watcher drops the underlying platform watcher,
-    // which unregisters its OS-level watch (inotify descriptor, kqueue
-    // event, or Windows handle) and joins its internal event thread.
     drop(unsafe { Box::from_raw(handle) });
 }
 
@@ -1168,10 +1135,6 @@ fn split_glob_pattern(pattern: &str) -> (String, String) {
     (base_dir, pattern[slash + 1..].to_string())
 }
 
-/// Splits a glob pattern into its starting directory and `/`-separated
-/// segments, dropping `.` segments (`./src/*.ts` and `src/*.ts` walk
-/// identically) and empty ones (a doubled `/`). An absolute pattern starts
-/// its walk at `/`; a relative one starts at `.`.
 fn glob_pattern_segments(pattern: &str) -> (std::path::PathBuf, Vec<&str>) {
     let start = if Path::new(pattern).is_absolute() {
         std::path::PathBuf::from("/")
@@ -1185,13 +1148,6 @@ fn glob_pattern_segments(pattern: &str) -> (std::path::PathBuf, Vec<&str>) {
     (start, segments)
 }
 
-/// Recursively matches `segments` against the tree rooted at `dir`, appending
-/// every match (as a `/`-joined path relative to the walk's starting
-/// directory) to `results`. A `**` segment matches zero or more directory
-/// levels, zero by trying `rest` against `dir` itself, more by recursing
-/// into every subdirectory of `dir` with `**` still pending, which is what
-/// lets `glob("./src/**/*.ts")` cross directory boundaries; every other
-/// segment matches exactly one level via `glob_pattern_match`.
 fn walk_glob_segments(dir: &Path, prefix: &str, segments: &[&str], results: &mut Vec<String>) {
     let Some((segment, rest)) = segments.split_first() else {
         return;
@@ -1482,10 +1438,6 @@ pub unsafe extern "C" fn tyrus_fs_diff(
         } else {
             p2.to_path_buf()
         };
-        // A directory entry is never read as file content, `diff` does not
-        // recurse, so two matching directory names are unchanged by
-        // definition; reading either as a file would always fail and
-        // misreport the pair as modified, even for two identical trees.
         let same = match (f1.is_dir(), f2.is_dir()) {
             (true, true) => true,
             (false, false) => match (fs::read(&f1), fs::read(&f2)) {
@@ -1598,12 +1550,6 @@ unsafe fn fulfill_void(promise: *mut TyrusPromise) {
     );
 }
 
-/// Rejects `promise` with an `FsError`: the stable `code`, and the same
-/// readable message the synchronous call reports for it.
-///
-/// This used to reject with the code as the message and no code at all, so an
-/// awaiting `catch (error: FsError)` read `ERR_RUNTIME` from `error.code` and
-/// found the code in `error.message`.
 unsafe fn reject_promise(promise: *mut TyrusPromise, code: &'static str) {
     let message = match code {
         "ERR_FS_INVALID_PATH" => "path must be a valid string",

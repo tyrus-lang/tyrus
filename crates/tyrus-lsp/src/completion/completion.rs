@@ -1,5 +1,3 @@
-//! Completion items, snippets, and member completion helpers.
-
 use super::*;
 use std::collections::HashSet;
 use tyrus_core::ast::{Expr, ExprKind, ParamPattern, ValidatorDecorator};
@@ -24,9 +22,6 @@ pub(super) fn completion_kind(kind: SymbolKind) -> CompletionItemKind {
     }
 }
 
-/// Scan tokens for `enum <name> [: repr] { Member[ = value], ... }` and return
-/// the member names. Works on source that does not fully parse (e.g. while the
-/// user is mid-typing `EnumName.`), unlike symbol-based resolution.
 fn enum_member_names(source: &str, name: &str) -> Option<Vec<String>> {
     let tokens = tyrus_core::lexer::lex(source).unwrap_or_default();
     let mut index = 0;
@@ -37,18 +32,15 @@ fn enum_member_names(source: &str, name: &str) -> Option<Vec<String>> {
             index += 1;
             continue;
         }
-        // Advance to the opening brace, skipping an optional `: repr`.
         let mut cursor = index + 2;
         while cursor < tokens.len() && !matches!(tokens[cursor], Token::LBrace) {
             cursor += 1;
         }
-        cursor += 1; // past `{`
+        cursor += 1;
         let mut members = Vec::new();
         let mut expect_name = true;
         while cursor < tokens.len() && !matches!(tokens[cursor], Token::RBrace) {
             match &tokens[cursor] {
-                // A member name appears at the start of each entry; everything
-                // until the next comma (an `= value`) is skipped.
                 Token::Ident(member) if expect_name => {
                     members.push(member.clone());
                     expect_name = false;
@@ -63,9 +55,6 @@ fn enum_member_names(source: &str, name: &str) -> Option<Vec<String>> {
     None
 }
 
-/// Completion items for `styleText` style names, offered on a `styleText.…`
-/// chain (`styleText.` or `styleText.green.`) or inside its format argument
-/// (`styleText(["…"])` / `styleText("…")`). Returns `None` outside that context.
 pub(super) fn style_text_completion_items(
     source: &str,
     offset: usize,
@@ -76,9 +65,6 @@ pub(super) fn style_text_completion_items(
             .iter()
             .enumerate()
             .map(|(index, name)| {
-                // In a format position without an open quote, insert the style
-                // already quoted (styles are strings); on a Chalk chain or
-                // inside a quote, insert the bare name.
                 let insert = if needs_quotes {
                     format!("\"{name}\"")
                 } else {
@@ -97,8 +83,6 @@ pub(super) fn style_text_completion_items(
     )
 }
 
-/// Completion items for `figlet` font names, offered only in the optional font
-/// argument (`figlet(text, "…")`). Returns `None` outside that context.
 pub(super) fn figlet_font_completion_items(
     source: &str,
     offset: usize,
@@ -127,32 +111,6 @@ pub(super) fn figlet_font_completion_items(
     )
 }
 
-/// Response headers offered in the first argument of `reply.header(...)`, with
-/// the value the editor fills in beside each one.
-///
-/// The security set leads the list because it is the part a program is most
-/// likely to get wrong by omission, and because each entry is a narrow, well
-/// understood instruction to a browser that no client can break by ignoring:
-///
-/// - `x-content-type-options: nosniff` stops a browser from second-guessing the
-///   content type, which is what turns a JSON response into executed script.
-/// - `referrer-policy: no-referrer` keeps request paths, which for an API carry
-///   identifiers, out of the `Referer` of whatever a response links to.
-/// - `x-frame-options: DENY` refuses framing, so a response cannot be used as
-///   the invisible layer of a clickjacking page.
-/// - `cross-origin-resource-policy: same-origin` refuses embedding by another
-///   origin, which is the modern form of the same refusal.
-///
-/// `content-security-policy` is offered with an empty value rather than a
-/// suggested one: a policy generic enough for every application is either so
-/// loose it protects nothing or so strict it breaks the page, so the value is
-/// the application's to write. `strict-transport-security` is a promise about
-/// TLS, and its documentation says so, because sending it over plain HTTP asks
-/// a browser to refuse the connection that works.
-///
-/// None of these makes an application safe from cross-site scripting. They
-/// reduce what a browser does with a response; they say nothing about what the
-/// application puts in one.
 const RESPONSE_HEADER_NAMES: &[(&str, &str, &str)] = &[
     (
         "x-content-type-options",
@@ -221,7 +179,6 @@ const RESPONSE_HEADER_NAMES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Suggests response header names inside `reply.header("...")`.
 pub(super) fn response_header_completion_items(
     source: &str,
     offset: usize,
@@ -232,9 +189,6 @@ pub(super) fn response_header_completion_items(
             .iter()
             .enumerate()
             .map(|(index, (name, value, documentation))| {
-                // The value is offered beside the name because a header the
-                // program did not know it wanted is one it also does not know
-                // the value for, and half of these have exactly one sane value.
                 let insert = match (needs_quotes, value.is_empty()) {
                     (true, true) => format!("\"{name}\""),
                     (true, false) => format!("\"{name}\", \"{value}\""),
@@ -258,16 +212,11 @@ pub(super) fn response_header_completion_items(
     )
 }
 
-/// Whether the cursor is in the first argument of a header-setting reply
-/// method, and whether the inserted name needs surrounding quotes.
 fn response_header_context(source: &str, offset: usize) -> Option<bool> {
     let prefix = source.get(..offset)?;
     let rest = ["header(", "appendHeader(", "removeHeader("]
         .iter()
         .filter_map(|method| prefix.rsplit_once(method).map(|(_, rest)| rest))
-        // The shortest tail is the innermost call: `appendHeader(` also ends
-        // with `header(`, and the nearer opening paren is the one the cursor is
-        // actually inside.
         .min_by_key(|rest| rest.len())?;
     if rest.contains(')') || top_level_comma(rest).is_some() {
         return None;
@@ -276,8 +225,6 @@ fn response_header_context(source: &str, offset: usize) -> Option<bool> {
     Some(!odd_quotes)
 }
 
-/// Whether the cursor is in the second argument of `figlet(...)`, and whether
-/// the inserted font needs surrounding quotes.
 fn figlet_font_context(source: &str, offset: usize) -> Option<bool> {
     let prefix = source.get(..offset)?;
     let (_, rest) = prefix.rsplit_once("figlet(")?;
@@ -315,41 +262,32 @@ fn top_level_comma(text: &str) -> Option<usize> {
     None
 }
 
-/// Whether the cursor is in a `styleText` style position, and whether the
-/// inserted name needs surrounding quotes (`Some(true)`) or is a bare
-/// identifier (`Some(false)`). `None` means it is not a style position.
 fn style_text_style_context(source: &str, offset: usize) -> Option<bool> {
     let prefix = source.get(..offset)?;
-    // Chalk chain: `styleText` or `styleText.a.b` then `.`, plus a partial word.
     let without_partial = prefix.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
     if let Some(chain) = without_partial.strip_suffix('.') {
         let chain = trailing_dotted_chain(chain);
         if chain == "styleText" || chain.starts_with("styleText.") {
-            return Some(false); // bare identifier
+            return Some(false);
         }
     }
-    // Format argument of `styleText(...)`.
     let (_, rest) = prefix.rsplit_once("styleText(")?;
     let odd_quotes = rest.matches(['"', '\'']).count() % 2 == 1;
     if rest.trim_start().starts_with('[') {
-        // Inside the array literal until it is closed.
         if rest.contains(']') {
             return None;
         }
-        return Some(!odd_quotes); // in a quote -> bare; otherwise -> quote it
+        return Some(!odd_quotes);
     }
-    // A single string format: a comma means we already moved on to the text.
     if rest.contains(',') {
         return None;
     }
     if odd_quotes {
-        return Some(false); // inside the format string
+        return Some(false);
     }
-    // Right after `(` (no quote yet): offer quoted styles.
     rest.trim_start().is_empty().then_some(true)
 }
 
-/// Whether the cursor sits inside an (unterminated) string literal on its line.
 pub(super) fn in_string_literal(source: &str, offset: usize) -> bool {
     let Some(prefix) = source.get(..offset) else {
         return false;
@@ -375,7 +313,6 @@ pub(super) fn in_string_literal(source: &str, offset: usize) -> bool {
     quote.is_some()
 }
 
-/// The trailing maximal `name(.name)*` run at the end of `text`.
 fn trailing_dotted_chain(text: &str) -> &str {
     let start = text
         .char_indices()
@@ -417,9 +354,6 @@ pub(super) fn member_completion_items_with_behaviors(
     analysis: &DocumentAnalysis,
     import_behaviors: &HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
 ) -> Option<Vec<CompletionItem>> {
-    // `expect(x).` and `test.` are resolved before the identifier receiver:
-    // the first ends in `)`, which the identifier scan does not accept, and
-    // both are recognized through the `tyrus:test` import, aliases included.
     if let Some(items) = test_framework_completion_items(source, offset) {
         return Some(items);
     }
@@ -427,9 +361,6 @@ pub(super) fn member_completion_items_with_behaviors(
     if receiver == "console" {
         return Some(console_completion_items());
     }
-    // `EnumName.` completes with the enum's members. Resolve the members from a
-    // token scan rather than the analyzed symbols: while the user is typing
-    // `EnumName.` the source does not parse, so no symbols are produced.
     if let Some(members) = enum_member_names(source, &receiver) {
         return Some(
             members
@@ -563,13 +494,6 @@ pub(super) fn member_completion_items_with_behaviors(
     Some(items)
 }
 
-/// Completion for the `tyrus:test` surface: the matchers after `expect(x).`
-/// and `expect(x).not.`, and the modifiers after `test.`, `it.` or
-/// `describe.`. Returns `None` when the position is neither, so the regular
-/// Peels the chain modifiers off the end of `prefix`, returning what precedes
-/// them and which ones were written, innermost last. `expect(load()).rejects`
-/// answers `("expect(load())", ["rejects"])`, so both hover and completion see
-/// the `expect(...)` call whatever was chained onto it.
 fn strip_chain_modifiers(prefix: &str) -> (&str, Vec<&'static str>) {
     use tyrus_core::test::{NOT_MODIFIER, REJECTS_MODIFIER, RESOLVES_MODIFIER};
     let mut rest = prefix.trim_end();
@@ -589,7 +513,6 @@ fn strip_chain_modifiers(prefix: &str) -> (&str, Vec<&'static str>) {
     }
 }
 
-/// member completion runs.
 fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<CompletionItem>> {
     use tyrus_core::test::{
         chain_modifier_summary, matcher_signature, matcher_summary, modifier_help, TestModifier,
@@ -637,9 +560,6 @@ fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<Co
                 ..CompletionItem::default()
             })
             .collect();
-        // A modifier already written is not offered again: `.not.not` is legal
-        // but never what anyone means, and the other two are exclusive of each
-        // other, since a promise cannot be asserted to both fail and succeed.
         let settled = used
             .iter()
             .any(|modifier| *modifier == REJECTS_MODIFIER || *modifier == RESOLVES_MODIFIER);
@@ -711,7 +631,6 @@ fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<Co
     )
 }
 
-/// The identifier `offset` sits in, with its range.
 fn identifier_at(source: &str, offset: usize) -> Option<(std::ops::Range<usize>, &str)> {
     let is_word = |character: char| character.is_ascii_alphanumeric() || character == '_';
     if offset > source.len() {
@@ -729,11 +648,6 @@ fn identifier_at(source: &str, offset: usize) -> Option<(std::ops::Range<usize>,
     (start < end).then(|| (start..end, &source[start..end]))
 }
 
-/// Hover for the `tyrus:test` surface: a matcher after `expect(...)`, the
-/// `.not` modifier, and the registrar modifiers such as `test.skip`.
-///
-/// The signatures and summaries come from `tyrus_core::test`, the same source
-/// completion reads, so the two never describe a matcher differently.
 pub(super) fn test_framework_hover_at(
     source: &str,
     offset: usize,
@@ -760,7 +674,6 @@ pub(super) fn test_framework_hover_at(
             .map(|(imported, _)| imported.clone())
     };
 
-    // `test.skip`, `it.only`, `describe.each`: a modifier on a registrar.
     let receiver = trailing_identifier(before);
     if let Some(imported) = imported_as(receiver) {
         let target = match imported.as_str() {
@@ -778,7 +691,6 @@ pub(super) fn test_framework_hover_at(
         }
     }
 
-    // `expect(value).toBe`, and the modifiers that may precede a matcher.
     let (chain, _) = strip_chain_modifiers(before);
     if !chain.ends_with(')') {
         return None;
@@ -804,9 +716,6 @@ pub(super) fn test_framework_hover_at(
     ))
 }
 
-/// The byte index of the `(` that the final `)` of `text` closes, ignoring
-/// parentheses inside string literals, so `expect(")").` still resolves to
-/// the `expect` call.
 fn final_call_open_paren(text: &str) -> Option<usize> {
     let mut stack = Vec::new();
     let mut last_open = None;
@@ -833,7 +742,6 @@ fn final_call_open_paren(text: &str) -> Option<usize> {
     last_open
 }
 
-/// The identifier `text` ends with, or an empty string.
 fn trailing_identifier(text: &str) -> &str {
     let text = text.trim_end();
     let start = text
@@ -1211,15 +1119,9 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Object(fields) => Some(object_member_completion_items(fields)),
         Type::Named(name) if name == "HttpRouter" => Some(http_router_completion_items()),
         Type::Array(_) => Some(array_completion_items()),
-        // A tuple reaches the array surface, minus the methods that would grow or
-        // shrink it: its length is fixed by its type. A mixed tuple has no single
-        // element, so it exposes no sequence surface at all.
         Type::Tuple(elements) => tyrus_core::type_checker::tuple_sequence(elements)
             .is_uniform()
             .then(non_mutating_array_completion_items),
-        // A deeply readonly value exposes the members of its underlying type;
-        // for a readonly array the in-place mutating methods are hidden, since
-        // the checker rejects them.
         Type::Readonly(inner) => match inner.as_ref() {
             Type::Array(_) => Some(non_mutating_array_completion_items()),
             other => member_completion_items_for_type(other),
@@ -1324,9 +1226,6 @@ fn object_fields_for_type(analysis: &DocumentAnalysis, ty: &Type) -> Option<Vec<
     }
 }
 
-/// Members of a structural object. Fields come directly from the resolved
-/// shape, while `pick()` and `omit()` are the two static projection operations
-/// available to every projectable object.
 pub(super) fn object_member_completion_items(fields: &[Field]) -> Vec<CompletionItem> {
     let mut items = fields
         .iter()
@@ -1374,10 +1273,6 @@ pub(super) fn object_member_completion_items(fields: &[Field]) -> Vec<Completion
     items
 }
 
-/// The direct receiver of a `receiver.pick([…])` or `receiver.omit([…])`
-/// key-list while the cursor is still inside that list. This intentionally
-/// recognizes only a simple identifier receiver: more elaborate expressions
-/// are still type checked, but should not make completion guess a receiver.
 pub(super) fn object_projection_key_completion_receiver(
     source: &str,
     offset: usize,
@@ -1405,9 +1300,6 @@ pub(super) fn object_projection_key_completion_receiver(
     None
 }
 
-/// The source object of the key argument currently being written in
-/// `Pick<T, K>`, `Omit<T, K>`, or `Optional<T, K>`. Like value projection
-/// completion, this deliberately handles the direct named form only.
 pub(super) fn object_projection_type_key_completion_receiver(
     source: &str,
     offset: usize,
@@ -1880,8 +1772,6 @@ fn declared_receiver_type(source: &str, offset: usize, receiver: &str) -> Option
             return Some(Type::Array(Box::new(Type::Unknown)));
         }
         let declared = after_name.strip_prefix(':')?.trim_start();
-        // Stop at the end of the annotation, ignoring separators nested inside
-        // generic arguments (e.g. the comma in `Record<string, i32>`).
         let mut depth = 0i32;
         let type_end = declared
             .char_indices()
@@ -1915,8 +1805,6 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     {
         return parse_completion_type(inner).map(|ty| Type::Array(Box::new(ty)));
     }
-    // `Record<string, T>` is a dynamic map; its value type is not needed for
-    // member completion, so a placeholder value type suffices.
     if let Some(inner) = source
         .strip_prefix("Record<")
         .and_then(|value| value.strip_suffix('>'))
@@ -2372,14 +2260,10 @@ pub(super) fn validator_completion_items(
     )
 }
 
-/// The env variable types offered inside `@type(...)`, in a stable order.
 const ENV_TYPE_COMPLETIONS: &[&str] = &[
     "string", "boolean", "i32", "i64", "u32", "u64", "f32", "f64",
 ];
 
-/// Completion items for a `.env` file: inside `@type(...)` the supported type
-/// names; at a bare `@` prefix the env-only `@type` plus every Validator
-/// Decoration.
 pub(super) fn env_completion_items(source: &str, offset: usize) -> Option<Vec<CompletionItem>> {
     if env_type_argument_prefix(source, offset) {
         return Some(
@@ -2414,8 +2298,6 @@ pub(super) fn env_completion_items(source: &str, offset: usize) -> Option<Vec<Co
     Some(items)
 }
 
-/// Whether the cursor is inside the first argument of `@type(...)` on the
-/// current line (i.e. typing the type name).
 fn env_type_argument_prefix(source: &str, offset: usize) -> bool {
     let Some(prefix) = source.get(..offset) else {
         return false;
@@ -2425,8 +2307,6 @@ fn env_type_argument_prefix(source: &str, offset: usize) -> bool {
     let Some(paren) = line.rfind('(') else {
         return false;
     };
-    // The `(` must belong to `@type`, and the cursor must still be in the first
-    // argument (no `,` or `)` typed yet).
     line[..paren].trim_end().ends_with("@type") && !line[paren + 1..].contains([',', ')'])
 }
 
@@ -2465,13 +2345,6 @@ fn validator_completion_item(info: ValidatorInfo) -> CompletionItem {
     }
 }
 
-/// Collect return-type inlay hints for `function`/`async function`
-/// declarations whose return type was omitted (`function f() { ... }`, not
-/// `function f(): T { ... }`). Returns the byte offset to place each hint
-/// (just after the parameter list's closing `)`) together with the resolved
-/// return type string. Unlike `inferred_type_hints`, `void` is not filtered
-/// out here: confirming an omitted return type actually resolved to `void`
-/// (rather than erroring) is exactly the point of this hint.
 pub(super) fn fn_return_type_hints(
     source: &str,
     analysis: &DocumentAnalysis,
@@ -2515,8 +2388,6 @@ pub(super) fn fn_return_type_hints(
         let Some(close_index) = close_index else {
             break;
         };
-        // A return type is already written (`): T {`), so there is nothing to
-        // infer or hint.
         if matches!(
             tokens.get(close_index + 1).map(|t| &t.0),
             Some(Token::Colon)
@@ -2538,10 +2409,6 @@ pub(super) fn fn_return_type_hints(
     hints
 }
 
-/// Collect type inlay hints for `const`/`let` declarations whose type annotation
-/// was omitted (`const x = …`, not `const x: T = …`). Returns the byte offset to
-/// place each hint (just after the binding name) together with the resolved type
-/// string. Declarations that already carry an annotation get no hint.
 pub(super) fn inferred_type_hints(
     source: &str,
     analysis: &DocumentAnalysis,
@@ -2552,9 +2419,6 @@ pub(super) fn inferred_type_hints(
         let [(keyword, _), (name, name_range), (eq, _)] = window else {
             continue;
         };
-        // `const`/`let` NAME `=` with no `:` in between means the type was
-        // inferred. Destructuring (`const [a]`/`const {a}`) never matches here
-        // because the token after the keyword is not an identifier.
         if !matches!(keyword, Token::Const | Token::Let)
             || !matches!(eq, Token::Eq)
             || !matches!(name, Token::Ident(_))
@@ -2567,18 +2431,9 @@ pub(super) fn inferred_type_hints(
         }) else {
             continue;
         };
-        // An arrow function initializer already spells out its own parameter
-        // and return types, so a variable-level type hint would just repeat
-        // them right next to the declaration: `const main: () => Promise<void>
-        // = async (): Promise<void> => {}`.
         if initializer_is_arrow_function(&tokens, index + 3) {
             continue;
         }
-        // A binding the checker rejected (e.g. E0310's object literal that
-        // needs an explicit interface annotation) leaves `symbol.ty` as
-        // `<inferred>` with no resolved type to show. Falling back to the raw
-        // pre-error type of the initializer expression would surface a value
-        // the checker itself refused to use, so skip the hint instead.
         let has_error_diagnostic = analysis.diagnostics.iter().any(|diagnostic| {
             diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error
                 && diagnostic.range == *name_range
@@ -2594,7 +2449,6 @@ pub(super) fn inferred_type_hints(
         let Some(ty) = ty else {
             continue;
         };
-        // Skip types that could not be resolved, so the hint never shows noise.
         if ty == "<inferred>" || ty == "unknown" || ty == "void" {
             continue;
         }
@@ -2603,9 +2457,6 @@ pub(super) fn inferred_type_hints(
     hints
 }
 
-/// Whether the tokens starting at `start` (the first token of a `const`/`let`
-/// initializer) form an arrow function: `(params) => ...`, optionally
-/// preceded by `async` and/or `<TypeParams>`.
 fn initializer_is_arrow_function(tokens: &[(Token, std::ops::Range<usize>)], start: usize) -> bool {
     let mut i = start;
     if matches!(tokens.get(i).map(|(token, _)| token), Some(Token::Async)) {
@@ -2648,8 +2499,6 @@ fn initializer_is_arrow_function(tokens: &[(Token, std::ops::Range<usize>)], sta
         }
         i += 1;
     }
-    // Between the closing `)` and the `=>` there is only an optional return
-    // type/`throws` clause, which never contains a top-level `;`.
     let mut depth = 0i32;
     while let Some((token, _)) = tokens.get(i) {
         match token {
@@ -2786,8 +2635,6 @@ fn parse_validator_hover_arg(
     tokens: &[(Token, std::ops::Range<usize>)],
     index: &mut usize,
 ) -> Option<Expr> {
-    // The token carries its own range, so the node built from it gets a real
-    // span instead of a synthesized one.
     let (token, range) = tokens.get(*index)?;
     let span: tyrus_core::span::Span = range.clone().into();
     let expr = match token {
@@ -2980,10 +2827,6 @@ pub(super) fn http_router_completion_items() -> Vec<CompletionItem> {
     .collect()
 }
 
-/// Array completions with the in-place mutating methods removed. Used for the
-/// two receivers that cannot be mutated in place: a `readonly T[]`, and a tuple
-/// (whose length is fixed by its type). Read-only methods and the ones that
-/// return a fresh array (`toReversed`, `toSorted`, `map`, …) remain.
 pub(super) fn non_mutating_array_completion_items() -> Vec<CompletionItem> {
     array_completion_items()
         .into_iter()
@@ -3684,10 +3527,6 @@ pub(super) fn symbol_completion_item(symbol: &Symbol) -> CompletionItem {
     item
 }
 
-/// Renders a parameter pattern as a valid call-site argument for completion.
-///
-/// Destructuring binds multiple local names but accepts one aggregate argument,
-/// so completing only its first binding would create an undeclared reference.
 pub(super) fn parameter_pattern_argument(pattern: &ParamPattern) -> String {
     match pattern {
         ParamPattern::Name(name) => name.clone(),
@@ -3696,17 +3535,12 @@ pub(super) fn parameter_pattern_argument(pattern: &ParamPattern) -> String {
     }
 }
 
-/// When `offset` sits inside an object literal that is the value of a typed
-/// binding (`const x: Name = { ▌ }`), return the expected type name and the
-/// field names already written in the literal. Token-based so it works while the
-/// literal is still incomplete and unparseable.
 pub(super) fn object_literal_context(
     source: &str,
     offset: usize,
 ) -> Option<(String, std::collections::HashSet<String>)> {
     let tokens = tyrus_core::lexer::lex_spanned(source).unwrap_or_default();
 
-    // The enclosing `{` is the last one still open at the cursor.
     let mut open_braces: Vec<usize> = Vec::new();
     for (index, (token, range)) in tokens.iter().enumerate() {
         if range.start >= offset {
@@ -3722,7 +3556,6 @@ pub(super) fn object_literal_context(
     }
     let open = *open_braces.last()?;
 
-    // The value of a typed binding looks like `: Name = {`.
     if !matches!(
         open.checked_sub(1)
             .and_then(|i| tokens.get(i))
@@ -3743,7 +3576,6 @@ pub(super) fn object_literal_context(
         return None;
     }
 
-    // Collect the keys already present at the top level of this literal.
     let mut keys = std::collections::HashSet::new();
     let mut depth = 1i32;
     let mut index = open + 1;
@@ -3829,9 +3661,6 @@ fn route_context_at_brace(
         }
     }
 
-    // A route options object is the second argument of `router.get(path, {`.
-    // Search back to that call's opening parenthesis without depending on a
-    // complete parse, since completion is requested while the object is open.
     let mut depth = 0_i32;
     let mut opening = None;
     for index in (0..brace).rev() {
@@ -4076,10 +3905,6 @@ pub(super) fn http_route_option_hover_at(
     ))
 }
 
-/// Field completions for an object literal of a known object type, skipping keys
-/// already present. Each item shows the optional `?` marker, a `readonly` prefix,
-/// and the field type. When more than one field is missing, an `all` item is
-/// offered first that fills every remaining field at once.
 pub(super) fn object_field_completion_items(
     fields: &[Field],
     existing: &std::collections::HashSet<String>,
@@ -4102,7 +3927,6 @@ pub(super) fn object_field_completion_items(
             label: "all".to_string(),
             kind: Some(CompletionItemKind::SNIPPET),
             detail: Some(format!("fill all {} remaining fields", missing.len())),
-            // Sort ahead of the individual fields.
             sort_text: Some("0".to_string()),
             filter_text: Some("all".to_string()),
             insert_text: Some(body),
@@ -4128,10 +3952,6 @@ pub(super) fn object_field_completion_items(
     items
 }
 
-/// A completion item that inserts a ready-to-fill object literal for an
-/// interface: `const value: Name = { field: , … };` with tab stops on each
-/// value. Lets you create a value of the interface without remembering its
-/// fields.
 pub(super) fn interface_object_snippet_item(name: &str, fields: &[Field]) -> CompletionItem {
     let body = if fields.is_empty() {
         String::new()
@@ -4232,7 +4052,6 @@ mod tests {
 
     #[test]
     fn member_completion_offers_only_enum_members_while_typing() {
-        // Source does not parse (trailing `Status.`), so symbols are empty.
         let source = "enum Status { Success, Error, Pending }\nconst main = (): void => {\n    const s: Status = Status.\n};\n";
         let offset = source.find("Status.\n").unwrap() + "Status.".len();
         let analysis = analyze(source);
@@ -4273,7 +4092,6 @@ mod tests {
             "import { expect } from \"tyrus:test\";\nexpect(sum(\")\", 2)).",
         )
         .unwrap();
-        // Every matcher, plus the three chain modifiers.
         assert_eq!(
             labels.len(),
             tyrus_core::test::MATCHERS.len() + 3,
@@ -4299,8 +4117,6 @@ mod tests {
                 .unwrap();
         assert!(labels.iter().any(|label| label == "toBe"), "{labels:?}");
         assert!(!labels.iter().any(|label| label == "not"), "{labels:?}");
-        // A promise is either asserted to fail or to succeed, so settling it one
-        // way stops offering the other, and `.not` still applies to both.
         for chain in ["rejects", "resolves"] {
             let labels = test_completion_labels(&format!(
                 "import {{ expect }} from \"tyrus:test\";\nexpect(load()).{chain}."
@@ -4364,7 +4180,6 @@ mod tests {
         let source = "const x: i32 = 1;\nx.\n";
         let offset = source.find("x.\n").unwrap() + "x.".len();
         let analysis = analyze(source);
-        // Not an enum: falls through to the regular (empty) member list.
         let items = member_completion_items(source, offset, &analysis).unwrap();
         assert!(items.is_empty());
     }

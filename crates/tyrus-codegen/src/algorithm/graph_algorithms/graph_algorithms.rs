@@ -817,11 +817,6 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        // The runtime reads a plain graph with the layout of the declared
-        // parameter, so a literal written in the call takes that type and not
-        // the one its own numbers suggest: `[[[1, 1]], [[0, -3]]]` inferred as
-        // nested integer arrays was read as `[usize, i32]` pairs, out of bounds.
-        // Only a `Graph` value keeps the type it has.
         let hinted = self.expr_type_hint(&args[0]);
         let declared = match target {
             tyrus_core::algorithm::IDDFS_TARGET | tyrus_core::algorithm::IDDFS_INFO_TARGET => None,
@@ -1355,9 +1350,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
-    /// Fills a freshly allocated array buffer from a graph filler and returns
-    /// the array struct value. The array owns the buffer (and, for string
-    /// elements, its own copies of the strings).
     pub(super) fn emit_graph_fill_nodes(
         &mut self,
         graph: BasicValueEnum<'ctx>,
@@ -1474,9 +1466,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_load(llvm_element, slot, name).unwrap()
     }
 
-    /// Frees an intermediate array produced by a graph filler. String elements
-    /// are released through the runtime drop; anything else is a raw buffer
-    /// whose elements were already copied (never moved) out of it.
     pub(super) fn emit_graph_free_collection_array(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -1500,9 +1489,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `Graph.edges()`, returns `(source, target, weight)[]` by zipping the
-    /// three graph fillers into tuples. The element strings (if any) move from
-    /// the intermediate arrays into the tuples, so only the buffers are freed.
     pub(super) fn emit_graph_edges(
         &mut self,
         handle: PointerValue<'ctx>,
@@ -1619,8 +1605,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    /// `Graph.mapEdges(callback)`, copies the nodes, then maps each edge weight
-    /// through the callback and adds the mapped edges to a new graph.
     pub(super) fn emit_graph_map_edges(
         &mut self,
         handle: PointerValue<'ctx>,
@@ -1769,9 +1753,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(new_graph.into())
     }
 
-    /// `Graph.mapNodes(callback)`, maps every node through the callback, adds
-    /// the mapped nodes, then re-adds each edge between the mapped endpoints
-    /// with its original weight.
     pub(super) fn emit_graph_map_nodes(
         &mut self,
         handle: PointerValue<'ctx>,
@@ -1823,8 +1804,6 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap();
             if matches!(transparent_codegen_type(new_node_ty), Type::Str) {
-                // The mapped node was copied into the graph, so this value's
-                // own buffer is released through its ownership bit.
                 this.emit_string_release(mapped.into_struct_value())?;
             }
             Ok(())
@@ -1922,8 +1901,6 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap();
             if matches!(transparent_codegen_type(new_node_ty), Type::Str) {
-                // Both endpoints were copied into the graph; each releases its
-                // own buffer through the ownership bit it carries.
                 this.emit_string_release(mapped_source.into_struct_value())?;
                 this.emit_string_release(mapped_target.into_struct_value())?;
             }

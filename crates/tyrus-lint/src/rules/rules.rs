@@ -1,6 +1,3 @@
-//! Lint rule implementations. Each rule reads the shared [`LintContext`] and
-//! returns raw diagnostics; the engine attaches the configured severity.
-
 use crate::{LintContext, LintFix, RuleDiagnostic, SpannedToken};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -8,7 +5,6 @@ use tyrus_core::analysis::SymbolKind;
 use tyrus_core::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
 use tyrus_core::lexer::Token;
 
-/// Dispatch a rule by name.
 pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
     match rule {
         "api-no-verb-in-path" => api_no_verb_in_path(ctx),
@@ -43,8 +39,6 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         _ => Vec::new(),
     }
 }
-
-// ── Symbol-based rules ────────────────────────────────────────────────────────
 
 const HTTP_ROUTE_METHODS: &[&str] = &[
     "get", "post", "put", "patch", "delete", "head", "options", "connect", "trace", "all",
@@ -383,9 +377,6 @@ fn is_used(ctx: &LintContext, declaration: &Range<usize>) -> bool {
         .any(|reference| reference.definition.as_ref() == Some(declaration))
 }
 
-/// Names of `let x: T;` declarations without an initializer (deferred), anywhere
-/// in the program. Such bindings are owned by the compiler's definite-assignment
-/// diagnostics, so symbol-based lint rules skip them.
 fn deferred_var_names(program: &Program) -> HashSet<String> {
     let mut names = HashSet::new();
     for item in &program.items {
@@ -414,7 +405,6 @@ fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
     {
         names.insert(name.clone());
     }
-    // Recurse into nested blocks and closure bodies.
     if let Stmt {
         kind:
             StmtKind::Expr(Expr {
@@ -475,7 +465,6 @@ fn collect_deferred_stmt(statement: &Stmt, names: &mut HashSet<String>) {
         }
         _ => {}
     }
-    // Closures declared as values introduce their own deferred bindings.
     for_each_value_expr(statement, &mut |expr| {
         if let ExprKind::ArrowFn { body, .. } = expr.kind() {
             collect_deferred(body, names);
@@ -502,7 +491,6 @@ fn no_null_literal(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .collect()
 }
 
-/// Apply `visit` to the top-level value expressions a statement holds.
 fn for_each_value_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
     match statement.kind() {
         StmtKind::VarDecl { value: Some(v), .. }
@@ -514,9 +502,6 @@ fn for_each_value_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
     }
 }
 
-/// Surface the compiler's definite-assignment diagnostics (a deferred `let`
-/// used before assignment or never assigned) in `tyrus lint`, reusing the shared
-/// analysis rather than recomputing the flow.
 fn no_uninitialized_variable(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     ctx.analysis
         .diagnostics
@@ -539,15 +524,10 @@ fn no_uninitialized_variable(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 }
 
 fn no_unused_vars(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    // Deferred declarations (`let x: T;`) are handled by the compiler's
-    // definite-assignment diagnostics (E0381/E0382), which carry a clearer
-    // message than "never used".
     let deferred = deferred_var_names(ctx.program);
     ctx.analysis
         .symbols
         .iter()
-        // Exported bindings are public API and may legitimately have no local
-        // use, exactly like exported functions.
         .filter(|symbol| {
             symbol.kind == SymbolKind::Variable
                 && !symbol.exported
@@ -585,30 +565,6 @@ fn no_unused_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .collect()
 }
 
-/// Whether `name`, an imported interface such as `tyrus:os`'s `CpuInfo`,
-/// shows up in some *other* symbol's resolved type, even though `name`
-/// itself is never spelled out as a token anywhere: `import { CpuInfo,
-/// userInfo } from "tyrus:os"; const info = userInfo(); info.username`
-/// resolves `.username` through `UserInfo`'s field list without ever
-/// writing `UserInfo` in the source, so [`is_used`]'s lexical reference
-/// search never finds it. `Symbol.ty` already carries the checker's own
-/// resolved type as a display string, populated whether or not the binding
-/// has an explicit annotation, so a whole-word match there is enough, no
-/// need to walk `Type` structurally.
-///
-/// Deliberately narrower than "any expression's type mentions `name`
-/// anywhere": a bare, unbound `cpus()` (never assigned to a name) already
-/// has `"CpuInfo[]"` as its own resolved expression type from `cpus`'s
-/// signature alone, with or without a field ever being read, and with or
-/// without `CpuInfo` imported at all (an `Array<T>`'s `.length` does not
-/// need `T`'s field list), checking every expression's type would call
-/// `CpuInfo` used there too, silently hiding a genuinely unused import.
-/// Restricting the search to *named bindings* keeps that case correctly
-/// flagged, at the cost of a narrower blind spot symmetrical to the one
-/// this closes: `const cores = cpus(); cores.length` (bound, but only ever
-/// used through a property `CpuInfo`'s fields have nothing to do with)
-/// still reads as "used" here. That trade favors not regressing the exact,
-/// common shape (`const x = call(); x.field`) this rule exists to support.
 fn is_used_as_a_type(ctx: &LintContext, name: &str) -> bool {
     fn mentions(text: &str, name: &str) -> bool {
         text.split(|c: char| !c.is_alphanumeric() && c != '_')
@@ -820,8 +776,6 @@ fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .collect();
     let mut diagnostics = Vec::new();
     for inner in &bindings {
-        // An outer binding with the same name whose scope strictly contains the
-        // inner binding's scope is being shadowed.
         let outer = bindings.iter().find(|outer| {
             outer.name == inner.name
                 && outer.declaration != inner.declaration
@@ -846,28 +800,20 @@ fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 
 fn prefer_const(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let mutated = collect_mutated_names(ctx.program);
-    // A deferred `let x: T;` cannot become `const`, which must be initialized at
-    // its declaration, never suggest it.
     let deferred = deferred_var_names(ctx.program);
     let mut diagnostics = Vec::new();
     for symbol in ctx
         .analysis
         .symbols
         .iter()
-        // An exported `let` is public mutable API; narrowing it to `const`
-        // would change that contract, so leave it alone.
         .filter(|symbol| symbol.kind == SymbolKind::Variable && !symbol.exported)
     {
         if deferred.contains(&symbol.name) {
             continue;
         }
-        // Identify `let` declarations: the keyword token precedes the name.
         let Some(let_range) = preceding_let_keyword(ctx.tokens, &symbol.declaration) else {
             continue;
         };
-        // A binding is mutated not only by reassignment but also by a mutating
-        // method call (`xs.push(…)`) or a mutable borrow (`&mut xs`); any of
-        // those requires it to stay `let`.
         if mutated.contains(&symbol.name) {
             continue;
         }
@@ -886,7 +832,6 @@ fn prefer_const(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     diagnostics
 }
 
-/// The range of a `let` keyword immediately before a declaration name, if any.
 fn preceding_let_keyword(
     tokens: &[SpannedToken],
     declaration: &Range<usize>,
@@ -898,8 +843,6 @@ fn preceding_let_keyword(
     matches!(previous.token, Token::Let).then(|| previous.range.clone())
 }
 
-/// Methods that mutate their receiver in place. Calling one of these on a
-/// binding means the binding must remain `let`, so `prefer-const` skips it.
 const MUTATING_METHODS: &[&str] = &[
     "push",
     "pop",
@@ -916,8 +859,6 @@ const MUTATING_METHODS: &[&str] = &[
     "clear",
 ];
 
-/// Every identifier name that is mutated anywhere in the program, through a
-/// reassignment, an in-place mutating method call, or a mutable borrow.
 fn collect_mutated_names(program: &Program) -> HashSet<String> {
     let mut names = HashSet::new();
     for item in &program.items {
@@ -1107,7 +1048,6 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
             args,
             ..
         } => {
-            // `xs.push(…)` mutates `xs` in place.
             if let ExprKind::Ident(name) = object.as_ref().kind() {
                 if MUTATING_METHODS.contains(&method.as_str()) {
                     names.insert(name.clone());
@@ -1117,7 +1057,6 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
             args.iter()
                 .for_each(|arg| walk_expr_assignments(arg, names));
         }
-        // `&mut xs` hands out a mutable borrow, so `xs` must stay mutable.
         ExprKind::Borrow {
             mutable: true,
             name,
@@ -1126,8 +1065,6 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
             names.insert(name.clone());
         }
         ExprKind::ArrowFn { body, .. } => walk_block_assignments(body, names),
-        // `if` is an expression in tyrus: assignments in its branches (a common
-        // way to mutate a `let`) must be collected or `prefer-const` misfires.
         ExprKind::If {
             cond,
             then_block,
@@ -1153,8 +1090,6 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
         _ => {}
     }
 }
-
-// ── Token-based rules ─────────────────────────────────────────────────────────
 
 fn no_duplicate_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let mut seen: HashSet<String> = HashSet::new();
@@ -1190,8 +1125,6 @@ fn no_force_unwrap(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         if !matches!(spanned.token, Token::Bang) {
             continue;
         }
-        // A postfix unwrap follows an expression: an identifier, a closing
-        // parenthesis, or a closing bracket. A leading `!` is logical not.
         let is_postfix = index
             .checked_sub(1)
             .and_then(|prev| ctx.tokens.get(prev))
@@ -1227,8 +1160,6 @@ fn no_unreachable_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         ) {
             continue;
         }
-        // Advance to the end of the statement: a `;` at depth zero. A `}` at
-        // depth zero closes the enclosing block, so nothing is unreachable.
         let mut depth = 0i32;
         let mut cursor = index + 1;
         let mut ended_with_semicolon = false;
@@ -1249,8 +1180,6 @@ fn no_unreachable_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         if !ended_with_semicolon {
             continue;
         }
-        // The token after the terminating `;` starts the next statement. If it
-        // is not a block close or a new switch/match arm, it is unreachable.
         let Some(next) = tokens.get(cursor + 1) else {
             continue;
         };
@@ -1309,8 +1238,6 @@ fn no_empty_catch(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         };
         let open = tokens[open_index].range.end;
         let close = tokens[close_index].range.start;
-        // A comment between the braces remains in the source even though the
-        // lexer drops it, so an explained empty catch is allowed.
         if ctx
             .source
             .get(open..close)
@@ -1343,10 +1270,6 @@ fn no_empty_block(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         if !matches!(next.token, Token::RBrace) {
             continue;
         }
-        // Only flag control-flow blocks. A `)` precedes the block of an
-        // `if`/`for`/`while`/`switch`/`match`; `else` and `do` introduce one
-        // directly. Object literals (`= {}`) and arrow bodies (`=> {}`) are left
-        // alone, and an empty `catch` is the job of `no-empty-catch`.
         let previous = index.checked_sub(1).and_then(|prev| tokens.get(prev));
         let is_control_block = match previous.map(|token| &token.token) {
             Some(Token::RParen) => !is_catch_block(tokens, index),
@@ -1356,8 +1279,6 @@ fn no_empty_block(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         if !is_control_block {
             continue;
         }
-        // A comment survives in the source even though the lexer drops it, so an
-        // explained empty block is allowed.
         let inner = ctx
             .source
             .get(spanned.range.end..next.range.start)
@@ -1378,8 +1299,6 @@ fn no_empty_block(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     diagnostics
 }
 
-/// Whether the block whose `{` is at `brace_index` (preceded by `)`) is the
-/// body of a `catch` clause, by walking back over the `( … )` to the keyword.
 fn is_catch_block(tokens: &[SpannedToken], brace_index: usize) -> bool {
     let mut cursor = match brace_index.checked_sub(1) {
         Some(cursor) => cursor,
@@ -1414,7 +1333,6 @@ fn use_caught_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         if !matches!(spanned.token, Token::Catch) {
             continue;
         }
-        // catch (binding[: Type]) { … }
         if !matches!(tokens.get(index + 1).map(|t| &t.token), Some(Token::LParen)) {
             continue;
         }
@@ -1476,9 +1394,6 @@ fn no_duplicate_case(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     diagnostics
 }
 
-/// Walk the immediate arms of a `match` block and compare each pattern before
-/// its `=>`. Match arms have no leading marker keyword, so every token at block
-/// depth one begins the next pattern after the preceding arm body closes.
 fn collect_match_duplicates(
     ctx: &LintContext,
     open: usize,
@@ -1544,11 +1459,6 @@ fn collect_match_duplicates(
     }
 }
 
-/// Walk the immediate children of a `switch`/`match` block (`open`..`close`)
-/// and flag any case whose normalized text repeats. `marker` opens a clause and
-/// `terminator` ends its label. Nested blocks
-/// are skipped via depth tracking, so an inner `switch` is handled by its own
-/// outer-loop visit.
 fn collect_duplicates(
     ctx: &LintContext,
     open: usize,
@@ -1601,7 +1511,6 @@ fn collect_duplicates(
     }
 }
 
-/// Collapse runs of whitespace so textually equivalent labels compare equal.
 fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -1609,8 +1518,6 @@ fn normalize(text: &str) -> String {
 fn prefer_nullish_coalescing(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
-    // Match `x !== null ? x : fallback`, the then-branch repeats the checked
-    // value, which is exactly what `x ?? fallback` expresses.
     for index in 0..tokens.len() {
         let Token::Ident(checked) = &tokens[index].token else {
             continue;
@@ -1644,7 +1551,6 @@ fn prefer_nullish_coalescing(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 fn no_unnecessary_allocation(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
     let mut diagnostics = Vec::new();
-    // `xs.slice(0)` copies the whole collection for no reason.
     for index in 0..tokens.len() {
         if !matches!(tokens[index].token, Token::Dot) {
             continue;
@@ -1722,7 +1628,6 @@ fn no_unnecessary_await(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 
 fn no_string_concat_in_loop(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
-    // Opening-brace indices that start a loop body.
     let mut loop_opens: HashSet<usize> = HashSet::new();
     for (index, spanned) in tokens.iter().enumerate() {
         if matches!(spanned.token, Token::For | Token::While | Token::Do) {
@@ -1769,7 +1674,6 @@ fn no_string_concat_in_loop(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     diagnostics
 }
 
-/// Whether `name` resolves to a binding whose inferred type is `string`.
 fn is_string_binding(ctx: &LintContext, name: &str) -> bool {
     ctx.analysis.symbols.iter().any(|symbol| {
         symbol.name == name
@@ -1778,12 +1682,8 @@ fn is_string_binding(ctx: &LintContext, name: &str) -> bool {
     })
 }
 
-/// Locate the `{ … }` block that follows the token at `index` (skipping an
-/// optional `( … )` such as a catch binding) and return the index of its
-/// opening and closing braces.
 fn brace_block_after(tokens: &[SpannedToken], index: usize) -> Option<(usize, usize)> {
     let mut cursor = index + 1;
-    // Skip an optional parenthesised group (the catch binding).
     if matches!(tokens.get(cursor).map(|t| &t.token), Some(Token::LParen)) {
         let mut depth = 0i32;
         while let Some(token) = tokens.get(cursor) {

@@ -1,5 +1,3 @@
-//! Shared definitions for the `tyrus:net` built-in module.
-
 use crate::ast::{Type, Type::*};
 use crate::builtin_interfaces;
 use crate::module_loader::ExportInfo;

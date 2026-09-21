@@ -1,34 +1,20 @@
-//! Compile-time resolution of `styleText` (imported from `tyrus:utils`) into
-//! ANSI escape sequences, plus recognition of its three call syntaxes.
-
 use crate::ast::Expr;
 use crate::ast::ExprKind;
 use anstyle::{AnsiColor, Effects, Style};
 
-/// The type name used as a marker for the imported `styleText` symbol.
 pub const STYLE_TEXT_MARKER: &str = "__StyleText";
 
-/// A recognized `styleText` expression, rooted at the imported identifier.
 pub enum StyleTextForm<'a> {
-    /// A valid shape: `styles` are the (still unvalidated) style names and
-    /// `text` is the expression producing the styled text.
     Styled { styles: Vec<String>, text: &'a Expr },
-    /// Rooted at `styleText`, but with the wrong number of arguments.
     Arity,
-    /// The format argument is not a string/array literal.
     NonLiteralStyle,
 }
 
-/// Recognizes the three `styleText` syntaxes rooted at the special identifier.
-/// Returns `None` when `expr` is not a `styleText` use. `is_style_text` decides
-/// whether an identifier resolves to the imported (non-shadowed) `styleText`.
 pub fn as_style_text<'a>(
     expr: &'a Expr,
     is_style_text: &impl Fn(&str) -> bool,
 ) -> Option<StyleTextForm<'a>> {
     match expr {
-        // Node form: styleText(format, text). After pipeline desugaring the two
-        // arguments may be in either order, so the format is found by content.
         Expr {
             kind: ExprKind::FnCall { callee, args, .. },
             ..
@@ -41,15 +27,13 @@ pub fn as_style_text<'a>(
             } else if is_format(&args[1]) {
                 (&args[1], &args[0])
             } else {
-                (&args[0], &args[1]) // positional fallback (neither is a format)
+                (&args[0], &args[1])
             };
             Some(match extract_styles(format) {
                 Some(styles) => StyleTextForm::Styled { styles, text },
                 None => StyleTextForm::NonLiteralStyle,
             })
         }
-        // Chalk form: styleText.a.b.c(text) parses with the last style as the
-        // method and the rest as a FieldAccess chain rooted at styleText.
         Expr {
             kind:
                 ExprKind::MethodCall {
@@ -74,8 +58,6 @@ pub fn as_style_text<'a>(
     }
 }
 
-/// Whether an expression is a bare `styleText` or an unfinished `styleText.a.b`
-/// chain (rooted at the special identifier but not called).
 pub fn is_incomplete_style_text(expr: &Expr, is_style_text: &impl Fn(&str) -> bool) -> bool {
     match expr.kind() {
         ExprKind::Ident(name) => is_style_text(name),
@@ -84,8 +66,6 @@ pub fn is_incomplete_style_text(expr: &Expr, is_style_text: &impl Fn(&str) -> bo
     }
 }
 
-/// Collects the style names of a `styleText.a.b` chain, or `None` when the
-/// chain is not rooted at `styleText`.
 fn chain_styles(expr: &Expr, is_style_text: &impl Fn(&str) -> bool) -> Option<Vec<String>> {
     match expr.kind() {
         ExprKind::Ident(name) if is_style_text(name) => Some(Vec::new()),
@@ -98,7 +78,6 @@ fn chain_styles(expr: &Expr, is_style_text: &impl Fn(&str) -> bool) -> Option<Ve
     }
 }
 
-/// Whether an argument looks like a format (a style name or a list of them).
 fn is_format(expr: &Expr) -> bool {
     match expr.kind() {
         ExprKind::ArrayLit(items) => {
@@ -112,8 +91,6 @@ fn is_format(expr: &Expr) -> bool {
     }
 }
 
-/// Extracts the literal style names from a format argument, or `None` when it
-/// is not a string/array literal.
 fn extract_styles(format: &Expr) -> Option<Vec<String>> {
     match format.kind() {
         ExprKind::StrLit(value) => Some(vec![value.clone()]),
@@ -131,8 +108,6 @@ fn extract_styles(format: &Expr) -> Option<Vec<String>> {
     }
 }
 
-/// The ANSI open sequence for a style-name list, or the first unknown name.
-/// The close sequence is always a full reset (`\x1b[0m`) in v1.
 pub fn ansi_open(styles: &[String]) -> Result<String, String> {
     let mut style = Style::new();
     for name in styles {
@@ -143,8 +118,6 @@ pub fn ansi_open(styles: &[String]) -> Result<String, String> {
 
 pub const ANSI_RESET: &str = "\x1b[0m";
 
-/// The canonical style names offered by editor completion, in display order:
-/// modifiers, foreground colors, then background colors.
 pub const STYLE_NAMES: &[&str] = &[
     "reset",
     "bold",
@@ -242,7 +215,6 @@ fn foreground(name: &str) -> Option<AnsiColor> {
     })
 }
 
-/// Maps the part after `bg` (e.g. `Red` in `bgRed`) to a background color.
 fn background(rest: &str) -> Option<AnsiColor> {
     let mut chars = rest.chars();
     let first = chars.next()?.to_ascii_lowercase();
@@ -315,9 +287,7 @@ mod tests {
 
     #[test]
     fn disambiguates_format_by_content_for_the_pipe_order() {
-        // Pipeline desugaring puts the text first; the array is still the format.
         assert_eq!(styles("styleText(\"hi\", [\"magenta\"])"), ["magenta"]);
-        // Two plain strings fall back to positional (first is the format).
         assert_eq!(styles("styleText(\"green\", \"red\")"), ["green"]);
     }
 
@@ -332,7 +302,6 @@ mod tests {
             as_style_text(&expr("styleText(fmt, \"hi\")"), &is_st),
             Some(StyleTextForm::NonLiteralStyle)
         ));
-        // Not a styleText expression at all.
         assert!(as_style_text(&expr("other(\"x\")"), &is_st).is_none());
     }
 }

@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The condition of an enum variant pattern, payload bindings included.
     pub(super) fn emit_enum_variant_condition(
         &mut self,
         pattern: &MatchPattern,
@@ -22,7 +21,6 @@ impl<'ctx> Codegen<'ctx> {
                 })?;
                 let resolved_subject_ty = self.resolve_type(&subject_type);
 
-                // For algebraic enums, check the tag.
                 let mut condition = if let Type::Named(type_name) =
                     transparent_codegen_type(&resolved_subject_ty)
                 {
@@ -71,14 +69,7 @@ impl<'ctx> Codegen<'ctx> {
                     None
                 };
 
-                // If there's a binding, extract payload fields.
                 if let Some(binding) = binding {
-                    // `Variant(x)` parses as a single pattern rather than a
-                    // one-element tuple, but a one-field payload still lives in
-                    // the tagged union like any other tuple payload. Normalize
-                    // it here: without this the plain-binding path below binds
-                    // the whole enum value under the payload's type, which reads
-                    // the tag byte as if it were the payload.
                     let single_field_payload = if let Type::Named(type_name) =
                         transparent_codegen_type(&resolved_subject_ty)
                     {
@@ -109,7 +100,6 @@ impl<'ctx> Codegen<'ctx> {
                     };
                     match binding {
                         MatchPattern::Tuple(elements) => {
-                            // Extract individual fields from the tagged union payload.
                             if let Type::Named(type_name) =
                                 transparent_codegen_type(&resolved_subject_ty)
                             {
@@ -144,7 +134,6 @@ impl<'ctx> Codegen<'ctx> {
                                                     byte_ptr_ty,
                                                     &format!("match.{enum_name}.{variant}.payload.ptr"),
                                                 ).map_err(|e| format!("pointer cast: {e}"))?;
-                                                // The payload starts at offset 1 (after the i8 tag).
                                                 let mut offset: u64 = tag_size;
                                                 for (elem, payload_ty) in
                                                     elements.iter().zip(payload_types.iter())
@@ -293,7 +282,6 @@ impl<'ctx> Codegen<'ctx> {
                             }
                         }
                         _ => {
-                            // Single binding: recurse.
                             let binding_cond = self.emit_match_condition(
                                 binding,
                                 guard,

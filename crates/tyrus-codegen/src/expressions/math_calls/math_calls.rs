@@ -4,7 +4,6 @@ use super::*;
 mod statistics_calls;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:math` targets, from the libm wrappers to the statistics helpers.
     pub(super) fn emit_math_fn_call(
         &mut self,
         callee: &str,

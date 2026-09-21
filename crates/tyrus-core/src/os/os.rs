@@ -1,5 +1,3 @@
-//! Shared definitions for the `tyrus:os` builtins.
-
 use crate::ast::*;
 use crate::module_loader::ExportInfo;
 use std::collections::HashMap;
@@ -54,8 +52,6 @@ pub fn notify_urgency_enum() -> ResolvedEnum {
     }
 }
 
-/// Ordinals must stay in sync with the `match` in
-/// `tyrus_os_has_capability` (`crates/tyrus-runtime/src/os/os.rs`).
 pub fn system_capability_enum() -> ResolvedEnum {
     ResolvedEnum {
         repr: Type::I32,

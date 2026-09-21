@@ -1,18 +1,3 @@
-//! Cross-platform path resolution for `tyrus:fs`.
-//!
-//! Every path handed to a native filesystem function is normalized before it
-//! reaches a syscall: backslashes written by a developer testing on Windows
-//! are neutralized on POSIX targets (Windows itself accepts both natively, so
-//! nothing needs to change there), and the path is resolved against the
-//! current working directory so `./`/`../` behave the same regardless of
-//! where the compiled binary is invoked from.
-//!
-//! This is a *lexical* resolution, the same semantics as Node's
-//! `path.resolve`, not `std::fs::canonicalize`: it never touches the
-//! filesystem and never requires the path to already exist. Requiring
-//! existence would break every call that creates a new file, which is the
-//! common case for `writeFileSync`.
-
 use tyrus_string::TyrusString;
 
 fn resolve(raw: &str) -> String {
@@ -48,14 +33,6 @@ fn path_text(value: &TyrusString) -> Result<String, ()> {
     Ok(unsafe { value.as_str() }.to_owned())
 }
 
-/// Normalizes and resolves `path` for a native filesystem call. Returns a
-/// freshly allocated C string the caller owns, or null on invalid UTF-8 (in
-/// practice unreachable: a tyrus `string` is already valid UTF-8 by
-/// construction).
-///
-/// # Safety
-///
-/// `path` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_resolve_path(path: TyrusString) -> TyrusString {
     let Ok(text) = path_text(&path) else {
@@ -69,8 +46,6 @@ mod tests {
     use super::resolve;
     use std::sync::{Mutex, OnceLock};
 
-    /// `std::env::current_dir` is process-wide state; serialize every test
-    /// that depends on it so they cannot observe each other's directory.
     fn cwd_lock() -> &'static Mutex<()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         LOCK.get_or_init(|| Mutex::new(()))

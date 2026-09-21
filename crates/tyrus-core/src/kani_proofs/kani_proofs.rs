@@ -1,8 +1,3 @@
-//! Bounded formal proofs for small `tyrus-core` invariants.
-//!
-//! This module is compiled only by Kani. Keep proofs focused on pure behavior
-//! so they remain independent from the full parser and semantic-analysis graph.
-
 use crate::ctfe::{EvaluationBudget, EvaluationLimits};
 use crate::span::Span;
 

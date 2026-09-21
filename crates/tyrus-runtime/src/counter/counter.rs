@@ -1,10 +1,3 @@
-//! Native frequency counter runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusCounter` allocations.
-//! Element sizes must match the counter's element_size.
-
 use crate::tyrus_panic;
 use crate::TyrusArray;
 use std::collections::HashMap;
@@ -27,7 +20,6 @@ fn count_overflow() -> ! {
     unsafe { tyrus_panic(c"tyrus runtime error: Counter count overflow".as_ptr()) }
 }
 
-/// Opaque counter handle shared with generated code through a raw pointer.
 pub struct TyrusCounter {
     entries: HashMap<Vec<u8>, i32>,
     order: Vec<Vec<u8>>,
@@ -40,7 +32,6 @@ impl TyrusCounter {
     }
 }
 
-/// Creates a new empty counter.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_new(element_size: usize) -> *mut TyrusCounter {
     let counter = Box::new(TyrusCounter {
@@ -51,7 +42,6 @@ pub unsafe extern "C" fn tyrus_counter_new(element_size: usize) -> *mut TyrusCou
     Box::into_raw(counter)
 }
 
-/// Creates a counter from an array of elements.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_from_array(
     element_size: usize,
@@ -74,7 +64,6 @@ pub unsafe extern "C" fn tyrus_counter_from_array(
     Box::into_raw(counter)
 }
 
-/// Increments the count of an item by `count` (default 1).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_add(
     counter: *mut TyrusCounter,
@@ -90,12 +79,10 @@ pub unsafe extern "C" fn tyrus_counter_add(
     let was_zero = *entry == 0;
     *entry = entry.checked_add(count).unwrap_or_else(|| count_overflow());
     if was_zero {
-        // Was 0, now positive, add to order
         counter.order.push(key);
     }
 }
 
-/// Decrements the count of an item by `count` (default 1).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_remove(
     counter: *mut TyrusCounter,
@@ -125,7 +112,6 @@ pub unsafe extern "C" fn tyrus_counter_remove(
     }
 }
 
-/// Returns the count of an item (0 if not present).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_count(counter: *const TyrusCounter, item: *const u8) -> i32 {
     let counter = &*counter;
@@ -133,7 +119,6 @@ pub unsafe extern "C" fn tyrus_counter_count(counter: *const TyrusCounter, item:
     *counter.entries.get(&key).unwrap_or(&0)
 }
 
-/// Returns the total sum of all counts.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_total(counter: *const TyrusCounter) -> i32 {
     let counter = &*counter;
@@ -144,21 +129,18 @@ pub unsafe extern "C" fn tyrus_counter_total(counter: *const TyrusCounter) -> i3
         .unwrap_or_else(|| count_overflow())
 }
 
-/// Returns the number of unique elements with count > 0.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_unique(counter: *const TyrusCounter) -> usize {
     let counter = &*counter;
     counter.entries.len()
 }
 
-/// Returns true if the counter has no entries.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_is_empty(counter: *const TyrusCounter) -> bool {
     let counter = &*counter;
     counter.entries.is_empty()
 }
 
-/// Clears all entries from the counter.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_clear(counter: *mut TyrusCounter) {
     let counter = &mut *counter;
@@ -166,8 +148,6 @@ pub unsafe extern "C" fn tyrus_counter_clear(counter: *mut TyrusCounter) {
     counter.order.clear();
 }
 
-/// Returns the k most common elements as a flat array of [element, count] pairs.
-/// If k >= number of unique elements, returns all elements sorted by count descending.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_most_common(
     counter: *const TyrusCounter,
@@ -225,7 +205,6 @@ pub unsafe extern "C" fn tyrus_counter_most_common(
     };
 }
 
-/// Returns all entries as a flat array of [element, count] pairs (insertion order).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_items(
     counter: *const TyrusCounter,
@@ -275,7 +254,6 @@ pub unsafe extern "C" fn tyrus_counter_items(
     };
 }
 
-/// Returns all keys as an array.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_keys(counter: *const TyrusCounter, output: *mut TyrusArray) {
     let Some(output) = output.as_mut() else {
@@ -315,7 +293,6 @@ pub unsafe extern "C" fn tyrus_counter_keys(counter: *const TyrusCounter, output
     };
 }
 
-/// Frees the counter and its internal state.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_counter_free(counter: *mut TyrusCounter) {
     if !counter.is_null() {

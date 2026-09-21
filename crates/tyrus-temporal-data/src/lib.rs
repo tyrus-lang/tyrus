@@ -1,9 +1,3 @@
-//! Generated IANA time zone identifiers used by the Tyrus Temporal module.
-//!
-//! Keep this file as the checked-in source of truth for the supported TZDB
-//! snapshot. The generated match makes dynamic name resolution independent
-//! of allocation and avoids a linear scan through the catalog.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeZoneInfo {
     pub id: &'static str,

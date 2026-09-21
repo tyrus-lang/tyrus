@@ -1,5 +1,3 @@
-//! Destructors for compiler-boxed asynchronous payloads.
-
 use std::ffi::c_void;
 use tyrus_string::TyrusString;
 
@@ -13,8 +11,6 @@ struct TyrusArray {
 #[repr(C)]
 pub struct TyrusAsyncError {
     message: TyrusString,
-    /// The layout of `Error`: `message`, then `code`. An aggregate's children
-    /// carry only text, so each gets the code a rejection without one has.
     code: TyrusString,
 }
 
@@ -36,8 +32,6 @@ pub unsafe extern "C" fn tyrus_promise_clone_aggregate_error(
     promise: *const crate::promise::TyrusPromise,
 ) -> *mut TyrusAsyncAggregateError {
     let (message, errors) = crate::promise::promise_error_parts(promise);
-    // `alloc_string` is null for the one input `CString::new` rejects, an
-    // interior NUL, which is where the placeholder text belongs.
     let message = crate::strings::alloc_string(&message);
     let message = if message.is_null() {
         crate::strings::alloc_string("Promise rejected")

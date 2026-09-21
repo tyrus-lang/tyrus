@@ -1,8 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// Checks a method call on a dynamic map: `has(key)`, `delete(key)` and
-    /// `keys()`. The receiver has already been resolved to a `Type::Map`.
     pub(super) fn check_map_method(
         &mut self,
         object: &Expr,
@@ -52,8 +50,6 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        // The first argument is a key; `set` and `getOrInsert` take a value as
-        // the second. `getOrInsert` is checked eagerly but generated lazily.
         for (index, arg) in args.iter().enumerate() {
             let expected = if index == 0 { key } else { value };
             let actual = self.check_expr_as(arg, expected);
@@ -62,8 +58,6 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
-    /// Type-checks a method call on a `Set`: `add`, `has`, `delete` and
-    /// `values`. `add` returns the set for chaining.
     pub(super) fn check_set_method(
         &mut self,
         _object: &Expr,
@@ -106,8 +100,6 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
-    /// Type-checks a method call on a `UnionFind<T>`: `find`, `union`,
-    /// `connected`, and `setCount`.
     pub(super) fn check_union_find_method(
         &mut self,
         _object: &Expr,
@@ -1359,9 +1351,6 @@ impl TypeChecker {
         }
         let source = args.first();
         let source_ty = source.map(|arg| self.check_expr(arg));
-        // Array literals surface as `ValueType::Array`, declared arrays as
-        // `Known(Type::Array(_))`; `value_type_to_type` normalizes both so
-        // `[1, 2, 3]` and `xs: usize[]` are treated alike.
         let source_as_type = source_ty.as_ref().and_then(value_type_to_type);
         let array_element = source_as_type.as_ref().and_then(|ty| match ty {
             Type::Array(element) => Some(element.as_ref().clone()),
@@ -1884,11 +1873,6 @@ impl TypeChecker {
         )))
     }
 
-    /// Validate a `tyrus:test` matcher chain step. `expect` returns the
-    /// compiler-controlled `TyrusTestAssertion`; each method on it is a
-    /// matcher from the catalog, or `not` (which keeps returning the assertion
-    /// so `expect(x).not.toBe(y)` chains). Matchers other than `not` end the
-    /// chain with a `void` value.
     pub(super) fn check_test_assertion_method(
         &mut self,
         method: &str,
@@ -1912,8 +1896,6 @@ impl TypeChecker {
             }
             return ValueType::Error;
         }
-        // After `.resolves` the matcher compares the value the promise resolved
-        // to. Failure is `.rejects`'s question, so `toThrow` has no meaning here.
         if chain.resolves && method == "toThrow" {
             self.error_at_member(
                 "E0599",
@@ -1930,20 +1912,11 @@ impl TypeChecker {
             }
             return ValueType::Error;
         }
-        // Both promise modifiers settle the value given to `expect`, so it has
-        // to be a promise, and `.resolves` needs one that produces a value.
-        // Reported here rather than left to the code generator, which sees the
-        // same mistake but has no span to point at and only speaks after
-        // `tyrus check` has said the file is fine.
         if let Some((actual, modifier)) = actual.zip(match (chain.resolves, chain.rejects) {
             (true, _) => Some(crate::test::RESOLVES_MODIFIER),
             (_, true) => Some(crate::test::REJECTS_MODIFIER),
             _ => None,
         }) {
-            // The value was already checked as part of the `expect(...)` this
-            // chain hangs off, so re-checking it only to read its type would
-            // report everything it has to say a second time. Anything the
-            // second pass adds is therefore a duplicate, and is dropped.
             let before = self.diagnostics.len();
             let settled = value_type_to_type(&self.check_expr(actual)).unwrap_or(Type::Unknown);
             self.diagnostics.truncate(before);
@@ -1982,8 +1955,6 @@ impl TypeChecker {
                 }
             }
         }
-        // After `.rejects` the value is a promise, not a function, and the only
-        // question left is whether it failed.
         if chain.rejects {
             if method != "toThrow" {
                 self.error_at_member(
@@ -2136,10 +2107,6 @@ impl TypeChecker {
                     }
                 }
             }
-            // `expect(fn).toThrow()` / `.toThrow(message)`: the same contract as
-            // `assertThrows`, for the same reason. Without a `throws` clause
-            // there is no type to catch, and the matcher would pass for a
-            // function that can never throw.
             crate::test::MatcherArg::Throws => {
                 if args.len() > 1 {
                     self.error_at_member(
@@ -2171,10 +2138,6 @@ impl TypeChecker {
                     self.check_expr(arg);
                 }
             }
-            // `toContain` takes a substring of a `string` or an element of an
-            // array. Which one it is depends on the value under test, whose
-            // type is not available here, so the argument is checked on its own
-            // and the code generator reports a mismatch against the receiver.
             crate::test::MatcherArg::Contained => {
                 if args.len() != 1 {
                     self.error_at_member(
@@ -2224,8 +2187,6 @@ impl TypeChecker {
     }
 
     pub(super) fn check_array_static_method(&mut self, method: &str, args: &[Expr]) -> ValueType {
-        // `Array.of(a, b, ...)` builds an array from its arguments; `Array.from`
-        // copies an existing array.
         if method == "of" {
             let actuals = args
                 .iter()
@@ -2315,10 +2276,6 @@ impl TypeChecker {
         ValueType::Known(Type::Bool)
     }
 
-    /// Update a binding's tracked length after a method call on it. Length-
-    /// changing methods (`push`/`pop`/…) apply their delta in straight-line code;
-    /// in volatile positions, or for methods with an unknown effect, the length
-    /// becomes unknown.
     pub(super) fn update_len_after_method(&mut self, object: &Expr, method: &str, args: &[Expr]) {
         let Expr {
             kind: ExprKind::Ident(name),
@@ -2344,8 +2301,6 @@ impl TypeChecker {
         self.set_array_len(name, new_len);
     }
 
-    /// Resolves the Phase 2 automatic data methods after explicit extension
-    /// methods, so user-provided behavior always keeps precedence.
     pub(super) fn check_automatic_data_method(
         &mut self,
         receiver: &ValueType,

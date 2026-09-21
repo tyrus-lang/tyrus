@@ -1,10 +1,6 @@
-//! Lowering of the env schema: startup initialization/validation and typed
-//! `process.env.<NAME>` getters backed by the tyrus runtime.
-
 use super::*;
 use tyrus_core::ast::ExprKind;
 
-/// Type codes shared with `tyrus-runtime` (`tyrus_env_require`).
 fn env_type_code(ty: &Type) -> u32 {
     match ty {
         Type::Bool => 1,
@@ -19,9 +15,6 @@ fn env_type_code(ty: &Type) -> u32 {
 }
 
 impl<'ctx> Codegen<'ctx> {
-    /// Whether an expression is the `process.env` namespace. Codegen sees
-    /// checked programs only, so a `process` variable in scope means the user
-    /// shadowed the namespace and the access is a plain field access.
     pub(super) fn is_process_env(&self, expr: &Expr) -> bool {
         matches!(
             expr,
@@ -35,14 +28,7 @@ impl<'ctx> Codegen<'ctx> {
         self.env_var_types.get(name).cloned()
     }
 
-    /// Emits the env startup sequence at the current builder position (the
-    /// start of `main`): load the env file, then require and validate every
-    /// declared variable. Emitted exactly once.
     pub(super) fn emit_env_startup(&mut self) -> Result<(), String> {
-        // The worker-thread count has to be configured before anything can
-        // touch the executor, which is exactly the guarantee this position in
-        // `main` provides. It is emitted here, and not in a startup hook of
-        // its own, so both share the "runs once, before user code" property.
         if let Some(threads) = self.worker_threads.take() {
             let i64_type = self.context.i64_type();
             let configure = self.declare_libc_fn(
@@ -56,10 +42,6 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         }
 
-        // Set before user code, like the worker count: the first `listen` has to
-        // see it. The runtime still checks `TYRUS_ENV` when a server starts, so
-        // a binary built with this on serves plain HTTP in any other
-        // environment.
         if std::mem::take(&mut self.development_https) {
             let i32_type = self.context.i32_type();
             let configure = self.declare_libc_fn(
@@ -148,8 +130,6 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         }
 
-        // Additional validator decorations run against the resolved value,
-        // reusing the same runtime checks as fields and parameters.
         self.env_validation_mode = true;
         for var in &startup.vars {
             if var.decorators.is_empty() {
@@ -165,7 +145,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Emits a typed read of an env variable through the runtime getters.
     pub(super) fn emit_env_get(
         &mut self,
         name: &str,
@@ -190,7 +169,6 @@ impl<'ctx> Codegen<'ctx> {
             Type::I64 => call(self, "tyrus_env_get_i64", self.context.i64_type().into()),
             Type::U64 => call(self, "tyrus_env_get_u64", self.context.i64_type().into()),
             Type::I32 | Type::U32 => {
-                // Range was validated at startup, so the narrowing is safe.
                 let fn_name = if matches!(ty, Type::I32) {
                     "tyrus_env_get_i64"
                 } else {

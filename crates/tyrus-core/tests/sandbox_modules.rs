@@ -1,11 +1,3 @@
-//! `tyrus build --sandbox` must refuse the modules a browser cannot provide.
-//!
-//! The playground compiles untrusted code on a shared server. It used to guard
-//! this with a regular expression over the request body, which any comment
-//! defeats: `from /* x */ "tyrus:fs"` did not match and compiled successfully.
-//! The decision belongs here, against resolved imports, where there is no text
-//! to disguise.
-
 use std::path::{Path, PathBuf};
 use tyrus_core::module_loader::ModuleRestriction;
 
@@ -51,7 +43,6 @@ fn a_sandboxed_build_refuses_every_capability_module() {
 
 #[test]
 fn a_comment_does_not_disguise_a_forbidden_import() {
-    // The exact shape that slipped past the playground's regular expression.
     for source in [
         "import { readFile } from /* x */ \"tyrus:fs\";",
         "import { readFile } from\n\"tyrus:fs\";",
@@ -67,8 +58,6 @@ fn a_comment_does_not_disguise_a_forbidden_import() {
 
 #[test]
 fn the_pure_modules_stay_available_in_a_sandbox() {
-    // These are computation over values, so the sandbox runs them exactly as
-    // the native target does. Refusing them would cost real functionality.
     for source in [
         "import { median } from \"tyrus:math\";\nconst main = (): void => { console.log(median([1.0, 2.0])); };",
         "import { instantNow } from \"tyrus:temporal\";\nconst main = (): void => { const now = instantNow(); };",
@@ -89,10 +78,6 @@ fn an_unsandboxed_build_keeps_every_module() {
     }
 }
 
-/// Compiling to WebAssembly refuses the same modules, because that target has
-/// no operating system under it either. Without this the program reached the
-/// linker and failed with an undefined runtime symbol, which names a mangled
-/// function instead of the import the author has to remove.
 #[test]
 fn a_webassembly_build_refuses_every_capability_module() {
     for module in tyrus_core::module_loader::SANDBOX_FORBIDDEN_MODULES {

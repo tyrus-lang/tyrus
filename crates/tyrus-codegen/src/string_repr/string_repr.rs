@@ -25,15 +25,11 @@
 use super::*;
 use inkwell::values::{IntValue, PointerValue, StructValue};
 
-/// The ownership bit, at the top of the byte length's half of the packed word.
-/// Mirrors `tyrus_string::OWNED`.
 const OWNED: u64 = 1 << 31;
 
-/// Mask over the byte length's half of the packed word.
 const LENGTH_MASK: u64 = 0xffff_ffff;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The LLVM type of a `string` value.
     pub(super) fn string_type(&self) -> inkwell::types::StructType<'ctx> {
         self.context.struct_type(
             &[
@@ -64,25 +60,10 @@ impl<'ctx> Codegen<'ctx> {
         self.string_type().into()
     }
 
-    /// A `string` value the compiler knows the text of, as a native call wants
-    /// to receive it.
-    ///
-    /// The value-side twin of [`string_abi_type`](Self::string_abi_type), and it
-    /// emits a `string` value. The classification problem was the same one: of
-    /// the sixty-odd `build_global_string_ptr` sites, some are `printf` formats
-    /// and libc needles (which stay C strings forever) and the rest were
-    /// `string` values that had to become [`const_string`](Self::const_string).
-    /// Marking them while the two were identical is what made that difference
-    /// reviewable.
-    ///
-    /// The eighteen that remain are all genuinely C strings. A value that ends
-    /// up here by mistake no longer type-checks, which is the difference
-    /// between a seam and a convention.
     pub(super) fn const_string_abi(&self, text: &str, name: &str) -> BasicValueEnum<'ctx> {
         self.const_string_named(text, name).into()
     }
 
-    /// `memcmp`, declared once.
     fn memcmp(&self) -> inkwell::values::FunctionValue<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         self.declare_libc_fn(
@@ -92,15 +73,6 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
-    /// Whether two strings hold the same text, as an `i1`.
-    ///
-    /// Compares the byte lengths first: two strings of different lengths cannot
-    /// be equal, and deciding that touches no memory at all, where `strcmp`
-    /// walked both buffers until they diverged.
-    ///
-    /// The guard is expressed as a count of zero rather than as a branch,
-    /// `memcmp` with a count of zero reads nothing and answers zero, so this
-    /// stays one expression and needs no basic blocks.
     pub(super) fn emit_string_equals(
         &self,
         left: StructValue<'ctx>,
@@ -113,19 +85,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_compare(inkwell::IntPredicate::EQ, left_len, right_len, name)
             .map_err(|error| error.to_string())?;
-        // Two values over the *same buffer* are equal without reading a byte of
-        // it, and that is not a rare case: assigning a `string` shares the
-        // buffer rather than copying it, and identical literals resolve to one
-        // global. Comparing them used to walk the whole text to conclude what
-        // the pointers already said.
-        //
-        // Expressed as another way to reach a count of zero rather than as a
-        // branch, for the reason the length guard above is: `memcmp` with a
-        // count of zero reads nothing and answers zero, so `bytes_match` comes
-        // out true and the `and` with `same_length` below decides the result on
-        // its own. Same pointer with different lengths, which nothing in this
-        // representation can produce, since there is no slicing, still answers
-        // false through that guard.
         let same_data = self
             .builder
             .build_int_compare(
@@ -185,13 +144,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// Lexicographic ordering of two strings, in `strcmp`'s sign convention.
-    ///
-    /// Separate from [`emit_string_equals`](Self::emit_string_equals) because it
-    /// is a different question. Equality can settle on the lengths alone;
-    /// ordering cannot (`"ab"` sorts before `"b"` despite being longer) so it
-    /// compares the common prefix and falls back to the lengths only when that
-    /// prefix ties.
     pub(super) fn emit_string_compare(
         &self,
         left: StructValue<'ctx>,
@@ -240,8 +192,6 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?
             .into_int_value();
-        // A tie on the common prefix is decided by length: the shorter string
-        // sorts first, so `"ab"` comes before `"abc"`.
         let by_length = self
             .builder
             .build_select(shorter, i32_type.const_all_ones(), longer_or_equal, name)
@@ -263,28 +213,17 @@ impl<'ctx> Codegen<'ctx> {
             .into_int_value())
     }
 
-    /// A heap buffer of `bytes` bytes, for a string this side is producing.
     fn emit_string_buffer(
         &self,
         bytes: IntValue<'ctx>,
         name: &str,
     ) -> Result<PointerValue<'ctx>, String> {
-        // Through the runtime, which is where the layout of an owned buffer is
-        // defined. Emitting `malloc` here instead was tried and reverted: LLVM
-        // does know that function by name, but knowing it was not enough to
-        // delete a dead allocation, because deleting the pair also requires the
-        // release to be a `free` it knows, and ours is a reference-count
-        // decrement. It bought 6% on a microbenchmark in exchange for a second
-        // definition of the header layout, which is not a trade worth making.
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let allocate = self.declare_libc_fn(
             "tyrus_string_alloc",
             &[self.usize_type().into()],
             Some(pointer.into()),
         );
-        // Lengths are added up in 64 bits whatever the target, while `usize` is
-        // 32 bits on wasm32, so the total is narrowed to the width the
-        // allocator was declared with.
         let bytes = self.truncate_to_usize(bytes);
         Ok(self
             .builder
@@ -296,11 +235,6 @@ impl<'ctx> Codegen<'ctx> {
             .into_pointer_value())
     }
 
-    /// Assembles an owned string from a buffer and the two lengths it holds.
-    ///
-    /// Every producer of a heap string goes through here, so the packed word is
-    /// built in one place: byte length in the low half with the ownership bit,
-    /// character count in the high half.
     pub(super) fn build_owned_string(
         &self,
         buffer: PointerValue<'ctx>,
@@ -324,18 +258,6 @@ impl<'ctx> Codegen<'ctx> {
         self.build_string(buffer, packed, name)
     }
 
-    /// Another reference to a string, for a value that has to outlive whatever
-    /// it was read from.
-    ///
-    /// This allocated and copied until the buffer started carrying a reference
-    /// count. It no longer has to: a `string` is immutable, so two values over
-    /// one buffer can never disagree, and the copy only ever existed to keep
-    /// two owners from freeing it twice. Counting answers that directly, and a
-    /// clone of a two-kilobyte string went from a `malloc` and two thousand
-    /// bytes of copying to an increment.
-    ///
-    /// The name stayed `clone` because every caller means the same thing by it:
-    /// give me a value I may keep. What changed is the price.
     pub(super) fn emit_string_clone(
         &self,
         value: StructValue<'ctx>,
@@ -355,20 +277,6 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or("internal: `tyrus_string_share` returned no value")?)
     }
 
-    /// One string from many, in a single allocation.
-    ///
-    /// `a + b + c + d` parses left-nested, so emitting it pairwise allocates an
-    /// intermediate per operator and copies the whole growing prefix into each
-    /// one: seven allocations and thirteen copies for a chain of seven parts,
-    /// quadratic in the bytes moved. Given every operand at once, the total
-    /// size is known before anything is allocated, so the answer is one buffer
-    /// and one copy per part.
-    ///
-    /// This is a dividend of the representation rather than a trick: sizing the
-    /// buffer up front needs every operand's length *without reading it*, which
-    /// is exactly what a length carried in the value provides and what a
-    /// NUL-terminated `char*` could never have given, measuring the operands
-    /// would have cost the scan the single allocation was meant to save.
     pub(super) fn emit_string_concat_many(
         &self,
         parts: &[StructValue<'ctx>],
@@ -463,15 +371,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.build_owned_string(buffer, bytes, chars, name)?.into())
     }
 
-    /// A fresh string holding every part in order, in one allocation, what a
-    /// template literal produces.
-    ///
-    /// This replaces a pair of `snprintf` calls: one over a `%s`-per-part
-    /// format string to measure, then the identical call again to write. That
-    /// measured by walking each part for a terminator, which is both the
-    /// second full pass over every value and the reason a template holding a
-    /// NUL came out cut short. Here the sizes are already in the values, so
-    /// there is nothing to measure and each part is copied exactly once.
     pub(super) fn emit_string_join(
         &self,
         parts: &[StructValue<'ctx>],
@@ -527,15 +426,6 @@ impl<'ctx> Codegen<'ctx> {
     /// Expressed without a branch: a value that owns nothing yields a null
     /// pointer, and `free(NULL)` is defined to do nothing.
     pub(super) fn emit_string_release(&self, value: StructValue<'ctx>) -> Result<(), String> {
-        // Passes the *pointer*, with the ownership bit deciding here whether
-        // there is anything to release. Handing over the whole value would be
-        // tidier (the runtime could ask both questions itself) and it is
-        // exactly what stopped LLVM from recognizing this as the allocator's
-        // free: the pointer it must pair with the allocation was buried in a
-        // struct. A dead concatenation cost 38,4 ms instead of 5,2 on that.
-        //
-        // Releasing a null pointer is a no-op, which is what makes the select
-        // safe for a borrowed or static value.
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let target = self
             .builder
@@ -554,48 +444,17 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Packs both lengths the way the representation stores them. `owned` is
-    /// false for anything the compiler emits into `.rodata`.
     fn packed_lengths(bytes: usize, chars: usize, owned: bool) -> u64 {
         let ownership = if owned { OWNED } else { 0 };
         (bytes as u64 & LENGTH_MASK) | ownership | ((chars as u64 & LENGTH_MASK) << 32)
     }
 
-    /// A constant `string` over text the compiler knows, placed in `.rodata`.
-    ///
-    /// Both lengths are computed here, at compile time, which is what makes
-    /// `"héllo".length` a constant rather than a call: there is no counting left
-    /// to do at run time. The value is never owned, so no release path can ever
-    /// pick it up.
-    ///
-    /// The global holds the exact bytes with no terminator. Text that also has
-    /// to reach a C function (a `printf` format, a path) needs
-    /// [`build_global_string_ptr`](inkwell::builder::Builder::build_global_string_ptr)
-    /// instead, which is a different thing that happens to be spelled similarly.
     pub(super) fn const_string(&self, text: &str) -> StructValue<'ctx> {
         self.const_string_named(text, "str_data")
     }
 
-    /// [`const_string`](Self::const_string) with a chosen name for the global.
-    ///
-    /// The name is what makes the emitted IR readable, and what the codegen
-    /// tests match on to tell, say, the `boolean` renderer's `@bool.true` apart
-    /// from every other constant in the module.
     pub(super) fn const_string_named(&self, text: &str, name: &str) -> StructValue<'ctx> {
         let bytes = text.as_bytes();
-        // Identical text gets one address. That is what makes the shared-buffer
-        // shortcut in `emit_string_equals` fire for two separately written
-        // literals, comparing `"ready"` against `"ready"` settles on the
-        // pointers instead of walking the text.
-        //
-        // Only the two generic names are interned: `str`, which every string
-        // literal in the source asks for, and `str_data`, the default. A global
-        // asked for by a *specific* name (`@bool.true`, `@panic.message`,
-        // `@regex`) is asked for because something reads the IR by that name,
-        // and handing back a differently named global for the same text would
-        // break that quietly. `-O3`'s constant merging reaches those anyway;
-        // what it does not reach is a development build, which is exactly where
-        // this now holds too.
         let interned = matches!(name, "str" | "str_data");
         let global = match interned
             .then(|| self.interned_strings.borrow().get(text).copied())
@@ -628,8 +487,6 @@ impl<'ctx> Codegen<'ctx> {
         ])
     }
 
-    /// A `string` value assembled from parts, for text whose length is only
-    /// known at run time.
     pub(super) fn build_string(
         &self,
         data: PointerValue<'ctx>,
@@ -647,14 +504,10 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_value())
     }
 
-    /// Whether an emitted value is a `string`, decided by its LLVM shape rather
-    /// than by a static hint, which is what lets a comparison or a print
-    /// recognize one even where the hint is missing.
     pub(super) fn is_string_value(&self, value: BasicValueEnum<'ctx>) -> bool {
         value.is_struct_value() && value.into_struct_value().get_type() == self.string_type()
     }
 
-    /// The UTF-8 bytes. Not a C string: it has no terminator and may hold a NUL.
     pub(super) fn string_data_ptr(
         &self,
         value: StructValue<'ctx>,
@@ -696,9 +549,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// The byte length, as an `i64`, with the ownership bit masked away. The
-    /// mask is not optional: an owned buffer's raw low half is its length plus
-    /// two gibibytes.
     pub(super) fn string_byte_len(
         &self,
         value: StructValue<'ctx>,
@@ -715,7 +565,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// Whether the value owns the buffer it points at, from the ownership bit.
     pub(super) fn string_is_owned(
         &self,
         value: StructValue<'ctx>,
@@ -739,8 +588,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// The absent string a fallible native call reports failure with: a null
-    /// pointer and no lengths, matching `TyrusString::null`.
     pub(super) fn null_string(&self) -> StructValue<'ctx> {
         self.string_type().const_named_struct(&[
             self.context
@@ -751,7 +598,6 @@ impl<'ctx> Codegen<'ctx> {
         ])
     }
 
-    /// Whether a string is the absent value rather than text.
     pub(super) fn string_is_null(
         &self,
         value: StructValue<'ctx>,

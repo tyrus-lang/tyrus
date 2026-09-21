@@ -1,9 +1,6 @@
 use super::*;
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
-// This file compiles in two parents, inside `module_loader` via `#[path]`, and
-// as a module of the `unit` test crate, so items are reached through `crate::`,
-// which `tests/unit.rs` re-exports to make resolvable in both.
 use crate::module_loader::render_parse_error;
 use crate::parser::ParseError;
 use std::path::Path;
@@ -1168,11 +1165,8 @@ fn import_escaping_the_project_root_is_rejected() {
     let proj = base.join("proj");
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&proj).unwrap();
-    // `proj` is the project root.
     fs::write(proj.join("tyrus.json"), "{}").unwrap();
-    // A module sitting OUTSIDE the project.
     fs::write(base.join("secret.tyr"), "export const secret: i32 = 1;").unwrap();
-    // The entry tries to reach it with `../`.
     fs::write(
         proj.join("main.tyr"),
         "import { secret } from \"../secret\";\nconst x: i32 = secret;\n",
@@ -1188,9 +1182,6 @@ fn import_escaping_the_project_root_is_rejected() {
 
 #[test]
 fn renames_return_type_of_a_nested_arrow_in_an_imported_module() {
-    // A nested arrow's return type used to be skipped by the module renamer, so
-    // an interface returned by an arrow inside an exported function kept its
-    // original name and later crashed codegen with "unknown interface".
     let root = std::env::temp_dir().join(format!(
         "tyrus-module-nested-arrow-rename-{}",
         std::process::id()
@@ -1224,8 +1215,6 @@ fn renames_return_type_of_a_nested_arrow_in_an_imported_module() {
     .unwrap();
 
     let program = load_program(&root.join("main.tyr"), None).unwrap();
-    // The nested arrow lives in the body of the renamed `run` function; its
-    // return type must be the renamed interface, never the bare `Account`.
     let mut nested_ret_types = Vec::new();
     for item in &program.items {
         if let Item::FnDecl { body, .. } = item {
@@ -1328,8 +1317,6 @@ fn encoding_base_namespaces_are_exported() {
     );
 }
 
-/// Each module test needs its own directory: they run in parallel in the same
-/// process, so a shared name would race.
 fn module_test_root(label: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!(
         "tyrus-modules-{label}-{}-{:?}",
@@ -1399,8 +1386,6 @@ fn a_namespace_import_binds_every_export_as_a_flat_member() {
     else {
         panic!("expected the namespace member call to survive loading");
     };
-    // The member access must have collapsed into a direct call of the renamed
-    // target: no namespace value exists at runtime.
     assert!(matches!(
         value.as_ref().map(|expr| expr.kind()),
         Some(ExprKind::FnCall { callee, .. })
@@ -1431,7 +1416,6 @@ fn a_namespace_member_that_is_not_exported_names_the_module_and_the_member() {
         error.contains("module namespace `math` has no export `missing`"),
         "diagnostic must name the module and the member, got: {error}"
     );
-    // The synthesized binding must never reach the user.
     assert!(
         !error.contains("__tyrus_ns"),
         "internal name leaked: {error}"
@@ -1545,9 +1529,6 @@ fn two_exports_publishing_the_same_name_are_rejected() {
 
 #[test]
 fn an_exported_binding_without_an_annotation_keeps_its_inferred_type() {
-    // Regression: the exported type came straight off the declaration, so an
-    // inferred `const` published `Type::Infer` and every use at the import site
-    // failed with `<inferred>`.
     let root = module_test_root("inferred-export");
     fs::write(root.join("config.tyr"), "export const answer = 42;").unwrap();
     fs::write(
@@ -1641,11 +1622,6 @@ fn imports_behavior_interfaces_with_shorthand_bindings() {
 
 #[test]
 fn two_modules_may_each_declare_an_enum_with_the_same_name() {
-    // Regression: `item_name` did not cover `Item::EnumDecl`, so a local enum
-    // was never renamed per module. Two modules each declaring `enum Status`
-    // merged into one name, the member lookup resolved against the wrong enum,
-    // and code generation failed with `cannot infer object type for field ...`
-    // while `tyrus check` reported no error.
     let root = module_test_root("enum-collision");
     fs::write(
         root.join("a.tyr"),
@@ -1669,7 +1645,6 @@ fn two_modules_may_each_declare_an_enum_with_the_same_name() {
     .unwrap();
 
     let program = load_program(&root.join("main.tyr"), None).unwrap();
-    // Each module keeps its own enum under a module-unique name.
     let enums = program
         .items
         .iter()
@@ -1686,11 +1661,6 @@ fn two_modules_may_each_declare_an_enum_with_the_same_name() {
     fs::remove_dir_all(root).unwrap();
 }
 
-/// A math constant lives in three tables, the module's exports, the name list
-/// and the value list, and adding one means editing all three. Driving the
-/// test from the name list rather than from a copy of it is what turns "added
-/// to two of the three" into a failure instead of a constant that resolves and
-/// then has no value, or has a value nobody can import.
 #[test]
 fn exposes_math_constants() {
     let names = crate::module_loader::math_constant_names();
@@ -1708,9 +1678,6 @@ fn exposes_math_constants() {
     assert!(crate::module_loader::math_constant_value("UNKNOWN").is_none());
 }
 
-/// The golden ratio is the one number satisfying `x² − x = 1`, and the literal
-/// is written out because `std::f64::consts` has no `PHI` on stable. Checking
-/// the defining property rather than the digits is what catches a typo in it.
 #[test]
 fn the_golden_ratio_satisfies_its_own_definition() {
     let phi = crate::module_loader::math_constant_value("PHI").expect("PHI");
@@ -2200,15 +2167,12 @@ fn resolves_math_namespace_imports() {
 fn original_global_name_undoes_only_a_real_module_prefix() {
     use crate::module_loader::original_global_name;
 
-    // A renamed module global loses its `__tyrus_module_<id>_` prefix.
     assert_eq!(
         original_global_name("__tyrus_module_1_ownerText"),
         "ownerText"
     );
     assert_eq!(original_global_name("__tyrus_module_42_a_b"), "a_b");
-    // `main` is never prefixed, so it passes through untouched.
     assert_eq!(original_global_name("main"), "main");
-    // A lookalike whose "id" is not numeric is a user name, not a prefix.
     assert_eq!(
         original_global_name("__tyrus_module_x_ownerText"),
         "__tyrus_module_x_ownerText"
@@ -2216,12 +2180,6 @@ fn original_global_name_undoes_only_a_real_module_prefix() {
     assert_eq!(original_global_name("__tyrus_module_"), "__tyrus_module_");
 }
 
-/// A parse error that knows where it happened must reach the terminal with a
-/// code frame, exactly like a type error in the same file. This was a real
-/// regression in experience: the parser stashed `E0003`, the range of the name
-/// and a rename suggestion, and all three were discarded by formatting the
-/// error as a plain message, so a reserved keyword reported no position while
-/// a type error two lines below reported `file:line:column` with a `^^^`.
 #[test]
 fn a_parse_error_with_a_span_is_rendered_as_a_code_frame() {
     let source = "const render = (out: string): string => out;\n";
@@ -2249,8 +2207,6 @@ fn a_parse_error_with_a_span_is_rendered_as_a_code_frame() {
     );
 }
 
-/// The fallback stays: a parser error with no span still reports, in the old
-/// shape, rather than losing the message or claiming a position it never had.
 #[test]
 fn a_parse_error_without_a_span_keeps_the_plain_message() {
     let error = ParseError::new("Unexpected token in expression: Some(Semicolon)");
@@ -2263,9 +2219,6 @@ fn a_parse_error_without_a_span_keeps_the_plain_message() {
 
 #[test]
 fn entry_declarations_are_mangled_except_main() {
-    // An unmangled `read` would be emitted into the executable verbatim and
-    // take precedence over libc's `read(2)` for the whole process, the tyrus
-    // runtime included. Only `main` keeps its raw name: the linker needs it.
     let root = std::env::temp_dir().join(format!("tyrus-entry-mangling-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
@@ -2302,8 +2255,6 @@ fn entry_declarations_are_mangled_except_main() {
 
 #[test]
 fn switch_case_labels_are_renamed_like_any_other_expression() {
-    // A case label is an expression, not a pattern: leaving it unrenamed left a
-    // call to a name no longer defined anywhere.
     let root = std::env::temp_dir().join(format!("tyrus-switch-rename-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
@@ -2355,14 +2306,6 @@ fn switch_case_labels_are_renamed_like_any_other_expression() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// Code generation types a binding written without an annotation from the
-/// return type declared here.
-///
-/// It used to keep a list of its own, one hand-written line per export, and a
-/// list like that is only as complete as the last person to remember it: every
-/// export missing from it made `const app = createRouter();` fail to infer,
-/// with an error that named neither the binding nor the call. Reading the
-/// declaration is what makes a new export answer without anyone remembering.
 #[test]
 fn a_native_export_answers_with_the_return_type_it_declares() {
     use crate::ast::Type;
@@ -2379,7 +2322,6 @@ fn a_native_export_answers_with_the_return_type_it_declares() {
             args: vec![Type::Named("HttpClientResponse".to_string())],
         }),
     );
-    // A name no module exports answers nothing rather than guessing.
     assert_eq!(native_target_return_type("__tyrus_not_an_export"), None);
 }
 

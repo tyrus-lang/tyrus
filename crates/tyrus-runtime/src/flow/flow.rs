@@ -1,5 +1,3 @@
-//! Maximum-flow, minimum-cut, and minimum-cost-flow algorithms.
-
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::ptr;

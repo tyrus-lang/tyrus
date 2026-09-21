@@ -30,13 +30,6 @@ fn decimal_text(mut coefficient: i128, mut exponent: i32) -> String {
     }
 }
 
-/// Emit `bytes` on the descriptor generated code named: 1 for the program's
-/// output, 2 for its diagnostics.
-///
-/// Digits are streamed rather than formatted into a `String` because a
-/// `decimal` carries up to 38 of them and printing must not allocate. The WASM
-/// sandbox has no descriptors, so there the same bytes go to the buffer the
-/// playground worker reads back, the routing is the only difference.
 #[cfg(not(target_arch = "wasm32"))]
 fn write_decimal_bytes(fd: c_int, mut bytes: &[u8]) {
     while !bytes.is_empty() {
@@ -162,14 +155,6 @@ impl TyrusDecimal {
         CoreDecimal::parse(text).map(Into::into)
     }
 
-    /// The JSON number a `decimal` is written as.
-    ///
-    /// Plain notation, the same text the value prints as: `12.50d` is `12.5`,
-    /// not `125e-1`. Both are legal JSON and both read back as the same value,
-    /// but the exponent form made the wire disagree with `console.log` and with
-    /// `toString()` for the very same number, and it is not what a reader on
-    /// the other end expects to find in a field called `balance`. Sharing
-    /// `decimal_text` with printing is what keeps the two from drifting again.
     pub(crate) fn json_number_text(self) -> String {
         let value = CoreDecimal::from(self)
             .normalized()
@@ -344,7 +329,6 @@ mod tests {
             .json_number_text(),
             "12.3"
         );
-        // The wire text and the printed text are the same text.
         for (coefficient, exponent, expected) in [
             (1_250_i128, -2_i32, "12.5"),
             (-1_250, -2, "-12.5"),

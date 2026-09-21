@@ -1,46 +1,12 @@
-//! Incremental REPL buffer transform.
-//!
-//! The REPL evaluates input incrementally: each input (a "unit") is compiled
-//! once and run once, while declarations persist at module scope. To do that
-//! the accumulated buffer is rewritten into a module where:
-//!
-//! * `const`/`let` declarations stay at module scope as a bare typed `let`
-//!   global (`let name: <type>;`), so the module-level global they produce
-//!   can be (re)assigned by the step that initializes it, except
-//!   arrow-function declarations, which become real module-level functions
-//!   and are kept verbatim;
-//! * every other top-level statement is collected into the body of a
-//!   dedicated `__repl_step_N` function, one per unit;
-//! * the initializer of a module-scope declaration runs only in the step, so
-//!   its side effects (and its moves) happen exactly once, when the
-//!   declaration is entered, not at JIT module-add time. A module-scope
-//!   declaration that also ran its initializer at module-add would move other
-//!   globals there and then again in the step, producing the phantom
-//!   `use of moved value` that the REPL used to report for `let newName = name;`.
-//!   The declaration's type comes from its own annotation or from a resolver
-//!   supplied by the session; when neither is available the declaration is
-//!   kept verbatim with its initializer.
-
 use std::ops::Range;
 
 use tyrus_core::lexer::{lex_spanned, Token};
 
-/// The rewritten source for the accumulated session buffer, plus whether the
-/// most recent unit contributed statements (i.e. whether there is a step to
-/// run).
 pub struct Transform {
     pub source: String,
     pub last_has_step: bool,
 }
 
-/// Rewrite the accumulated session units into a single module: declarations
-/// at module scope plus one `__repl_step_N` function per unit.
-///
-/// `resolve` is called with the name and the initializer of every
-/// declaration that needs a type but has no annotation of its own (its
-/// module-scope form must be bare and typed); it should return the type of
-/// the initializer in the session context, or `None` to fall back to keeping
-/// the declaration verbatim at module scope.
 pub fn transform_units<F>(units: &[String], mut resolve: F) -> Transform
 where
     F: FnMut(&str, &str) -> Option<String>,
@@ -70,15 +36,10 @@ where
     }
 }
 
-/// The name of the step function for the unit at `index` (1-based), as it is
-/// written in the generated source.
 pub fn step_name(index: usize) -> String {
     format!("__repl_step_{index}")
 }
 
-/// The symbol the step function of `index` is emitted under, which is what the
-/// JIT resolves. A step is an ordinary top-level declaration of the entry file,
-/// so it goes through the same mangling as any other user declaration.
 pub fn step_symbol(index: usize) -> String {
     tyrus_core::module_loader::entry_symbol(&step_name(index))
 }
@@ -90,8 +51,6 @@ where
     let tokens = match lex_spanned(unit) {
         Ok(tokens) => tokens,
         Err(_) => {
-            // Lex error: pass the text through verbatim so the compiler
-            // reports the real diagnostic.
             module.push_str(unit);
             return;
         }
@@ -134,8 +93,6 @@ where
     }
 }
 
-/// Group tokens into top-level statements. A statement ends at a semicolon at
-/// nesting depth zero; the semicolon is part of the group.
 fn split_top_level_statements(tokens: &[(Token, Range<usize>)]) -> Vec<&[(Token, Range<usize>)]> {
     let mut statements = Vec::new();
     let mut start = 0;
@@ -163,15 +120,6 @@ fn split_top_level_statements(tokens: &[(Token, Range<usize>)]) -> Vec<&[(Token,
     statements
 }
 
-/// Rewrite a single top-level `const`/`let` declaration.
-///
-/// Arrow-function declarations are kept verbatim: they become real
-/// module-level LLVM functions with no module-scope storage. Other
-/// declarations are rewritten as a bare typed module-scope `let` global, and
-/// their initializer runs only in the step as a plain assignment, so
-/// evaluation happens exactly once and module globals are never moved at
-/// module-add time. Declarations without a plain identifier name
-/// (destructuring) are treated as statements so the bindings stay step-local.
 fn transform_declaration<F>(
     statement: &[(Token, Range<usize>)],
     unit: &str,
@@ -190,19 +138,16 @@ fn transform_declaration<F>(
         return;
     };
     let Some(assign) = top_level_assign(statement) else {
-        // No initializer: the module-scope declaration stands alone.
         module.push_str(&unit[slice_start..slice_end]);
         module.push('\n');
         return;
     };
     let Some(after_assign) = statement.get(assign + 1) else {
-        // `=` is the last token (`let x: i32 = `): no initializer to run.
         module.push_str(&unit[slice_start..slice_end]);
         module.push('\n');
         return;
     };
     if contains_top_level_arrow(&statement[assign + 1..]) {
-        // Arrow-function declaration: a real module-level function.
         module.push_str(&unit[slice_start..slice_end]);
         module.push('\n');
         return;
@@ -221,9 +166,6 @@ fn transform_declaration<F>(
     };
 
     if let Some(ty) = module_type {
-        // Bare typed module global: the initializer runs only in the step, so
-        // a module global referenced by it is moved there (exactly once, like
-        // a file) instead of being moved at module-add time.
         module.push_str("let ");
         module.push_str(name);
         module.push_str(": ");
@@ -246,8 +188,6 @@ fn transform_declaration<F>(
     }
 }
 
-/// The explicit type annotation (`: <type>`) of a plain-identifier
-/// declaration, as written in the source, if any.
 fn source_annotation(statement: &[(Token, Range<usize>)], unit: &str) -> Option<String> {
     let mut paren = 0usize;
     let mut bracket = 0usize;
@@ -280,7 +220,6 @@ fn source_annotation(statement: &[(Token, Range<usize>)], unit: &str) -> Option<
     None
 }
 
-/// The index of the assignment token at nesting depth zero, if any.
 fn top_level_assign(statement: &[(Token, Range<usize>)]) -> Option<usize> {
     let mut paren = 0usize;
     let mut bracket = 0usize;
@@ -300,8 +239,6 @@ fn top_level_assign(statement: &[(Token, Range<usize>)]) -> Option<usize> {
     None
 }
 
-/// Whether the initializer tokens contain an arrow at nesting depth zero,
-/// which marks the initializer as a function literal.
 fn contains_top_level_arrow(tokens: &[(Token, Range<usize>)]) -> bool {
     let mut paren = 0usize;
     let mut bracket = 0usize;
@@ -397,8 +334,6 @@ mod tests {
             result.source,
             "let name: string;\nconst __repl_step_1 = (): void => {\nname = \"Thomas\";\n};\nlet newName: string;\nconst __repl_step_2 = (): void => {\nnewName = name;\n};\n"
         );
-        // The module-scope declaration is bare: `name` is only moved by the
-        // step, exactly once, so the session never reports a phantom move.
         assert!(!result.source.contains("let newName = name;"));
     }
 

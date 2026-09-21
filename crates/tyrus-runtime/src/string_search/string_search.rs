@@ -1,5 +1,3 @@
-//! Native string-search and edit-distance algorithms for `tyrus:algorithm`.
-
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_char;
 use std::ptr;
@@ -122,8 +120,6 @@ unsafe fn clone_string_array(output: *mut TyrusArray, values: &[TyrusString]) {
     let Some(output) = output.as_mut() else {
         return;
     };
-    // Owned copies: the array outlives the borrow it was built from, and each
-    // element is released through its own ownership bit.
     let mut copies = values
         .iter()
         .map(|value| {
@@ -268,8 +264,6 @@ fn boyer_moore(text: &[u8], pattern: &[u8]) -> Vec<usize> {
     matches
 }
 
-/// Where the pattern matched, how many byte comparisons it took, the alignment
-/// shifts the bad-character rule produced, and the last-occurrence table.
 type BoyerMooreInfo = (Vec<usize>, usize, Vec<(usize, usize)>, Vec<usize>);
 
 fn boyer_moore_info(text: &[u8], pattern: &[u8]) -> BoyerMooreInfo {

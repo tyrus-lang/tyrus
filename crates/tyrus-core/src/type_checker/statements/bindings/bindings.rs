@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// Declarations, destructuring, and the three assignment forms.
     pub(super) fn check_binding_stmt(&mut self, statement: &Stmt) {
         match statement.kind() {
             StmtKind::VarDecl {
@@ -11,16 +10,11 @@ impl TypeChecker {
                 value,
                 onfail,
             } => {
-                // Taken before anything else so it is consumed exactly once,
-                // by the declaration the `for` arm parked it for.
                 let index_hint = self.for_index_hint.take();
                 self.reject_bare_literal_annotation(ty, Some(name));
                 let anchor = self.current_span().unwrap_or(statement.span);
                 self.check_type_name(ty, anchor);
                 let Some(value) = value else {
-                    // Deferred initialization (`let x: T;`): declare with the
-                    // annotated type. The definite-assignment pass guarantees it
-                    // is assigned before any read.
                     let resolved_ty = match ty {
                         Type::Named(alias) => {
                             self.type_aliases.get(alias).cloned().unwrap_or(ty.clone())
@@ -40,27 +34,13 @@ impl TypeChecker {
                     self.record_constant_integer(name, *mutable, None);
                     return;
                 };
-                // Without an annotation, check the initializer with no expected
-                // type so literals keep their natural type (a string/boolean
-                // literal would otherwise coerce to the `Infer` placeholder).
-                // The one exception is a `for` counter, whose type the loop
-                // condition already decided (`for_index_hint`).
                 let expected_ty = (!matches!(ty, Type::Infer))
                     .then(|| self.resolve_type_annotation(ty))
                     .or(index_hint);
-                // A direct call with one declared exception effect is protected
-                // by `onfail` just as it would be by a one-arm `try`/`catch`.
-                // Register that temporary catch before checking the expression
-                // so the ordinary effect checker does not report an unhandled
-                // throw before the contextual handler has a chance to consume
-                // it.
                 let onfail_exception = onfail
                     .as_ref()
                     .and_then(|_| self.direct_onfail_exception(value));
                 if let Some(exception) = &onfail_exception {
-                    // The suspension flags are pushed with the catch type so the
-                    // three handler stacks stay indexable in lockstep. `onfail`
-                    // runs no `await` of its own on either side.
                     self.try_catch_type.push(exception.clone());
                     self.try_body_suspends.push(false);
                     self.try_catch_suspends.push(false);
@@ -98,9 +78,6 @@ impl TypeChecker {
                 if is_mutex_guard_typed(&resolved_ty) || is_rwlock_guard_typed(&resolved_ty) {
                     self.mark_mutex_guard_local(name);
                 }
-                // Record a statically known length (array literal, or a length-
-                // preserving method on another known-length array). It is kept up
-                // to date as the binding is mutated.
                 let array_len = self.initial_array_len(&resolved_ty, value);
                 self.declare(
                     name,
@@ -145,8 +122,6 @@ impl TypeChecker {
                             );
                             binding_type
                         };
-                        // Report the inferred binding type so the analyzer can
-                        // show it on hover (the destructuring has no annotation).
                         if matches!(binding.ty, Type::Infer) {
                             self.contextual_parameters.push(InferredParameter {
                                 name: binding.name.clone(),
@@ -346,8 +321,6 @@ impl TypeChecker {
                                 .cloned();
                             let Some(field_type) = field.as_ref().map(field_value_type) else {
                                 if from_process_env {
-                                    // Anchor on the binding in the destructuring
-                                    // pattern, not a later use of the same name.
                                     self.error_on_declaration(
                                         "E3141",
                                         format!(
@@ -390,8 +363,6 @@ impl TypeChecker {
                                 );
                                 binding_type
                             };
-                            // Record the resolved type so an omitted annotation
-                            // is surfaced (hover/inlay) instead of `<inferred>`.
                             self.contextual_parameters.push(InferredParameter {
                                 name: binding.name.clone(),
                                 ty: resolved.clone(),
@@ -466,9 +437,6 @@ impl TypeChecker {
                 } else {
                     self.check_compound_assignment(name, target_ty, &actual, op);
                 }
-                // A straight-line reassignment to a known-length value retains a
-                // tracked length; a conditional one (or a non-literal value)
-                // clears it.
                 let new_len = if self.is_length_volatile() {
                     None
                 } else {
@@ -495,10 +463,6 @@ impl TypeChecker {
                         Some(name),
                     );
                 }
-                // `row["name"] = v` is `row.name = v`: the key is written in
-                // the source, so it names a field rather than a run-time slot.
-                // Only a literal key on a struct receiver, the same pair of
-                // conditions the read form uses.
                 if let ExprKind::StrLit(field) = index.kind() {
                     if self.is_struct_like(&target.ty) {
                         let field_ty = self.check_field_on_value(target.ty.clone(), field);
@@ -511,8 +475,6 @@ impl TypeChecker {
                         return;
                     }
                 }
-                // A dynamic map is keyed by string; every other indexable type
-                // (arrays, tuples) is keyed by an integer.
                 if let ValueType::Known(Type::Map(key_ty, value_ty)) = &target.ty {
                     let key_ty = key_ty.as_ref().clone();
                     let value_ty = value_ty.as_ref().clone();
@@ -541,8 +503,6 @@ impl TypeChecker {
                         self.require_assignable(&element, &actual, name, "E0308");
                     }
                     ValueType::Known(Type::Tuple(elements)) => {
-                        // A tuple position has a fixed type, so the index must be a
-                        // literal; `tuple_index_type` validates that and the bounds.
                         if let ValueType::Known(element) = tuple_index_type(&elements, index, self)
                         {
                             self.require_assignable(&element, &actual, name, "E0308");
@@ -570,23 +530,7 @@ impl TypeChecker {
                 op,
                 value,
             } => {
-                // A `const` binding is deeply immutable, so mutating a field
-                // through it is rejected exactly like an indexed assignment,
-                // except `guard.value` on a `MutexGuard<T>`: the guard is a
-                // handle to a lock, not the protected value itself, so its
-                // own `const`/`let` binding is orthogonal to whether the
-                // value it guards may be mutated (the same way Rust's own
-                // `MutexGuard` permits `*guard = x` regardless of whether the
-                // guard binding itself is `mut`). This is also the shape the
-                // roadmap's own example uses: `const guard = await m.lock();
-                // guard.value += 1;`.
                 if let Some(root) = crate::ast::place_root_ident(object) {
-                    // `RwWriteGuard<T>.value` gets the same exemption as
-                    // `MutexGuard<T>.value` above, for the same reason,
-                    // but `RwReadGuard<T>.value` deliberately does NOT: a
-                    // read guard's whole purpose is read-only access, so
-                    // `field_is_readonly` rejects an assignment through it
-                    // below regardless of this exemption.
                     let is_mutex_guard_value = field == "value"
                         && self.lookup(root).is_some_and(|sym| {
                             matches!(&sym.ty, ValueType::Known(ty) if is_mutex_guard_typed(ty) || is_rwlock_write_guard_typed(ty))
@@ -616,8 +560,6 @@ impl TypeChecker {
 
                 let object_ty = self.check_expr(object);
 
-                // The whole receiver is deeply readonly: no reachable field may
-                // be mutated through it.
                 if let ValueType::Known(Type::Readonly(_)) = &object_ty {
                     self.error(
                         "E2541",
@@ -628,8 +570,6 @@ impl TypeChecker {
                     return;
                 }
 
-                // The field itself is declared `readonly` on its interface, so it
-                // cannot be reassigned even when the receiver is mutable.
                 if self.field_is_readonly(&object_ty, field) {
                     self.error(
                         "E2542",
@@ -640,9 +580,6 @@ impl TypeChecker {
                     return;
                 }
 
-                // Ordinary field assignment: `check_field_on_value` resolves the
-                // field type and reports an unknown field, then the value must be
-                // assignable to it.
                 let field_ty = self.check_field_on_value(object_ty.clone(), field);
                 if let ValueType::Known(field_ty) = field_ty {
                     let actual = self.check_expr(value);

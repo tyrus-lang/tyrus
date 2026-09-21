@@ -1,5 +1,3 @@
-//! Asynchronous system name resolution for `tyrus:net`.
-
 use crate::abi::TyrusArray;
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
@@ -14,8 +12,6 @@ unsafe fn timeout_duration(timeout_ms: *const u64) -> Option<std::time::Duration
         .map(|value| std::time::Duration::from_millis(*value))
 }
 
-/// The stable code and the message a rejection carries for `code`; a code
-/// without its own entry is the generic `ERR_NET`.
 fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
     match code {
         "ERR_NET_INVALID_HOST" => ("ERR_NET_INVALID_HOST", "the host name is invalid"),
@@ -162,8 +158,6 @@ unsafe fn fulfill_string_array(promise: *mut TyrusPromise, values: Vec<String>) 
     );
 }
 
-/// Resolves a host through the operating system resolver without blocking the
-/// async executor. The promise fulfills with unique textual IPv4/IPv6 results.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_resolve(
     host: TyrusString,
@@ -217,8 +211,6 @@ async fn reject_and_free(address: usize, code: &'static str) {
     unsafe { crate::tyrus_promise_free(promise) };
 }
 
-/// Performs a reverse lookup through the platform name service without
-/// blocking the async executor.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_reverse_lookup(
     address: TyrusString,
@@ -281,8 +273,6 @@ mod tests {
 
     #[test]
     fn every_code_this_file_rejects_with_has_its_own_message() {
-        // A code missing from `rejection_text` rejects as the generic
-        // `ERR_NET`, and the program never learns what failed.
         let source = include_str!("net_resolve.rs");
         let mut unmapped = Vec::new();
         for (index, _) in source.match_indices("\"ERR_NET_") {

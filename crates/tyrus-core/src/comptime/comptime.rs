@@ -1,9 +1,3 @@
-//! Semantic facts and effect analysis for compile-time evaluation.
-//!
-//! This pass deliberately does not evaluate expressions. It records the local
-//! call graph, lexical captures and effects that the CTFE evaluator consumes,
-//! then validates every explicitly compile-time entity and expression.
-
 use crate::ast::{
     place_root_ident, Expr, ExprKind, Item, MatchArm, MatchPattern, Program, Stmt, StmtKind,
     TemplatePart,
@@ -116,7 +110,6 @@ struct LocalBinding {
     constant: bool,
 }
 
-/// Build the Phase 2 semantic fact table and validate compile-time purity.
 pub fn analyze(program: &Program, source: &str) -> ComptimeFacts {
     Analyzer::new(program, source).run()
 }
@@ -351,8 +344,6 @@ impl<'a> Analyzer<'a> {
                 component_eligible[components[index]] = false;
             }
         }
-        // `component` is a component id shared by `component_eligible` and the
-        // `components` map below, not a position in one collection.
         #[allow(clippy::needless_range_loop)]
         for component in 0..component_count {
             let members = components

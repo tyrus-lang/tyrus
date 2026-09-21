@@ -1,10 +1,3 @@
-//! tyrus-lint, static analysis built on the tyrus compiler pipeline.
-//!
-//! The linter does not have its own parser. It reuses the lexer, parser, AST,
-//! symbol resolution, and analysis from `tyrus-core`, then runs lint rules over
-//! that shared information. Formatting concerns belong to `tyrus-fmt`, never
-//! here.
-
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
@@ -23,14 +16,12 @@ mod rules;
 
 pub use config::{Category, LintConfig, RuleMeta, Severity, RULES};
 
-/// A located token, used by token-based rules that need precise spans.
 #[derive(Debug, Clone)]
 pub struct SpannedToken {
     pub token: Token,
     pub range: Range<usize>,
 }
 
-/// Everything a rule may inspect. Built once per file and shared by every rule.
 pub struct LintContext<'a> {
     pub source: &'a str,
     pub file: Option<&'a Path>,
@@ -40,7 +31,6 @@ pub struct LintContext<'a> {
     pub config: &'a LintConfig,
 }
 
-/// An optional, safe text replacement a rule can offer for `--fix`.
 #[derive(Debug, Clone)]
 pub struct LintFix {
     pub message: String,
@@ -48,7 +38,6 @@ pub struct LintFix {
     pub replacement: String,
 }
 
-/// A diagnostic emitted by a rule, before the engine attaches its severity.
 #[derive(Debug, Clone)]
 pub struct RuleDiagnostic {
     pub range: Range<usize>,
@@ -58,7 +47,6 @@ pub struct RuleDiagnostic {
     pub fix: Option<LintFix>,
 }
 
-/// A fully resolved lint diagnostic.
 #[derive(Debug, Clone)]
 pub struct LintDiagnostic {
     pub code: String,
@@ -70,8 +58,6 @@ pub struct LintDiagnostic {
     pub fix: Option<LintFix>,
 }
 
-/// Lex `source` into spanned tokens, dropping lexing errors (the compiler
-/// reports those separately).
 pub fn lex(source: &str) -> Vec<SpannedToken> {
     tyrus_core::lexer::lex_spanned(source)
         .unwrap_or_default()
@@ -80,22 +66,14 @@ pub fn lex(source: &str) -> Vec<SpannedToken> {
         .collect()
 }
 
-/// Run compiler analysis plus every enabled, implemented lint rule over a
-/// single source file. Returns the diagnostics sorted by source position.
 pub fn lint_source(source: &str, config: &LintConfig) -> Vec<LintDiagnostic> {
     lint_source_with_options(source, config, true)
 }
 
-/// Run every enabled, implemented lint rule over a single source file without
-/// re-surfacing compiler diagnostics. This is intended for editor integrations
-/// that already publish compiler analysis diagnostics separately.
 pub fn lint_rules_source(source: &str, config: &LintConfig) -> Vec<LintDiagnostic> {
     lint_source_with_options(source, config, false)
 }
 
-/// Run every enabled, implemented lint rule using a compiler analysis that was
-/// already produced by the caller. Editor integrations use this to avoid a
-/// second context-free analysis that would miss workspace imports.
 pub fn lint_rules_source_with_analysis(
     source: &str,
     analysis: &DocumentAnalysis,
@@ -173,9 +151,6 @@ fn analyze_file_source_inner(
     env_schema: Option<&tyrus_core::env::EnvSchema>,
     visiting: &mut HashSet<std::path::PathBuf>,
 ) -> DocumentAnalysis {
-    // The entry-point rule applies to `src/main.tyr` only, and it has to be set
-    // on every analysis this function may return, the import-aware pass below
-    // runs only when the file actually has imports.
     let entry_point = tyrus_core::project::is_entry_module(file);
     if !visiting.insert(file.to_path_buf()) {
         return analyze_with_context(
@@ -211,8 +186,6 @@ fn analyze_file_source_inner(
             continue;
         };
         let imported = import.imported_name.as_deref().unwrap_or(&import.name);
-        // `import * as m` names no single export; a missing member is reported
-        // where it is used, against the module's real export table.
         if imported.is_empty() {
             continue;
         }
@@ -326,12 +299,6 @@ fn insert_import_info(
     }
 }
 
-/// Follows a public export name to the module that declares it and the name it
-/// is declared under, walking `export { a as b }`, `export { a } from` and
-/// `export *` chains. `None` means no module in the chain publishes the name.
-///
-/// This mirrors what the module loader does when it builds a module's export
-/// table; the editor must not report an error the compiler would not.
 fn resolve_public_export(
     module_path: &Path,
     program: Option<&tyrus_core::ast::Program>,
@@ -358,7 +325,6 @@ fn resolve_public_export(
                 source,
                 ..
             } if exported == public_name => {
-                // A reexport of a native module resolves outside this walk.
                 if source.starts_with("tyrus:") {
                     return Some((module_path.to_path_buf(), imported.clone()));
                 }
@@ -373,7 +339,6 @@ fn resolve_public_export(
             _ => {}
         }
     }
-    // `export *` never forwards a default, so only named lookups continue.
     if public_name == tyrus_core::ast::DEFAULT_EXPORT {
         return None;
     }
@@ -433,15 +398,9 @@ fn add_local_import_info(
         .ok()
         .and_then(|mut parser| parser.parse_program().ok());
     let target_analysis = analyze_file_source_inner(target, &target_source, env_schema, visiting);
-    // `import * as m` binds every export at once, so there is no single name
-    // to verify here; a missing member is reported where it is used.
     if imported.is_empty() {
         return;
     }
-    // The public name may differ from the declaration behind it (`export { a
-    // as b }`), may be the reserved `default` key, or may live in another
-    // module entirely (`export { a } from`, `export *`). Follow it to the
-    // module that actually declares it before looking for the symbol.
     let Some((declaring_module, declared_name)) = resolve_public_export(
         target,
         target_program.as_ref(),
@@ -468,7 +427,6 @@ fn add_local_import_info(
         });
         return;
     };
-    // The declaration may live in a module the chain of reexports pointed at.
     let target_analysis = if declaring_module == target {
         target_analysis
     } else {
@@ -775,13 +733,11 @@ fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic) -> bool {
                 .contains("declared but never assigned a value"))
 }
 
-/// One file's lint result.
 pub struct FileReport {
     pub path: String,
     pub diagnostics: Vec<LintDiagnostic>,
 }
 
-/// Lint every `.tyr` file under `dir/src` (or a list of explicit paths).
 pub fn lint_paths(
     dir: &Path,
     explicit: &[&str],
@@ -846,9 +802,6 @@ fn collect_tyrus_files(dir: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-// ── Rendering ───────────────────────────────────────────────────────────────
-
-/// 1-based line and column for a byte offset.
 pub fn line_column(source: &str, offset: usize) -> (usize, usize) {
     let offset = offset.min(source.len());
     let prefix = &source[..offset];
@@ -858,7 +811,6 @@ pub fn line_column(source: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-/// Render a single diagnostic as a `rustc`-style code frame.
 pub fn render_pretty(path: &str, source: &str, diagnostic: &LintDiagnostic) -> String {
     let (line, column) = line_column(source, diagnostic.range.start);
     let offset = diagnostic.range.start.min(source.len());
@@ -888,7 +840,6 @@ pub fn render_pretty(path: &str, source: &str, diagnostic: &LintDiagnostic) -> S
     out
 }
 
-/// Serialize all reports as JSON for CI and tooling.
 pub fn render_json(reports: &[FileReport], sources: &[(String, String)]) -> String {
     let mut items = Vec::new();
     for report in reports {

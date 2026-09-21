@@ -6,7 +6,6 @@
 //! `fn(*const u8, *const u8) -> i32` supplied by generated code) and the
 //! element/value byte widths.
 
-/// AVL node holding one opaque key and an optional value blob.
 pub struct AvlNode {
     pub key: Box<[u8]>,
     pub value: Option<Box<[u8]>>,
@@ -90,11 +89,6 @@ fn rebalance(mut node: Box<AvlNode>) -> Box<AvlNode> {
     }
 }
 
-/// Inserts `key` (and, for maps, `value`) into the subtree rooted at `node`.
-///
-/// Returns the new root and whether a fresh key was added. When the key already
-/// exists and `overwrite` is set, its value blob is replaced and `false` is
-/// returned; when `overwrite` is unset the existing node is left untouched.
 pub fn insert(
     node: Option<Box<AvlNode>>,
     key: &[u8],
@@ -135,8 +129,6 @@ pub fn insert(
     (Some(rebalance(node)), inserted)
 }
 
-/// Detaches the leftmost node of the subtree, returning the remaining tree and
-/// the detached node (its own key and value travel with it).
 fn take_min(mut node: Box<AvlNode>) -> (Option<Box<AvlNode>>, Box<AvlNode>) {
     if let Some(left) = node.left.take() {
         let (new_left, min) = take_min(left);
@@ -148,8 +140,6 @@ fn take_min(mut node: Box<AvlNode>) -> (Option<Box<AvlNode>>, Box<AvlNode>) {
     }
 }
 
-/// Result of a deletion: the new root, whether a key was removed and the
-/// removed value blob (maps) or `None` (sets).
 pub struct RemoveResult {
     pub root: Option<Box<AvlNode>>,
     pub deleted: bool,
@@ -166,7 +156,6 @@ impl RemoveResult {
     }
 }
 
-/// Removes `key` from the subtree rooted at `node`.
 pub fn delete(
     node: Option<Box<AvlNode>>,
     key: &[u8],
@@ -209,7 +198,6 @@ pub fn delete(
     }
 }
 
-/// Whether the subtree contains `key`.
 pub fn contains(
     node: &Option<Box<AvlNode>>,
     key: &[u8],
@@ -228,7 +216,6 @@ pub fn contains(
     }
 }
 
-/// The value blob stored at `key`, when present.
 pub fn find<'a>(
     node: &'a Option<Box<AvlNode>>,
     key: &[u8],
@@ -245,7 +232,6 @@ pub fn find<'a>(
     }
 }
 
-/// The smallest key in the subtree, when non-empty.
 pub fn min_key(node: &Option<Box<AvlNode>>) -> Option<&[u8]> {
     let mut node = node.as_ref()?;
     while let Some(left) = node.left.as_ref() {
@@ -254,7 +240,6 @@ pub fn min_key(node: &Option<Box<AvlNode>>) -> Option<&[u8]> {
     Some(&node.key)
 }
 
-/// The largest key in the subtree, when non-empty.
 pub fn max_key(node: &Option<Box<AvlNode>>) -> Option<&[u8]> {
     let mut node = node.as_ref()?;
     while let Some(right) = node.right.as_ref() {

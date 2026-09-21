@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The declared type of a method call, native module methods included.
     pub(super) fn declared_method_call_type_hint(&self, expr: &Expr) -> Option<Type> {
         match expr.kind() {
             ExprKind::MethodCall {
@@ -16,9 +15,6 @@ impl<'ctx> Codegen<'ctx> {
                 args,
                 ..
             } => {
-                // `X.fromArray(...)` static constructors on native `tyrus:algorithm`
-                // types are reached with the type name as the receiver, which has
-                // no value type of its own to hint from.
                 if method == "fromArray" {
                     if let ExprKind::Ident(type_name) = object.kind() {
                         let element = args
@@ -42,7 +38,6 @@ impl<'ctx> Codegen<'ctx> {
                         });
                     }
                 }
-                // `x.toString()` on any primitive scalar is a string.
                 if method == "toString" && args.is_empty() {
                     if let Some(ty) = self.expr_type_hint(object) {
                         let scalar = transparent_codegen_type(&ty);
@@ -55,12 +50,6 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
                 let object_type = self.expr_type_hint(object)?;
-                // `copy()` returns whatever it was called on, and saying so here
-                // is what stops the result being boxed a second time: an
-                // `Optional` copy is already an optional, and a binding that did
-                // not know that wrapped the clone's box in another box. The
-                // value then read as absent, silently, and the compiler was
-                // telling the reader to write `.copy()` in exactly that place.
                 if method == "copy" && args.is_empty() {
                     return Some(object_type);
                 }
@@ -668,10 +657,6 @@ impl<'ctx> Codegen<'ctx> {
                         }],
                     });
                 }
-                // Stream methods answer with the same promises the checker
-                // gives them. Without a hint, an array literal of them had no
-                // element type: `Promise.all([a.pipeTo(b), c.pipeTo(d)])` failed
-                // in codegen as if the array were empty.
                 if let Type::Apply { name, args } = transparent_codegen_type(&object_type) {
                     let promise_of = |payload: Type| {
                         Some(Type::Apply {
@@ -703,10 +688,6 @@ impl<'ctx> Codegen<'ctx> {
                         _ => None,
                     };
                 }
-                // A native `tyrus:algorithm` type answers its methods through the
-                // interface field list, so the codegen never needs a per-method
-                // table to infer a method call's return type (which also feeds
-                // `console.log` rendering and nullish-coalescing operands).
                 if let Type::Named(name) = transparent_codegen_type(&object_type) {
                     let method_return = tyrus_core::algorithm::algorithm_interface_fields()
                         .iter()
@@ -720,10 +701,6 @@ impl<'ctx> Codegen<'ctx> {
                         return Some(returned);
                     }
                 }
-                // A tuple reaches the array surface through its unified element,
-                // so the method return types below resolve exactly as they do for
-                // an array. `transparent_codegen_type` also lets a `readonly`
-                // receiver through: it is a rule, not a representation.
                 let element: Box<Type> = match transparent_codegen_type(&object_type) {
                     Type::Array(element) => element.clone(),
                     Type::Tuple(elements) => {
@@ -766,11 +743,6 @@ impl<'ctx> Codegen<'ctx> {
                     "filter" | "sort" | "toSorted" | "sortedBy" | "unique" | "uniqueBy" => {
                         Some(Type::Array(element))
                     }
-                    // These mirror `TypeChecker`'s own return types for the
-                    // functional methods (`type_checker/functional_arrays.rs`).
-                    // Leaving them out did not fail loudly: the hint fell back to
-                    // `Type::Unknown`, and `console.log` of such a call printed
-                    // nothing at all, since the printer dispatches on the hint.
                     "partition" => Some(Type::Tuple(vec![
                         Type::Array(element.clone()),
                         Type::Array(element),

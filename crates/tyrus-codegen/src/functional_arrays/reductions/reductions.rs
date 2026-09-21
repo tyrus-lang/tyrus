@@ -161,22 +161,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// `array.count(...)`: no argument returns the length (`view.length`,
-    /// already extracted, zero allocation, zero loop, same value `.length`
-    /// itself reads); one argument is either a plain value to compare every
-    /// element against (`tyrus_array_count_equal`, the same comparison
-    /// `.includes()`/`.indexOf()` already use, adapted to visit every
-    /// element instead of stopping at the first) or, when it references
-    /// exactly one name not already bound in scope, an implicit per-element
-    /// condition, sugar for `count((implicitParam: T): boolean => condition)`.
-    ///
-    /// The type checker (`type_checker/count.rs`) already decided which
-    /// shape this is and rejected anything invalid (more than one free
-    /// name, a value of the wrong type); this only ever runs on an
-    /// already-valid program, so it re-derives the same "is there a free
-    /// name" answer independently rather than needing a channel from that
-    /// earlier pass, the same pattern `expr_type_hint` already uses
-    /// elsewhere in this crate.
     pub(super) fn emit_count(
         &mut self,
         view: &ArrayView<'ctx>,
@@ -278,9 +262,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// The single identifier `arg` references that is not a known local or
-    /// function name in the current codegen scope, if there is exactly one
-    /// (the only shape the type checker ever lets reach codegen).
     pub(super) fn count_free_variable(&self, arg: &Expr) -> Option<String> {
         let mut free: Vec<String> = tyrus_core::ast::expr_referenced_identifiers(arg)
             .into_iter()
@@ -290,24 +271,6 @@ impl<'ctx> Codegen<'ctx> {
         free.into_iter().next()
     }
 
-    /// Whether every call to `reduce`'s callback hands back a value this loop
-    /// alone is responsible for freeing.
-    ///
-    /// This does not need to look at the callback's body at all: any arrow
-    /// function is compiled through `emit_arrow_fn`, and every one of its
-    /// `return`s already clones into a fresh, independently-owned value
-    /// whenever the return type is owned-value-supported (`Str` among
-    /// them), that is the same general rule a plain function's owned return
-    /// already relies on, not something specific to `reduce`. A first
-    /// attempt here tried to prove freshness from the callback's AST shape
-    /// instead (matching `acc.concat(w)`, rejecting a bare `acc`) and got it
-    /// backwards: a bare `(acc, w) => acc` clones just as much as a `concat`
-    /// call does, so restricting to a handful of provable shapes only
-    /// under-counted which calls actually needed freeing, narrowed to
-    /// `Str` here rather than every owned-value-supported type since that is
-    /// what was actually reported leaking; broadening to `Array`/`Optional`/
-    /// object accumulators is a distinct change with its own performance
-    /// shape (a full clone per iteration) worth its own testing.
     pub(super) fn reduce_callback_result_is_owned(&self, accumulator_type: &Type) -> bool {
         matches!(transparent_codegen_type(accumulator_type), Type::Str)
     }
@@ -324,13 +287,6 @@ impl<'ctx> Codegen<'ctx> {
             .or_else(|| args.get(1).and_then(|value| self.codegen_expr_type(value)))
             .unwrap_or_else(|| view.element_type.clone());
         let callback_builds_fresh_string = self.reduce_callback_result_is_owned(&accumulator_type);
-        // The loop below is compiled exactly once and runs at runtime for
-        // however many elements the array holds, so whether the accumulator
-        // is currently owned cannot be tracked as a plain Rust `bool`, that
-        // would bake a single yes/no decision into the loop body for every
-        // pass through it. It has to be a runtime bit, read and rewritten on
-        // each iteration, the same fix `mutable-string-reassignment-in-loop`
-        // already needed for the identical reason.
         let owned_slot = self
             .entry_alloca(self.context.bool_type(), "reduce_accumulator_owned")
             .unwrap();
@@ -376,8 +332,6 @@ impl<'ctx> Codegen<'ctx> {
             let value = self.load_array_element(view, initial_index);
             self.builder.build_store(accumulator, value).unwrap();
             if callback_builds_fresh_string {
-                // An array element is always an alias into the array's own
-                // buffer, never itself owned.
                 self.builder
                     .build_store(owned_slot, self.context.bool_type().const_zero())
                     .unwrap();
@@ -530,12 +484,6 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?;
         if callback_builds_fresh_string {
-            // Whether the final value is owned depends on how many times the
-            // loop actually ran at runtime (zero iterations returns the seed
-            // unchanged), exactly the "known only at runtime" shape
-            // `record_conditionally_owned_result` exists for, reusing the
-            // same mechanism a user function's per-path-owned return already
-            // relies on.
             let owned_bit = self
                 .builder
                 .build_load(

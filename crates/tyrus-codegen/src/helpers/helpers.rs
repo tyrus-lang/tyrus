@@ -1,14 +1,8 @@
-//! Capture analysis and generic type transformation helpers.
-
 use super::*;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::ast::FloatLiteral;
 use tyrus_core::ast::StmtKind;
 
-/// Whether `text` is a plain finite decimal literal, optional sign, digits, an
-/// optional fraction, and an optional decimal exponent. This is the only shape
-/// [`const_float_literal`] will hand to LLVM's string parser, which has no
-/// error path of its own.
 fn is_plain_decimal_literal(text: &str) -> bool {
     let text = text.strip_prefix(['+', '-']).unwrap_or(text);
     let (mantissa, exponent) = match text.split_once(['e', 'E']) {
@@ -26,13 +20,6 @@ fn is_plain_decimal_literal(text: &str) -> bool {
             .is_none_or(|exponent| digits(exponent.strip_prefix(['+', '-']).unwrap_or(exponent)))
 }
 
-/// Materialize a float constant of type `ty` from the literal's own decimal
-/// text, so LLVM rounds the decimal straight to the target format.
-///
-/// Going through the `f64` value instead would round twice: once into `f64` at
-/// parse time and again into `ty`. For `f128` that is not a rounding nicety but
-/// real data loss, the extra ~60 mantissa bits arrive as zeros, so the wider
-/// type silently delivered `f64` precision.
 pub(super) fn const_float_literal<'ctx>(
     ty: FloatType<'ctx>,
     literal: &FloatLiteral,
@@ -44,8 +31,6 @@ pub(super) fn const_float_literal<'ctx>(
         // own assertion rejects.
         unsafe { ty.const_float_from_string(literal.text()) }
     } else {
-        // A synthesized literal whose text is not a plain decimal (an infinity
-        // parsed out of the environment, say) still has a well-defined `f64`.
         ty.const_float(literal.value())
     }
 }
@@ -80,14 +65,11 @@ pub(super) fn transparent_codegen_type(ty: &Type) -> &Type {
         Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => {
             transparent_codegen_type(inner)
         }
-        // What a function type throws is checked, not represented: the value
-        // is the function itself.
         Type::Throws { function, .. } => transparent_codegen_type(function),
         _ => ty,
     }
 }
 
-/// Whether a type is one of the `tyrus:algorithm` native handle types.
 pub(super) fn is_algorithm_value_type(ty: &Type) -> bool {
     matches!(
         transparent_codegen_type(ty),
@@ -121,7 +103,6 @@ pub(super) fn is_algorithm_value_type(ty: &Type) -> bool {
     )
 }
 
-/// Public compile function called by main.rs
 pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) -> Type {
     match ty {
         Type::Generic(name) => substitutions

@@ -19,8 +19,6 @@ mod hover_tests;
 #[path = "lsp/quick_fix_tests/quick_fix_tests.rs"]
 mod quick_fix_tests;
 
-/// Builds one QUICKFIX code action carrying an edit and bound to a diagnostic
-/// at `range`, the shape every `push_*_code_action` helper produces.
 fn synthetic_quickfix_action(title: &str, range: Range, is_preferred: bool) -> CodeActionOrCommand {
     CodeActionOrCommand::CodeAction(CodeAction {
         title: title.to_string(),
@@ -45,9 +43,6 @@ fn synthetic_quickfix_action(title: &str, range: Range, is_preferred: bool) -> C
     })
 }
 
-/// A CORS origin written with a path never matches, because a browser sends the
-/// origin without one. Cutting the path is the one deterministic answer among
-/// the `E2743` shapes, so it is the only one that gets an edit.
 #[test]
 fn a_cors_origin_with_a_path_offers_to_lose_it() {
     let source = "const main = (): void => {\n    app.cors({ origin: [\"https://example.com/api\"] });\n};\n";
@@ -88,9 +83,6 @@ fn a_cors_origin_with_a_path_offers_to_lose_it() {
     assert_eq!(edits[0].new_text, "\"https://example.com\"");
     assert_eq!(edits[0].range, diagnostic.range);
 
-    // An origin missing its scheme has no deterministic fix: `http` and `https`
-    // are different origins, and guessing would produce a rule that looks right
-    // and matches nothing.
     let start = source.find("\"https").expect("the origin literal");
     let no_scheme = Diagnostic {
         range: byte_range_to_lsp(source, start..start + 1),
@@ -171,10 +163,6 @@ print(array[2]);
     );
 }
 
-/// Creates a scratch project (`tyrus.json` + `src/main.tyr`) on disk under a
-/// unique temp directory, so `is_entry_point_uri` can walk the filesystem the
-/// same way it does for a real workspace. Returns the project root; the
-/// caller builds `<root>/src/main.tyr`'s `Url` from it.
 fn scratch_project(unique: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("tyrus-lsp-entry-point-test-{unique}"));
     let src = root.join("src");
@@ -302,8 +290,6 @@ fn credentialed_wildcard_cors_publishes_the_wildcard_range_to_lsp() {
 
 #[test]
 fn auto_import_skips_already_imported_even_when_file_is_broken() {
-    // Mid-edit: the body does not parse, but the existing import must still be
-    // detected so no duplicate is added.
     let source = "import { Account } from \"./interfaces/examples\";\n\nconst a: Account = {\n    Account\n};\n";
     assert!(imported_names(source).contains("Account"));
     let edit = auto_import_edit(source, "./interfaces/examples", "Account");
@@ -318,7 +304,6 @@ fn auto_import_merges_into_existing_statement() {
     let source = "import { Account } from \"./interfaces/examples\";\n\nconst x = 1;\n";
     let edit = auto_import_edit(source, "./interfaces/examples", "Role")
         .expect("a new name from the same module produces an edit");
-    // The single merged statement holds both names, not a second import line.
     assert!(edit
         .new_text
         .contains("import { Account, Role } from \"./interfaces/examples\";"));
@@ -423,7 +408,6 @@ fn inferred_type_hints_only_for_omitted_annotations() {
     let analysis = analyze(source);
     let hints = inferred_type_hints(source, &analysis);
     let types: Vec<&str> = hints.iter().map(|(_, ty)| ty.as_str()).collect();
-    // One hint per inferred binding, in source order, with the right types.
     assert_eq!(
         types,
         vec![
@@ -438,12 +422,10 @@ fn inferred_type_hints_only_for_omitted_annotations() {
             "Regex"
         ]
     );
-    // The explicitly annotated binding gets no hint.
     assert!(!hints.iter().any(|(offset, _)| {
         let prefix = &source[..*offset];
         prefix.ends_with("annotated")
     }));
-    // Each hint is anchored just after the binding name.
     let count_offset = source.find("count").unwrap() + "count".len();
     assert!(hints
         .iter()
@@ -466,16 +448,11 @@ fn fn_return_type_hints_show_the_inferred_return_type_including_void() {
     let analysis = analyze(source);
     let hints = fn_return_type_hints(source, &analysis);
     let types: Vec<&str> = hints.iter().map(|(_, ty)| ty.as_str()).collect();
-    // Unlike `inferred_type_hints`, `void` is not filtered out here -- seeing
-    // it confirms the omitted return type actually resolved, instead of the
-    // author having to run the compiler to find out.
     assert_eq!(types, vec!["void", "i32"]);
-    // Each hint is anchored just after the parameter list's closing `)`.
     let hello_paren = source.find("hello()").unwrap() + "hello(".len() + 1;
     assert!(hints
         .iter()
         .any(|(offset, ty)| *offset == hello_paren && ty == "void"));
-    // A function with an explicit return type gets no hint.
     assert!(!hints.iter().any(|(offset, _)| {
         let prefix = &source[..*offset];
         prefix.ends_with("annotated()")
@@ -508,9 +485,6 @@ fn inferred_type_hints_use_pipeline_initializer_types() {
 
 #[test]
 fn inferred_type_hints_skip_arrow_function_initializers() {
-    // An arrow function initializer already spells out its own parameter and
-    // return types, so a variable-level hint here would just repeat them:
-    // `const load: (value: i32) => Promise<i32> = async (value: i32) => value + 1;`.
     let source = "const load = async (value: i32) => value + 1;\n";
     let analysis = analyze(source);
     let hints = inferred_type_hints(source, &analysis);
@@ -529,10 +503,6 @@ fn inferred_type_hints_skip_arrow_function_with_explicit_return_type() {
 
 #[test]
 fn inferred_type_hints_skip_bindings_rejected_by_e0310() {
-    // An object literal the checker rejects (ambiguous or missing interface
-    // match) leaves the binding's type unresolved. The fallback that recovers
-    // a type from the initializer's raw expression used to surface the
-    // pre-error type (`object`) here instead of showing no hint at all.
     let source = concat!(
         "interface User {\n",
         "    name: string;\n",
@@ -618,7 +588,6 @@ fn inferred_type_inlay_hints_keep_space_before_following_tokens() {
 #[test]
 fn detects_object_literal_interface_context() {
     let source = "import { Account } from \"./x\";\n\nconst main = (): void => {\n    const account: Account = {\n        \n    };\n};\n";
-    // Cursor on the blank line inside the braces.
     let offset = source.find("= {").unwrap() + "= {\n        ".len();
     let (name, existing) = object_literal_context(source, offset).expect("object literal context");
     assert_eq!(name, "Account");
@@ -636,7 +605,6 @@ fn object_literal_context_collects_existing_keys() {
 
 #[test]
 fn object_literal_context_ignored_outside_typed_literal() {
-    // A bare block is not a typed object literal.
     let source = "const main = (): void => {\n    \n};\n";
     let offset = source.find("=> {").unwrap() + "=> {\n    ".len();
     assert!(object_literal_context(source, offset).is_none());
@@ -657,7 +625,6 @@ fn object_field_items_show_modifiers_types_and_all() {
     };
     let items = object_field_completion_items(&fields, &std::collections::HashSet::new());
     let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
-    // `all` comes first, then each field; optional shows `?` in the label.
     assert_eq!(labels, vec!["all", "id", "name", "nickname?"]);
 
     let all = &items[0];
@@ -667,7 +634,7 @@ fn object_field_items_show_modifiers_types_and_all() {
     assert!(all_text.contains("nickname: ${3},"));
 
     let id = &items[1];
-    assert_eq!(id.detail.as_deref(), Some("readonly i32")); // readonly + type
+    assert_eq!(id.detail.as_deref(), Some("readonly i32"));
     assert_eq!(id.insert_text.as_deref(), Some("id: "));
     let nickname = items.last().unwrap();
     assert_eq!(nickname.detail.as_deref(), Some("string"));
@@ -690,7 +657,6 @@ fn object_field_items_skip_existing_keys() {
     let mut existing = std::collections::HashSet::new();
     existing.insert("id".to_string());
     let items = object_field_completion_items(&fields, &existing);
-    // Only one field missing, so no `all` item.
     let labels: Vec<_> = items.iter().map(|item| item.label.clone()).collect();
     assert_eq!(labels, vec!["name"]);
 }
@@ -1071,19 +1037,12 @@ fn completes_http_router_methods() {
     );
     let items = http_router_completion_items();
     assert_eq!(items.len(), 18);
-    // `ws` went unlisted for a while after WebSocket routes shipped, so both
-    // later additions are named here rather than only counted.
     for method in ["ws", "docs"] {
         assert!(
             items.iter().any(|item| item.label == method),
             "`{method}` is a router method and must be offered"
         );
     }
-    // The server policies are router methods, which is what makes the router
-    // the one place a reader consults for what a server enforces. `fetchPolicy`
-    // is the odd one and is written here by choice: it governs requests going
-    // out rather than coming in, and its effect is the process's, not the
-    // router's.
     for policy in ["cors", "fetchPolicy", "rateLimit", "trustedProxies"] {
         assert!(
             items.iter().any(|item| item.label == policy),
@@ -1201,7 +1160,6 @@ fn completes_array_methods() {
 #[test]
 fn hides_mutating_methods_on_readonly_arrays() {
     let items = non_mutating_array_completion_items();
-    // In-place mutators are gone.
     for mutating in [
         "push",
         "pop",
@@ -1218,7 +1176,6 @@ fn hides_mutating_methods_on_readonly_arrays() {
             "readonly array completion should not offer `{mutating}`"
         );
     }
-    // Read-only and fresh-array methods remain.
     for keep in [
         "includes",
         "map",
@@ -1239,14 +1196,12 @@ fn offers_the_non_mutating_array_surface_on_a_uniform_tuple() {
     let items = member_completion_items_for_type(&Type::Tuple(vec![Type::I32, Type::I32])).unwrap();
     assert!(items.iter().any(|item| item.label == "includes"));
     assert!(items.iter().any(|item| item.label == "map"));
-    // Its length is fixed by its type, so nothing may grow or shrink it.
     assert!(!items.iter().any(|item| item.label == "push"));
     assert!(!items.iter().any(|item| item.label == "sort"));
 }
 
 #[test]
 fn offers_no_surface_on_a_mixed_tuple() {
-    // No single element type, so the array surface does not apply.
     assert!(member_completion_items_for_type(&Type::Tuple(vec![Type::I32, Type::Str])).is_none());
 }
 
@@ -1815,7 +1770,6 @@ fn exposes_native_module_signatures() {
         .unwrap()
         .iter()
         .any(|name| name == "Europe_Paris"));
-    // tyrus:cli prompts resolve to their options-object function signatures.
     assert_eq!(
         native_import_type("tyrus:cli", "multiselect")
             .unwrap()
@@ -1959,8 +1913,6 @@ fn exposes_native_module_signatures() {
         .as_deref(),
         Some("const ct: Centroid = centroidDecomposition([[1], [0, 2], [1]]);")
     );
-    // Data-structure types resolve through the compiler's native export table
-    // (single source of truth), not the editor-specific signature map.
     assert_eq!(
         native_import_type("tyrus:algorithm", "Graph")
             .unwrap()
@@ -2113,12 +2065,6 @@ fn completes_stream_capability_members_with_substituted_types() {
             && item.detail.as_deref() == Some("ReadableStream<u8[]>")));
 }
 
-// `add_import_diagnostics` treats a `tyrus:` import's object type as a usable
-// type name only when the type checker also receives its interface fields,
-// giving it just `import_types` (a bare `Type::Named("Duration")`) leaves
-// `check_type_name` with no interface to find, so the editor raised a
-// spurious E0412 on code the CLI compiles cleanly (`tyrus check` resolves
-// these fields through the same `native_export_info` data).
 #[test]
 fn temporal_object_annotation_needs_interface_fields_to_avoid_e0412() {
     let source = r#"
@@ -2145,7 +2091,6 @@ fn temporal_object_annotation_needs_interface_fields_to_avoid_e0412() {
             .expect("tyrus:temporal should export `Duration`");
     let fields = fields.expect("`Duration` should carry interface fields");
 
-    // Without the fields (the pre-fix state), the annotation is unresolved.
     let without_fields = tyrus_core::analysis::analyze_with_imports(
         source,
         &import_types,
@@ -2162,8 +2107,6 @@ fn temporal_object_annotation_needs_interface_fields_to_avoid_e0412() {
         without_fields.diagnostics
     );
 
-    // With the fields wired in (what the fix in add_import_diagnostics does
-    // for every `tyrus:` object export), the annotation resolves cleanly.
     let import_interfaces: HashMap<String, Vec<Field>> =
         HashMap::from([("Duration".to_string(), fields)]);
     let with_fields = tyrus_core::analysis::analyze_with_imports(
@@ -2465,8 +2408,6 @@ sum(1, 2);"#
 
 #[test]
 fn env_undeclared_variable_publishes_precise_range() {
-    // The typed `process.env` access anchors on the accessed variable token,
-    // even with a later reference to the same identifier in the document.
     let env_source = "PORT=3000\n";
     let (vars, _) = tyrus_core::env::parse_env_source(env_source);
     let schema = tyrus_core::env::EnvSchema {
@@ -2504,12 +2445,6 @@ fn env_undeclared_variable_publishes_precise_range() {
 
 #[test]
 fn style_text_arity_error_points_at_the_call() {
-    // Missing the text argument: the error must anchor on the `styleText(...)`
-    // call, not fall back to line 1 column 1. A later reference to `text` guards
-    // against the range drifting to the last use of the identifier.
-    // Earlier valid calls must not steal the range: a plain Node call, a valid
-    // array-format call (whose inner commas must not inflate the arg count) and a
-    // valid pipeline all precede the single malformed call on the last line.
     let source = "import { styleText } from \"tyrus:utils\";\n\
                   const ok = styleText(\"bold\", \"hi\");\n\
                   const arr = styleText([\"bold\", \"white\", \"bgRed\"], \" CRITICAL \");\n\
@@ -2562,7 +2497,6 @@ fn style_text_non_literal_and_incomplete_pick_the_erroring_call() {
             .unwrap_or_else(|| panic!("no {code} in: {:#?}", analysis.diagnostics));
         source[diagnostic.range.clone()].to_string()
     };
-    // A valid call precedes the one with a non-literal format argument.
     let non_literal = "import { styleText } from \"tyrus:utils\";\n\
                        const fmt: string = \"green\";\n\
                        const ok = styleText(\"bold\", \"hi\");\n\
@@ -2570,7 +2504,6 @@ fn style_text_non_literal_and_incomplete_pick_the_erroring_call() {
                        console.log(ok);\n\
                        console.log(bad);\n";
     assert_eq!(range_of(non_literal, "E3272"), "styleText(fmt, \"hi\")");
-    // A valid chain call precedes the uninvoked (incomplete) chain.
     let incomplete = "import { styleText } from \"tyrus:utils\";\n\
                       const ok = styleText.green(\"hi\");\n\
                       const bad = styleText.red.bold;\n\
@@ -2604,19 +2537,16 @@ fn format_document_edits_is_noop_when_already_formatted() {
 
 #[test]
 fn reserved_keyword_ranges_marks_reserved_words_outside_member_position() {
-    // `class` used as a name is reserved and highlighted.
     let source = "const class = 1;\n";
     let ranges = crate::positions::reserved_keyword_ranges(source);
     let start = source.find("class").unwrap();
     assert_eq!(ranges, vec![start..start + "class".len()]);
 
-    // A plain identifier is not reserved.
     assert!(crate::positions::reserved_keyword_ranges("const value = 1;\n").is_empty());
 }
 
 #[test]
 fn reserved_keyword_ranges_skips_member_access() {
-    // `get`/`set` are reserved but valid as member names; not highlighted.
     let source = "const x = obj.get;\nconst y = obj?.set;\n";
     assert!(crate::positions::reserved_keyword_ranges(source).is_empty());
 }
@@ -2634,7 +2564,6 @@ fn comptime_keyword_ranges_marks_expressions_functions_and_arrow_declarations() 
 
 #[test]
 fn encode_semantic_tokens_delta_encodes_by_type() {
-    // Two keywords on the same line: `class` (0..5) and `public` (6..12).
     let source = "class public\n";
     let entries = vec![
         (0usize..5usize, crate::positions::SEMANTIC_TOKEN_KEYWORD),
@@ -2649,7 +2578,6 @@ fn encode_semantic_tokens_delta_encodes_by_type() {
         tokens[0].token_type,
         crate::positions::SEMANTIC_TOKEN_KEYWORD
     );
-    // Second token is delta-encoded from the first's start (6 - 0 = 6).
     assert_eq!(tokens[1].delta_line, 0);
     assert_eq!(tokens[1].delta_start, 6);
     assert_eq!(tokens[1].length, 6);
@@ -2693,8 +2621,6 @@ fn signature_active_parameter_tracks_the_cursor() {
 
 #[test]
 fn symbol_occurrence_ranges_covers_parameter_uses() {
-    // Parameters resolve through `references` like any other symbol, so rename
-    // and find-references work from a parameter too.
     let source = "const add = (amount: i32): i32 => amount + amount;\n";
     let analysis = analyze(source);
     let decl = source.find("amount").unwrap();
@@ -2752,9 +2678,7 @@ fn cross_file_rename_splits_aliased_imports() {
             })
             .unwrap_or_default()
     };
-    // Rename touches only the imported specifier; the alias `plus` stays.
     assert_eq!(main_texts(true), vec!["add"]);
-    // References also surface the alias binding and its uses.
     assert_eq!(main_texts(false), vec!["add", "plus", "plus"]);
 }
 
@@ -2770,7 +2694,6 @@ fn nearest_project_root_walks_up_to_tyrus_json() {
         crate::workspace::nearest_project_root(&file),
         Some(base.clone())
     );
-    // No tyrus.json above a bare temp path.
     assert_eq!(
         crate::workspace::nearest_project_root(&std::env::temp_dir().join("loose.tyr")),
         None
@@ -2859,9 +2782,6 @@ const bytes: u8[] = hex.decode(text);
     assert!(decode.detail.unwrap().contains("u8[]"));
 }
 
-/// The diagnostic is built by hand rather than produced by `analyze`: a
-/// single-file analysis does not resolve `tyrus:task`, and what is under test
-/// here is the edit the Quick Fix derives from a range and a message.
 fn spawn_quick_fix_edit(
     source: &str,
     call: &str,
@@ -2943,8 +2863,6 @@ fn tasks_method_calls_record_their_receiver_for_signature_help() {
     assert_eq!(call.receiver.as_deref(), Some("numbers"));
 }
 
-/// The collision the receiver check exists for: `join` is a method on both
-/// `JoinHandle<T>` and an array, and only the receiver's type separates them.
 #[test]
 fn join_signature_help_follows_the_receiver_type() {
     let handle = Type::Apply {
@@ -3001,10 +2919,6 @@ fn signature_parameter_names_reads_a_rendered_parameter_list() {
     );
 }
 
-/// The minimal "borrow it" fix is only a fix while the binding's type follows
-/// from its initializer. Against an explicit `: string` the borrow contradicts
-/// the annotation and the edit trades `E0382` for `E0308`, so only the
-/// annotated declaration is offered, and it becomes the preferred one.
 #[test]
 fn moved_value_with_an_explicit_annotation_only_offers_the_annotated_declaration() {
     let source = "const main = (): void => {\n    const a = \"a\";\n    const b: string = a;\n\n    console.log(a);\n    console.log(b);\n};\n";
@@ -3047,7 +2961,6 @@ fn moved_value_with_an_explicit_annotation_only_offers_the_annotated_declaration
         fixed.replace_range(start..end, &edit.new_text);
     }
     assert!(fixed.contains("const b: &string = &a;"), "fixed: {fixed}");
-    // The whole point: the result compiles.
     let repaired = analyze(&fixed);
     assert!(
         repaired.diagnostics.is_empty(),
@@ -3056,8 +2969,6 @@ fn moved_value_with_an_explicit_annotation_only_offers_the_annotated_declaration
     );
 }
 
-/// The compiler's `help:` names the exact replacement and the diagnostic's own
-/// range is the annotation, so the correction is a straight replacement.
 #[test]
 fn a_binding_annotated_without_a_borrow_offers_changing_the_annotation() {
     let source = "const main = (): void => {\n    const a = \"a\";\n    const b: string = &a;\n\n    console.log(a);\n    console.log(b);\n};\n";
@@ -3128,8 +3039,6 @@ fn borrow_annotation_help_is_only_read_from_its_own_message() {
 
 #[test]
 fn inferred_type_hint_shows_a_for_counter_as_its_bound_type() {
-    // The counter takes its type from the loop bound, so the inlay hint has to
-    // show `usize` and not the `i32` a bare integer literal would infer.
     let source = concat!(
         "const items = [1, 2, 3];\n",
         "for (let i = 0; i < items.length; i++) {\n",
@@ -3156,8 +3065,6 @@ fn inferred_type_hint_keeps_a_signed_for_counter_as_i32() {
     assert_eq!(types, vec!["i32"]);
 }
 
-/// Native imports must preserve their runtime target during editor analysis.
-/// Their function type alone is insufficient to recognize registrar modifiers.
 #[test]
 fn test_registrar_modifiers_are_valid_with_lsp_import_targets() {
     use std::collections::HashMap;
@@ -3196,7 +3103,6 @@ fn test_registrar_modifiers_are_valid_with_lsp_import_targets() {
     );
 }
 
-/// Applies `edits` to `source`, right to left so earlier offsets stay valid.
 fn apply_edits(source: &str, edits: &[tower_lsp::lsp_types::TextEdit]) -> String {
     let mut text = source.to_string();
     let mut ranges: Vec<_> = edits
@@ -3216,8 +3122,6 @@ fn apply_edits(source: &str, edits: &[tower_lsp::lsp_types::TextEdit]) -> String
     text
 }
 
-/// Applies single-line or multi-line LSP edits to an ASCII source, last edit
-/// first so earlier offsets stay valid.
 fn apply_quick_fix_edits(source: &str, edits: &[TextEdit]) -> String {
     let offset = |position: Position| {
         let line_start = source
@@ -3257,10 +3161,6 @@ fn type_name_diagnostic(source: &str, name: &str) -> Diagnostic {
     }
 }
 
-/// Editor support keeps its own tables of a module's exports, and a name that
-/// is in the module but not in those tables fails silently: no hover, no
-/// completion, no import example, and a build that still succeeds. That is how
-/// `HttpCacheOptions` and `HttpReplyOptions` shipped invisible.
 #[test]
 fn every_http_export_is_known_to_editor_support() {
     let indexed = crate::native::native_exports()

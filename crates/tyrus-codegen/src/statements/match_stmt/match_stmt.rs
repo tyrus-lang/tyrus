@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The `match` statement, from its scrutinee down to each pattern arm.
     pub(super) fn emit_match_stmt(
         &mut self,
         stmt: &Stmt,
@@ -19,13 +18,6 @@ impl<'ctx> Codegen<'ctx> {
                 let is_string_match = subject_type == Type::Str;
 
                 let subject = self.emit_expr(expr)?;
-                // The `match` subject has the same contract as a `switch`
-                // subject: nested temporaries are released here, while an
-                // owned subject itself must outlive every comparison and arm.
-                // Move its release plan into a synthetic lexical binding so
-                // ordinary scope cleanup releases it both at `match.end` and
-                // on an early return/throw from an arm. Merely forgetting the
-                // pending entry kept the value alive but leaked it afterward.
                 let subject_release = self.take_owned_native_result(subject);
                 self.discard_owned_native_result();
                 self.push_scope();

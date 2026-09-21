@@ -73,8 +73,6 @@ impl ImportMap {
             let destination = PathBuf::from(destination);
             map.aliases.push((key, destination));
         }
-        // Longest alias first, so a more specific prefix wins over one that
-        // merely starts the same way.
         map.aliases
             .sort_by_key(|(alias, _)| std::cmp::Reverse(alias.len()));
         Ok(map)
@@ -252,11 +250,6 @@ fn resolve_candidate_path(mut candidate: PathBuf, source: &str) -> Result<PathBu
     if candidate.is_dir() {
         candidate = candidate.join("index.tyr");
     } else if !candidate.is_file() {
-        // `#/helpers` names `helpers.tyr`, and `#/helpers.test` names
-        // `helpers.test.tyr` the same way: a module of test helpers has to
-        // carry the `.test` suffix to import `tyrus:test` at all, and that
-        // suffix is not an extension the author chose. A path that exists as
-        // written still wins, so nothing that resolves today changes.
         let mut with_extension = candidate.clone().into_os_string();
         with_extension.push(".tyr");
         let with_extension = PathBuf::from(with_extension);
@@ -294,8 +287,6 @@ pub struct ProjectInfo {
     pub authors: Vec<String>,
     #[serde(default)]
     pub description: String,
-    /// The project template `tyrus new` scaffolded from (`script`, `cli`, `api`).
-    /// Optional and informational for now; reserved for target-aware tooling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
 }
@@ -315,12 +306,6 @@ pub struct SecurityConfig {
     pub env_sealed: bool,
 }
 
-/// Asynchronous runtime settings baked into the compiled program.
-///
-/// `workerThreads` is the only knob for now. It is deliberately a plain count
-/// and not a scheduler description: the executor's internals are not a public
-/// contract, so a project can say how much of the machine it may use without
-/// depending on how the work is distributed.
 #[derive(Deserialize, Serialize, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct RuntimeConfig {
@@ -328,13 +313,6 @@ pub struct RuntimeConfig {
     pub worker_threads: Option<u32>,
 }
 
-/// Settings that apply only while `TYRUS_ENV=development`.
-///
-/// `https` serves a server that was given no `tls` over HTTPS, with a
-/// `localhost` certificate signed by a local development authority. It is a
-/// development convenience by construction: in any other environment the
-/// setting is ignored, so a production deployment cannot end up serving a
-/// certificate no client trusts.
 #[derive(Deserialize, Serialize, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub struct DevelopmentConfig {
@@ -546,12 +524,6 @@ fn indented_json(value: &serde_json::Value, spaces: usize) -> String {
     json.replace('\n', &format!("\n{indent}"))
 }
 
-/// Whether `file` is the entry module of the project it belongs to.
-///
-/// The entry-point rule (`main` must exist with a supported signature) applies
-/// only there. The linter and the Language Server analyse one file at a time
-/// and need this to report the rule the command reports, so the editor does
-/// not stay silent about a `main` that will fail the build.
 pub fn is_entry_module(file: &Path) -> bool {
     let mut directory = file.parent();
     while let Some(current) = directory {
@@ -790,10 +762,6 @@ mod tests {
         assert!(config.contains("\"#\": \"./src\""));
         assert!(config.contains("\"target\": \"cli\""));
     }
-    /// A module path resolves to `<path>.tyr` even when its name already looks
-    /// like it carries an extension. A module of test helpers has to be named
-    /// `helpers.test.tyr` to import `tyrus:test` at all, and `#/helpers.test`
-    /// has to reach it the way `#/helpers` reaches `helpers.tyr`.
     #[test]
     fn a_module_path_resolves_through_a_dotted_name() {
         let root = std::env::temp_dir().join(format!(
@@ -813,7 +781,6 @@ mod tests {
             resolve_import_path(&document, "./helpers.test").unwrap(),
             Some(helper.clone())
         );
-        // The literal path still wins when it exists.
         assert_eq!(
             resolve_import_path(&document, "./helpers.test.tyr").unwrap(),
             Some(helper)

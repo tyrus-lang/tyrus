@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:os` targets: platform facts, directories, hardware, and the desktop integrations.
     pub(super) fn emit_os_fn_call(
         &mut self,
         callee: &str,
@@ -84,8 +83,6 @@ impl<'ctx> Codegen<'ctx> {
                     "__tyrus_os_whoami" => "tyrus_os_whoami",
                     _ => "tyrus_os_clipboard_read",
                 };
-                // A `string?`, so a pointer to a boxed string rather
-                // than a string.
                 let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
                 let result = self
                     .builder
@@ -94,10 +91,6 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
-                // Already boxed on the runtime side (`box_optional_pointer` in
-                // `os.rs`): the pointer this call returns already *is* the
-                // `Optional<Str>` box, malloc'd storage holding the payload
-                // pointer, never the raw payload pointer standing in for one.
                 self.record_owned_native_result(result, Type::Optional(Box::new(Type::Str)));
                 return Ok(Some(result));
             }

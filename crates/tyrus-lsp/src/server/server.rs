@@ -1,5 +1,3 @@
-//! Language Server Protocol request and notification handlers.
-
 use super::*;
 use crate::backend::InitializationOptions;
 
@@ -14,10 +12,6 @@ impl LanguageServer for Backend {
             .or_else(|| params.root_uri.and_then(|uri| uri.to_file_path().ok()));
         *self.workspace_root.write().await = root;
 
-        // The client mirrors `tyrus.format.enable` and
-        // `tyrus.codeLens.quickFixes.enable` here; capabilities behind these
-        // flags are only advertised when enabled, so disabling one removes it
-        // until the server restarts.
         let options = InitializationOptions::parse(&params.initialization_options);
         let format_enable = options.format_enable;
 
@@ -57,8 +51,6 @@ impl LanguageServer for Backend {
                     SemanticTokensServerCapabilities::SemanticTokensOptions(
                         SemanticTokensOptions {
                             legend: SemanticTokensLegend {
-                                // Index order must match SEMANTIC_TOKEN_PARAMETER
-                                // and SEMANTIC_TOKEN_KEYWORD below.
                                 token_types: vec![
                                     SemanticTokenType::PARAMETER,
                                     SemanticTokenType::KEYWORD,
@@ -99,8 +91,6 @@ impl LanguageServer for Backend {
         let Some(source) = self.documents.read().await.get(&uri).cloned() else {
             return Ok(None);
         };
-        // `tyrus-fmt.json` lives at the workspace root; fall back to the
-        // document's own directory when no workspace is open.
         let config_dir = self.workspace_root.read().await.clone().or_else(|| {
             uri.to_file_path()
                 .ok()
@@ -124,8 +114,6 @@ impl LanguageServer for Backend {
                 .await;
             return;
         }
-        // A non-tyrus, non-configured document (e.g. `.env.example`) gets no
-        // analysis.
         if !is_tyrus_uri(&document.uri) {
             return;
         }
@@ -166,8 +154,6 @@ impl LanguageServer for Backend {
             .write()
             .await
             .remove(&params.text_document.uri);
-        // Closing the env document keeps its on-disk diagnostics; reload from
-        // disk instead of clearing them.
         if self.is_env_document(&params.text_document.uri).await {
             self.reload_env().await;
             self.reanalyze_open_documents().await;
@@ -179,8 +165,6 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
-        // A change to the env file or tyrus.json can alter the env schema, which
-        // every document analysis depends on, so reload it before re-analyzing.
         let env_relevant = params.changes.iter().any(|change| {
             change.uri.path().rsplit('/').next().is_some_and(|name| {
                 name == "tyrus.json" || name == ".env" || name.starts_with(".env.")
@@ -191,8 +175,6 @@ impl LanguageServer for Backend {
         }
         let documents = self.documents.read().await.clone();
         for (uri, source) in documents {
-            // Only tyrus sources are analyzed; the env document is refreshed by
-            // `reload_env`, and other files (`.env.example`) are not tyrus.
             if !is_tyrus_uri(&uri) {
                 continue;
             }
@@ -206,7 +188,6 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, text_document.position);
-        // In a `.env` document, only decorator hovers apply.
         if self.is_env_document(&text_document.text_document.uri).await {
             return Ok(
                 validator_hover_at(&source, offset).map(|(range, markdown)| Hover {
@@ -322,8 +303,6 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, expression.range.clone())),
             }));
         };
-        // An interface (local or imported) renders as its full declaration with
-        // its fields and a link to the definition.
         if let Some(value) = self
             .interface_markdown(&text_document.text_document.uri, symbol, &source)
             .await
@@ -429,8 +408,6 @@ impl LanguageServer for Backend {
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(None);
         };
-        // Exported/imported symbols are searched across the whole project;
-        // a local symbol only ever occurs in its own file.
         if let Some((defining_uri, name)) = self.resolve_symbol_target(&uri, symbol).await {
             let mut locations = Vec::new();
             for (file_uri, ranges) in self
@@ -468,7 +445,6 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let new_name = params.new_name;
-        // Renaming to a reserved keyword would immediately be an E0003 error.
         if tyrus_core::keywords::reserved_kind(&new_name).is_some() {
             return Err(tower_lsp::jsonrpc::Error::invalid_params(format!(
                 "`{new_name}` is a reserved keyword and cannot be used as an identifier"
@@ -485,8 +461,6 @@ impl LanguageServer for Backend {
         let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> =
             std::collections::HashMap::new();
         if let Some((defining_uri, name)) = self.resolve_symbol_target(&uri, symbol).await {
-            // Exported/imported symbol: edit every file that defines or imports
-            // it, splitting aliases so `import { foo as bar }` keeps `bar`.
             for (file_uri, ranges) in self
                 .cross_file_occurrences(&defining_uri, &name, true)
                 .await
@@ -531,7 +505,6 @@ impl LanguageServer for Backend {
         };
         let offset = position_to_byte_offset(&source, text_document.position);
         let analysis = self.analyze_document(&uri, &source).await;
-        // The innermost call whose span encloses the cursor.
         let Some(call) = analysis
             .call_sites
             .iter()
@@ -553,7 +526,6 @@ impl LanguageServer for Backend {
             if index > 0 {
                 label.push_str(", ");
             }
-            // Identifiers are ASCII, so byte length equals the UTF-16 offset.
             let start = label.len() as u32;
             label.push_str(name);
             let end = label.len() as u32;
@@ -589,8 +561,6 @@ impl LanguageServer for Backend {
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
-        // A `.env` document only offers `@` decorator completions; it is not
-        // tyrus source, so skip the tyrus analysis path entirely.
         if self.is_env_document(&uri).await {
             let offset = position_to_byte_offset(&source, params.text_document_position.position);
             return Ok(env_completion_items(&source, offset).map(CompletionResponse::Array));
@@ -606,17 +576,12 @@ impl LanguageServer for Backend {
         if let Some(items) = validator_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
-        // Offer `styleText` style names before the generic member completion,
-        // so `styleText.` and its format argument suggest colors/modifiers.
         if let Some(items) = style_text_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         if let Some(items) = figlet_font_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
-        // Response header names, before the generic string-literal suppression
-        // below: `reply.header("` is one of the few string arguments where the
-        // set of useful values is known.
         if let Some(items) = response_header_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
@@ -637,8 +602,6 @@ impl LanguageServer for Backend {
                 )));
             }
         }
-        // Inside any other string literal, suggest nothing (avoids flooding the
-        // string with symbol completions when `"` triggers completion).
         if in_string_literal(&source, offset) {
             return Ok(None);
         }
@@ -651,8 +614,6 @@ impl LanguageServer for Backend {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         let terminate_function_statement = completion_starts_statement(&source, offset);
-        // Inside `const x: Account = { ▌ }`, offer only the object type's fields
-        // (interface or `type` alias to an object), local or imported.
         if let Some((type_name, existing)) = object_literal_context(&source, offset) {
             if let Some(symbol) = analysis.symbols.iter().find(|symbol| {
                 symbol.name == type_name
@@ -675,8 +636,6 @@ impl LanguageServer for Backend {
                 if symbol.import_source.as_deref() == Some("tyrus:utils")
                     && symbol.name == "styleText"
                 {
-                    // Polymorphic builtin: land the cursor inside the parens so
-                    // the format can be typed straight away.
                     item.kind = Some(CompletionItemKind::FUNCTION);
                     item.insert_text = Some("styleText($0)".to_string());
                     item.insert_text_format = Some(InsertTextFormat::SNIPPET);
@@ -689,12 +648,10 @@ impl LanguageServer for Backend {
                 } else if symbol.import_source.as_deref() == Some("tyrus:cli")
                     && symbol.name == "isTTY"
                 {
-                    // Zero-argument query: complete as a plain call.
                     item.kind = Some(CompletionItemKind::FUNCTION);
                     item.insert_text = Some("isTTY()".to_string());
                     item.insert_text_format = Some(InsertTextFormat::SNIPPET);
                 } else if symbol.import_source.as_deref() == Some("tyrus:cli") {
-                    // Prompts take an options object; land the cursor inside it.
                     item.kind = Some(CompletionItemKind::FUNCTION);
                     item.insert_text = Some(format!("{}({{ $0 }})", symbol.name));
                     item.insert_text_format = Some(InsertTextFormat::SNIPPET);
@@ -723,9 +680,6 @@ impl LanguageServer for Backend {
                     terminate_function_statement,
                 );
             }
-            // For an interface (local or imported), show its full declaration in
-            // the completion detail panel and offer a snippet that builds a value
-            // of it with all its fields.
             if let Some(info) = self.interface_info(&uri, symbol, &source).await {
                 let markdown = interface_hover_markdown(
                     &info.name,
@@ -758,24 +712,17 @@ impl LanguageServer for Backend {
         }
 
         let current_path = uri.to_file_path().ok();
-        // Names already provided by the parsed symbols (handled above).
         let declared = analysis
             .symbols
             .iter()
             .map(|symbol| symbol.name.to_string())
             .collect::<std::collections::HashSet<_>>();
-        // Names already imported, detected from tokens so they survive a mid-edit
-        // parse failure (when `declared` is empty).
         let imported = imported_names(&source);
         for export in self.exported_symbols().await {
-            // Already offered by symbol completion (file parses), or it is this
-            // very file.
             if declared.contains(export.name.as_str()) || export.uri == uri {
                 continue;
             }
             let already_imported = imported.contains(&export.name);
-            // Build the import edit only when the name is not imported yet;
-            // otherwise still suggest the name, but add no import.
             let import_edit = if already_imported {
                 None
             } else {
@@ -844,9 +791,6 @@ impl LanguageServer for Backend {
                     data: None,
                 });
             };
-            // For a pipeline receiver, show the injected value as the first
-            // argument in place: `x |> f(y)` reads as `f(<name>: x, ...)`. The
-            // synthetic hint sits before the first explicit argument.
             if let (Some(piped), Some(name), Some(first_arg)) = (
                 &call.piped_value,
                 parameters.first(),
@@ -873,7 +817,6 @@ impl LanguageServer for Backend {
             }
         }
 
-        // Type hints for `const`/`let` bindings whose annotation was omitted.
         for (offset, ty) in inferred_type_hints(&source, &analysis) {
             if offset < visible_start || offset > visible_end {
                 continue;
@@ -881,8 +824,6 @@ impl LanguageServer for Backend {
             hints.push(inferred_type_inlay_hint(&source, offset, &ty));
         }
 
-        // Return-type hints for `function`/`async function` declarations
-        // whose return type was omitted.
         for (offset, ty) in fn_return_type_hints(&source, &analysis) {
             if offset < visible_start || offset > visible_end {
                 continue;
@@ -894,9 +835,6 @@ impl LanguageServer for Backend {
 
     async fn code_lens(&self, params: CodeLensParams) -> Result<Option<Vec<CodeLens>>> {
         let uri = params.text_document.uri;
-        // Env documents keep their quick fixes behind the lightbulb only:
-        // their edits comment out decorators in `.env` files, which reads
-        // poorly as a lens floating above the line.
         if !is_tyrus_uri(&uri) {
             return Ok(Some(Vec::new()));
         }
@@ -940,8 +878,6 @@ impl LanguageServer for Backend {
 
     async fn code_action(&self, params: CodeActionParams) -> Result<Option<CodeActionResponse>> {
         let uri = params.text_document.uri;
-        // Env documents get their own quick fixes (e.g. commenting decorators
-        // on an `export`ed variable).
         if self.is_env_document(&uri).await {
             let Some(source) = self.source(&uri).await else {
                 return Ok(None);
@@ -997,9 +933,6 @@ impl LanguageServer for Backend {
         };
         let analysis = analyze(&source);
         let mut entries: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
-        // Parameter uses (in the body) and their declarations (in the signature),
-        // the grammar only colors the first parameter, so the declarations are
-        // surfaced here for every one.
         for range in analysis.parameter_refs(&source) {
             entries.push((range, SEMANTIC_TOKEN_PARAMETER));
         }
@@ -1010,8 +943,6 @@ impl LanguageServer for Backend {
         {
             entries.push((symbol.declaration.clone(), SEMANTIC_TOKEN_PARAMETER));
         }
-        // Words reserved for future features, from the compiler's single source,
-        // so every editor colors them without duplicating the list.
         for range in reserved_keyword_ranges(&source) {
             entries.push((range, SEMANTIC_TOKEN_KEYWORD));
         }
@@ -1025,9 +956,6 @@ impl LanguageServer for Backend {
     }
 }
 
-/// A destructuring pattern describes names introduced inside the callee, not a
-/// single name for the aggregate argument at the call site. Parameter hints
-/// would therefore be misleading, so omit them for those arguments.
 pub(crate) fn parameter_inlay_label(parameter: &str) -> Option<&str> {
     (!parameter.starts_with(['[', '{'])).then_some(parameter)
 }
@@ -1100,9 +1028,6 @@ fn automatic_data_hover_at(
         format!("```tyrus\n{signature}\n```\n\nAutomatic data method. {description}"),
     ))
 }
-/// Shared quick fix dispatch behind `codeAction` and the Quick Fix code
-/// lenses, so both requests offer exactly the same actions with identical
-/// titles and edits regardless of which one asked first.
 pub(super) fn quick_fixes_for_diagnostics(
     uri: &Url,
     source: &str,
@@ -1170,8 +1095,6 @@ pub(super) fn quick_fixes_for_diagnostics(
             continue;
         }
         if diagnostic_code_is(diagnostic, "E0795") {
-            // The checker names a replacement only when one category is implied
-            // (a different letter case, or `bool`/`str`); `"number"` gets none.
             if let Some(category) = diagnostic_help_strings(diagnostic)
                 .iter()
                 .find_map(|help| typeof_category_replacement(help))
@@ -1187,9 +1110,6 @@ pub(super) fn quick_fixes_for_diagnostics(
             continue;
         }
         if diagnostic_code_is(diagnostic, "E0708") {
-            // Text of any other length is a `string`, so the fix retypes the
-            // annotation rather than editing the literal, which is what the
-            // author wrote and meant.
             if let Some(range) = annotation_range_before(source, diagnostic.range.start) {
                 actions.push(CodeActionOrCommand::CodeAction(CodeAction {
                     title: "Change type annotation to `string`".to_string(),
@@ -1241,8 +1161,6 @@ pub(super) fn quick_fixes_for_diagnostics(
             continue;
         }
         if diagnostic_code_is(diagnostic, "E0412") {
-            // A type a native module exports is not ambient, and exactly one
-            // module exports it, so importing it is the deterministic fix.
             if let Some(name) = diagnostic
                 .message
                 .strip_prefix("cannot find type `")
@@ -1316,10 +1234,6 @@ pub(super) fn quick_fixes_for_diagnostics(
     actions
 }
 
-/// Builds one Quick Fix lens per code action that carries an edit, positioned
-/// at the range of the diagnostic the action fixes. Actions marked
-/// `is_preferred` come first; identical titles over the same range collapse
-/// into a single lens so the editor never renders duplicates side by side.
 pub(super) fn quick_fix_code_lenses(actions: &[CodeActionOrCommand]) -> Vec<CodeLens> {
     let mut order: Vec<usize> = (0..actions.len())
         .filter(|&index| match &actions[index] {
@@ -1334,7 +1248,6 @@ pub(super) fn quick_fix_code_lenses(actions: &[CodeActionOrCommand]) -> Vec<Code
             CodeActionOrCommand::Command(_) => false,
         })
         .collect();
-    // Stable sort, so actions keep their generation order within each group.
     order.sort_by_key(|&index| match &actions[index] {
         CodeActionOrCommand::CodeAction(action) => !action.is_preferred.unwrap_or(false),
         CodeActionOrCommand::Command(_) => true,
@@ -1385,9 +1298,6 @@ pub(super) fn quick_fix_code_lenses(actions: &[CodeActionOrCommand]) -> Vec<Code
     lenses
 }
 
-/// Offers deterministic fixes for `use of moved value` (E0382): borrow the
-/// value at the move site, keeping inference intact, or adopt the compiler's
-/// fully annotated declaration from its own `help:` example.
 pub(super) fn push_borrow_instead_of_move_code_actions(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -1415,18 +1325,9 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
         .map_or(line_start, |shift| line_start + shift);
     let statement = &source[indent_end..line_end];
 
-    // Borrowing at the move site alone only *is* a fix while the binding's
-    // type still follows from its initializer. Against an explicit `: string`
-    // the borrow contradicts the annotation, and the edit trades one error for
-    // another (`E0308: expected \`string\`, found \`&string\``), so the
-    // annotated declaration is the only fix offered there, and it becomes the
-    // preferred one. Found by a user clicking the CodeLens on
-    // `const b: string = a;`.
     let annotated_without_borrow = declaration_annotation(statement)
         .is_some_and(|annotation| !annotation.trim_start().starts_with('&'));
 
-    // Minimal fix: insert the borrow operator at the exact reference that
-    // moved the value, so `const b = a;` becomes `const b = &a;`.
     if !annotated_without_borrow {
         actions.push(CodeActionOrCommand::CodeAction(CodeAction {
             title: format!("Borrow `{moved_name}` instead of moving it"),
@@ -1447,8 +1348,6 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
         }));
     }
 
-    // Full fix: replace the declaring statement with the example the
-    // compiler itself produced for this site (`const b: &string = &a;`).
     let example = diagnostic_help_strings(diagnostic)
         .into_iter()
         .find_map(|help| {
@@ -1460,7 +1359,6 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
         return;
     };
     if !example.starts_with("const ") && !example.starts_with("let ") {
-        // The fallback example is just `&name`, already covered above.
         return;
     }
     if !statement.contains('=') {
@@ -1485,13 +1383,6 @@ pub(super) fn push_borrow_instead_of_move_code_actions(
     }));
 }
 
-/// The type annotation of a `const`/`let` declaration written on one line, as
-/// the text between `:` and `=`.
-///
-/// Deliberately syntactic and line-bound: it decides whether an edit would
-/// contradict an annotation the author wrote, and a declaration split across
-/// lines simply answers `None`, which keeps the minimal fix on offer, exactly
-/// as before this check existed.
 fn declaration_annotation(statement: &str) -> Option<&str> {
     let rest = statement
         .strip_prefix("const ")
@@ -1502,8 +1393,6 @@ fn declaration_annotation(statement: &str) -> Option<&str> {
     (!annotation.is_empty()).then_some(annotation)
 }
 
-/// Offers the two deterministic ways to disambiguate a plain value returned from
-/// `Result<T, E>` when its exact type matches both payloads.
 pub(super) fn push_result_variant_code_actions(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -1610,8 +1499,6 @@ pub(super) fn push_result_void_ok_code_action(
     }));
 }
 
-/// Offers the deterministic Phase 2 fallback: keep the already type-checked
-/// expression and remove only the `comptime(` wrapper that requires CTFE.
 pub(super) fn push_remove_comptime_wrapper_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -1680,7 +1567,6 @@ pub(super) fn push_remove_comptime_wrapper_code_action(
     }));
 }
 
-/// Quick fixes for the configured `.env` document.
 fn env_code_actions(
     uri: &Url,
     source: &str,
@@ -1699,16 +1585,12 @@ fn env_code_actions(
     if export_diagnostics.is_empty() {
         return Vec::new();
     }
-    // A shell-sourced file (`export`) breaks on ANY raw decorator, so a single
-    // fix comments every raw decorator in the file.
     match comment_all_raw_decorators_action(uri, source, export_diagnostics) {
         Some(action) => vec![CodeActionOrCommand::CodeAction(action)],
         None => Vec::new(),
     }
 }
 
-/// Builds a quick fix that prefixes every raw (non-commented) decorator in the
-/// file with `# `, so an `export`ed `.env` stays shell-sourceable.
 pub(super) fn comment_all_raw_decorators_action(
     uri: &Url,
     source: &str,
@@ -1718,7 +1600,7 @@ pub(super) fn comment_all_raw_decorators_action(
     for (index, line) in source.lines().enumerate() {
         let trimmed = line.trim_start();
         if trimmed.starts_with('@') {
-            let column = (line.len() - trimmed.len()) as u32; // byte offset of `@` (ASCII indent)
+            let column = (line.len() - trimmed.len()) as u32;
             edits.push(TextEdit {
                 range: Range::new(
                     Position::new(index as u32, column),
@@ -1744,13 +1626,6 @@ pub(super) fn comment_all_raw_decorators_action(
     })
 }
 
-/// Quick fix for `E0706` (integer literal out of range): retype the annotation
-/// to the narrowest type that holds the literal, which the `help:` names.
-///
-/// The diagnostic anchors on the literal, so the annotation has to be located on
-/// the same line: it is the type written between the last `:` and the `=` that
-/// precede the literal. When there is no annotation to widen, a reassignment,
-/// say, there is no deterministic fix and no action is offered.
 pub(super) fn push_widen_integer_annotation_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -1792,14 +1667,6 @@ fn suggested_integer_type_help(help: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// Quick fix for an `E0308` numeric mismatch on an assignment (`sum += i`,
-/// `sum = i`): insert the explicit cast the `help:` names right after the
-/// value expression, turning the line into `sum += i as i32;`. The analyzer
-/// publishes the value's range as a "value of type `usize` found here" related
-/// label; without it the fix has nothing deterministic to wrap and is not
-/// offered. Compound value expressions are wrapped in parentheses because `as`
-/// binds tighter than the binary operators: `i + 1` becomes `(i + 1) as i32`,
-/// not `i + (1 as i32)`.
 pub(super) fn push_numeric_cast_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -1841,10 +1708,6 @@ pub(super) fn push_numeric_cast_code_action(
     }));
 }
 
-/// Whether `value` contains a top-level operator that `as` binds tighter than,
-/// which would make `value as T` cast only its last term. `values[i]`,
-/// `shape.area` and `size` are atomic and cast cleanly; `i + 1`, `sum / 2.0`
-/// and `-offset` must be wrapped: `(i + 1) as i32`.
 fn cast_requires_parentheses(value: &str) -> bool {
     let mut depth: i32 = 0;
     let mut quote: Option<char> = None;
@@ -1873,16 +1736,6 @@ fn cast_requires_parentheses(value: &str) -> bool {
     false
 }
 
-/// The range of the type annotation that precedes `literal` on its line, i.e.
-/// the `u8` in `const byte: u8 = 300;`.
-/// Quick fixes for `E0310` on an object literal: insert the interface
-/// annotation the `help:` names, right after the binding name.
-///
-/// The checker supplies one help line per interface whose shape matches, so a
-/// single candidate yields one preferred action and several candidates yield
-/// one action each, in the order the checker listed them. When no interface
-/// matches there is no help and no action, because there is nothing
-/// deterministic to insert.
 pub(super) fn push_annotate_object_literal_code_actions(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -1915,8 +1768,6 @@ pub(super) fn push_annotate_object_literal_code_actions(
                 )])),
                 ..WorkspaceEdit::default()
             }),
-            // With more than one candidate the choice is the author's, so none
-            // is marked preferred.
             is_preferred: Some(only_one),
             ..CodeAction::default()
         }));
@@ -1929,8 +1780,6 @@ fn suggested_annotation_help(help: &str) -> Option<String> {
         .map(ToString::to_string)
 }
 
-/// End of the binding name the diagnostic anchors on, which is where an
-/// annotation goes. The diagnostic points at the name's first character.
 fn binding_name_end(source: &str, name_start: Position) -> Option<Position> {
     let line = source.lines().nth(name_start.line as usize)?;
     let chars: Vec<char> = line.chars().collect();
@@ -2051,13 +1900,6 @@ pub(super) fn push_lint_fix_code_action(
     }));
 }
 
-/// Offers to cut the path off a CORS origin literal.
-///
-/// Only this one shape of `E2743` has a deterministic answer. A missing scheme
-/// does not: `http` and `https` are different origins, and guessing would hand
-/// the program a rule that looks right and matches nothing. An empty list and a
-/// malformed header name have no single correct replacement either, so they get
-/// the `help:` line and no action.
 fn push_trim_cors_origin_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -2069,7 +1911,6 @@ fn push_trim_cors_origin_code_action(
     let Some(literal) = source.get(start..end) else {
         return;
     };
-    // The diagnostic range covers the quoted literal, quotes included.
     let quote = literal.chars().next().filter(|c| *c == '"' || *c == '\'');
     let Some(quote) = quote else {
         return;
@@ -2321,10 +2162,6 @@ pub(super) fn push_unhandled_throw_code_actions(
     }));
 }
 
-/// `E3298`: adds what a function throws to the function type it was passed or
-/// assigned as. Offered only when that annotation is found in the same file,
-/// written on the parameter of the function being called or on the declaration
-/// being initialized, which is the only place the edit is certain to be right.
 pub(super) fn push_function_type_throws_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -2375,10 +2212,6 @@ pub(super) fn push_function_type_throws_code_action(
     }));
 }
 
-/// The token range of the function type annotation a value at `offset` is
-/// checked against: the annotation of `const name: T = value`, or of the
-/// parameter that receives `value` in a call to a function declared in this
-/// file.
 fn function_type_annotation_tokens(
     tokens: &[tyrus_lint::SpannedToken],
     offset: usize,
@@ -2455,8 +2288,6 @@ fn function_type_annotation_tokens(
     None
 }
 
-/// The `(` that opens the parameter list of `function name(` or of
-/// `const name = (`, allowing `async` and type parameters in between.
 fn function_parameters_open(tokens: &[tyrus_lint::SpannedToken], name: &str) -> Option<usize> {
     use tyrus_core::lexer::Token;
     for (position, token) in tokens.iter().enumerate() {
@@ -2577,20 +2408,6 @@ pub(super) fn global_builtin_hover_at(
     ))
 }
 
-/// `await spawn(<task>)` → `await <task>()`.
-///
-/// Only the direct form is fixed. `await spawn(...).join()` is reported by the
-/// same diagnostic, but its fix is to store the handle, do other work, then
-/// join, which work goes between them is the author's decision, and a Quick
-/// Fix that guessed would be rewriting the program rather than correcting it.
-///
-/// The diagnostic's range covers the whole `spawn(...)` call, so the argument
-/// is read straight out of the source between the call's own parentheses. An
-/// argument written as a function literal is parenthesised before being
-/// called, which is what makes the result parse; a plain name reads better
-/// without.
-/// The two `tyrus:test` diagnostics about `.resolves` and `.rejects`, both
-/// reported as `E0599` on the matcher that follows them.
 pub(super) fn is_promise_modifier_diagnostic(diagnostic: &Diagnostic) -> bool {
     diagnostic_code_is(diagnostic, "E0599")
         && (diagnostic.message == "`.toThrow()` does not follow `.resolves`"
@@ -2598,11 +2415,6 @@ pub(super) fn is_promise_modifier_diagnostic(diagnostic: &Diagnostic) -> bool {
                 == "`.resolves` and `.rejects` ask opposite questions of the same promise")
 }
 
-/// The chain modifier written immediately before `member_start`, as the byte
-/// range of its name and the byte range including the dot that joins it.
-///
-/// `expect(load()).resolves.toThrow` answers with `resolves`, so a fix can
-/// retype or drop exactly that word without reparsing the expression.
 fn preceding_chain_modifier(
     source: &str,
     member_start: usize,
@@ -2627,12 +2439,6 @@ fn preceding_chain_modifier(
     Some((name_start..name_end, name_start..dot_end + 1, modifier))
 }
 
-/// Quick fixes for a promise modifier that contradicts what follows it.
-///
-/// `toThrow` after `.resolves` has one correction, since the assertion the
-/// author wrote only makes sense as a rejection. Writing both modifiers has
-/// two, one per outcome, and which one is meant is not knowable from the code,
-/// so both are offered and neither is presented as the recommended one.
 pub(super) fn push_promise_modifier_code_actions(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -2671,8 +2477,6 @@ pub(super) fn push_promise_modifier_code_actions(
         }
         return;
     }
-    // Both were written. The one next to the matcher is `with_dot`; the other
-    // is the one before it, found by looking again from where this one starts.
     let Some((_, outer_with_dot, outer)) = preceding_chain_modifier(source, name.start) else {
         return;
     };
@@ -2736,11 +2540,6 @@ pub(super) fn push_call_task_directly_code_action(
     }));
 }
 
-/// Offers the import for a native type used without one.
-///
-/// The name exists, it is just not in this file yet, and the module that
-/// exports it is known, so the fix is a single deterministic edit rather than
-/// a guess. The diagnostic's own message carries the name.
 pub(super) fn push_import_native_type_code_action(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
@@ -3282,12 +3081,6 @@ pub(super) fn diagnostic_change_async_return_type_help(message: &str) -> Option<
         .map(str::to_string)
 }
 
-/// The type named by ``change the annotation to `&T` if this binding should
-/// store a borrow``, which the compiler emits when a binding annotated `T` is
-/// initialized with a borrow.
-///
-/// The diagnostic's own range is the annotation, so the correction is a
-/// straight replacement of it, nothing to guess.
 pub(super) fn diagnostic_change_annotation_to_borrow_help(message: &str) -> Option<String> {
     message
         .strip_prefix("change the annotation to `")
@@ -3302,8 +3095,6 @@ pub(super) fn signature_return_type_from_detail(detail: &str) -> Option<String> 
         .filter(|ret| !ret.is_empty())
 }
 
-/// The quoted category in an E0795 help line shaped
-/// ``replace `"String"` with `"string"` ``.
 fn typeof_category_replacement(help: &str) -> Option<String> {
     let (_, replacement) = help.strip_prefix("replace `")?.split_once("` with `")?;
     let replacement = replacement.strip_suffix('`')?;

@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Array and object destructuring declarations.
     pub(super) fn emit_destructure_stmt(
         &mut self,
         stmt: &Stmt,
@@ -57,13 +56,6 @@ impl<'ctx> Codegen<'ctx> {
                                 },
                                 Ok,
                             )?;
-                        // A loop that redeclares the same names writes over
-                        // this slot once per iteration, and the frame's single
-                        // teardown only ever releases whatever the *last* one
-                        // left there. `VarDecl` has always cleared first for
-                        // this reason; the destructure stored straight over the
-                        // previous value, so `for (...) { const [tx, rx] =
-                        // channel<T>(1); }` leaked every endpoint but the last.
                         self.clear_async_frame_local_before_store(
                             fn_val,
                             &binding.name,
@@ -73,11 +65,6 @@ impl<'ctx> Codegen<'ctx> {
                         self.builder.build_store(slot, value).unwrap();
                         self.store_var(&binding.name, slot, resolved_ty.clone());
                         if self.async_frame_owns_value(&binding.name) {
-                            // `Sender`/`Receiver`: no deep clone needed, this
-                            // extracted value is the only reference, just
-                            // mark it live so the task's frame teardown frees
-                            // it exactly once (see the `frame_locals` push in
-                            // `core.rs`'s async-frame prescan).
                             self.mark_async_frame_value_initialized(&binding.name, true);
                         } else if tuple_owned && self.async_owned_value_supported(&resolved_ty) {
                             self.mark_owned_synchronous_value(&binding.name);
@@ -130,8 +117,6 @@ impl<'ctx> Codegen<'ctx> {
                 bindings,
                 value,
             } => {
-                // `process.env` has no runtime object; each binding reads its
-                // variable directly through the typed getters.
                 if self.is_process_env(value) {
                     for binding in bindings {
                         let ty = self.env_declared_type(&binding.name).ok_or_else(|| {

@@ -1,22 +1,13 @@
-//! `process.argv` lowering.
-//!
-//! The arguments are produced by the runtime rather than threaded through the
-//! generated `main`: the Rust standard library captures `argc`/`argv` during
-//! process startup, so `main`'s signature stays unchanged.
-
 use crate::Codegen;
 use inkwell::values::BasicValueEnum;
 use tyrus_core::ast::{Expr, ExprKind, Type};
 
 impl<'ctx> Codegen<'ctx> {
-    /// Whether an expression is the `process` namespace itself, and not a user
-    /// binding that shadows the name.
     pub(super) fn is_process_namespace(&self, expr: &Expr) -> bool {
         matches!(expr.kind(), ExprKind::Ident(name) if name == "process")
             && self.load_var("process").is_none()
     }
 
-    /// Emits `process.argv` as a `string[]`.
     pub(super) fn emit_process_argv(&mut self) -> Result<BasicValueEnum<'ctx>, String> {
         let array_ty = self.llvm_type(&Type::Array(Box::new(Type::Str)));
         let slot = self.builder.build_alloca(array_ty, "process.argv").unwrap();
@@ -33,7 +24,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
-    /// Emits `process.pid` as a `u32`.
     pub(super) fn emit_process_pid(&mut self) -> Result<BasicValueEnum<'ctx>, String> {
         let pid_fn = self.declare_libc_fn(
             "tyrus_process_pid",
@@ -49,7 +39,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap())
     }
 
-    /// Emits `process.ppid` as a `u32`.
     pub(super) fn emit_process_ppid(&mut self) -> Result<BasicValueEnum<'ctx>, String> {
         let ppid_fn = self.declare_libc_fn(
             "tyrus_process_ppid",
@@ -65,7 +54,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap())
     }
 
-    /// Emits `process.cwd()` as an owned `string`.
     pub(super) fn emit_process_cwd(&mut self) -> Result<BasicValueEnum<'ctx>, String> {
         let cwd_fn = self.declare_libc_fn("tyrus_process_cwd", &[], Some(self.string_abi_type()));
         let result = self
@@ -79,7 +67,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    /// Emits `process.memoryUsage()` as a `MemoryInfo`.
     pub(super) fn emit_process_memory_usage(&mut self) -> Result<BasicValueEnum<'ctx>, String> {
         let struct_ty = self.llvm_type(&Type::Named("MemoryInfo".to_string()));
         let slot = self
@@ -98,7 +85,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap())
     }
 
-    /// Emits `process.cpuUsage()` as a `CpuUsage`.
     pub(super) fn emit_process_cpu_usage(&mut self) -> Result<BasicValueEnum<'ctx>, String> {
         let struct_ty = self.llvm_type(&Type::Named("CpuUsage".to_string()));
         let slot = self
@@ -116,7 +102,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap())
     }
 
-    /// Emits `process.uptime()` as a `u64` (milliseconds).
     pub(super) fn emit_process_uptime(&mut self) -> Result<BasicValueEnum<'ctx>, String> {
         let uptime_fn = self.declare_libc_fn(
             "tyrus_process_uptime",

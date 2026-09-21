@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:math` statistics, number theory, and coordinate targets.
     pub(super) fn emit_math_statistics_call(
         &mut self,
         callee: &str,

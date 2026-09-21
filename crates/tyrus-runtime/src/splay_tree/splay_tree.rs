@@ -1,20 +1,3 @@
-//! Native splay tree runtime for `tyrus:algorithm`.
-//!
-//! Every `insert`/`contains` splays the accessed node (or the last node on the
-//! search path for a miss) to the root, bringing recently accessed elements to
-//! the top. Splaying is the standard recursive formulation: zig for a direct
-//! child, zig-zig for two consecutive moves in the same direction, zig-zag for
-//! opposite directions.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusSplayTree`
-//! allocations. `insert`/`contains` receive a pointer to `element_size` bytes
-//! describing one element; the bytes are copied into the tree, so the caller
-//! retains ownership of its buffer. Duplicate keys are ignored: inserting an
-//! existing key splays the existing node and leaves the tree unchanged.
-
-/// Opaque splay tree handle shared with generated code through a raw pointer.
 pub struct TyrusSplayTree {
     root: Option<Box<SplayNode>>,
     len: usize,
@@ -51,8 +34,6 @@ fn rotate_left(mut node: Box<SplayNode>) -> Box<SplayNode> {
     pivot
 }
 
-/// Splays the node holding `key` (or the last node on its search path) to the
-/// root and returns the new root.
 fn splay(
     mut root: Box<SplayNode>,
     key: &[u8],
@@ -68,7 +49,6 @@ fn splay(
         };
         let lcmp = compare(key, &left.key);
         if lcmp < 0 {
-            // zig-zig (left-left): splay within left.left, then two right rotations.
             let ll = left.left.take();
             let new_ll = ll.map(|ll| splay(ll, key, compare));
             left.left = new_ll;
@@ -80,8 +60,6 @@ fn splay(
                 first
             }
         } else if lcmp > 0 {
-            // zig-zag (left-right): splay within left.right, rotate left child
-            // left, then root right.
             let lr = left.right.take();
             let new_lr = lr.map(|lr| splay(lr, key, compare));
             left.right = new_lr;
@@ -91,7 +69,6 @@ fn splay(
             root.left = Some(left);
             rotate_right(root)
         } else {
-            // zig: key is the left child, rotate right once.
             root.left = left.right.take();
             left.right = Some(root);
             left
@@ -102,7 +79,6 @@ fn splay(
         };
         let rcmp = compare(key, &right.key);
         if rcmp > 0 {
-            // zig-zig (right-right).
             let rr = right.right.take();
             let new_rr = rr.map(|rr| splay(rr, key, compare));
             right.right = new_rr;
@@ -114,7 +90,6 @@ fn splay(
                 first
             }
         } else if rcmp < 0 {
-            // zig-zag (right-left).
             let rl = right.left.take();
             let new_rl = rl.map(|rl| splay(rl, key, compare));
             right.left = new_rl;
@@ -124,7 +99,6 @@ fn splay(
             root.right = Some(right);
             rotate_left(root)
         } else {
-            // zig: key is the right child, rotate left once.
             root.right = right.left.take();
             right.left = Some(root);
             right
@@ -132,10 +106,6 @@ fn splay(
     }
 }
 
-/// Creates a new empty splay tree.
-///
-/// `element_size` is the size in bytes of each element.
-/// `compare` is an optional comparison function: returns > 0 if a > b, < 0 if a < b, 0 if equal.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_splay_tree_new(
     element_size: usize,
@@ -150,7 +120,6 @@ pub unsafe extern "C" fn tyrus_splay_tree_new(
     Box::into_raw(tree)
 }
 
-/// Inserts a copy of the element, splaying it to the root. Duplicates are ignored.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_splay_tree_insert(tree: *mut TyrusSplayTree, element: *const u8) {
     let tree = &mut *tree;
@@ -183,14 +152,10 @@ pub unsafe extern "C" fn tyrus_splay_tree_insert(tree: *mut TyrusSplayTree, elem
         right: None,
     });
     if compare(key, &splayed.key) < 0 {
-        // Splayed root is the successor: new node becomes root, keeping the
-        // old root's left subtree on its left.
         let mut splayed = splayed;
         new_node.left = splayed.left.take();
         new_node.right = Some(splayed);
     } else {
-        // Splayed root is the predecessor: new node becomes root, keeping the
-        // old root's right subtree on its right.
         let mut splayed = splayed;
         new_node.right = splayed.right.take();
         new_node.left = Some(splayed);
@@ -199,7 +164,6 @@ pub unsafe extern "C" fn tyrus_splay_tree_insert(tree: *mut TyrusSplayTree, elem
     tree.len += 1;
 }
 
-/// Returns true if the tree contains the given element, splaying it to the root.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_splay_tree_contains(
     tree: *mut TyrusSplayTree,
@@ -220,19 +184,16 @@ pub unsafe extern "C" fn tyrus_splay_tree_contains(
     found
 }
 
-/// Returns the number of distinct elements in the tree.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_splay_tree_len(tree: *const TyrusSplayTree) -> usize {
     (*tree).len
 }
 
-/// Returns true if the tree is empty.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_splay_tree_is_empty(tree: *const TyrusSplayTree) -> bool {
     (*tree).len == 0
 }
 
-/// Frees the tree and all of its nodes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_splay_tree_free(tree: *mut TyrusSplayTree) {
     if !tree.is_null() {

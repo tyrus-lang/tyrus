@@ -17,13 +17,6 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap();
-        // Synchronous code only. An async frame owns its router through the
-        // frame's own drop glue, and a pending registration there would be
-        // swept at the end of the statement that made it, freeing a router the
-        // frame still holds. `record_owned_native_result` already declines
-        // inside an async function, but it declines by reading a counter that
-        // means something else; saying so here keeps the two answers from
-        // drifting apart.
         if self.async_results.is_empty() {
             self.record_owned_native_result(router, Type::Named("HttpRouter".to_string()));
         }
@@ -94,10 +87,6 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .unwrap()
                 .into_int_value();
-            // A rejected CORS configuration used to leave the server running
-            // with no CORS layer at all: the program asked for a restriction
-            // and got none, which is the one outcome a security setting must
-            // never fail into. The runtime already explained the rejection.
             self.emit_http_exit_if_negative(status, "http.cors")?;
             return Ok(status.into());
         }
@@ -154,16 +143,10 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .ok_or("internal: fetchPolicy did not return a status")?
                 .into_int_value();
-            // A rejected policy would leave every outgoing request unrestricted,
-            // which is the outcome the setting exists to prevent.
             self.emit_http_exit_if_negative(status, "http.fetch_policy")?;
             return Ok(status.into());
         }
         if method == "rateLimit" {
-            // Both halves are read at compile time, like a route's own limit
-            // and like `bodyLimit`: the format is validated by the checker, so
-            // the runtime never carries a second parser that could disagree
-            // with it.
             let ExprKind::ObjectLit(fields) = args[0].kind() else {
                 return Err(
                     "error: `rateLimit` must be an object literal like `{ max: 100, timeWindow: \"1 minute\" }`"
@@ -277,8 +260,6 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .ok_or("internal: rateLimit did not return a status")?
                 .into_int_value();
-            // A rejected limit would leave the server with no limit at all,
-            // which is the outcome the setting exists to prevent.
             self.emit_http_exit_if_negative(status, "http.rate_limit")?;
             return Ok(status.into());
         }
@@ -333,9 +314,6 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .ok_or("internal: trustedProxies did not return a status")?
                 .into_int_value();
-            // A rejected list would leave every client behind the proxy sharing
-            // one rate limit bucket, which is the failure this setting exists
-            // to prevent, so it is not something to continue past.
             self.emit_http_exit_if_negative(status, "http.trusted_proxies")?;
             return Ok(status.into());
         }
@@ -358,8 +336,6 @@ impl<'ctx> Codegen<'ctx> {
                 .try_as_basic_value()
                 .basic()
                 .ok_or("internal: start did not return a server handle")?;
-            // The bind failed exactly when the handle is null, and the reason
-            // is already in the runtime's pending slot.
             self.guard_http_runtime_error()?;
             return Ok(handle);
         }
@@ -383,11 +359,6 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .unwrap()
                 .into_int_value();
-            // A server that could not bind has not done what the program
-            // asked, and the reasons are ones a program can act on: the port
-            // is taken, or it is privileged. The runtime leaves the reason in
-            // its pending-error slot and this raises it as `HttpError`, so the
-            // caller chooses between another port and giving up.
             self.guard_http_runtime_error()?;
             return Ok(status.into());
         }
@@ -461,10 +432,6 @@ impl<'ctx> Codegen<'ctx> {
         };
         let (pre_handlers_ptr, pre_handlers_len) = self.emit_http_pre_handlers(&route)?;
         let params = if path.is_some() {
-            // (router, path, callback, body_limit, rate_limit_max,
-            //  rate_limit_window_millis, rate_limit_global_max, rate_limit_ban,
-            //  rate_limit_ban_window_millis, route_flags,
-            //  pre_handlers, pre_handlers_len)
             vec![
                 pointer.into(),
                 self.string_abi_type(),
@@ -480,7 +447,6 @@ impl<'ctx> Codegen<'ctx> {
                 usize_type.into(),
             ]
         } else {
-            // fallback: (router, callback, pre_handlers, pre_handlers_len).
             vec![
                 pointer.into(),
                 pointer.into(),
@@ -507,14 +473,6 @@ impl<'ctx> Codegen<'ctx> {
                 .iter()
                 .find(|schema| schema.part == "body")
                 .map(|schema| schema.schema.as_str());
-            // Bit 0 says the route reads a JSON body and bit 1 a multipart one,
-            // which is what lets the runtime answer `415` to content in another
-            // format instead of handing it to a parser that can only report it
-            // as bad data. A route reading raw text or raw bytes sets neither:
-            // it has no format to disagree with the sender about, so refusing a
-            // content type would refuse exactly the requests it exists to
-            // accept. Multipart is the opposite case, and needs the header even
-            // to find the boundary.
             let route_flags = match body_schema {
                 Some(tyrus_core::http_body::MULTIPART_BODY) => 2i64,
                 Some(tyrus_core::http_body::STREAM_BODY) => 4i64,
@@ -543,9 +501,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(status)
     }
 
-    /// Hands the runtime this route's OpenAPI description, built from the same
-    /// contract the checker validated. The router keeps it for `app.docs()`,
-    /// whether that call comes before the route or after it.
     pub(super) fn emit_http_route_description(
         &mut self,
         router: PointerValue<'ctx>,
@@ -585,8 +540,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Emits the per-route `preHandler` array and returns a pointer to it plus its
-    /// length. Routes without a `preHandler` field get a null pointer / zero length.
     pub(super) fn emit_http_pre_handlers(
         &mut self,
         route: &HttpRouteOptions,
@@ -595,8 +548,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_http_pre_handler_table(&names)
     }
 
-    /// The native table of `preHandler` callbacks, and its length. Routes
-    /// without any get a null pointer and zero.
     pub(super) fn emit_http_pre_handler_table(
         &mut self,
         names: &[&str],
@@ -874,8 +825,6 @@ impl<'ctx> Codegen<'ctx> {
         let (pre_handlers, pre_handlers_len) =
             self.emit_http_pre_handler_table(&pre_handler_names)?;
         let usize_type = self.usize_type();
-        // A route's own limit replaces the server-wide one, as it does for an
-        // HTTP route; `-1` is an omitted limit.
         let (
             rate_limit_max,
             rate_limit_window_millis,
@@ -959,8 +908,6 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or("internal: ws did not return a status")?
             .into_int_value();
         self.emit_http_exit_if_negative(status, "http.ws")?;
-        // The runtime copied both lists into the route, so a list written at
-        // the call has no reader left once the route is registered.
         for (name, value) in [
             ("origins", origins_value),
             ("subprotocols", protocols_value),
@@ -969,7 +916,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_async_cleanup_source_expression(value, &string_array, expression)?;
             }
         }
-        // The upgrade appears in `app.docs()` like any other route.
         if let Some(ExprKind::StrLit(route_path)) = args.first().map(|path| path.kind()) {
             let fragment = tyrus_core::openapi::websocket_fragment(route_path);
             let fragment = self
@@ -1018,8 +964,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(handler)
     }
 
-    /// Lifts an inline `async (socket: WebSocket): Promise<void> => { ... }` into
-    /// a function of its own, exactly as an inline HTTP handler is lifted.
     pub(super) fn emit_http_websocket_inline_handler(
         &mut self,
         is_async: bool,
@@ -1069,9 +1013,6 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or_else(|| "internal: inline WebSocket handler was not emitted".to_string())
     }
 
-    /// The C callback the runtime calls with a borrowed socket. The handler's
-    /// async frame retains the socket it stores, so the runtime's reference can
-    /// be released once the returned Promise settles.
     pub(super) fn emit_http_websocket_callback(
         &mut self,
         handler: FunctionValue<'ctx>,
@@ -1190,12 +1131,6 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         contract: &HttpRouteContract,
     ) -> Result<(String, FunctionValue<'ctx>, Vec<Type>, Type), String> {
-        // Exactly two, never one. A handler that took only a request returned
-        // its response instead of sending it, and that shape has been refused
-        // by the type checker (`E3108`) since the reply became the only way to
-        // answer. What remained here was the machinery to compile it, which
-        // nothing could reach: a second way to lower a route, kept alive by
-        // nobody, quietly diverging from the one that runs.
         if params.len() != 2 {
             return Err(
                 "internal: an inline HTTP handler reaching code generation takes `(request, reply)`"
@@ -1223,9 +1158,6 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             self.resolve_type(&params[1].ty)
         };
-        // A handler answers through the reply, so it returns nothing. The route
-        // still says what each status carries; that is read from `response`, not
-        // from the handler's return type.
         let response_ty = if matches!(ret_type, Type::Infer) {
             Type::Void
         } else {
@@ -1249,22 +1181,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             self.forward_declare_fn(&symbol, &resolved_params, &response_ty);
             self.async_functions.insert(symbol.clone());
-            // Emitting a function leaves the builder inside it. The synchronous
-            // path below restores the caller's block for that reason, and this
-            // one has to as well: the route is registered from inside another
-            // function, so everything after this call, the `router.get` call,
-            // `listen`, the caller's own return, was being appended to the
-            // handler instead, which is invalid IR that names values from a
-            // different function.
             let previous_block = self.builder.get_insert_block();
-            // The ownership stacks are swapped for the same reason the block is
-            // restored, and the synchronous path below already does it: a value
-            // the *caller* owns lives in another LLVM function, so a release
-            // emitted from inside this body names a value from somewhere else.
-            // The synchronous path has had this since inline handlers existed;
-            // this one never got it, and the moment anything the caller owned
-            // was live across a route registration the handler came out with
-            // `Referring to an instruction in another function` in it.
             let previous_owned_native =
                 std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
             let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
@@ -1297,27 +1214,12 @@ impl<'ctx> Codegen<'ctx> {
         let previous_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
-        // A `for...of` in the *caller* must not be released from inside this
-        // body: its array is a value in another LLVM function, and emitting
-        // that release here is a cross-function reference, invalid IR, the
-        // same reason every stack above is swapped.
         let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
-        // The handler body gets a `vars` stack of its own, and a `string[]`
-        // local's ownership mode is indexed by scope number against that stack:
-        // leaving the enclosing stack in place would have the two disagree
-        // about which scope each index names.
         let previous_string_array_ownership =
             std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
         let previous_concrete =
             std::mem::replace(&mut self.var_concrete_types, vec![HashMap::new()]);
         let previous_non_zero = std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
-        // This body is a plain function even when the code registering the
-        // route is an `async` one, so it must not see the enclosing frame's
-        // promise. Left visible, a `return` here settled the *caller's* result:
-        // `tyrus_promise_fulfill` on an argument belonging to another function,
-        // which LLVM rejects outright. The shape that hit it was a route with a
-        // JSON response schema registered from an `async` function, and it
-        // failed to compile at all.
         let previous_async_results = std::mem::take(&mut self.async_results);
 
         let result = (|| -> Result<(), String> {
@@ -1349,14 +1251,6 @@ impl<'ctx> Codegen<'ctx> {
                 .and_then(|block| block.get_terminator())
                 .is_none()
             {
-                // The same duty a named function performs before falling off
-                // its own end, and the one this path skipped: a handler that
-                // ends without writing `return` still leaves its scope, and
-                // what that scope owns has to go with it. Without this every
-                // `.copy()` in an inline handler leaked, once per request, for
-                // the life of the server. An explicit `return` was never
-                // affected, because that goes through the statement that
-                // already cleans up.
                 self.emit_owned_closure_cleanups(None)?;
                 if matches!(response_ty, Type::Void) {
                     self.builder.build_return(None).unwrap();

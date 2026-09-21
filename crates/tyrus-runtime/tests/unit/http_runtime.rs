@@ -201,7 +201,6 @@ unsafe extern "C" fn cookie_list_handler(
         capacity: cookies.len(),
     };
     assert_eq!(tyrus_http_reply_set_cookies(response, &list), 0);
-    // One bad entry refuses the whole list: `kept` must not be written.
     let mut rejected = [
         crate::types::HttpCookie {
             name: TyrusString::literal("kept"),
@@ -314,14 +313,10 @@ unsafe extern "C" fn expected_error_handler(
     ptr::null_mut()
 }
 
-/// Mirrors what a generated `BytesBody` route does: hand the bytes over and
-/// let the response take a copy it owns.
 unsafe extern "C" fn binary_body_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    // 0xFF is not valid UTF-8 and 0x00 ends a C string: a body that survives
-    // both is a body no text representation is filtering.
     let bytes: [u8; 5] = [0, 255, 10, 0, 66];
     (*response).status = 200;
     assert_eq!(
@@ -331,9 +326,6 @@ unsafe extern "C" fn binary_body_handler(
     ptr::null_mut()
 }
 
-/// A binary route that answers with nothing. An empty array has no buffer to
-/// point at, and the response has to describe that rather than read from a
-/// null pointer.
 unsafe extern "C" fn empty_binary_body_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
@@ -343,9 +335,6 @@ unsafe extern "C" fn empty_binary_body_handler(
     ptr::null_mut()
 }
 
-/// Reads the request stream on the runtime executor, then returns the exact
-/// bytes it consumed. The route test below drives this through the real Axum
-/// request path rather than constructing an `HttpRequest` by hand.
 unsafe extern "C" fn streamed_request_handler(
     request: *const HttpRequest,
     response: *mut HttpResponse,
@@ -376,8 +365,6 @@ unsafe extern "C" fn streamed_request_handler(
     promise
 }
 
-/// Mirrors `reply.status(...).send(request.body)` for a route that uses
-/// `StreamBody` on both sides of the HTTP boundary.
 unsafe extern "C" fn streamed_relay_handler(
     request: *const HttpRequest,
     response: *mut HttpResponse,
@@ -387,9 +374,6 @@ unsafe extern "C" fn streamed_relay_handler(
     ptr::null_mut()
 }
 
-/// Opens a progressive response, then deliberately keeps the handler promise
-/// pending. The route test proves that opening the writer, rather than settling
-/// that promise, is the transport hand-off point.
 unsafe extern "C" fn delayed_writable_reply_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
@@ -614,8 +598,6 @@ unsafe extern "C" fn validation_error_handler(
     ptr::null_mut()
 }
 
-/// Mirrors what a generated route does: the decorations record what failed as
-/// they run, and the rejection reads them back.
 unsafe extern "C" fn recorded_issue_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
@@ -634,9 +616,6 @@ unsafe extern "C" fn recorded_issue_handler(
     ptr::null_mut()
 }
 
-/// Mirrors what a generated route does when the response it built does not
-/// satisfy the schema the route declared: the field checks recorded what failed,
-/// and the failure is the server's, not the client's.
 unsafe extern "C" fn failed_response_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
@@ -668,14 +647,12 @@ static FORBIDDEN_BODY_TEXT: &str = "{ \"error\": \"forbidden\" }";
 static IGNORED_NO_CONTENT_BODY: &str = "this body must not be sent";
 
 unsafe extern "C" fn allow_pre_handler(_: *const HttpRequest, _: *mut HttpResponse) -> i32 {
-    // Produces no response: the chain continues.
     0
 }
 
 unsafe extern "C" fn deny_pre_handler(_: *const HttpRequest, response: *mut HttpResponse) -> i32 {
     (*response).status = 403;
     (*response).body = HttpBody::from_text(TyrusString::literal(FORBIDDEN_BODY_TEXT));
-    // Produced a response: short-circuit the chain.
     1
 }
 
@@ -874,7 +851,6 @@ async fn enforces_per_route_body_limit() {
     let limited = TyrusString::literal("/limited");
     let default = TyrusString::literal("/default");
     unsafe {
-        // 10-byte limit on `/limited`; server default (-1) on `/default`.
         assert_eq!(
             tyrus_http_router_post(
                 router,
@@ -912,7 +888,6 @@ async fn enforces_per_route_body_limit() {
     }
     let app = unsafe { (*router).router.clone() };
 
-    // A 100-byte body exceeds the 10-byte route limit and is rejected with 413.
     let response = app
         .clone()
         .oneshot(
@@ -931,7 +906,6 @@ async fn enforces_per_route_body_limit() {
         r#"{"code":"payload_too_large","message":"Request body is too large","statusCode":413}"#
     );
 
-    // The same body is accepted on the default-limit route.
     let response = app
         .oneshot(
             Request::builder()
@@ -947,9 +921,6 @@ async fn enforces_per_route_body_limit() {
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// `StreamBody` starts the handler before the full request has been collected.
-/// The handler receives a readable capability and the bounded pump transfers
-/// the original bytes without converting them through text.
 #[tokio::test]
 async fn exposes_a_streamed_request_body_to_the_handler() {
     let router = tyrus_http_router_new();
@@ -992,8 +963,6 @@ async fn exposes_a_streamed_request_body_to_the_handler() {
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// The route limit stays active after a StreamBody handler has begun. The
-/// producer fails the capability instead of accumulating bytes beyond it.
 #[tokio::test]
 async fn streamed_request_body_fails_when_it_exceeds_the_route_limit() {
     let stream = crate::http::stream_request_body(Body::from(vec![1u8, 2, 3]), 2);
@@ -1191,9 +1160,6 @@ async fn a_handler_that_ignores_a_streamed_request_cancels_the_idle_client_body(
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// A route can hand its incoming stream straight to its response. This is the
-/// zero-buffer relay shape used for files, media bytes, and arbitrary binary
-/// transfers: the request-side pump and response-side socket advance together.
 #[tokio::test]
 async fn relays_a_streamed_request_body_without_buffering() {
     let router = tyrus_http_router_new();
@@ -1274,8 +1240,6 @@ async fn rate_limit_rejects_before_reading_the_request_body() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 
-    // This body would also violate `bodyLimit`, so a 429 proves that rate
-    // limiting runs before `to_bytes` consumes or buffers it.
     let response = app
         .oneshot(
             Request::builder()
@@ -1302,8 +1266,6 @@ async fn pre_handler_chain_short_circuits() {
     let router = tyrus_http_router_new();
     let denied = TyrusString::literal("/denied");
     let allowed = TyrusString::literal("/allowed");
-    // `/denied`: allow then deny, the deny preHandler produces a 403 and the
-    // handler never runs. `/allowed`: allow passes through, so the handler runs.
     let deny_chain: [HttpPreHandler; 2] = [allow_pre_handler, deny_pre_handler];
     let allow_chain: [HttpPreHandler; 1] = [allow_pre_handler];
     unsafe {
@@ -1488,9 +1450,6 @@ async fn exposes_route_request_parts_as_json() {
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), 4096).await.unwrap();
     let body = std::str::from_utf8(body.as_ref()).unwrap();
-    // Every text channel reaches the schema as text. `42` here is the two
-    // characters the request sent, not a decision that the route wanted a
-    // number: that decision belongs to the schema the route declares.
     assert!(body.contains(r#""params":{"id":"42"}"#));
     assert!(body.contains(r#""query":{"active":"true","page":"2"}"#));
     assert!(body.contains(r#""authorization":"Bearer token""#));
@@ -1539,9 +1498,6 @@ async fn head_response_preserves_headers_without_a_body() {
         response.headers().get("content-type").unwrap(),
         "text/plain; charset=utf-8"
     );
-    // HEAD answers what a GET would, so the length describes the body that was
-    // built and withheld, not the empty one that goes on the wire. A client
-    // that asks HEAD for a size and reads `0` was told the resource is empty.
     assert_eq!(
         response.headers().get("content-length").unwrap(),
         HEALTH_BODY_TEXT.len().to_string().as_str()
@@ -1836,8 +1792,6 @@ async fn head_rate_limit_error_preserves_headers_without_a_body() {
         response.headers().get("content-type").unwrap(),
         "application/json; charset=utf-8"
     );
-    // An early error answers HEAD the same way a route does: the length of the
-    // body it would have sent, and no body.
     assert_ne!(response.headers().get("content-length").unwrap(), "0");
     assert!(to_bytes(response.into_body(), 1024)
         .await
@@ -1940,8 +1894,6 @@ async fn sets_a_cookie_list_at_once_and_clears_every_cookie_the_request_sent() {
     let app = unsafe { (*router).router.clone() };
 
     let expired = |name: &str| format!("{name}=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
-    // Names are cleared once each, in the order sent, across every `Cookie`
-    // header; a malformed name could not be written back, so it is skipped.
     let cookies = set_cookie_headers(app.clone(), Some("a=1; b=2; a=3; bad name=4")).await;
     assert_eq!(
         cookies,
@@ -1952,7 +1904,6 @@ async fn sets_a_cookie_list_at_once_and_clears_every_cookie_the_request_sent() {
             expired("b"),
         ]
     );
-    // Without a `Cookie` header there is nothing to clear.
     let cookies = set_cookie_headers(app, None).await;
     assert_eq!(
         cookies,
@@ -2334,8 +2285,6 @@ fn rejects_routes_without_an_absolute_path() {
     }
 }
 
-/// An async handler that records reply metadata and answers late, from a thread
-/// the request future does not own.
 unsafe extern "C" fn slow_labelled_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
@@ -2366,11 +2315,6 @@ unsafe extern "C" fn slow_labelled_handler(
     promise
 }
 
-/// A client that hangs up mid-request drops the future serving it, and the
-/// handler goes on writing into the response from another thread. The slot has
-/// to outlive that write, and its reply metadata has to be released when the
-/// slot is: an entry left in the map is both unbounded growth and a set of
-/// headers a later response at the same address would inherit.
 #[tokio::test]
 async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
     let router = tyrus_http_router_new();
@@ -2404,22 +2348,17 @@ async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
             .body(Body::empty())
             .unwrap(),
     );
-    // Let the handler start and register its header, then abandon the request
-    // the way a disconnecting client does.
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(20), call)
             .await
             .is_err(),
         "the handler was expected to still be running"
     );
-    // The handler is still writing, so the slot, and the cookie names filed
-    // under it for `clearCookies`, are still alive.
     assert_eq!(
         crate::http::request_cookie_names_holding("cancelled-probe"),
         1
     );
 
-    // Outlive the handler's write, which lands well after the request is gone.
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(
         crate::http::reply_headers_len(),
@@ -2435,9 +2374,6 @@ async fn a_cancelled_request_outlives_its_handler_and_leaves_no_metadata() {
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// A rejected request names the field and the rule that rejected it. Without
-/// this, `issues` was an empty array in every `400` and a client was told only
-/// that something was wrong.
 #[tokio::test]
 async fn a_rejected_request_reports_the_field_and_rule_that_failed() {
     let router = tyrus_http_router_new();
@@ -2489,14 +2425,6 @@ async fn a_rejected_request_reports_the_field_and_rule_that_failed() {
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// A response the server could not produce as declared tells the client
-/// nothing about why.
-///
-/// The client did not cause it and cannot act on it, and the field names
-/// describe the server's own schema. The detail goes to stderr instead, where
-/// the operator who can fix it will see it. Reported as `internal_server_error`
-/// rather than `validation`, because a client that branches on the code would
-/// otherwise keep retrying with input that was never the problem.
 #[tokio::test]
 async fn a_failed_response_tells_the_client_nothing_about_the_server() {
     let router = tyrus_http_router_new();
@@ -2547,8 +2475,6 @@ async fn a_failed_response_tells_the_client_nothing_about_the_server() {
         "the server's schema leaked into the response: {raw}"
     );
 
-    // The slot is drained, so this failure cannot attach itself to whatever
-    // runs next on this thread.
     assert!(
         crate::validation::take_validation_issues().is_empty(),
         "a failed response left its issues behind for the next request"
@@ -2557,11 +2483,6 @@ async fn a_failed_response_tells_the_client_nothing_about_the_server() {
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// A forwarding header is evidence only when the machine that sent it is one
-/// the operator listed. Without that rule a caller presents a new address per
-/// request and never reaches a limit; with it, and with no proxy configured,
-/// every request from one connection shares one bucket no matter what the
-/// header claims.
 #[tokio::test]
 async fn a_forged_forwarding_header_does_not_escape_the_rate_limit() {
     let router = tyrus_http_router_new();
@@ -2669,15 +2590,10 @@ async fn repeated_identity_limit_exceedances_become_a_temporary_forbidden_respon
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// With the peer listed as a proxy, each forwarded client gets its own budget
-/// instead of every client behind the proxy sharing one.
 #[tokio::test]
 async fn a_trusted_proxy_gives_each_forwarded_client_its_own_budget() {
     let router = tyrus_http_router_new();
     let route = TyrusString::literal("/who");
-    // Exactly the peer a `oneshot` request arrives from, and nothing else: a
-    // list wide enough to also cover the forwarded clients would make every hop
-    // trusted, leaving no address the chain vouched for.
     let proxies = [TyrusString::literal("0.0.0.0/32")];
     let array = native_array(&proxies);
     unsafe {
@@ -2720,7 +2636,6 @@ async fn a_trusted_proxy_gives_each_forwarded_client_its_own_budget() {
         assert_eq!(response.status(), StatusCode::OK, "client {client}");
     }
 
-    // The same client a second time is over its own limit of one.
     let response = app
         .oneshot(
             Request::builder()
@@ -2736,8 +2651,6 @@ async fn a_trusted_proxy_gives_each_forwarded_client_its_own_budget() {
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// An operator may use the header its trusted proxy actually sends without
-/// allowing an untrusted client to choose a rate-limit identity.
 #[tokio::test]
 async fn a_trusted_proxy_can_use_a_custom_identity_header() {
     let router = tyrus_http_router_new();
@@ -2788,9 +2701,6 @@ async fn a_trusted_proxy_can_use_a_custom_identity_header() {
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// One malformed entry rejects the whole list: a silently dropped network would
-/// leave those clients sharing the proxy's bucket, which is what the setting
-/// exists to prevent.
 #[test]
 fn a_malformed_trusted_proxy_rejects_the_whole_list() {
     let router = tyrus_http_router_new();
@@ -2843,9 +2753,6 @@ fn server_logger_is_disabled_by_default_and_opted_in_explicitly() {
     }
 }
 
-/// A request that outlives the server's clock is answered rather than held. The
-/// handler is abandoned mid-write, which the response slot already outlives, so
-/// the server stays healthy for the requests that follow.
 #[tokio::test]
 async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
     let router = tyrus_http_router_new();
@@ -2891,9 +2798,6 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
     }
     let app = unsafe { (*router).router.clone() };
 
-    // `delayed_health_handler` answers after 10ms, so a 40ms clock lets it
-    // through; a 1ms clock would not, and that is the case the next assertion
-    // covers through a second router.
     let response = app
         .clone()
         .oneshot(Request::builder().uri("/slow").body(Body::empty()).unwrap())
@@ -2910,7 +2814,6 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
-    // The abandoned handler must not have taken the server with it.
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     let response = app
         .oneshot(Request::builder().uri("/fast").body(Body::empty()).unwrap())
@@ -2921,13 +2824,10 @@ async fn a_request_past_the_clock_is_answered_and_the_server_keeps_serving() {
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// With every permit taken by requests that are still running, an arriving
-/// request waits, and the clock is what stops that wait from being unbounded.
 #[tokio::test]
 async fn a_server_at_its_concurrency_limit_answers_instead_of_queueing_forever() {
     let router = tyrus_http_router_new();
     let slow = TyrusString::literal("/slow");
-    // One permit, and a clock shorter than the handler's 10ms of work.
     let options = server_options(5, 1);
     unsafe {
         assert_eq!(crate::http::apply_server_options(&*router, &options), 0);
@@ -2960,7 +2860,6 @@ async fn a_server_at_its_concurrency_limit_answers_instead_of_queueing_forever()
                 .status()
         }
     });
-    // Long enough for the first request to hold the only permit.
     tokio::time::sleep(std::time::Duration::from_millis(2)).await;
     let second = app
         .oneshot(Request::builder().uri("/slow").body(Body::empty()).unwrap())
@@ -2972,10 +2871,6 @@ async fn a_server_at_its_concurrency_limit_answers_instead_of_queueing_forever()
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// Body flags are a bit set, so a value with a bit that does not exist is an
-/// argument that arrived in the wrong position rather than a route. Registering
-/// it has to fail: a route that quietly expects every body format at once
-/// answers `415` to the content type it declares.
 #[tokio::test]
 async fn a_route_registered_with_unknown_body_flags_is_refused() {
     let router = tyrus_http_router_new();
@@ -3019,9 +2914,6 @@ async fn a_route_registered_with_unknown_body_flags_is_refused() {
     }
 }
 
-/// A route that reads a JSON body cannot read content written in another
-/// format. Saying so with `415` names the disagreement; letting it reach the
-/// parser would answer `400`, which blames the sender's data instead.
 #[tokio::test]
 async fn a_json_route_refuses_content_in_another_media_type() {
     let router = tyrus_http_router_new();
@@ -3064,7 +2956,6 @@ async fn a_json_route_refuses_content_in_another_media_type() {
         assert_eq!(response.status(), StatusCode::OK, "{content_type}");
     }
 
-    // A vendor media type that still carries JSON is readable.
     let response = app
         .clone()
         .oneshot(
@@ -3103,8 +2994,6 @@ async fn a_json_route_refuses_content_in_another_media_type() {
         );
     }
 
-    // A request that declares nothing is read as it always was: an empty body
-    // is an empty document, not content in the wrong format.
     let response = app
         .oneshot(
             Request::builder()
@@ -3120,8 +3009,6 @@ async fn a_json_route_refuses_content_in_another_media_type() {
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// A route with no body schema reads no body, so the media type is not its
-/// business and a `text/plain` request reaches the handler.
 #[tokio::test]
 async fn a_route_without_a_body_schema_ignores_the_media_type() {
     let router = tyrus_http_router_new();
@@ -3250,10 +3137,6 @@ async fn serves_a_binary_body_unchanged() {
     unsafe { tyrus_http_router_free(router) };
 }
 
-/// A stream response is consumed only while the HTTP body is polled. This
-/// proves that the response owns the stream handle after the handler returns,
-/// preserves byte chunks, and keeps the binary default content type without a
-/// whole-body copy.
 #[tokio::test]
 async fn serves_a_readable_stream_body_incrementally() {
     let (stream, producer) = crate::stream::byte_readable_stream(64);
@@ -3330,16 +3213,10 @@ async fn a_streamed_response_preserves_a_source_failure_until_the_http_body() {
     assert_eq!(error.to_string(), "stream source failed");
 }
 
-/// A client that reads slowly holds the producer back instead of letting the
-/// response run ahead of it. Without this the server would read a file, or a
-/// database, as fast as it can into memory while the socket drains at the
-/// client's pace, which is how a slow reader turns into the server's memory.
 #[tokio::test]
 async fn a_client_that_stops_reading_a_streamed_response_stops_its_producer() {
     use futures_util::StreamExt;
 
-    // Four bytes of room: the first chunk fills it and the second has to wait
-    // for the client to take the first.
     let (stream, producer) = crate::stream::byte_readable_stream(4);
     let mut source = HttpResponse::empty();
     source.status = 200;
@@ -3377,18 +3254,11 @@ async fn dropping_a_readable_http_response_cancels_its_retained_source() {
     let (stream, producer) = crate::stream::byte_readable_stream(64);
     let mut source = HttpResponse::empty();
     source.status = 200;
-    // The response takes a reference of its own, exactly as the reply entry
-    // point does, so the route's reference released below is not a second
-    // release of the one the dropped response already gave back.
     source.body =
         HttpBody::from_stream(unsafe { crate::stream::tyrus_readable_stream_retain(stream) });
     let response =
         crate::http::finalize_response(source, ptr::null(), false, false, None, None, None);
 
-    // The route still owns `stream`, which is the case that used to hide a
-    // client disconnect from its producer. Dropping only the HTTP body must
-    // nevertheless make the next write fail rather than wait for a reader
-    // which no longer exists.
     drop(response);
     assert_eq!(
         producer.write(vec![7]).await.unwrap_err().code,
@@ -3446,9 +3316,6 @@ async fn dropping_a_compressed_readable_response_cancels_its_idle_source() {
         crate::http::finalize_response(source, source_key, false, false, None, None, Some("gzip"));
     assert_eq!(response.headers().get("content-encoding").unwrap(), "gzip");
 
-    // Nothing was written before the client left, so the transform between
-    // the route and the socket is idle on every stage. The cancellation must
-    // still reach the route's producer through the feeder task.
     drop(response);
     let code = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
@@ -3468,8 +3335,6 @@ async fn dropping_a_compressed_readable_response_cancels_its_idle_source() {
 async fn gzip_carries_a_stream_chunk_larger_than_the_transform_capacity() {
     use std::io::Read;
 
-    // Pseudo-random bytes barely compress, so both the input chunk and the
-    // encoder output exceed the transform's 256 KiB side capacity.
     let mut state = 0x2545_f491_u32;
     let original: Vec<u8> = (0..600 * 1024)
         .map(|_| {

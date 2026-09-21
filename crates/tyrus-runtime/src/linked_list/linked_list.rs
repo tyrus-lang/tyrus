@@ -18,8 +18,6 @@ struct TyrusLinkedListNode {
     next: *mut TyrusLinkedListNode,
 }
 
-/// Opaque singly linked list handle shared with generated code through a raw
-/// pointer. Keeps a tail pointer so `pushBack` and `back` are O(1).
 pub struct TyrusLinkedList {
     head: *mut TyrusLinkedListNode,
     tail: *mut TyrusLinkedListNode,
@@ -53,7 +51,6 @@ pub unsafe extern "C" fn tyrus_linked_list_new(element_size: usize) -> *mut Tyru
     }))
 }
 
-/// Creates a list from an array of elements.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_linked_list_from_array(
     element_size: usize,
@@ -130,7 +127,6 @@ pub unsafe extern "C" fn tyrus_linked_list_pop_back(
     if list.head == list.tail {
         return tyrus_linked_list_pop_front(list, output);
     }
-    // Walk to the node before the tail.
     let mut cursor = list.head;
     while (*cursor).next != list.tail {
         cursor = (*cursor).next;

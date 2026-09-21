@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// String methods that walk the text: `matchAll`, `chars`, `graphemes`, `split`, the case conversions, and truncation.
     pub(super) fn emit_string_iteration_method(
         &mut self,
         method: &str,
@@ -117,7 +116,6 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result)
             }
 
-            // Advanced string utilities: no-argument case/encoding/HTML methods.
             "toSlugCase" | "toDashCase" | "toKebabCase" | "toPascalCase" | "toCamelCase"
             | "toSnakeCase" | "stripHtml" | "escapeHtml" | "urlEncode" | "urlDecode" => {
                 let runtime_name = match method {

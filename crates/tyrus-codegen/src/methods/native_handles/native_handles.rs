@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Methods on the server side native handles: the HTTP router and server, the websocket, the child process, the file watcher, and the TCP stream.
     pub(super) fn emit_native_handle_method(
         &mut self,
         object: &Expr,
@@ -57,8 +56,6 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 "close" if args.len() <= 2 => {
                     let i32_type = self.context.i32_type();
-                    // `-1` stands for an omitted code and a null string for an
-                    // omitted reason; the runtime reads them as `1000` and `""`.
                     let code = match args.first() {
                         Some(code) => self.emit_expr_as(code, &Type::I32)?.into_int_value(),
                         None => i32_type.const_int((-1_i64) as u64, true),
@@ -106,7 +103,6 @@ impl<'ctx> Codegen<'ctx> {
                         .try_as_basic_value()
                         .basic()
                         .ok_or("internal: WebSocket.sendText did not return a promise")?;
-                    // The runtime copied the text before returning.
                     self.emit_native_string_argument_release(text, &args[0])?;
                     return Ok(Some(promise));
                 }
@@ -136,8 +132,6 @@ impl<'ctx> Codegen<'ctx> {
                         .try_as_basic_value()
                         .basic()
                         .ok_or("internal: WebSocket.sendBytes did not return a promise")?;
-                    // The runtime copied the bytes before returning, so an array
-                    // built for this call has no reader left.
                     self.emit_async_cleanup_source_expression(data, &array_type, &args[0])?;
                     return Ok(Some(promise));
                 }
@@ -154,8 +148,6 @@ impl<'ctx> Codegen<'ctx> {
                         .try_as_basic_value()
                         .basic()
                         .ok_or("internal: WebSocket.protocol did not return a string")?;
-                    // The runtime allocates the answer, as it does for a TCP
-                    // address, so the caller owns it.
                     self.record_owned_native_result(protocol, Type::Str);
                     return Ok(Some(protocol));
                 }
@@ -337,8 +329,6 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         "tyrus_net_tcp_stream_peer_address"
                     };
-                    // The handle stays a pointer; the address it answers with is
-                    // a `string` value.
                     let address = self.declare_libc_fn(
                         symbol,
                         &[pointer.into()],
@@ -358,9 +348,6 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // `fetch.get(url)`, `fetch.post(url, options)`. The verb decides the
-        // method and everything else is the same request, so this reaches the
-        // one entry point rather than a second one beside it.
         Ok(None)
     }
 }

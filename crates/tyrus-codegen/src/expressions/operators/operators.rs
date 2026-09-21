@@ -27,7 +27,6 @@ impl<'ctx> Codegen<'ctx> {
             _ => unreachable!(),
         };
         self.builder.position_at_end(right_block);
-        // `&&` narrows an optional left to its present type in the right side.
         self.push_scope();
         if matches!(op, BinOp::And) {
             if let Some(name) = Self::detect_optional_presence_narrowing(left) {
@@ -97,7 +96,6 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_expr(right)?
         };
 
-        // Determine if unsigned for integer operations
         let is_unsigned = hint.as_ref().map(is_unsigned_int_type).unwrap_or(false);
 
         match op {
@@ -109,10 +107,6 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_async_cleanup_source_expression(lv, &Type::Str, left)?;
                         self.emit_async_cleanup_source_expression(rv, &Type::Str, right)?;
                     }
-                    // `emit_string_concat` always builds a fresh buffer,
-                    // unlike a value that might alias its operand, `a + b`
-                    // never returns either operand's own pointer, so this is
-                    // unconditionally an allocation nothing else claims yet.
                     self.record_owned_native_result(concatenated, Type::Str);
                     Ok(concatenated)
                 } else if lv.is_pointer_value() || rv.is_pointer_value() {
@@ -315,12 +309,6 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into())
                 } else {
-                    // Unordered, not ordered: `!==` is the negation of `===`,
-                    // and `===` is `OEQ`, which is false when either side is
-                    // NaN. Its negation must therefore be true there, which is
-                    // `UNE`. `ONE` is false for NaN as well, so with it both
-                    // `NaN === NaN` and `NaN !== NaN` answered `false` and a
-                    // program had no operator that could tell a NaN apart.
                     Ok(self
                         .builder
                         .build_float_compare(
@@ -411,7 +399,6 @@ impl<'ctx> Codegen<'ctx> {
             }
             BinOp::Shr => {
                 if lv.is_int_value() && rv.is_int_value() {
-                    // Signed → arithmetic shift, unsigned → logical shift
                     let arithmetic = !is_unsigned;
                     Ok(self
                         .builder
@@ -632,17 +619,6 @@ impl<'ctx> Codegen<'ctx> {
                 ));
         let left_value = self.emit_expr(left)?;
         let left_pointer = left_value.into_pointer_value();
-        // Whether `left` evaluated to a box this expression is the sole,
-        // brand-new owner of, an `OptionalMethodCall` or `OptionalFieldAccess`
-        // result, never a bound variable merely being read. `forget` both
-        // detects this (only a fresh registration matches by SSA identity) and
-        // detaches it, so neither `discard_owned_native_result` nor a binding's
-        // `nested_owned` check can also try to release it later: this
-        // expression is about to be its one and only release, once, right
-        // below, not by whatever plan it carries (that plan is for a box that
-        // *becomes* a binding, i.e. never reaches `??` at all), but by a flat
-        // free of the header, since the payload is handled separately, per
-        // branch, immediately below.
         let async_fresh_box = if self.async_results.is_empty() {
             false
         } else {
@@ -681,10 +657,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(fallback);
-        // `left_pointer` is null on this path (it is why we are here), so
-        // freeing it is a no-op, included for the same reason the present
-        // branch's free is not conditional on presence: the box's lifetime
-        // ends with this expression either way.
         if owns_left_box {
             self.emit_pointer_free(left_pointer);
         }
@@ -709,9 +681,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(self.llvm_type(&inner), left_pointer, "optional_value")
             .unwrap();
-        // The payload is out; the box's own header can go now. Distinct from
-        // `present_source` (the payload), this frees `left_pointer` itself,
-        // the block the box occupied, never touched by the discard below.
         if owns_left_box {
             self.emit_pointer_free(left_pointer);
         }
@@ -721,13 +690,6 @@ impl<'ctx> Codegen<'ctx> {
                 .expect("a stack slot needs an enclosing function");
             self.emit_async_clone_value_into(slot, present_source, &inner)?;
             if present_payload_is_provably_owned {
-                // The clone gives the merged result its own copy, so the box's
-                // original payload is now unclaimed: nothing else will ever
-                // read it, and the box's own release only frees its header,
-                // never recursing into what it held (`ReleasePlan::Value`).
-                // Discarding it here, matching the fallback branch below,
-                // which already releases its own source after cloning,
-                // closes exactly that gap, for the one shape it is provable.
                 let discard_slot = self
                     .entry_alloca(self.llvm_type(&inner), "coalesce.present.discard")
                     .expect("a stack slot needs an enclosing function");
@@ -761,13 +723,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
-    /// Codegen for `ExprKind::ChainedComparison` (`a < b < c`, `a <= b == c`,
-    /// ...): each term is emitted exactly once and its value reused by both
-    /// comparisons it takes part in (so a term with a side effect never runs
-    /// twice), and the whole chain short-circuits on the first failing
-    /// comparison, same as the `t0 op0 t1 && t1 op1 t2 && ...` it desugars
-    /// to conceptually. Mirrors `emit_short_circuit_boolean`'s PHI-based
-    /// short-circuit, generalized from two operands to a chain of terms.
     pub(super) fn emit_chained_comparison(
         &mut self,
         terms: &[Expr],
@@ -780,12 +735,6 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or("internal: chained comparison outside function")?;
         let merge_block = self.context.append_basic_block(function, "chaincmp.merge");
 
-        // One hint for the whole chain (the first term with a known type),
-        // the same trick `emit_binop` uses for a single pair, so an
-        // untyped numeric literal at either end widens to match a
-        // concretely-typed term in the middle (`0 < temp < 100`). Sound
-        // because the type checker already required every adjacent pair to
-        // be comparable before codegen ever sees this chain.
         let hint = terms.iter().find_map(|term| self.expr_type_hint(term));
         let is_unsigned = hint.as_ref().map(is_unsigned_int_type).unwrap_or(false);
         let emit_term = |this: &mut Self, term: &Expr| -> Result<BasicValueEnum<'ctx>, String> {

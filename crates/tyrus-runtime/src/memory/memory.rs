@@ -1,5 +1,3 @@
-//! Secure memory erasure primitives used by `tyrus:memory`.
-
 use super::*;
 use std::cell::Cell;
 use std::ffi::CStr;
@@ -23,13 +21,6 @@ fn set_memory_error(code: &'static CStr, message: &'static CStr) {
     LAST_MEMORY_ERROR.with(|slot| slot.set(Some((code, message))));
 }
 
-/// Overwrite exactly `length` bytes through volatile stores, then prevent the
-/// compiler from moving later memory operations before the erasure.
-///
-/// # Safety
-///
-/// `pointer` must be valid and writable for `length` bytes. The caller keeps
-/// the allocation alive until this function returns.
 unsafe fn volatile_zero_bytes(pointer: *mut u8, length: usize) {
     for index in 0..length {
         unsafe { std::ptr::write_volatile(pointer.add(index), 0) };
@@ -57,10 +48,6 @@ pub unsafe extern "C" fn tyrus_memory_take_error(out: *mut MemoryErrorTaken) {
     });
 }
 
-/// Erases an exclusively owned dynamic string and releases it.
-///
-/// Returns zero on success. On failure it preserves the value and records a
-/// `MemoryError` for the generated caller to throw.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_memory_zeroize_string(value: TyrusString) -> i32 {
     match unsafe { value.zeroize_and_release() } {
@@ -82,7 +69,6 @@ pub unsafe extern "C" fn tyrus_memory_zeroize_string(value: TyrusString) -> i32 
     }
 }
 
-/// Volatile-zeroes and releases a `u8[]` allocation, leaving its handle empty.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_memory_zeroize_u8_array(array: *mut TyrusArray) -> i32 {
     let Some(array) = (unsafe { array.as_mut() }) else {

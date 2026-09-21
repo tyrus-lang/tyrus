@@ -1,5 +1,3 @@
-//! Type definitions and target constants for the `tyrus:encoding` native module.
-
 use crate::ast::{Expr, ExprKind, Field, Type};
 use crate::module_loader::ExportInfo;
 use crate::span::Span;
@@ -218,11 +216,6 @@ pub fn base32_namespace_fields() -> Vec<Field> {
     ]
 }
 
-/// The type of every `radix` base: `2 | 8 | 10 | 16`.
-///
-/// A literal union rather than `i32`, so an unsupported base is a compile-time
-/// type error at the argument instead of a runtime failure every caller would
-/// otherwise have to catch.
 pub fn radix_base_type() -> Type {
     Type::Union(
         [2, 8, 10, 16]
@@ -258,12 +251,6 @@ pub fn radix_namespace_fields() -> Vec<Field> {
     ]
 }
 
-/// Whether a runtime target can throw `EncodingError`.
-///
-/// Only strict decoders and radix parsing reject input. Encoders, lossy
-/// decoders, and `radix.format` accept every value their parameter types allow,
-/// and the runtime aborts instead of throwing when a contract upstream is
-/// broken, so they must not force callers to catch.
 pub fn encoding_target_throws(target: &str) -> bool {
     matches!(
         target,
@@ -280,9 +267,6 @@ pub fn encoding_target_throws(target: &str) -> bool {
     )
 }
 
-/// Whether calling `method` on an encoding namespace type (`Utf8Namespace`,
-/// `RadixNamespace`, ...) can throw `EncodingError`. Keyed by the namespace
-/// type rather than the local name, so an aliased import is checked the same.
 pub fn encoding_method_throws(namespace_type: &str, method: &str) -> bool {
     let namespace = match namespace_type {
         "Utf8Namespace" => "utf8",

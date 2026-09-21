@@ -1,30 +1,15 @@
-//! Static completion data shared by every editor-facing tool (the Language
-//! Server and the REPL).
-//!
-//! A member table that exists only in a single tool drifts apart from the
-//! others over time, so completion surfaces consume the tables defined here
-//! instead of redefining them. `keywords` is the same single-source pattern for
-//! the language lexicon.
-
-/// A member of the built-in `console` namespace.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConsoleMember {
-    /// Member name as typed after `console.` (for example `log`).
     pub name: &'static str,
-    /// Short human description shown next to the completion.
     pub description: &'static str,
 }
 
-/// An ambient global output function available without an import.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PrintFunction {
-    /// Function name as typed at a call site.
     pub name: &'static str,
-    /// Short human description shown next to the completion.
     pub description: &'static str,
 }
 
-/// Members of the built-in `console` namespace, in display order.
 pub const CONSOLE_MEMBERS: &[ConsoleMember] = &[
     ConsoleMember {
         name: "log",
@@ -40,7 +25,6 @@ pub const CONSOLE_MEMBERS: &[ConsoleMember] = &[
     },
 ];
 
-/// Ambient output functions, in display order.
 pub const PRINT_FUNCTIONS: &[PrintFunction] = &[
     PrintFunction {
         name: "print",

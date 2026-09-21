@@ -1,21 +1,6 @@
-//! Native red-black tree runtime for `tyrus:algorithm`.
-//!
-//! Insertion uses Sedgewick's top-down 2-3-4 algorithm: 4-nodes are split on
-//! the way down (color flip), and right-leaning red links and red-red chains
-//! are rotated away on the way back up. No parent pointers are needed.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusRedBlackTree`
-//! allocations. `insert`/`contains` receive a pointer to `element_size` bytes
-//! describing one element; the bytes are copied into the tree, so the caller
-//! retains ownership of its buffer. Duplicate keys are ignored: inserting an
-//! existing key leaves the tree unchanged.
-
 const RED: bool = false;
 const BLACK: bool = true;
 
-/// Opaque red-black tree handle shared with generated code through a raw pointer.
 pub struct TyrusRedBlackTree {
     root: Option<Box<RbNode>>,
     len: usize,
@@ -74,8 +59,6 @@ fn rb_insert(
         );
     };
     let inserted = {
-        // Split a 4-node on the way down so the new red node never meets a red
-        // uncle on the way up.
         if color_of(&node.left) == RED && color_of(&node.right) == RED {
             node.color = RED;
             if let Some(left) = node.left.as_mut() {
@@ -98,7 +81,6 @@ fn rb_insert(
             false
         }
     };
-    // Fix right-leaning reds and red-red chains on the way back up.
     if color_of(&node.right) == RED && color_of(&node.left) != RED {
         node = rotate_left(node);
     }
@@ -131,10 +113,6 @@ fn rb_contains(
     }
 }
 
-/// Creates a new empty red-black tree.
-///
-/// `element_size` is the size in bytes of each element.
-/// `compare` is an optional comparison function: returns > 0 if a > b, < 0 if a < b, 0 if equal.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_red_black_tree_new(
     element_size: usize,
@@ -149,7 +127,6 @@ pub unsafe extern "C" fn tyrus_red_black_tree_new(
     Box::into_raw(tree)
 }
 
-/// Inserts a copy of the element. Duplicates are ignored.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_red_black_tree_insert(
     tree: *mut TyrusRedBlackTree,
@@ -173,7 +150,6 @@ pub unsafe extern "C" fn tyrus_red_black_tree_insert(
     }
 }
 
-/// Returns true if the tree contains the given element.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_red_black_tree_contains(
     tree: *const TyrusRedBlackTree,
@@ -189,19 +165,16 @@ pub unsafe extern "C" fn tyrus_red_black_tree_contains(
     rb_contains(&tree.root, key, compare)
 }
 
-/// Returns the number of distinct elements in the tree.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_red_black_tree_len(tree: *const TyrusRedBlackTree) -> usize {
     (*tree).len
 }
 
-/// Returns true if the tree is empty.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_red_black_tree_is_empty(tree: *const TyrusRedBlackTree) -> bool {
     (*tree).len == 0
 }
 
-/// Frees the tree and all of its nodes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_red_black_tree_free(tree: *mut TyrusRedBlackTree) {
     if !tree.is_null() {

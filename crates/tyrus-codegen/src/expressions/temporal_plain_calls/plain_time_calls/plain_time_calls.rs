@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:temporal` plain time and duration targets.
     pub(super) fn emit_temporal_plain_time_call(
         &mut self,
         callee: &str,

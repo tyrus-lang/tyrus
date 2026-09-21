@@ -1,9 +1,6 @@
 use super::*;
 
 impl Printer {
-    /// Emit the opening brace of a code block (function body or control-flow
-    /// statement) honoring `brace_style`. Same-line keeps `) {`; next-line
-    /// drops the brace to its own line at the current indent.
     pub(super) fn open_block(&mut self) {
         match self.config.brace_style {
             crate::config::BraceStyle::Off => {
@@ -34,7 +31,6 @@ impl Printer {
             if i > 0 {
                 self.push(";");
                 self.newline();
-                // Blank line around fields carrying validator decorations.
                 if self.config.blank_lines_around_decorations
                     && (!field.decorators.is_empty() || !fields[i - 1].decorators.is_empty())
                 {
@@ -66,9 +62,6 @@ impl Printer {
                 value,
                 onfail,
             } => {
-                // `readonly const x: T` and `const x: readonly T` are the same
-                // declaration, so the formatter settles on the keyword spelling
-                // and the annotation loses the qualifier it would repeat.
                 let mut annotation = ty;
                 if *mutable {
                     self.push("let ");
@@ -80,7 +73,6 @@ impl Printer {
                 }
                 self.push(name);
                 self.print_type_annotation(annotation);
-                // Deferred initialization (`let x: T;`) has no initializer.
                 if let Some(value) = value {
                     self.push(" =");
                     if onfail.is_none() && self.print_char_literal_after_space(ty, value) {
@@ -419,9 +411,6 @@ impl Printer {
                 self.push_space();
                 self.push("(");
                 self.push(catch_binding);
-                // An unannotated `catch (error)` is parsed with `Error` and an
-                // empty annotation span; printing the type would rewrite what
-                // the author wrote.
                 if catch_type_span.start != catch_type_span.end {
                     self.push(": ");
                     self.push(&format!("{catch_type}"));
@@ -468,8 +457,6 @@ impl Printer {
                 kind: ExprKind::If { .. },
                 ..
             }) => true,
-            // A declaration/assignment whose initializer is an object or array
-            // literal that renders across multiple lines counts as a block.
             StmtKind::VarDecl {
                 mutable,
                 name,
@@ -496,9 +483,6 @@ impl Printer {
         }
     }
 
-    /// Brace/bracket-delimited expressions that break across lines internally.
-    /// After `=` these stay on the same line (`= {` / `= [`); their contents
-    /// expand rather than pushing the whole value onto the next line.
     pub(super) fn is_block_expr(expr: &Expr) -> bool {
         matches!(
             expr,
@@ -520,8 +504,6 @@ impl Printer {
 
     pub(super) fn is_block_item(&mut self, item: &Item) -> bool {
         match item {
-            // Multi-line declarations with a braced body. `InterfaceDecl`
-            // covers both `interface X { ... }` and `type X = { ... }`.
             Item::FnDecl { .. } | Item::InterfaceDecl { .. } | Item::EnumDecl { .. } => true,
             Item::Stmt(stmt) => self.is_block_stmt(stmt),
             _ => false,

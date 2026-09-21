@@ -18,8 +18,6 @@ mod sealed_env;
 #[path = "watch/watch.rs"]
 mod watch;
 
-// ── CLI ───────────────────────────────────────────────────────────────────────
-
 fn usage() -> ! {
     eprintln!(
         r#"tyrus, TypeScript syntax, Rust semantics
@@ -269,9 +267,6 @@ fn cmd_init(dir: &Path) {
     );
 }
 
-// ── compile target ────────────────────────────────────────────────────────────
-
-/// Extract `--compile-target` from CLI args. Returns `None` (native) if absent.
 fn parse_compile_target(args: &[String]) -> codegen::CompileTarget {
     let value = args
         .windows(2)
@@ -287,9 +282,6 @@ fn parse_compile_target(args: &[String]) -> codegen::CompileTarget {
     }
 }
 
-// ── tyrus new ──────────────────────────────────────────────────────────────────
-
-/// The scaffolding template `tyrus new` generates.
 #[derive(Clone, Copy)]
 enum Target {
     Script,
@@ -316,9 +308,6 @@ impl Target {
     }
 }
 
-/// Resolves the project name from the argument, or prompts for it interactively.
-/// Validates a project name: non-empty, made of letters, digits, `-` or `_`, and
-/// not starting with a digit (so it is a usable directory and identifier).
 fn validate_project_name(name: &str) -> Result<(), &'static str> {
     let name = name.trim();
     if name.is_empty() {
@@ -360,7 +349,6 @@ fn resolve_project_name(name_arg: Option<&str>) -> String {
         })
 }
 
-/// Resolves the target from the argument, or prompts for it interactively.
 fn resolve_target(target_arg: Option<&str>) -> Target {
     if let Some(target) = target_arg {
         return Target::parse(target).unwrap_or_else(|| {
@@ -372,7 +360,7 @@ fn resolve_target(target_arg: Option<&str>) -> Target {
         return Target::Script;
     }
     let choice = inquire::Select::new("Target?", vec!["script", "cli", "api"])
-        .with_starting_cursor(1) // default to `cli`
+        .with_starting_cursor(1)
         .with_help_message(
             "script: a plain program · cli: interactive prompts · api: an HTTP server",
         )
@@ -398,14 +386,12 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("target")).unwrap();
 
-    // tyrus.json
     fs::write(
         root.join("tyrus.json"),
         project::project_config_json(name, Some(target.as_str())),
     )
     .unwrap();
 
-    // .env, typed environment variables exposed through `process.env`.
     let env = concat!(
         "# Every variable needs a `@type` and a value. Decorators may be raw\n",
         "# (`@type(u32)`) or commented (`# @type(u32)`); use the commented form\n",
@@ -415,21 +401,18 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
         "TYRUS_ENV=development\n",
     );
     fs::write(root.join(".env"), env).unwrap();
-    // .env.example, the mirror with values cleared, safe to commit.
     fs::write(
         root.join(".env.example"),
         tyrus_env::render_env_example(env),
     )
     .unwrap();
 
-    // tyrus-fmt.json
     fs::write(
         root.join("tyrus-fmt.json"),
         tyrus_fmt::config::default_config_json(),
     )
     .unwrap();
 
-    // tyrus-lint.json
     fs::write(
         root.join("tyrus-lint.json"),
         match target {
@@ -439,12 +422,9 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     )
     .unwrap();
 
-    // src/, the entry point (and any extra folders) vary by target.
     write_target_sources(root, target);
     write_test_scaffold(root, target);
 
-    // .gitignore, ignore every env file (`.env`, `.env.test`, ...) but keep
-    // the committable `.env*.example` mirrors.
     fs::write(
         root.join(".gitignore"),
         "target/\n.env\n.env.*\n!.env*.example\n",
@@ -459,14 +439,6 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     println!("    tyrus test");
 }
 
-/// Writes the target-specific sources under `src/`.
-/// Writes `__tests__/` with one passing test.
-///
-/// A new project ships a test that runs, rather than an empty folder: `tyrus
-/// test` has something to report from the first run, and the file shows the
-/// naming rule that decides what a test is. The `script` target tests a module
-/// of its own, which also shows a `#/` import; the other targets, whose
-/// generated code is interactive or HTTP-bound, get a self-contained example.
 fn write_test_scaffold(root: &Path, target: Target) {
     fs::create_dir_all(root.join("__tests__")).unwrap();
     let header = concat!(
@@ -543,8 +515,6 @@ fn write_target_sources(root: &Path, target: Target) {
             .unwrap();
         }
         Target::Cli => {
-            // A ready-to-run prompts folder, pre-filled with an options-object
-            // example the user can extend.
             fs::create_dir_all(root.join("src/prompts")).unwrap();
             fs::write(
                 root.join("src/prompts/setup.tyr"),
@@ -769,10 +739,6 @@ fn api_lint_config_json() -> String {
     .to_string()
 }
 
-// ── tyrus fmt ─────────────────────────────────────────────────────────────────
-
-/// `tyrus fmt --default`: reset tyrus-fmt.json to the default options, overwriting
-/// the file.
 fn cmd_fmt_default(dir: &Path) {
     let path = dir.join("tyrus-fmt.json");
     let existed = path.exists();
@@ -786,8 +752,6 @@ fn cmd_fmt_default(dir: &Path) {
     );
 }
 
-/// `tyrus fmt --init`: add any missing options to tyrus-fmt.json, keeping every
-/// existing value. Creates the file with defaults when absent.
 fn cmd_fmt_init(dir: &Path) {
     let path = dir.join("tyrus-fmt.json");
     let existed = path.exists();
@@ -816,7 +780,6 @@ fn cmd_fmt_init(dir: &Path) {
 
 fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
     if files.is_empty() {
-        // Project-wide formatting (scan src/)
         let results = tyrus_fmt::format_project(dir).unwrap_or_else(|e| {
             eprintln!("{e}");
             process::exit(1);
@@ -840,7 +803,6 @@ fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
             process::exit(1);
         }
     } else {
-        // Specific files
         for file_path in files {
             let path = if Path::new(file_path).is_absolute() {
                 PathBuf::from(file_path)
@@ -877,8 +839,6 @@ fn cmd_fmt(dir: &Path, files: &[&str], check: bool, stdout: bool) {
     }
 }
 
-// ── tyrus lint ─────────────────────────────────────────────────────────────────
-
 fn cmd_lint(dir: &Path, args: &[String]) {
     let explain_pos = args.iter().position(|a| a == "--explain");
     let init = args.iter().any(|a| a == "--init");
@@ -892,7 +852,6 @@ fn cmd_lint(dir: &Path, args: &[String]) {
         .find(|w| w[0] == "--max-warnings")
         .and_then(|w| w[1].parse().ok());
 
-    // --explain <rule>
     if let Some(pos) = explain_pos {
         let rule_name = args.get(pos + 1).map(|s| s.as_str()).unwrap_or("");
         let meta = tyrus_lint::config::rule_meta(rule_name);
@@ -911,7 +870,6 @@ fn cmd_lint(dir: &Path, args: &[String]) {
         return;
     }
 
-    // --default: reset every rule to its default, overwriting the file.
     if reset_default {
         let path = dir.join("tyrus-lint.json");
         let existed = path.exists();
@@ -926,7 +884,6 @@ fn cmd_lint(dir: &Path, args: &[String]) {
         return;
     }
 
-    // --init: add any missing rules, keeping every existing rule's severity.
     if init {
         let path = dir.join("tyrus-lint.json");
         let contents = match fs::read_to_string(&path) {
@@ -954,13 +911,11 @@ fn cmd_lint(dir: &Path, args: &[String]) {
         return;
     }
 
-    // Load config
     let config = tyrus_lint::config::LintConfig::load(dir).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });
 
-    // Determine explicit paths (skip flags and their values)
     let mut skip_next = false;
     let explicit: Vec<&str> = args
         .iter()
@@ -983,7 +938,6 @@ fn cmd_lint(dir: &Path, args: &[String]) {
         process::exit(1);
     });
 
-    // --fix: apply safe fixes in-place, then re-lint for reporting
     if fix {
         for report in &reports {
             for diagnostic in &report.diagnostics {
@@ -1002,7 +956,6 @@ fn cmd_lint(dir: &Path, args: &[String]) {
         }
     }
 
-    // Report diagnostics (re-lint after --fix to get clean results)
     let final_reports = if fix {
         tyrus_lint::lint_paths(dir, &explicit, &config).unwrap_or_else(|e| {
             eprintln!("{e}");
@@ -1015,7 +968,6 @@ fn cmd_lint(dir: &Path, args: &[String]) {
     let mut has_errors = false;
     let mut warning_count = 0usize;
 
-    // Read sources for rendering
     let sources: Vec<(String, String)> = final_reports
         .iter()
         .filter_map(|report| {
@@ -1059,12 +1011,6 @@ fn cmd_lint(dir: &Path, args: &[String]) {
     }
 }
 
-// ── tyrus build ────────────────────────────────────────────────────────────────
-
-/// Compiles the project in `dir`. Returns the path to the produced binary.
-/// `tyrus check`, parse and run the full semantic analysis (types, ownership and
-/// borrows) across every module, without generating code or a binary. Any error
-/// is reported by `load_program`/env validation, which exit non-zero.
 fn cmd_check(dir: &Path) {
     let config = project::load_project(dir).unwrap_or_else(|e| {
         eprintln!("{e}");
@@ -1107,9 +1053,6 @@ fn cmd_check(dir: &Path) {
         None => None,
     };
 
-    // `load_program` resolves, parses and semantically analyzes every module
-    // -- including the entry point's `main` signature (E0580/E0601) -- exiting
-    // non-zero with rendered diagnostics on the first error.
     module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
@@ -1118,12 +1061,6 @@ fn cmd_check(dir: &Path) {
     println!("  Finished, no errors");
 }
 
-/// Reads `--pgo-generate` / `--pgo-use` off a build's arguments.
-///
-/// Both are refused without `--release`: an instrumented `-O0` build measures a
-/// program the optimizer never sees, and feeding that profile back changes
-/// nothing. Failing here says so, instead of producing a build that looks like
-/// it did something.
 fn parse_pgo_mode(args: &[String], release: bool) -> compile::PgoMode {
     match pgo_mode_from(args, release) {
         Ok(mode) => mode,
@@ -1134,7 +1071,6 @@ fn parse_pgo_mode(args: &[String], release: bool) -> compile::PgoMode {
     }
 }
 
-/// The decision itself, separated from exiting so it can be tested.
 fn pgo_mode_from(args: &[String], release: bool) -> Result<compile::PgoMode, String> {
     let generate = args.iter().any(|arg| arg == "--pgo-generate");
     let use_profile = args.iter().any(|arg| arg == "--pgo-use");
@@ -1162,7 +1098,6 @@ fn cmd_build(
     sandbox: bool,
     pgo: compile::PgoMode,
 ) -> PathBuf {
-    // 1. Load project config
     let config = project::load_project(dir).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
@@ -1185,9 +1120,6 @@ fn cmd_build(
         project_name, config.project.version
     );
 
-    // 2. Load and validate the env schema configured in tyrus.json, keeping the
-    //    `.env.example` mirror in sync with the readable env file.
-    //    In sandbox mode (playground), skip env loading entirely, no .env needed.
     let env_schema = if sandbox {
         None
     } else {
@@ -1230,10 +1162,6 @@ fn cmd_build(
         .as_ref()
         .is_some_and(|security| security.env_sealed);
 
-    // `runtime.workerThreads` is baked into the binary, so a value that cannot
-    // build a runtime has to be rejected here rather than at startup: the
-    // program would otherwise fail on a machine that no longer has the project
-    // configuration next to it to explain why.
     let worker_threads = config.runtime.worker_threads;
     if worker_threads == Some(0) {
         eprintln!("error: `runtime.workerThreads` must be at least 1");
@@ -1244,13 +1172,6 @@ fn cmd_build(
         process::exit(1);
     }
 
-    // 3. Resolve, parse and bundle the entry point and all of its modules --
-    //    `load_program` already checks the entry point's `main` signature
-    //    (E0580/E0601) as part of its semantic analysis.
-    // The WASM runtime has no operating system under it. Refusing the modules
-    // that need one here is what turns an undefined symbol from `wasm-ld`,
-    // which names a mangled runtime function, into a diagnostic that names the
-    // import the program cannot have on that target.
     let restriction = if sandbox {
         module_loader::ModuleRestriction::Sandbox
     } else if matches!(compile_target, codegen::CompileTarget::Wasm) {
@@ -1264,9 +1185,6 @@ fn cmd_build(
             process::exit(1);
         });
 
-    // A test file has to register something, and a program that is not a
-    // test file must not: `tyrus:test` arms a runner that executes when the
-    // program exits, which has no place in a production binary.
     let uses_test_framework = tyrus_core::test::program_uses_test_framework(&program);
     if !test_mode && uses_test_framework {
         eprintln!(
@@ -1276,7 +1194,6 @@ fn cmd_build(
         process::exit(1);
     }
 
-    // 4. Prepare build artifacts.
     let target_dir = dir.join("target");
     fs::create_dir_all(&target_dir).unwrap();
     let sealed_env = if env_sealed {
@@ -1310,10 +1227,6 @@ fn cmd_build(
     // `target/test/files/<file stem>`. Sharing the path meant a `tyrus test` run
     // silently replaced the artifact that profiling and leak checks measure.
     let (artifact_dir, artifact_stem) = if test_mode {
-        // The path mirrors where the file sits, so two test files that share a
-        // name in different folders get different binaries. Sequentially that
-        // was only an overwrite; run in parallel, it would be two processes
-        // writing one path.
         let relative = entry.strip_prefix(dir).unwrap_or(entry.as_path());
         let stem = relative
             .file_name()
@@ -1321,11 +1234,6 @@ fn cmd_build(
             .map(|name| name.trim_end_matches(".tyr").trim_end_matches(".test"))
             .unwrap_or(project_name.as_str())
             .to_string();
-        // Keep directory components below a fixed `files/` segment. Without
-        // it, a prior `__tests__/assertions.test.tyr` artifact at
-        // `target/test/__tests__/assertions` collides with the directory
-        // needed after moving that test to
-        // `__tests__/assertions/assertions.test.tyr`.
         let test_dir = match relative.parent() {
             Some(parent) => target_dir.join("test/files").join(parent),
             None => target_dir.join("test/files"),
@@ -1355,7 +1263,6 @@ fn cmd_build(
         process::exit(1);
     });
 
-    // 6. Link LLVM IR to final binary
     let binary_path = artifact_dir.join(&artifact_stem);
 
     match compile_target {
@@ -1404,7 +1311,6 @@ fn cmd_build(
             let obj_path = format!("{}.o", ll_stem.display());
             let wasm_path = target_dir.join(format!("{project_name}.wasm"));
 
-            // llc: LLVM IR → WASM object file
             let llc = find_llc();
             let mut llc_command = process::Command::new(&llc);
             llc_command.args(["--mtriple=wasm32-unknown-unknown", "--filetype=obj"]);
@@ -1422,7 +1328,6 @@ fn cmd_build(
                 process::exit(1);
             }
 
-            // wasm-ld: WASM object → standalone .wasm
             let wasm_ld = find_wasm_ld();
             let mut ld_command = process::Command::new(&wasm_ld);
             ld_command.arg(&obj_path);
@@ -1441,38 +1346,12 @@ fn cmd_build(
                 "--gc-sections",
                 "--strip-all",
             ]);
-            // Import memory from the host (env.memory) instead of defining it inside
-            // the module, and cap growth at the playground's advertised limits
-            // (1 MB initial / 8 MB max, matching WASM_MEMORY_PAGES_INITIAL/MAXIMUM
-            // in playground/frontend/js/worker-runtime.js). Without --import-memory,
-            // the module exports its own unbounded internal memory and the host's
-            // WebAssembly.Memory({maximum}) passed via the import object is silently
-            // ignored, Node/browser testing confirmed a module built without this
-            // flag grows past 3.9 GB on a single `memory.grow()` call with no cap.
-            //
-            // The initial size has to clear the runtime's static data, which the
-            // regex engine and the JSON parser dominate; `wasm-ld` refuses the
-            // link outright when it does not ("initial memory too small"). It is
-            // a floor, not a reservation: the heap still starts empty and grows
-            // to the same 8 MB ceiling.
             ld_command.args([
                 "--import-memory",
                 "--initial-memory=1048576",
                 "--max-memory=8388608",
             ]);
-            // A runtime function whose signature disagrees with the one codegen
-            // declared is otherwise only a *warning*: wasm-ld links a stub that
-            // traps on call, so the mismatch surfaces as an unexplained
-            // `unreachable` the first time a program touches that function.
-            // Failing the link instead turns a silent runtime landmine into a
-            // build error naming the exact function.
             ld_command.arg("--fatal-warnings");
-            // The runtime imports exactly one thing from the host: the wall
-            // clock, which a WASM instance has no syscall for. Naming it in an
-            // allow-undefined file rather than passing a blanket
-            // `--allow-undefined` keeps every *other* missing symbol a link
-            // error, a runtime function that failed to build would otherwise
-            // become a silent host import that never gets supplied.
             let undefined_path = target_dir.join("wasm-host-imports.txt");
             if fs::write(&undefined_path, "tyrus_host_now_millis\n").is_ok() {
                 ld_command.arg(format!(
@@ -1497,7 +1376,6 @@ fn cmd_build(
                 process::exit(1);
             }
 
-            // Clean up intermediate .o file.
             let _ = fs::remove_file(&obj_path);
 
             return wasm_path;
@@ -1508,8 +1386,6 @@ fn cmd_build(
     binary_path
 }
 
-/// Parses the flags and optional standalone entry file for `tyrus run`.
-/// Everything after `--` is forwarded to the generated program.
 fn parse_run_args(args: &[String]) -> Result<(Option<PathBuf>, bool, bool, Vec<String>), String> {
     let separator = args.iter().position(|arg| arg == "--");
     let compiler_args = &args[..separator.unwrap_or(args.len())];
@@ -1530,9 +1406,9 @@ fn parse_run_args(args: &[String]) -> Result<(Option<PathBuf>, bool, bool, Vec<S
             "--release" => release = true,
             "--rotate-seal-key" => rotate_seal_key = true,
             "--compile-target" => {
-                skip_next = true; // skip the value (e.g., "wasm")
+                skip_next = true;
             }
-            "--sandbox" => {} // recognized but unused in run context
+            "--sandbox" => {}
             _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`")),
             _ if entry.is_some() => {
                 return Err("only one standalone entry file may be specified".to_string())
@@ -1570,10 +1446,6 @@ fn find_runtime_library(optimized: bool, use_lto_runtime: bool) -> Option<PathBu
         .into_iter()
         .find(|path| path.is_file())
         .or_else(|| find_development_runtime_library(executable_dir))?;
-    // The fallback above is silent by design everywhere except here: a release
-    // build that ends up on a debug runtime is a measurement nobody can trust,
-    // and it looks exactly like a correct one. This is the note that would have
-    // saved a whole benchmarking session.
     if optimized && runtime_library_is_unoptimized(&chosen) {
         eprintln!(
             "  note: linking an unoptimized runtime ({}); run `cargo build --release -p tyrus-runtime` for a representative release build",
@@ -1594,10 +1466,6 @@ fn runtime_library_candidates(
         candidates.push(executable_dir.join("../lib/tyrus/libtyrus_runtime_lto.a"));
     }
     if optimized {
-        // The sibling profile directory of the one the compiler was built into,
-        // so this can never reach outside the build tree. Built from `parent()`
-        // rather than joining `..`, which would leave a `debug` component in a
-        // path that resolves to `release` and fool the check below.
         if let Some(profiles) = executable_dir.parent() {
             candidates.push(profiles.join("release").join("libtyrus_runtime.a"));
         }
@@ -1640,18 +1508,11 @@ fn find_development_runtime_library(executable_dir: &Path) -> Option<PathBuf> {
     candidates.pop().map(|(_, path)| path)
 }
 
-// ── tyrus run ──────────────────────────────────────────────────────────────────
-
-/// Everything `tyrus test` accepts, parsed before anything is compiled so a
-/// typo is reported in a second rather than after a full build.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct TestOptions {
-    /// A single file to run instead of the project entry point.
     entry: Option<PathBuf>,
 }
 
-/// Parse the arguments of `tyrus test`, separated from running them so the
-/// rules are testable without compiling a program.
 fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
     let mut options = TestOptions::default();
     for arg in args {
@@ -1673,12 +1534,6 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
     Ok(options)
 }
 
-/// Every test file under `dir`, at any depth, sorted so
-/// the run order (and therefore the report) is the same on every machine.
-///
-/// Symbolic links are not followed, so a link pointing back up the tree cannot
-/// turn the walk into a loop, and `target/` and hidden directories are skipped:
-/// they hold build output and tooling state, never test sources.
 fn discover_test_files(dir: &Path) -> Vec<PathBuf> {
     fn walk(path: &Path, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(path) else {
@@ -1707,7 +1562,6 @@ fn discover_test_files(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Counts one test binary reported through `TYRUS_TEST_REPORT`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct TestCounts {
     passed: u64,
@@ -1718,11 +1572,6 @@ struct TestCounts {
 
 const TEST_SUMMARY_SEPARATOR: &str = "----------------------------------------";
 
-/// Renders one status count without letting a zero inherit a success color.
-///
-/// The output is intentionally local to the number: each ANSI reset ends bold
-/// and color together, so wrapping an entire summary would lose its style at
-/// the first status.
 fn format_test_count(count: u64, label: &str, color_code: &str, color: bool) -> String {
     let number = if color && count > 0 {
         format!("\u{1b}[1;{color_code}m{count}\u{1b}[0m")
@@ -1757,7 +1606,6 @@ fn test_summary_color_enabled() -> bool {
     std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal()
 }
 
-/// Parse the one-line `passed failed skipped todo` report the runtime writes.
 fn parse_test_report(text: &str) -> Option<TestCounts> {
     let mut fields = text
         .split_whitespace()
@@ -1782,8 +1630,6 @@ fn cmd_test(dir: &Path, args: &[String]) {
         process::exit(1);
     });
 
-    // `tyrus.json` is checked here, before discovery, so a directory that is
-    // not a project says so instead of "no tests found".
     if !dir.join("tyrus.json").exists() {
         eprintln!("error: `tyrus.json` not found in `{}`\nhelp: run `tyrus new <name>` to create a project, or run `tyrus test` from the project root", dir.display());
         process::exit(1);
@@ -1822,18 +1668,12 @@ fn cmd_test(dir: &Path, args: &[String]) {
 
     let mut environment: Vec<(&str, String)> = Vec::new();
 
-    // Running in parallel means one child process per test file, each one this
-    // same binary running a single file. The compiler is the slow half, and a
-    // child compiles as well as runs, so the work that actually parallelizes
-    // is included.
     let jobs = effective_jobs(entries.len());
     if jobs > 1 {
         run_test_files_in_parallel(dir, &entries, jobs);
         return;
     }
 
-    // A child is told where to leave its report, and its parent reads and
-    // removes it; a run of its own owns the file from end to end.
     let inherited_report = env::var_os("TYRUS_TEST_REPORT").map(PathBuf::from);
     let is_child = env::var_os("TYRUS_TEST_CHILD").is_some();
     let report_path = inherited_report.clone().unwrap_or_else(|| {
@@ -1844,8 +1684,6 @@ fn cmd_test(dir: &Path, args: &[String]) {
         "TYRUS_TEST_REPORT",
         report_path.to_string_lossy().into_owned(),
     ));
-    // A single file keeps the runner's own report as the whole output: no
-    // per-file header, no combined summary.
     let single = entries.len() == 1;
 
     let mut total = TestCounts::default();
@@ -1864,8 +1702,6 @@ fn cmd_test(dir: &Path, args: &[String]) {
         environment.push(("TYRUS_TEST_SOURCE", source.to_string_lossy().into_owned()));
         if !single {
             println!("\n{display}");
-            // Flush before the child writes to the same terminal, so the header
-            // is above the file's report rather than wherever the buffer lands.
             let _ = std::io::Write::flush(&mut std::io::stdout());
         }
 
@@ -1887,12 +1723,7 @@ fn cmd_test(dir: &Path, args: &[String]) {
                 total.skipped += counts.skipped;
                 total.todo += counts.todo;
             }
-            // A file that registered nothing wrote no report: it is a module of
-            // test helpers, which must be named `*.test.tyr` to import
-            // `tyrus:test` at all. It contributes no tests instead of failing.
             None if succeeded => {}
-            // A file that ended badly without reporting crashed, or its `main`
-            // exited early; that is a failure whatever the status says.
             None => eprintln!("error: `{display}` exited before reporting its results"),
         }
         if succeeded {
@@ -1903,10 +1734,6 @@ fn cmd_test(dir: &Path, args: &[String]) {
     }
 
     let elapsed = started.elapsed();
-    // Files may exist and still register nothing, so "no tests" is a property
-    // of the run, not of the discovery.
-    // A child reports its counts to the parent, which decides whether the run
-    // as a whole found anything; a file of test helpers alone is not an error.
     if total.passed + total.failed + total.skipped + total.todo == 0
         && files_failed == 0
         && !is_child
@@ -1937,8 +1764,6 @@ fn cmd_test(dir: &Path, args: &[String]) {
     }
 }
 
-/// How many test files to compile and run at once: one per processor, and
-/// never more than there are files.
 fn effective_jobs(files: usize) -> usize {
     std::thread::available_parallelism()
         .map(|parallelism| parallelism.get())
@@ -1946,18 +1771,11 @@ fn effective_jobs(files: usize) -> usize {
         .clamp(1, files.max(1))
 }
 
-/// One test file's run, captured whole.
-///
-/// Output is buffered per file rather than streamed: two compilers writing to
-/// one terminal would interleave mid-line, and a report that reads like the
-/// sequential one is worth more than seeing it a second earlier.
 struct FileRun {
     output: Option<process::Output>,
     counts: Option<TestCounts>,
 }
 
-/// Run every test file at `jobs` at a time, then report them in discovery
-/// order whatever order they finished in.
 fn run_test_files_in_parallel(dir: &Path, entries: &[PathBuf], jobs: usize) {
     let color = test_summary_color_enabled();
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -2052,11 +1870,6 @@ fn run_test_files_in_parallel(dir: &Path, entries: &[PathBuf], jobs: usize) {
     }
 }
 
-/// Run one test file as a child of this same binary.
-///
-/// The child is an ordinary `tyrus test <file>` run, so it compiles and reports
-/// exactly as it would on its own; only where it leaves its machine-readable
-/// counts is decided here.
 fn run_test_file_child(
     dir: &Path,
     entry: &Path,
@@ -2067,8 +1880,6 @@ fn run_test_file_child(
     let relative = entry.strip_prefix(dir).unwrap_or(entry);
     let mut command = process::Command::new(executable);
     command.arg("test").arg(relative).current_dir(dir);
-    // The child writes to a pipe, where it would turn color off on its own, so
-    // the parent's decision is passed down to the test binary it runs.
     command.env("TYRUS_TEST_COLOR", if color { "always" } else { "never" });
     command.env("TYRUS_TEST_CHILD", "1");
     command.env("TYRUS_TEST_REPORT", report);
@@ -2088,8 +1899,6 @@ fn build_test_entry(dir: &Path, entry: &Path) -> PathBuf {
     )
 }
 
-/// Run one test binary and hand back its status instead of exiting with it,
-/// so a failing file does not end a run that has more files to go.
 fn run_test_binary(binary: &Path, environment: &[(&str, String)]) -> Option<process::ExitStatus> {
     let mut command = process::Command::new(binary);
     for (name, value) in environment {
@@ -2124,15 +1933,7 @@ fn cmd_run_with_env(binary: &Path, forwarded: &[String], environment: &[(&str, S
     }
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-/// Find an available clang binary (tries versioned names first).
 fn find_clang() -> String {
-    // The clang beside the LLVM this compiler was built against, recorded by
-    // `build.rs`. It is preferred because the generated `.ll` is written by
-    // that same LLVM, and an older clang is not guaranteed to read a newer
-    // LLVM's textual IR. `TYRUS_CLANG` overrides it for anyone who needs a
-    // different one.
     if let Some(clang) = std::env::var_os("TYRUS_CLANG") {
         return clang.to_string_lossy().into_owned();
     }
@@ -2155,11 +1956,7 @@ fn find_clang() -> String {
     "clang".to_string()
 }
 
-/// Find an available `llc` binary for WASM object compilation.
 fn find_llc() -> String {
-    // The generated IR belongs to the LLVM embedded in this compiler. Prefer
-    // its adjacent `llc`, recorded by `build.rs`, because an older system
-    // executable may fail to parse otherwise valid IR.
     if let Some(llc) = option_env!("TYRUS_TOOLCHAIN_LLC") {
         if Path::new(llc).is_file() {
             return llc.to_string();
@@ -2177,7 +1974,6 @@ fn find_llc() -> String {
     "llc".to_string()
 }
 
-/// Find an available `wasm-ld` binary for linking WASM objects.
 fn find_wasm_ld() -> String {
     if let Some(wasm_ld) = option_env!("TYRUS_TOOLCHAIN_WASM_LD") {
         if Path::new(wasm_ld).is_file() {
@@ -2203,11 +1999,8 @@ fn find_wasm_runtime_library() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    // Look relative to the tyru binary (same directory or parent target dirs).
     let executable = std::env::current_exe().ok()?;
     let executable_dir = executable.parent()?;
-    // Check the canonical target directory for the WASM runtime.
-    // The tyru binary is at target/{profile}/tyrus, so go up one level to target/.
     let target_dir = executable_dir.parent()?;
     let candidates = [
         target_dir.join("wasm32-unknown-unknown/release/libtyrus_runtime_wasm.a"),
@@ -2239,7 +2032,6 @@ mod tests {
 
     #[test]
     fn test_options_reject_malformed_input() {
-        // `tyrus test` takes no options, so every flag is an unknown one.
         for flag in [
             "--nope",
             "--release",
@@ -2353,9 +2145,6 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    /// Profile-guided optimization is two builds and a run between them, so the
-    /// two flags are steps and not options: asking for both at once is a
-    /// mistake worth naming rather than resolving by precedence.
     #[test]
     fn pgo_flags_are_steps_of_one_workflow() {
         let generate = ["--release".to_string(), "--pgo-generate".to_string()];
@@ -2385,10 +2174,6 @@ mod tests {
         );
     }
 
-    /// Without `--release` the instrumented build profiles code the optimizer
-    /// never sees, so the profile describes a program that will not be built.
-    /// Refusing says that; accepting would produce a build that looks like it
-    /// did something.
     #[test]
     fn pgo_requires_release() {
         for flag in ["--pgo-generate", "--pgo-use"] {
@@ -2402,10 +2187,6 @@ mod tests {
     }
     use super::*;
 
-    /// The check that decides whether a release build is about to link an
-    /// unoptimized runtime. Only the directory holding the archive counts: the
-    /// release candidate is built from `parent()` precisely so a `debug`
-    /// component cannot survive in a path that resolves to `release`.
     #[test]
     fn an_unoptimized_runtime_is_recognized_by_its_own_directory() {
         assert!(runtime_library_is_unoptimized(Path::new(
@@ -2418,7 +2199,6 @@ mod tests {
         assert!(!runtime_library_is_unoptimized(Path::new(
             "/home/user/.local/lib/tyrus/libtyrus_runtime.a"
         )));
-        // An ancestor named `debug` is not the profile directory.
         assert!(!runtime_library_is_unoptimized(Path::new(
             "/home/debug/target/release/libtyrus_runtime.a"
         )));
@@ -2479,7 +2259,7 @@ mod tests {
     #[test]
     fn project_name_rejects_leading_digit_and_invalid_chars() {
         assert!(validate_project_name("my-app").is_ok());
-        assert!(validate_project_name("app5").is_ok()); // digits allowed, just not first
+        assert!(validate_project_name("app5").is_ok());
         assert!(validate_project_name("app_2").is_ok());
         assert!(validate_project_name("123app").is_err());
         assert!(validate_project_name("5").is_err());
@@ -2490,11 +2270,6 @@ mod tests {
 
     #[test]
     fn init_creates_project_config_with_defaults() {
-        // `cmd_init` reports on stdout, and file descriptor 1 belongs to the
-        // whole process: printed while a JIT test is capturing it, the report
-        // lands in that test's output. `jit_variable_and_arithmetic` failed
-        // that way once in a parallel run, so this test takes the same lock the
-        // capturing tests hold.
         let _guard = crate::compile::acquire_jit_lock();
         let root = std::env::temp_dir().join(format!("tyrus-init-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);

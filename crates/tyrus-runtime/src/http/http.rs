@@ -1,5 +1,3 @@
-//! Native HTTP routing, handler dispatch, and server lifecycle.
-
 use super::*;
 use crate::abi::TyrusArray;
 use crate::temporal::{Duration as TemporalDuration, Instant};
@@ -17,9 +15,6 @@ use tyrus_string::TyrusString;
 
 const MAX_RATE_LIMIT_BUCKETS: usize = 10_000;
 
-/// How much of a full bucket table one eviction pass clears, as a divisor of
-/// its capacity. Clearing a slice rather than a single entry is what keeps the
-/// scan off every request of an address flood; see `evict_oldest_batch`.
 const RATE_LIMIT_EVICTION_DIVISOR: usize = 16;
 const MIN_COMPRESSIBLE_RESPONSE_BYTES: usize = 1024;
 const HTTP_STREAM_BUFFER_BYTES: usize = 64 * 1024;
@@ -228,20 +223,8 @@ fn is_query_method(method: &Method) -> bool {
     *method == query_method()
 }
 
-/// The response a route hands to generated code, with a lifetime independent of
-/// the request future.
-///
-/// An async handler writes into this slot after `invoke` has already returned
-/// its Promise, and `invoke`'s future can be dropped before that write lands: a
-/// client that disconnects mid-request cancels it. A slot owned by that future
-/// would be freed while the handler still held the pointer, so hanging up was
-/// enough to make the server write into memory it had returned. Sharing the
-/// slot with the task that waits for settlement is what keeps it alive for as
-/// long as any writer can reach it.
 struct ResponseSlot {
     response: std::cell::UnsafeCell<HttpResponse>,
-    /// Whether the names of the request's cookies were filed under this slot,
-    /// so a request that sent none never takes the lock to remove them.
     cookie_names: AtomicBool,
 }
 
@@ -259,8 +242,6 @@ impl ResponseSlot {
         })
     }
 
-    /// Files the names of the request's cookies under this slot, for
-    /// `reply.clearCookies()`. The slot removes them when it is dropped.
     fn register_cookie_names(&self, names: Option<&Arc<[String]>>) {
         if let Some(names) = names {
             request_cookie_names_lock()
@@ -273,12 +254,6 @@ impl ResponseSlot {
         self.response.get()
     }
 
-    /// Removes the response, leaving an empty one behind. What the caller gets
-    /// it owns, and what stays has nothing left to release.
-    ///
-    /// # Safety
-    ///
-    /// Every writer must have finished.
     unsafe fn take(&self) -> HttpResponse {
         std::ptr::replace(self.response.get(), HttpResponse::empty())
     }
@@ -286,11 +261,6 @@ impl ResponseSlot {
 
 impl Drop for ResponseSlot {
     fn drop(&mut self) {
-        // A cancelled request never reaches `finalize_response`, so this is the
-        // only place its response and its reply metadata are released. The
-        // metadata matters twice over: a leftover entry grows the map without
-        // bound, and a later slot the allocator places at this address would
-        // inherit the headers of a request that was abandoned.
         unregister_reply_writable(self.response.get());
         clear_reply_headers(self.response.get());
         if self.cookie_names.load(Ordering::Relaxed) {
@@ -323,9 +293,6 @@ fn request_cookie_names_lock() -> std::sync::MutexGuard<'static, HashMap<usize, 
     }
 }
 
-/// The distinct, well-formed cookie names of every `Cookie` header, in the
-/// order they were sent. A name that could not be written back into a
-/// `Set-Cookie` header is left out, since it could not be expired either.
 fn request_cookie_names(headers: &axum::http::HeaderMap) -> Option<Arc<[String]>> {
     let mut seen = std::collections::HashSet::new();
     let mut names = Vec::new();
@@ -343,8 +310,6 @@ fn request_cookie_names(headers: &axum::http::HeaderMap) -> Option<Arc<[String]>
     (!names.is_empty()).then(|| names.into())
 }
 
-/// Files the request's cookie names under a preHandler's response for as long
-/// as the preHandler runs, and removes them however the call ends.
 struct PreHandlerCookieNames(Option<usize>);
 
 impl PreHandlerCookieNames {
@@ -366,9 +331,6 @@ impl Drop for PreHandlerCookieNames {
     }
 }
 
-/// How many responses currently hold a request cookie named `name`. Tests ask
-/// by a name only they send, so requests running concurrently in other tests
-/// cannot change the answer.
 #[cfg(test)]
 pub(crate) fn request_cookie_names_holding(name: &str) -> usize {
     request_cookie_names_lock()
@@ -377,10 +339,6 @@ pub(crate) fn request_cookie_names_holding(name: &str) -> usize {
         .count()
 }
 
-/// A handler opens a writable reply before its Promise settles. This signal
-/// lets the request future hand the response head and bounded body adapter to
-/// Hyper immediately, so an `await writer.write(...)` can be relieved by the
-/// socket rather than waiting for the handler to return first.
 static REPLY_WRITABLE_OPEN: LazyLock<Mutex<HashMap<usize, ReplyWritableSignal>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -424,18 +382,12 @@ fn notify_reply_writable(response: *const HttpResponse) {
 #[derive(Clone, Copy)]
 struct RateLimitBucket {
     updated_at: StdInstant,
-    /// Token credit in nanosecond-token units. One request costs one full
-    /// window, while credit refills continuously at `max / window` tokens.
     credit: u128,
-    /// Consecutive requests that exceeded this identity's own bucket.
-    /// Aggregate exhaustion is deliberately not counted here: a busy server
-    /// must not ban an otherwise well-behaved client.
     exceedances: u64,
     banned_until: Option<StdInstant>,
 }
 
 impl RateLimitBucket {
-    /// Whether this identity is serving a ban that has not run out yet.
     fn is_banned_at(&self, now: StdInstant) -> bool {
         self.banned_until.is_some_and(|until| now < until)
     }
@@ -446,13 +398,6 @@ struct RateLimiterState {
     global: Option<RateLimitBucket>,
 }
 
-/// Bounded per-client token buckets with an optional aggregate bucket.
-///
-/// One of these is built per route that declares `config.rateLimit`, and one
-/// more for the router policy that covers every route without its own. They
-/// count separately on purpose: a route's own limit replaces the server-wide
-/// default for that route rather than applying on top of it, so a route can be
-/// looser as easily as it can be stricter.
 pub(crate) struct RateLimiter {
     max: u64,
     global_max: Option<u64>,
@@ -478,9 +423,6 @@ impl RateLimiter {
         ban: i64,
         ban_window_millis: i64,
     ) -> Arc<Self> {
-        // Invalid dynamic values fail closed. Literal values are rejected by the
-        // type checker, but a runtime value must never silently disable a
-        // declared rate limiter.
         let max = u64::try_from(max).unwrap_or(0);
         let window_millis = u64::try_from(window_millis).unwrap_or(0).max(1);
         let window = Duration::from_millis(window_millis);
@@ -522,30 +464,9 @@ impl RateLimiter {
         };
         let RateLimiterState { buckets, global } = &mut *state;
         if !buckets.contains_key(&peer) && buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
-            // A bucket serving a live ban is kept whatever its age. It is the
-            // one record whose whole purpose is to outlive the window, and it
-            // is also the stalest thing in the table, because a banned request
-            // is refused before the refill that would move `updated_at`. Both
-            // sweeps below used to pick it first, so a ban ended the moment the
-            // table filled up, which an attacker provokes by arriving from
-            // enough addresses: the defence undid itself exactly when it was
-            // needed.
             buckets.retain(|_, bucket| {
                 bucket.is_banned_at(now) || now.duration_since(bucket.updated_at) < self.window
             });
-            // Every bucket is still active, so nothing expired. The oldest ones
-            // give way. Refusing the new client instead would turn
-            // the limiter into the attack: filling the table from many
-            // addresses would answer 429 to every address the server had not
-            // seen yet, which is a denial of service delivered by the defence.
-            // Losing the oldest window costs that one client its history.
-            //
-            // They go in one batch rather than one at a time. Removing a single
-            // bucket per arrival means re-scanning the whole table on the next
-            // arrival too, and the table is at its cap precisely while a flood
-            // of new addresses is arriving, so that scan lands on every request
-            // of the flood while the limiter's lock is held. One pass that
-            // clears a slice of the table amortises to a constant per arrival.
             if buckets.len() >= MAX_RATE_LIMIT_BUCKETS {
                 Self::evict_oldest_batch(buckets, now);
             }
@@ -558,8 +479,6 @@ impl RateLimiter {
         });
         if let Some(until) = bucket.banned_until {
             if now < until {
-                // Keeping the record current is what stops the sweep above from
-                // treating a ban in progress as an abandoned bucket.
                 bucket.updated_at = now;
                 return Err(RateLimitRejection::Banned(until.duration_since(now)));
             }
@@ -617,13 +536,6 @@ impl RateLimiter {
         RateLimitRejection::Limited(retry_after)
     }
 
-    /// Clears a slice of the least recently used buckets in a single pass.
-    ///
-    /// Buckets serving a live ban are passed over while any other candidate
-    /// exists, for the reason given at the call site. When every bucket is
-    /// banned there is nothing else to take, and bounded memory wins: the
-    /// table cannot be allowed to grow without limit just because its entries
-    /// are all under sanction.
     fn evict_oldest_batch(buckets: &mut HashMap<IpAddr, RateLimitBucket>, now: StdInstant) {
         let target = (MAX_RATE_LIMIT_BUCKETS / RATE_LIMIT_EVICTION_DIVISOR).max(1);
         let mut candidates = buckets
@@ -641,8 +553,6 @@ impl RateLimiter {
         if target == 0 {
             return;
         }
-        // Only the oldest `target` have to be identified, not the whole order,
-        // so the table is partitioned rather than sorted.
         candidates.select_nth_unstable(target - 1);
         let doomed = candidates[..target]
             .iter()
@@ -664,9 +574,6 @@ impl RateLimiter {
     }
 }
 
-/// Refills a token bucket without exposing the clock or its lock to formal
-/// verification. Credit is measured in nanosecond-token units and is always
-/// capped at the bucket capacity.
 fn refill_credit(credit: u128, elapsed_nanos: u128, max: u64, capacity: u128) -> u128 {
     credit
         .saturating_add(elapsed_nanos.saturating_mul(u128::from(max)))
@@ -692,10 +599,6 @@ fn empty_json_object() -> String {
     "{}".to_string()
 }
 
-/// Path params, query, headers and cookies carry text, so that is what reaches
-/// the schema. Deciding the JSON type from the characters is what used to make
-/// `?name=123` fail against `name: string`: the route's schema, not the request,
-/// is what says how those bytes should be read, and the reader applies it.
 fn http_text_value(value: &str) -> serde_json::Value {
     serde_json::Value::String(value.to_string())
 }
@@ -704,21 +607,8 @@ fn object_json(object: serde_json::Map<String, serde_json::Value>) -> String {
     serde_json::Value::Object(object).to_string()
 }
 
-/// The parameters a route declares, resolved once when the route is registered.
-///
-/// A route's shape never changes, so scanning its path for `:name` segments
-/// belongs at registration and not in the request path. Holding the segment
-/// index alongside the name is what lets a request pick the value straight out
-/// of its own path instead of walking both paths in step and testing every
-/// segment for a prefix.
-///
-/// The empty case is the one worth naming: a static route like `/health` has no
-/// parameters at all, and every request to it used to split the route, split the
-/// path, zip them, test each segment, and then build an empty JSON object. Now
-/// it answers with a constant.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct RouteParams {
-    /// `(segment index, parameter name)`, in the order they appear.
     names: Vec<(usize, String)>,
 }
 
@@ -755,9 +645,6 @@ pub(crate) fn path_params_json(params: &RouteParams, request_path: &str) -> Stri
     object_json(object)
 }
 
-/// Decodes an URL form component without making malformed percent-encoding
-/// change the incoming value. Query `+` represents a space, while `%2B`
-/// remains a literal plus after percent decoding.
 fn decode_url_component(value: &str) -> String {
     let value = value.replace('+', " ");
     super::strings_core::url_decode(&value)
@@ -828,9 +715,6 @@ fn cookie_value<'a>(headers: &'a axum::http::HeaderMap, expected: &str) -> Optio
     })
 }
 
-/// Compares untrusted token bytes without leaking the first unequal position.
-/// Length is deliberately included: a different length is not a valid token,
-/// while the loop still performs work for the longest supplied value.
 fn csrf_tokens_match(cookie: &str, header: &str) -> bool {
     let mut different = cookie.len() ^ header.len();
     let longest = cookie.len().max(header.len());
@@ -950,10 +834,6 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// Records a recoverable `tyrus:http` failure for the generated caller to
-/// raise as an `HttpError`. Both halves are static text: a `code` that changed
-/// between runs would stop being comparable, and the error path is exactly
-/// where the process may already be out of memory, so it must not allocate.
 fn set_http_error(code: &'static str, message: &'static str) {
     LAST_HTTP_ERROR.with(|slot| slot.set(Some((code, message))));
 }
@@ -989,11 +869,6 @@ pub unsafe extern "C" fn tyrus_http_take_error(out: *mut crate::abi::HttpErrorTa
     })
 }
 
-/// The address the server binds to.
-///
-/// The default is every interface, which is what a container or a process
-/// behind a proxy needs. `host` is how a program that should only answer
-/// locally says so.
 unsafe fn server_host(options: *const HttpServerOptions) -> Result<IpAddr, String> {
     let Some(options) = options.as_ref() else {
         return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
@@ -1001,21 +876,12 @@ unsafe fn server_host(options: *const HttpServerOptions) -> Result<IpAddr, Strin
     let Ok(host) = text(&options.host) else {
         return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     };
-    // An options literal that does not write `host` still carries the field, as
-    // an empty string: the struct has a fixed shape and codegen has to put
-    // something there. Empty therefore means "not written", and not written
-    // means every interface, exactly as it does when there are no options at
-    // all. Parsing it instead made `listen(3000, { requestTimeout: "30s" })`
-    // fail to start with a complaint about an address the program never wrote.
     if host.trim().is_empty() {
         return Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
     }
     host.trim().parse().map_err(|_| host)
 }
 
-/// Static text for a bind failure. The message never carries the address or
-/// the raw OS error: `code`/`message` are literals by contract, and the
-/// address is already known to the program that passed it.
 fn bind_failure_message(kind: std::io::ErrorKind) -> &'static str {
     match kind {
         std::io::ErrorKind::AddrInUse => "the address is already in use",
@@ -1027,17 +893,6 @@ fn bind_failure_message(kind: std::io::ErrorKind) -> &'static str {
     }
 }
 
-/// Loads the certificate and key the options named, if they named any.
-///
-/// An empty path is how "no TLS" arrives: the options struct always carries
-/// both fields, and codegen writes empty strings for a program that did not
-/// ask. Writing one of the two and not the other is a compile error, so a
-/// single path here means the value reached the runtime some other way, and it
-/// fails rather than serving plaintext on a port the program meant to protect.
-///
-/// # Safety
-///
-/// `options` must be a valid `HttpServerOptions`.
 unsafe fn server_tls(
     options: &HttpServerOptions,
 ) -> Result<Option<std::sync::Arc<tokio_rustls::TlsAcceptor>>, &'static str> {
@@ -1063,8 +918,6 @@ pub(crate) unsafe fn apply_server_options(
     options: *const HttpServerOptions,
 ) -> i32 {
     let Some(options) = options.as_ref() else {
-        // A server started without options still serves development HTTPS
-        // when the project enables it: `app.listen(3000)` is the common form.
         return match crate::http_dev_tls::development_acceptor() {
             Ok(Some(tls)) => {
                 let mut config = match router.config.write() {
@@ -1081,9 +934,6 @@ pub(crate) unsafe fn apply_server_options(
             }
         };
     };
-    // A dynamic value that is out of range fails closed rather than silently
-    // disabling a limit the program asked for. Literals are rejected by the
-    // type checker before reaching here.
     let request_timeout = match options.request_timeout_millis {
         millis if millis > 0 => Some(Duration::from_millis(millis as u64)),
         0 => {
@@ -1123,12 +973,8 @@ pub(crate) unsafe fn apply_server_options(
         }
         _ => None,
     };
-    // Read before the certificate so a server that fails to start fails before
-    // it has read a private key off disk.
     let keep_alive = options.keep_alive != 0;
     let tls = match unsafe { server_tls(options) } {
-        // Material the program named always wins; the development certificate
-        // only fills in for a server that named none.
         Ok(Some(tls)) => Some(tls),
         Ok(None) => match crate::http_dev_tls::development_acceptor() {
             Ok(tls) => tls,
@@ -1152,9 +998,6 @@ pub(crate) unsafe fn apply_server_options(
     config.keep_alive = keep_alive;
     config.logger = options.logger == 1;
     config.tls = tls;
-    // A value out of range leaves the default in place rather than disabling
-    // the defence. These two are the only settings whose absent state is an
-    // open door, so "unset" and "invalid" both mean "keep the default".
     if let Ok(millis) = u64::try_from(options.header_timeout_millis) {
         if millis > 0 {
             config.header_read_timeout = Duration::from_millis(millis);
@@ -1168,7 +1011,6 @@ pub(crate) unsafe fn apply_server_options(
     0
 }
 
-/// Waits for a concurrency permit, giving up when the request clock runs out.
 async fn acquire_permit(
     semaphore: &Arc<tokio::sync::Semaphore>,
     request_timeout: Option<Duration>,
@@ -1180,10 +1022,6 @@ async fn acquire_permit(
     }
 }
 
-/// The media type a request says its content is in, when it says anything.
-///
-/// A request with no content declares nothing, and a route reads an empty body
-/// as an empty document rather than as the wrong format.
 fn declared_request_content_type(request: &Request) -> Option<String> {
     request
         .headers()
@@ -1192,8 +1030,6 @@ fn declared_request_content_type(request: &Request) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Whether a media type carries JSON. The `+json` suffix is what makes a
-/// vendor-specific type such as `application/vnd.api+json` readable too.
 fn is_json_content_type(content_type: &str) -> bool {
     let media_type = content_type
         .split(';')
@@ -1229,11 +1065,6 @@ fn overloaded_response() -> Response<Body> {
         .unwrap()
 }
 
-/// Whether a body read failed because it passed the configured limit.
-///
-/// The limit is enforced by the layer beneath, which reports it as a
-/// `LengthLimitError` somewhere in the error's source chain. Matching the type
-/// rather than the message keeps this from breaking when the wording changes.
 fn exceeded_body_limit(error: &axum::Error) -> bool {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(current) = source {
@@ -1258,11 +1089,6 @@ fn payload_too_large_response() -> Response<Body> {
         .unwrap()
 }
 
-/// The answer to a multipart body the route cannot accept.
-///
-/// Three different refusals, because they ask the sender for three different
-/// things: send this route the format it declared, send a body that parses, or
-/// send less of it.
 fn multipart_refusal_response(refusal: crate::http_multipart::MultipartRefusal) -> Response<Body> {
     use crate::http_multipart::MultipartRefusal;
     let (code, message) = match refusal {
@@ -1296,7 +1122,6 @@ fn malformed_body_response() -> Response<Body> {
         .unwrap()
 }
 
-/// A request whose body has two possible ends is refused rather than guessed at.
 fn ambiguous_framing_response() -> Response<Body> {
     let body = http_error_json(
         400,
@@ -1322,17 +1147,6 @@ fn timed_out_response() -> Response<Body> {
         .unwrap()
 }
 
-/// The address a request is attributed to, which is what its rate limit bucket
-/// is keyed by.
-///
-/// The connection's peer is the only address the server observes directly, so
-/// it is the default and the answer whenever the peer is not a proxy the
-/// operator listed. Behind a listed proxy every request arrives from one
-/// address, which would put every client in a single bucket, so the forwarding
-/// header is read instead. It is walked from the right, skipping hops that are
-/// themselves trusted: the first address that is not is the closest one the
-/// trusted chain vouched for. Anything further left was written by a caller and
-/// is not evidence of anything.
 pub(crate) fn client_address(
     peer: IpAddr,
     headers: &axum::http::HeaderMap,
@@ -1355,8 +1169,6 @@ pub(crate) fn client_address(
         return peer;
     }
     let chains = match identity_header.as_deref() {
-        // The operator named the header, so it is the only one read and there
-        // is nothing to disagree with.
         Some(header) => vec![forwarded_addresses_from_header(headers, header)],
         None => forwarded_chains(headers),
     };
@@ -1371,11 +1183,6 @@ pub(crate) fn client_address(
             continue;
         };
         match agreed {
-            // Two headers naming different clients means at least one of them
-            // was written by the caller, and there is no way to tell which. The
-            // peer is the only address this server observed for itself, so the
-            // request counts against the proxy rather than against a client the
-            // caller chose.
             Some(previous) if previous != candidate => return peer,
             _ => agreed = Some(candidate),
         }
@@ -1383,18 +1190,6 @@ pub(crate) fn client_address(
     agreed.unwrap_or(peer)
 }
 
-/// The forwarding chains a request carries, one per header family present,
-/// each left to right.
-///
-/// Both spellings are returned rather than one winning, because letting either
-/// win is a way to choose your own identity. A proxy typically writes one of
-/// them: `X-Forwarded-For` is what deployments actually emit, `Forwarded` is
-/// the standard. Whichever it writes, it does not necessarily strip the other,
-/// so a client can send the one the proxy leaves alone. If that header decided
-/// the answer, the caller would name its own address, defeating the limit, the
-/// ban and the global cap at once, and letting it poison another client's
-/// bucket. [`client_address`] therefore requires every chain present to point
-/// at the same client.
 fn forwarded_chains(headers: &axum::http::HeaderMap) -> Vec<Vec<IpAddr>> {
     let standard = headers
         .get_all(axum::http::header::FORWARDED)
@@ -1416,12 +1211,6 @@ fn forwarded_chains(headers: &axum::http::HeaderMap) -> Vec<Vec<IpAddr>> {
         .collect()
 }
 
-/// Reads an operator-selected identity header from a trusted proxy.
-///
-/// The format intentionally matches `X-Forwarded-For`: a proxy may append a
-/// comma-separated chain, and invalid entries are ignored rather than made
-/// into identities. This function is called only after `client_address` has
-/// verified the connection peer.
 fn forwarded_addresses_from_header(headers: &axum::http::HeaderMap, header: &str) -> Vec<IpAddr> {
     headers
         .get_all(header)
@@ -1440,8 +1229,6 @@ fn forwarded_element_address(element: &str) -> Option<IpAddr> {
     })
 }
 
-/// Reads one forwarded address, tolerating the shapes these headers carry: a
-/// bare address, a bracketed IPv6 literal, and either with a port.
 fn parse_forwarded_address(value: &str) -> Option<IpAddr> {
     let value = value.trim();
     if let Some(rest) = value.strip_prefix('[') {
@@ -1451,15 +1238,9 @@ fn parse_forwarded_address(value: &str) -> Option<IpAddr> {
     if let Ok(address) = value.parse::<IpAddr>() {
         return Some(address);
     }
-    // A v4 address with a port; a bare v6 address has colons of its own and
-    // parsed above.
     value.rsplit_once(':')?.0.parse().ok()
 }
 
-/// Resolves the per-route body limit encoding coming from codegen into the byte
-/// count passed to `to_bytes`. `-1` (or any negative value) means "use the server
-/// default"; `0` means the limit is disabled (`bodyLimit: "off"`); a positive
-/// value is the explicit byte limit.
 fn effective_body_limit(body_limit: i64) -> usize {
     match body_limit {
         0 => usize::MAX,
@@ -1468,9 +1249,6 @@ fn effective_body_limit(body_limit: i64) -> usize {
     }
 }
 
-/// Pumps an incoming HTTP body into the bounded byte stream a `StreamBody`
-/// handler reads. A full queue pauses this task at `write`, which stops polling
-/// the socket body until the handler consumes a chunk.
 pub(crate) fn stream_request_body(
     body: Body,
     body_limit: usize,
@@ -1501,10 +1279,6 @@ pub(crate) fn stream_request_body(
                 }
             };
             received = next;
-            // Split for the reason given in the client's response pump: the
-            // transport groups the body as it pleases, and a piece larger than
-            // the stream's capacity would be refused rather than awaited,
-            // making the transfer depend on timing the program cannot see.
             for piece in chunk.chunks(capacity) {
                 if producer.write(piece.to_vec()).await.is_err() {
                     return;
@@ -1515,12 +1289,6 @@ pub(crate) fn stream_request_body(
     readable
 }
 
-/// Runs a request under the server's request clock.
-///
-/// Abandoning the request when the clock runs out is the same shape as a client
-/// disconnecting, which the response slot already outlives, so a handler still
-/// writing when the deadline passes writes somewhere valid and is simply not
-/// waited for.
 #[allow(clippy::too_many_arguments)]
 async fn invoke_with_timeout(
     handler: HttpHandler,
@@ -1540,8 +1308,6 @@ async fn invoke_with_timeout(
             (config.request_timeout, Arc::clone(&config.in_flight))
         }
     };
-    // Held for the whole request, the timeout arm included, so a shutdown
-    // knows this one is still running.
     let _counted = in_flight.enter();
     let running = invoke(
         handler,
@@ -1625,9 +1391,6 @@ async fn invoke(
     {
         return omit_body_for_head(csrf_forbidden_response(), is_head);
     }
-    // The route's own limit replaces the server-wide one rather than adding to
-    // it: a route that declares a limit has said what its limit is, and making
-    // it pass both would mean a route could never be looser than the default.
     if let Some(rate_limiter) = rate_limiter.or(server_rate_limit) {
         if let Err(rejection) = rate_limiter.allow(client) {
             return omit_body_for_head(rate_limit_response(rejection), is_head);
@@ -1641,12 +1404,6 @@ async fn invoke(
     let headers = headers_json(request.headers());
     let cookies = cookies_json(request.headers());
     let cookie_names = request_cookie_names(request.headers());
-    // A message that carries both `content-length` and `transfer-encoding` has
-    // two answers for where its body ends. Every hop is free to believe a
-    // different one, which is the whole of request smuggling: the proxy reads
-    // one request, the server reads two. The layer beneath resolves the
-    // ambiguity silently by preferring the chunked framing, so the refusal has
-    // to happen here, before the body is read at all.
     if request
         .headers()
         .contains_key(axum::http::header::CONTENT_LENGTH)
@@ -1656,10 +1413,6 @@ async fn invoke(
     {
         return omit_body_for_head(ambiguous_framing_response(), is_head);
     }
-    // A route that declares a JSON body cannot read one written in another
-    // format. Refusing it as `415` says the format is the problem; letting it
-    // reach the parser would answer `400`, which blames the sender's data for
-    // what is a disagreement about the media type.
     if route_flags & ROUTE_EXPECTS_JSON_BODY != 0 {
         if let Some(content_type) = declared_request_content_type(&request) {
             if !is_json_content_type(&content_type) {
@@ -1667,8 +1420,6 @@ async fn invoke(
             }
         }
     }
-    // A multipart route needs the header even to find the boundary, so an
-    // absent one is refused here rather than becoming a parse failure later.
     let multipart_content_type = if route_flags & ROUTE_EXPECTS_MULTIPART_BODY != 0 {
         match declared_request_content_type(&request) {
             Some(content_type) => Some(content_type),
@@ -1677,9 +1428,6 @@ async fn invoke(
     } else {
         None
     };
-    // Waiting for a permit is backpressure, and the request clock is what keeps
-    // that wait bounded: a server at its limit answers 503 instead of queueing
-    // without end.
     let _permit = match concurrency {
         None => None,
         Some(semaphore) => match acquire_permit(&semaphore, request_timeout).await {
@@ -1698,10 +1446,6 @@ async fn invoke(
     } else {
         let body = match to_bytes(request_body, stream_limit).await {
             Ok(body) => body,
-            // A read can fail because the body was too big or because it was not a
-            // body at all: chunked framing that does not parse, a connection that
-            // ended mid-transfer. Answering `413` to both told a client to send
-            // less when the problem was that what it sent could not be read.
             Err(error) if exceeded_body_limit(&error) => {
                 return omit_body_for_head(payload_too_large_response(), is_head);
             }
@@ -1711,9 +1455,6 @@ async fn invoke(
         };
         (body, None)
     };
-    // Parsed before the handler exists, beside the body limit and the content
-    // type check: everything it can refuse is a policy of the route, not of the
-    // program the route calls.
     let multipart_parts = match multipart_content_type {
         None => Vec::new(),
         Some(content_type) => {
@@ -1734,19 +1475,7 @@ async fn invoke(
     let slot = ResponseSlot::new();
     slot.register_cookie_names(cookie_names.as_ref());
     let writable_signal = register_reply_writable(slot.as_ptr());
-    // Keep all request-side raw pointers in a scope that ends before the await.
-    // Generated async handlers clone their request argument into the owned frame
-    // before returning the Promise; only the heap response slot remains live.
     let promise_address = {
-        // Each field used to be copied into a `CString` purely to gain a
-        // terminator, and each copy carried a fallback for the case where the
-        // text held a NUL, a request body from the network can. That failure
-        // no longer exists: the representation describes its length instead of
-        // ending at a byte, so a body with a NUL is passed through intact
-        // rather than replaced with `""`.
-        // A `string` is UTF-8, so a body that is not gets replacement
-        // characters rather than being cut short. The old path could not say
-        // anything about encoding, it only stopped at the first NUL.
         let body_bytes = body.as_ref();
         let body = String::from_utf8_lossy(body_bytes);
         // SAFETY: every source outlives this scope, which ends before the await.
@@ -1761,25 +1490,15 @@ async fn invoke(
             query: lend(&query),
             headers: lend(&headers),
             cookies: lend(&cookies),
-            // The bytes as they were read, before the lossy decode above. A
-            // route that declares a binary body reads these; every other route
-            // reads `body` and never looks.
             raw_body: body_bytes.as_ptr(),
             raw_body_length: body_bytes.len(),
-            // Borrowed for exactly this call, like every other field: the
-            // vector below outlives the scope and is released after it.
             parts: multipart_parts.as_ptr(),
             parts_length: multipart_parts.len(),
             body_stream: body_stream_address
                 .map(|stream| stream as *const crate::stream::TyrusReadableStream)
                 .unwrap_or(std::ptr::null()),
         };
-        // Run the preHandler chain: the first one that produces a response
-        // short-circuits and its response is served; the handler never runs.
         for pre_handler in &pre_handlers {
-            // A pre-handler fills a response of its own. Its slot is this
-            // local, which is also the key any reply metadata it sets is filed
-            // under, so the key is read here rather than after the value moves.
             let mut pre_response = HttpResponse::empty();
             let pre_key: *const HttpResponse = &pre_response;
             let _cookie_names = PreHandlerCookieNames::register(pre_key, cookie_names.as_ref());
@@ -1805,32 +1524,13 @@ async fn invoke(
             )
         };
     }
-    // The handler has returned, so nothing points into the parts any more. A
-    // handler that kept them took its own copy, which is what the language
-    // requires of it: reading a non-Copy value out of a borrowed one is refused
-    // without `.copy()`.
     unsafe { crate::http_multipart::release_parts(multipart_parts) };
     if promise_address != 0 {
-        // Released by the guard however this future ends, because it does not
-        // always end: a request that misses its clock is dropped at the await
-        // below, by the `timeout` wrapping this whole call, and a release
-        // written after that never runs. It used to be written after it, three
-        // times over, so every timed-out request leaked its handler's Promise.
         let held = crate::promise::PromiseReference(promise_address);
-        // The Promise's waiter list holds a reference to the slot, not this
-        // future: a request that was timed out or cancelled drops the future at
-        // the await below, and the handler can still write to the slot until
-        // its Promise settles. The wait itself occupies no thread, so a slow
-        // handler costs its frame and not a thread of the blocking pool.
         let writing = Arc::clone(&slot);
         let mut settled = std::pin::pin!(unsafe {
             crate::promise::settled(promise_address as *mut TyrusPromise, writing)
         });
-        // Opening a writable reply is the hand-off point: wait for either the
-        // handler to settle normally or for that hand-off, then return the
-        // response body while the handler keeps writing to its bounded queue.
-        // The predicate is checked before waiting because `Notify` can record
-        // an opening that happened between two polls.
         let settled = loop {
             if writable_signal.opened.load(Ordering::Acquire) {
                 break None;
@@ -1880,8 +1580,6 @@ async fn invoke(
     )
 }
 
-/// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
-/// response, validating the status and applying reply metadata.
 pub(crate) fn finalize_response(
     mut response: HttpResponse,
     header_key: *const HttpResponse,
@@ -1893,9 +1591,6 @@ pub(crate) fn finalize_response(
 ) -> Response<Body> {
     let streaming_body = response.body.tag == 2;
     let writable_streaming_body = response.body.tag == 3;
-    // Both fields are read into owned values *before* either is released:
-    // `text` hands back a borrow into the value's own buffer, which must not
-    // outlive it.
     let binary_body = response.body.tag == 1 || streaming_body || writable_streaming_body;
     let body = unsafe {
         match response.body.tag {
@@ -1905,16 +1600,12 @@ pub(crate) fn finalize_response(
                 .ok_or(())
                 .and_then(|body_text| text(body_text).map(|value| value.into_bytes())),
             1 => response.body.bytes().ok_or(()).map(|(data, length)| {
-                // An empty binary body has nothing to point at, and building a
-                // slice from a null pointer is not allowed even for zero bytes.
                 if data.is_null() || length == 0 {
                     Vec::new()
                 } else {
                     std::slice::from_raw_parts(data, length).to_vec()
                 }
             }),
-            // The stream itself moves out below. Keep a harmless placeholder
-            // here so the shared buffered-body validation path can continue.
             2 => Ok(Vec::new()),
             3 => Ok(Vec::new()),
             _ => Err(()),
@@ -1934,9 +1625,6 @@ pub(crate) fn finalize_response(
         .collect();
     let mut headers = take_reply_headers(header_key);
 
-    // A stream handle belongs to the response until this point. Move it out
-    // before releasing the other response fields, then hand its sole retained
-    // reference to the Axum body adapter below.
     let stream = if streaming_body {
         unsafe {
             response
@@ -2013,9 +1701,6 @@ pub(crate) fn finalize_response(
             HeaderValue::from_static(encoding.header_value()),
         ));
     }
-    // HEAD asks what a GET would answer, so the body is still built and still
-    // negotiated: it is only left unsent. Skipping the work would change the
-    // headers that describe it, starting with the length.
     let body = if bodyless || streaming_body || writable_streaming_body {
         body
     } else {
@@ -2108,16 +1793,10 @@ fn maybe_compress_response(
         return body;
     }
     let original_len = body.len();
-    // Responses are already bounded by the HTTP body limit. Streaming
-    // compression moves this work to dedicated workers once the public stream
-    // contract supplies cancellation and backpressure; the buffered path must
-    // also work on a current-thread Tokio runtime.
     let compressed = match compress_body(&body, encoding) {
         Ok(compressed) => compressed,
         Err(_) => return body,
     };
-    // Compression must be a net benefit. This also avoids spending a cache
-    // variant on already dense textual or JSON payloads.
     if compressed.len() >= original_len {
         return body;
     }
@@ -2136,11 +1815,6 @@ enum HttpResponseStreamSource {
 
 impl Drop for HttpResponseStreamSource {
     fn drop(&mut self) {
-        // The route may keep its original readable handle after handing a
-        // retained reference to the response. Releasing only this adapter
-        // reference would then leave its producer blocked forever after the
-        // client disconnects. Closing the reader reaches that producer while
-        // leaving the route's handle safe to release normally.
         if let Self::Readable(stream) = self {
             crate::stream::close_owned_byte_stream(stream);
         }
@@ -2175,17 +1849,12 @@ impl HttpResponseStreamSource {
     }
 }
 
-/// A response encoder owns one continuous content-coding stream for the whole
-/// HTTP body. It releases only newly produced bytes after each input chunk, so
-/// response memory remains bounded by the stream queue and encoder window.
 enum HttpResponseStreamEncoder {
     Gzip {
         encoder: flate2::write::GzEncoder<Vec<u8>>,
         emitted: usize,
     },
     Brotli {
-        // Boxed because the brotli window makes this variant about 5 KiB,
-        // which every `HttpResponseStreamEncoder` would otherwise carry.
         encoder: Box<brotli::CompressorWriter<Vec<u8>>>,
         emitted: usize,
     },
@@ -2243,9 +1912,6 @@ impl HttpResponseStreamEncoder {
     }
 }
 
-/// Bytes the compression transform holds on each side. A source or encoder
-/// chunk larger than this is split, never refused, so the bound limits memory
-/// and not the size of a chunk a route may produce.
 const RESPONSE_TRANSFORM_CAPACITY_BYTES: usize = 256 * 1024;
 
 impl crate::stream::ByteTransform for HttpResponseStreamEncoder {
@@ -2258,12 +1924,6 @@ impl crate::stream::ByteTransform for HttpResponseStreamEncoder {
     }
 }
 
-/// Routes a response source through a `TransformStream<u8[], u8[]>` holding
-/// one continuous encoder. A feeder task moves source chunks into the
-/// transform input; the HTTP body reads the transform output. When the client
-/// disconnects, dropping that output reaches the pump, which fails the input,
-/// which stops the feeder, whose dropped source then closes the route's
-/// stream, even while every stage is idle.
 fn compressed_response_source(
     mut source: HttpResponseStreamSource,
     encoder: HttpResponseStreamEncoder,
@@ -2326,9 +1986,6 @@ fn response_stream_body(
     })
 }
 
-/// Streaming responses use the same preference rules as buffered responses.
-/// A continuous encoder retains only its finite compression window, never the
-/// response body, so Brotli is safe here as well as gzip.
 fn streaming_response_encoding(
     accept_encoding: Option<&str>,
     content_type: Option<&str>,
@@ -2473,17 +2130,12 @@ fn conditional_request_matches(
     if_modified_since: Option<&str>,
     response_headers: &[(HeaderName, HeaderValue)],
 ) -> bool {
-    // RFC 9110 gives If-None-Match precedence over If-Modified-Since, even
-    // when its tags are malformed or do not match.
     if if_none_match.is_some() {
         return if_none_match_matches(if_none_match, response_headers);
     }
     if_modified_since_matches(if_modified_since, response_headers)
 }
 
-/// Applies weak ETag comparison for `If-None-Match`, as required for cache
-/// validation on GET and HEAD. Invalid tags never match: a controller must set
-/// a syntactically valid, quoted ETag before a conditional response is emitted.
 fn if_none_match_matches(
     if_none_match: Option<&str>,
     response_headers: &[(HeaderName, HeaderValue)],
@@ -2548,15 +2200,6 @@ fn if_modified_since_matches(
     last_modified <= if_modified_since
 }
 
-/// Reports a rejected reply call and returns the failure code.
-///
-/// These calls validate a name, a value or an attribute before it reaches the
-/// wire, and a rejection used to be invisible: the generated program discards
-/// the code, so a cookie the handler believed it had set simply never arrived
-/// and no line anywhere said why. Until the module has a recoverable
-/// `HttpError` to carry the reason back into the program, stderr is what makes
-/// the rejection observable. It never aborts: one malformed value on one
-/// request must not end the server.
 fn reject_reply(reason: std::fmt::Arguments<'_>) -> i32 {
     eprintln!("error: HTTP reply rejected: {reason}");
     -1
@@ -2580,8 +2223,6 @@ fn take_reply_headers(response: *const HttpResponse) -> Vec<(HeaderName, HeaderV
         .unwrap_or_default()
 }
 
-/// How many responses currently hold reply metadata. A request that ends,
-/// including one the client abandoned, must leave nothing behind here.
 #[cfg(test)]
 pub(crate) fn reply_headers_len() -> usize {
     reply_headers_lock().len()
@@ -2591,25 +2232,14 @@ fn clear_reply_headers(response: *const HttpResponse) {
     let _ = reply_headers_lock().remove(&reply_header_key(response));
 }
 
-/// HEAD preserves the equivalent response status and headers, but never sends
-/// a message body. Apply this to early errors as well as normal responses.
-///
-/// "Headers" includes `Content-Length`, which must stay the length the body
-/// would have had: a client that asks HEAD for a size and reads `0` was told
-/// the resource is empty. So the length is recorded before the body is dropped.
 fn omit_body_for_head(response: Response<Body>, is_head: bool) -> Response<Body> {
     if !is_head {
         return response;
     }
-    // The runtime's own error responses record their length when they are
-    // built, so dropping the body here leaves that header intact.
     let (parts, _) = response.into_parts();
     Response::from_parts(parts, Body::empty())
 }
 
-/// RFC-defined status classes whose responses never carry a message body.
-/// This is a runtime boundary too: generated code is checked, but native
-/// pre-handlers can fill `HttpResponse` directly and must not bypass HTTP.
 fn http_status_forbids_body(status: StatusCode) -> bool {
     status.is_informational()
         || matches!(
@@ -2636,7 +2266,6 @@ pub unsafe extern "C" fn tyrus_http_router_free(router: *mut HttpRouter) {
     }
 }
 
-/// Registers a server-wide callback that observes completed responses.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_on_response(
     router: *mut HttpRouter,
@@ -2653,8 +2282,6 @@ pub unsafe extern "C" fn tyrus_http_router_on_response(
     0
 }
 
-/// Reads the codegen-provided array of `preHandler` function pointers into an
-/// owned vector. A null pointer or zero length yields an empty chain.
 unsafe fn collect_pre_handlers(
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
@@ -2665,17 +2292,10 @@ unsafe fn collect_pre_handlers(
     std::slice::from_raw_parts(pre_handlers, pre_handlers_len).to_vec()
 }
 
-/// A route declares a JSON `body` schema, so a request carrying content in some
-/// other format cannot be read and is refused with `415` rather than parsed
-/// into a validation failure that blames the sender's data.
 const ROUTE_EXPECTS_JSON_BODY: i64 = 1;
 
-/// A route reads the body as `multipart/form-data` parts. Like the JSON bit
-/// above, this is a format the route names and the sender must match, so a body
-/// in some other format is `415` rather than a parse failure.
 const ROUTE_EXPECTS_MULTIPART_BODY: i64 = 2;
 
-/// A route reads an incremental `ReadableStream<u8[]>` body.
 const ROUTE_EXPECTS_STREAM_BODY: i64 = 4;
 
 #[allow(clippy::too_many_arguments)]
@@ -2701,12 +2321,6 @@ unsafe fn add_route(
         eprintln!("error: HTTP route `{path}` must start with `/`");
         return -1;
     }
-    // `route_flags` is a bit set the compiler builds, so a value outside the
-    // bits that exist never came from a route: it is an argument that arrived
-    // in the wrong position. It used to pass silently, and `-1` sets every bit,
-    // which makes a route expect a JSON body, a multipart body and a stream at
-    // once: a plain route then answered `415` to the content type it declared.
-    // Refusing here makes that a failed registration instead.
     const KNOWN_ROUTE_FLAGS: i64 =
         ROUTE_EXPECTS_JSON_BODY | ROUTE_EXPECTS_MULTIPART_BODY | ROUTE_EXPECTS_STREAM_BODY;
     if route_flags & !KNOWN_ROUTE_FLAGS != 0 {
@@ -2839,21 +2453,6 @@ route_function!(tyrus_http_router_connect, Method::CONNECT);
 route_function!(tyrus_http_router_query, query_method());
 route_function!(tyrus_http_router_trace, Method::TRACE);
 
-/// Records the peers whose forwarding headers this server believes.
-///
-/// See [`HttpServerConfig::trusted_proxies`]. Rejecting the whole list when one
-/// entry is malformed is deliberate: a typo that silently dropped one network
-/// would leave those clients sharing the proxy's bucket, which is the failure
-/// this setting exists to prevent.
-/// Sets the rate limit every route counts against unless it declares its own.
-///
-/// A policy of the server, so it is set where the other server policies are:
-/// on the router, beside `cors` and `trustedProxies`. It used to live in the
-/// `listen` options, which put server policy in two places and left a reader of
-/// the router unable to see what it enforces.
-///
-/// Both halves are validated during compilation, so a value arriving here out
-/// of range means the caller bypassed the checker; it fails closed.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_rate_limit(
     router: *mut HttpRouter,
@@ -2951,7 +2550,6 @@ pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
     0
 }
 
-/// Enables a double-submit CSRF check for unsafe requests served by this router.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_csrf(
     router: *mut HttpRouter,
@@ -3004,53 +2602,17 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
     0
 }
 
-/// A running HTTP server, handed to the program as an opaque handle.
-///
-/// The handle is what makes a server stoppable: `listen` owns its server for
-/// the life of the process, while `start` hands this back so the program can
-/// close it, and wait for the close, on its own terms.
 pub struct TyrusHttpServer {
-    /// Tells the accept loop to stop taking new connections. Taken by the
-    /// first `close`, so a second one waits on the same shutdown instead of
-    /// signalling a channel whose receiver is already gone.
     shutdown: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
-    /// Flipped once the accept loop has finished, in-flight requests
-    /// included. Every waiter reads it, so a `close` after the server already
-    /// stopped resolves at once rather than hanging.
     stopped: tokio::sync::watch::Sender<bool>,
-    /// The accept loop, kept so the handle owns its task rather than leaving
-    /// it detached. Aborting it does not end requests already accepted: those
-    /// run in per-connection tasks of their own, which `hard_stop` ends.
     _task: tokio::task::JoinHandle<()>,
-    /// Ends the connections that outlast the shutdown deadline.
-    ///
-    /// Every connection task waits on this alongside the connection it is
-    /// serving, so flipping it drops those futures and closes their sockets.
-    /// This is the half of `shutdownTimeout` that acts on the server rather
-    /// than on the caller: without it the deadline would only decide when
-    /// `close` stops watching, and a handler waiting on something that never
-    /// answers would keep the process alive past a deadline that had already
-    /// expired.
     hard_stop: tokio::sync::watch::Sender<bool>,
-    /// How long `close` waits for in-flight requests before cutting them off.
-    /// `None` waits indefinitely, which is the default.
     shutdown_timeout: Option<Duration>,
-    /// The requests the router is serving, shared with every route.
     in_flight: Arc<crate::types::InFlight>,
-    /// Set on close so the server's open WebSockets close with `1001`.
     websocket_going_away: Arc<tokio::sync::watch::Sender<bool>>,
-    /// The port actually bound. Asking for `0` binds an unused port, and this
-    /// is the only way the program can learn which one it got.
     port: u16,
 }
 
-/// Validates the arguments shared by `listen` and `start` and binds the
-/// address, leaving the pending error set on any failure.
-///
-/// The listener is a `std` one on purpose: binding it here reports "the
-/// address is already in use" synchronously, before either entry point
-/// commits to running a server, and `from_std` adopts it inside the task that
-/// will actually serve.
 unsafe fn bind_http_server(
     router: &HttpRouter,
     port: i32,
@@ -3089,65 +2651,21 @@ unsafe fn bind_http_server(
     Some((listener, address))
 }
 
-/// Starts serving on the shared executor and returns the handle that can stop it.
-///
-/// `on_stop` runs on the executor once the accept loop is done, which is how
-/// `listen` learns to release the thread it parked.
-/// How long a connection may take to send its request headers.
-///
-/// Without this a client can open a connection, send one header byte per
-/// minute, and hold a connection slot indefinitely. That is slowloris, and it
-/// costs the attacker nothing: a few hundred such connections exhaust a server
-/// that answers real requests in milliseconds. The clock covers only the header
-/// block, because a slow body is already bounded by `requestTimeout`.
 pub(crate) const DEFAULT_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The smallest header buffer the HTTP/1 parser accepts.
-///
-/// Not a preference: the parser panics outright below it, so a smaller value
-/// written in `listen` options would take the server down on its first
-/// connection instead of tightening anything. The type checker refuses such a
-/// literal; this constant is what stops a value that reached the runtime some
-/// other way from turning a configuration mistake into a crash.
 pub(crate) const MIN_MAX_HEADER_BYTES: usize = 8 * 1024;
 
-/// How large the request line and header block may be, together.
-///
-/// hyper reads headers into a buffer that grows up to this size, so it doubles
-/// as the cap on a single header, on their total, and on the request line. The
-/// default is generous for real traffic (a browser sends a few kilobytes) and
-/// small enough that a client cannot make the server hold megabytes per
-/// connection before a single route has run.
 pub(crate) const DEFAULT_MAX_HEADER_BYTES: usize = 64 * 1024;
 
-/// Everything a connection needs that the accept loop does not.
-///
-/// Carried as one value because these settings are read together, once per
-/// connection, and passing them apart made the call site a list of positional
-/// booleans and durations that only their order told apart.
 #[derive(Clone)]
 pub(crate) struct ConnectionSettings {
-    /// How long a connection may take to send a request's headers.
     header_read_timeout: Duration,
-    /// How large the request line and header block may be, together.
     max_header_bytes: usize,
-    /// Whether a connection may carry more than one request.
     keep_alive: bool,
-    /// Whether completed responses produce a structured access event.
     logger: bool,
-    /// The TLS material, when the server serves HTTPS.
     tls: Option<std::sync::Arc<tokio_rustls::TlsAcceptor>>,
 }
 
-/// Serves one accepted connection.
-///
-/// A connection is its own task, which is what makes the header clock and the
-/// header size cap enforceable: both belong to the connection, before any
-/// request exists to attach them to.
-///
-/// The permit is held, not used: it is what makes `maxConnections` count
-/// connections rather than accepts, and dropping it here is what returns the
-/// slot however the connection ends.
 async fn serve_http_connection(
     app: Router,
     response_hooks: Arc<[HttpResponseHook]>,
@@ -3159,18 +2677,12 @@ async fn serve_http_connection(
 ) {
     let _permit = permit;
     let connection = serve_one_http_connection(app, response_hooks, stream, peer, settings);
-    // The cut is deliberate and it truncates: a response half written stops
-    // half written, and the client sees the connection close. That is the
-    // point of a shutdown deadline. The alternative is not "a clean response"
-    // but "no deadline at all", because the request this is cutting is by
-    // definition one that did not finish in the time the operator allowed.
     tokio::select! {
         _ = connection => {}
         _ = hard_stop.changed() => {}
     }
 }
 
-/// Serves the connection itself, with no shutdown handling around it.
 async fn serve_one_http_connection(
     app: Router,
     response_hooks: Arc<[HttpResponseHook]>,
@@ -3179,11 +2691,6 @@ async fn serve_one_http_connection(
     settings: ConnectionSettings,
 ) {
     match settings.tls.clone() {
-        // The handshake gets the same clock as the header block, and for
-        // the same reason: a client that opens a connection and never
-        // finishes its half of the handshake holds a slot while having
-        // asked for nothing. Without this the TLS port would have the
-        // slowloris hole that the plaintext port does not.
         Some(acceptor) => {
             let handshake =
                 tokio::time::timeout(settings.header_read_timeout, acceptor.accept(stream));
@@ -3196,11 +2703,6 @@ async fn serve_one_http_connection(
     }
 }
 
-/// Runs the HTTP protocol over one connection, encrypted or not.
-///
-/// Generic over the stream so the TLS and plaintext paths share every protocol
-/// setting: a limit that applied to only one of the two would be a limit that
-/// an attacker chooses to avoid by picking the other port.
 async fn serve_http_io<I>(
     app: Router,
     response_hooks: Arc<[HttpResponseHook]>,
@@ -3210,9 +2712,6 @@ async fn serve_http_io<I>(
 ) where
     I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    // The address the connection came from is what a rate limit counts against
-    // and what `trustedProxies` is compared to, and it exists only here: by the
-    // time a request reaches a route, the socket is out of scope.
     let logger = settings.logger;
     let service = hyper::service::service_fn(move |request: Request<hyper::body::Incoming>| {
         let request_id = next_request_id();
@@ -3250,15 +2749,6 @@ async fn serve_http_io<I>(
     });
     let mut builder =
         hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
-    // hyper refuses to arm a header clock without a timer, and says so by
-    // panicking rather than by quietly serving with no limit. Wiring the timer
-    // is what makes the timeout real.
-    //
-    // That clock covers every request on the connection, not only the first, so
-    // it is also what bounds an idle kept-alive connection: hyper starts
-    // reading the next request as soon as it finishes a response, and the
-    // clock starts with the read. There is no second idle timeout for that
-    // reason, and adding one would be two clocks over one window.
     builder
         .http1()
         .timer(hyper_util::rt::TokioTimer::new())
@@ -3266,9 +2756,6 @@ async fn serve_http_io<I>(
         .max_buf_size(settings.max_header_bytes)
         .keep_alive(settings.keep_alive);
     builder.http2().timer(hyper_util::rt::TokioTimer::new());
-    // A connection that fails is not a server failure: a client that hangs up
-    // mid-request, or sends something unparseable, is ordinary traffic. Only
-    // the accept loop dying means the server stopped serving.
     let _ = builder
         .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(io), service)
         .await;
@@ -3309,8 +2796,6 @@ unsafe fn spawn_http_server(
         };
         Arc::clone(&config.websocket_going_away)
     };
-    // A router started again after a close must not hand its new sockets the
-    // previous server's shutdown.
     websocket_going_away.send_replace(false);
     let response_hooks: Arc<[HttpResponseHook]> = {
         let hooks = match router.response_hooks.lock() {
@@ -3324,8 +2809,6 @@ unsafe fn spawn_http_server(
     let (hard_stop_tx, hard_stop_rx) = tokio::sync::watch::channel(false);
     let stopped_for_task = stopped_tx.clone();
     let task = executor().spawn(async move {
-        // Adopting the already-bound listener keeps the bind error synchronous
-        // while the accept loop still runs on the shared executor.
         let listener = match tokio::net::TcpListener::from_std(listener) {
             Ok(listener) => listener,
             Err(_) => {
@@ -3338,10 +2821,6 @@ unsafe fn spawn_http_server(
         };
         let mut shutdown_rx = shutdown_rx;
         loop {
-            // The permit is taken before the accept, not after: waiting here
-            // leaves the pending connections in the kernel backlog, which holds
-            // them for free, while accepting first and then waiting would mean
-            // the server itself is holding every socket over the limit.
             let permit = match &max_connections {
                 Some(limit) => {
                     let waiting = std::sync::Arc::clone(limit).acquire_owned();
@@ -3350,8 +2829,6 @@ unsafe fn spawn_http_server(
                         _ = &mut shutdown_rx => break,
                         permit = waiting => permit,
                     };
-                    // The semaphore is never closed while the server runs, so
-                    // this only fails if it were; stopping is the safe reading.
                     let Ok(permit) = permit else {
                         break;
                     };
@@ -3366,9 +2843,6 @@ unsafe fn spawn_http_server(
             };
             let (stream, peer) = match accepted {
                 Ok(accepted) => accepted,
-                // A single connection failing to complete its handshake is not
-                // the server failing. Anything else stops the loop, and that is
-                // what `ERR_HTTP_CONNECTION` reports.
                 Err(error)
                     if matches!(
                         error.kind(),
@@ -3416,7 +2890,6 @@ unsafe fn spawn_http_server(
     server
 }
 
-/// The shutdown deadline the options asked for, if any.
 unsafe fn server_shutdown_timeout(options: *const HttpServerOptions) -> Option<Duration> {
     let options = unsafe { options.as_ref() }?;
     match options.shutdown_timeout_millis {
@@ -3425,14 +2898,6 @@ unsafe fn server_shutdown_timeout(options: *const HttpServerOptions) -> Option<D
     }
 }
 
-/// `app.start(port, options?): HttpServer`, binds and serves without blocking.
-///
-/// Returns null with the pending error set when the bind fails, which the
-/// generated code raises as `HttpError`, exactly as `listen` does.
-///
-/// # Safety
-///
-/// `router` must be a valid router handle and `options` a valid pointer or null.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_start(
     router: *mut HttpRouter,
@@ -3451,11 +2916,6 @@ pub unsafe extern "C" fn tyrus_http_router_start(
     Arc::into_raw(server)
 }
 
-/// The port the server is actually bound to.
-///
-/// # Safety
-///
-/// `server` must be a valid handle returned by `tyrus_http_router_start`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_server_port(server: *const TyrusHttpServer) -> i32 {
     let Some(server) = (unsafe { server.as_ref() }) else {
@@ -3464,11 +2924,6 @@ pub unsafe extern "C" fn tyrus_http_server_port(server: *const TyrusHttpServer) 
     i32::from(server.port)
 }
 
-/// Adds a reference to the handle.
-///
-/// # Safety
-///
-/// `server` must be a valid handle returned by `tyrus_http_router_start`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_server_retain(
     server: *const TyrusHttpServer,
@@ -3479,15 +2934,6 @@ pub unsafe extern "C" fn tyrus_http_server_retain(
     server
 }
 
-/// Releases one reference to the handle.
-///
-/// Dropping the last one does not stop the server: a handle that goes out of
-/// scope leaves the process serving, the same way `listen` does, and stopping
-/// stays something the program asks for explicitly.
-///
-/// # Safety
-///
-/// `server` must be a valid handle returned by `tyrus_http_router_start`, or null.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_server_free(server: *const TyrusHttpServer) {
     if !server.is_null() {
@@ -3495,11 +2941,6 @@ pub unsafe extern "C" fn tyrus_http_server_free(server: *const TyrusHttpServer) 
     }
 }
 
-/// `HttpServer.closed(): Promise<void>`, settles when the server has stopped.
-///
-/// # Safety
-///
-/// `server` must be a valid handle returned by `tyrus_http_router_start`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_server_closed(
     server: *const TyrusHttpServer,
@@ -3510,10 +2951,6 @@ pub unsafe extern "C" fn tyrus_http_server_closed(
         promise: promise as usize,
     };
     let Some(handle) = (unsafe { server.as_ref() }) else {
-        // Reporting success for a close that closed nothing is the worst of the
-        // options: the program goes on believing its server is down. There is
-        // no handle to stop, so the only honest answer is that the close did
-        // not happen.
         unsafe {
             owner.reject_structured("ERR_HTTP_SHUTDOWN", "the server handle was not created")
         };
@@ -3521,8 +2958,6 @@ pub unsafe extern "C" fn tyrus_http_server_closed(
     };
     let mut stopped = handle.stopped.subscribe();
     executor().spawn(async move {
-        // `changed` returns an error once every sender is gone, which also
-        // means the server can no longer be running.
         while !*stopped.borrow_and_update() {
             if stopped.changed().await.is_err() {
                 break;
@@ -3533,23 +2968,15 @@ pub unsafe extern "C" fn tyrus_http_server_closed(
     promise
 }
 
-/// How a close ended: every request finished, or the deadline cut some.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum CloseOutcome {
     Drained,
     Cut,
 }
 
-/// Starts closing a server and returns the wait for it to stop.
-///
-/// Shared by `server.close()` and the shutdown on a signal, so both stop the
-/// same way: no new connections, the open WebSockets told they are going away,
-/// the requests already running allowed to finish, and `shutdownTimeout`
-/// bounding that wait by cutting what outlasts it.
 fn begin_close(
     handle: &TyrusHttpServer,
 ) -> impl std::future::Future<Output = CloseOutcome> + Send + 'static {
-    // Only the first close signals; a later one just waits for the same stop.
     let signal = match handle.shutdown.lock() {
         Ok(mut slot) => slot.take(),
         Err(poisoned) => poisoned.into_inner().take(),
@@ -3563,11 +2990,6 @@ fn begin_close(
     let hard_stop = handle.hard_stop.clone();
     let in_flight = Arc::clone(&handle.in_flight);
     async move {
-        // Two things have to finish: the accept loop, and the requests already
-        // running. Today the first covers the second, because the server layer
-        // holds its connections open until they are done before the accept
-        // future returns; the counter is waited on anyway so the guarantee
-        // belongs to this code rather than to a behaviour of the layer beneath.
         let wait = async {
             while !*stopped.borrow_and_update() {
                 if stopped.changed().await.is_err() {
@@ -3581,11 +3003,6 @@ fn begin_close(
                 wait.await;
                 CloseOutcome::Drained
             }
-            // Past the deadline the connections still open are ended, which is
-            // what makes this a deadline rather than a preference. The wait
-            // ends right after the cut rather than waiting for the counter to
-            // fall: a request whose guard outlives its connection is exactly
-            // the stuck case the deadline exists for.
             Some(deadline) => match tokio::time::timeout(deadline, wait).await {
                 Ok(()) => CloseOutcome::Drained,
                 Err(_) => {
@@ -3597,13 +3014,9 @@ fn begin_close(
     }
 }
 
-/// The servers a SIGINT or SIGTERM closes. Weak, so a server the program
-/// released is not kept alive by being listed here.
 static RUNNING_SERVERS: LazyLock<Mutex<Vec<std::sync::Weak<TyrusHttpServer>>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
 
-/// Set once a signal started the shutdown, so a blocking `listen` does not
-/// return and let the program end while the requests are still draining.
 static SHUTTING_DOWN_ON_SIGNAL: AtomicBool = AtomicBool::new(false);
 
 fn register_for_shutdown_signals(server: &Arc<TyrusHttpServer>) {
@@ -3615,9 +3028,6 @@ fn register_for_shutdown_signals(server: &Arc<TyrusHttpServer>) {
         servers.retain(|server| server.strong_count() > 0);
         servers.push(Arc::downgrade(server));
     }
-    // Installed with the first server and never before: a program that never
-    // serves keeps the operating system's default, where a signal simply ends
-    // the process.
     static WATCHER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     WATCHER.get_or_init(|| {
         executor().spawn(watch_shutdown_signals());
@@ -3631,11 +3041,6 @@ fn exit_now(code: i32) -> ! {
     std::process::exit(code)
 }
 
-/// Closes every running server on the first signal and ends the process once
-/// they have stopped: `0` when every request finished, `1` when
-/// `shutdownTimeout` had to cut some. A second signal ends the process at once,
-/// with the conventional `128 + signal` status, for the operator who does not
-/// want to wait.
 async fn shut_down_on_signal<F>(name: &str, second: F)
 where
     F: std::future::Future<Output = i32>,
@@ -3651,7 +3056,6 @@ where
             .collect()
     };
     if servers.is_empty() {
-        // Every server was already released: behave as the default would.
         exit_now(if name == "SIGTERM" { 143 } else { 130 });
     }
     SHUTTING_DOWN_ON_SIGNAL.store(true, Ordering::Release);
@@ -3701,19 +3105,6 @@ async fn watch_shutdown_signals() {
     shut_down_on_signal("Ctrl+C", second).await;
 }
 
-/// `HttpServer.close(): Promise<void>`, stops accepting, waits for the
-/// requests already in flight, and settles when the server has stopped.
-///
-/// `shutdownTimeout` bounds that wait, and bounds the requests themselves:
-/// past the deadline the connections still open are cut, which truncates
-/// whatever they were sending. A deadline that only asked politely would not be
-/// a deadline, and a handler waiting on something that never answers would keep
-/// the process alive forever. Without a `shutdownTimeout` the wait is
-/// unbounded and nothing is ever cut.
-///
-/// # Safety
-///
-/// `server` must be a valid handle returned by `tyrus_http_router_start`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_server_close(
     server: *const TyrusHttpServer,
@@ -3731,12 +3122,6 @@ pub unsafe extern "C" fn tyrus_http_server_close(
     executor().spawn(async move {
         match closing.await {
             CloseOutcome::Drained => unsafe { owner.fulfill_void() },
-            // The close is reported as a failure because it was one: a
-            // shutdown that had to cut live requests is not the graceful stop
-            // the program asked for, and a program that settles its exit code,
-            // flushes a log or reports to an orchestrator has no other way to
-            // learn the difference. Resolving here would make the deadline
-            // invisible to everything except a client whose connection died.
             CloseOutcome::Cut => unsafe {
                 owner.reject_structured(
                     "ERR_HTTP_SHUTDOWN_TIMEOUT",
@@ -3761,10 +3146,6 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
     let Some((listener, address)) = (unsafe { bind_http_server(router, port, options) }) else {
         return -1;
     };
-    // The scheme is read back from the applied configuration rather than from
-    // the options: a printed `http://` on a server that is serving TLS sends
-    // the operator to a URL their browser cannot open, and the mistake looks
-    // like the server being broken.
     let scheme = match router.config.read() {
         Ok(config) => config.tls.is_some(),
         Err(poisoned) => poisoned.into_inner().tls.is_some(),
@@ -3772,22 +3153,14 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
     let scheme = if scheme { "https" } else { "http" };
     eprintln!("Server started at {scheme}://{address}");
     let shutdown_timeout = unsafe { server_shutdown_timeout(options) };
-    // The blocking wait parks this thread on a plain channel rather than on
-    // the executor: `listen` may be called from an asynchronous function, and
-    // blocking on the runtime that would have to make progress deadlocks.
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
     let server =
         unsafe { spawn_http_server(router, listener, address, shutdown_timeout, Some(stop_tx)) };
     let _ = stop_rx.recv();
-    // A signal stops the accept loop before the requests already running have
-    // finished. Returning here would let the program end and cut them, so the
-    // thread waits for the shutdown to end the process once they drain.
     while SHUTTING_DOWN_ON_SIGNAL.load(Ordering::Acquire) {
         std::thread::park_timeout(Duration::from_millis(200));
     }
     drop(server);
-    // A server that stopped on an accept error left the reason pending, and
-    // the generated code raises it right after this call.
     let failed = LAST_HTTP_ERROR.with(|slot| {
         let pending = slot.take();
         let failed = pending.is_some();
@@ -3816,24 +3189,6 @@ unsafe fn alloc_content_type(value: &'static str) -> *const TyrusString {
     storage
 }
 
-/// The response a client gets when the server could not produce the response it
-/// declared, and the line the operator gets instead.
-///
-/// Split from [`tyrus_http_set_validation_error`] because the two failures
-/// belong to different people. A rejected request is the client's to fix, so
-/// its body names the field and the rule. A response that does not match its
-/// own declared schema is the application's bug: the client did nothing wrong
-/// and can do nothing about it, and the field names are the server's internals.
-/// So the client gets a generic `500` and the operator gets the detail on
-/// stderr, where the rest of the program's diagnostics already go.
-///
-/// The issue slot is drained either way. It is a thread-local shared with
-/// request validation, and leaving entries behind would attach this request's
-/// failure to whatever ran next on the same thread.
-///
-/// # Safety
-///
-/// `response` must be a valid response slot.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_set_response_error(
     response: *mut HttpResponse,
@@ -3853,8 +3208,6 @@ pub unsafe extern "C" fn tyrus_http_set_response_error(
             eprintln!("  field `{field}` failed `{validator}`: {detail}");
         }
     }
-    // Deliberately not the issue list: the client cannot act on the server's
-    // schema, and the field names describe the server.
     let body = http_error_json(status, "internal_server_error", "Internal server error");
     response.status = status;
     response.body = HttpBody::empty_text();
@@ -3875,11 +3228,6 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
         return;
     };
     let message = text(&message).unwrap_or_else(|_| "validation failed".to_string());
-    // The decorations that rejected the request recorded what failed as they
-    // ran, so the body can name the field and the rule instead of only saying
-    // that something was wrong. A rejection that never reached a decoration,
-    // malformed JSON, a field of the wrong type, has nothing to list, and the
-    // array is empty for the reason it says.
     let issues = crate::validation::take_validation_issues()
         .into_iter()
         .map(|(field, validator, message)| {
@@ -3977,9 +3325,6 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     0
 }
 
-/// Sets every cookie of the list, or none of them: each name, value and set of
-/// options is validated before the first one is written, so a rejected entry
-/// never leaves the reply with half of the list. The list is borrowed.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_set_cookies(
     response: *mut HttpResponse,
@@ -4033,9 +3378,6 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookies(
     0
 }
 
-/// Expires every cookie the request carried. A server only knows the cookies a
-/// client sent with this request, so those are the ones cleared; a request
-/// without cookies leaves the reply unchanged.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_clear_cookies(response: *mut HttpResponse) -> i32 {
     let key = reply_header_key(response);
@@ -4207,17 +3549,6 @@ pub unsafe extern "C" fn tyrus_http_reply_type(
     set_reply_header(response, TyrusString::literal("content-type"), value, false)
 }
 
-/// Hands a route the request body as bytes it owns.
-///
-/// The request's own buffer is borrowed and lives only for the handler call,
-/// while the `u8[]` a handler receives is a value it may keep, slice, or send
-/// back. Copying is what separates the two lifetimes; a program that only reads
-/// the body pays one pass over it, which is what parsing it would cost anyway.
-///
-/// # Safety
-///
-/// `output` must address writable `TyrusArray` storage, and `data` must be
-/// valid for `length` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_request_body_bytes(
     data: *const u8,
@@ -4247,17 +3578,6 @@ pub unsafe extern "C" fn tyrus_http_request_body_bytes(
     };
 }
 
-/// Hands a route the multipart parts as an array it owns.
-///
-/// The same trade as `tyrus_http_request_body_bytes` beside it: what the
-/// request holds is borrowed and lives only for the handler call, and what the
-/// handler receives is a value it may keep. Each part is copied whole, strings
-/// and bytes included, so nothing in the result points back at the request.
-///
-/// # Safety
-///
-/// `parts` must be valid for `length` parts, and `output` must address writable
-/// `TyrusArray` storage.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_request_multipart_parts(
     parts: *const crate::types::MultipartPart,
@@ -4362,9 +3682,6 @@ pub unsafe extern "C" fn tyrus_http_reply_bytes(
     0
 }
 
-/// Stores a readable byte stream as the response body without buffering it.
-/// The response retains its own stream reference because the handler may drop
-/// its local handle immediately after `reply.send` returns.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_stream(
     response: *mut HttpResponse,
@@ -4381,9 +3698,6 @@ pub unsafe extern "C" fn tyrus_http_reply_stream(
     0
 }
 
-/// Opens a bounded byte stream that writes directly into this response. The
-/// response head becomes available to the transport immediately after this
-/// call, while the handler retains the returned writer until it closes it.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_writable_stream(
     response: *mut HttpResponse,
@@ -4450,11 +3764,6 @@ unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
         current.push('\n');
     }
     current.push_str(&cookie);
-    // `response.cookies` is only ever produced by this function (via
-    // `into_raw`) or left null, so any prior value here is always our own
-    // heap allocation, never borrowed/static, safe to reclaim before the
-    // overwrite below, unlike `response.body`, which codegen and native
-    // handlers can also point at static memory.
     let previous = std::mem::replace(
         &mut response.cookies,
         crate::strings::alloc_string(&current),
@@ -4564,14 +3873,6 @@ mod route_params_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// A body that arrives in one piece larger than the stream's capacity has
-    /// to be split, not refused.
-    ///
-    /// How the transport groups a body is not something the program chooses:
-    /// it coalesces, so a busy machine that reads the socket late is handed
-    /// bigger pieces. Failing on a piece wider than the buffer made a transfer
-    /// succeed or fail by timing alone, which is what a stream's capacity must
-    /// never mean.
     #[tokio::test]
     async fn a_request_body_piece_wider_than_the_capacity_is_split_rather_than_refused() {
         let oversized = vec![7_u8; HTTP_STREAM_BUFFER_BYTES * 3 + 11];
@@ -4592,8 +3893,6 @@ mod route_params_tests {
         assert_eq!(received, oversized);
     }
 
-    /// A route's shape is fixed, so its parameters are resolved once at
-    /// registration. What a request then does is index its own segments.
     #[test]
     fn parameters_are_resolved_from_the_route_once() {
         let params = RouteParams::parse("/users/:id/posts/:slug");
@@ -4623,10 +3922,6 @@ mod route_params_tests {
         assert_eq!(query["space"], "hello world");
     }
 
-    /// Repetition is the one thing a query string does say by itself, so it
-    /// still becomes an array. What it does not say is a type: `limit=25` and
-    /// `enabled=true` stay text here, and the schema that declares `i32` or
-    /// `boolean` is what reads them as one.
     #[test]
     fn repeated_query_keys_are_preserved_as_arrays_of_text() {
         let query: serde_json::Value = serde_json::from_str(&query_json(
@@ -4647,8 +3942,6 @@ mod route_params_tests {
         assert_eq!(preferred_response_encoding(Some("br;q=2")), None);
     }
 
-    /// A static route answers with a constant instead of splitting two paths
-    /// and building an empty object per request.
     #[test]
     fn a_static_route_has_no_parameters() {
         let params = RouteParams::parse("/health");
@@ -4656,8 +3949,6 @@ mod route_params_tests {
         assert_eq!(path_params_json(&params, "/health"), empty_json_object());
     }
 
-    /// A `:` with no name after it is not a parameter, and a request shorter
-    /// than the route yields an empty value rather than panicking on the index.
     #[test]
     fn malformed_and_short_paths_do_not_panic() {
         let bare = RouteParams::parse("/users/:");
@@ -4692,9 +3983,6 @@ mod route_params_tests {
         assert_eq!(accepted.load(Ordering::Relaxed), 32);
     }
 
-    /// A full table must not answer 429 to a client it has never seen. Filling
-    /// it from many addresses would otherwise be a denial of service delivered
-    /// by the limiter itself.
     #[test]
     fn a_full_rate_limiter_still_serves_a_new_client() {
         let limiter = RateLimiter::new_with_global(1, 60_000, -1);
@@ -4710,15 +3998,8 @@ mod route_params_tests {
         );
     }
 
-    /// A ban has to outlive the pressure that provoked it. The banned bucket is
-    /// the stalest record in the table by construction, because a refused
-    /// request never reaches the refill that moves its clock, so both sweeps
-    /// that keep the table bounded used to remove it first and hand the
-    /// attacker an early pardon for the cost of arriving from more addresses.
     #[test]
     fn a_ban_survives_a_table_full_of_other_clients() {
-        // One request per minute, banned after a single exceeded request, for
-        // an hour: a ban far longer than the window, which is the point.
         let limiter = RateLimiter::new_with_ban(1, 60_000, -1, 0, 3_600_000);
         let start = StdInstant::now();
         let offender = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9));
@@ -4729,8 +4010,6 @@ mod route_params_tests {
             Err(RateLimitRejection::Banned(_))
         ));
 
-        // The table fills from elsewhere, well past the window, which is what
-        // triggers both the expiry sweep and the batch eviction.
         let later = start + Duration::from_millis(120_000);
         for index in 0..MAX_RATE_LIMIT_BUCKETS {
             let peer = IpAddr::V4(Ipv4Addr::from((index as u32).to_be_bytes()));
@@ -4756,12 +4035,10 @@ mod route_params_tests {
         assert!(single.contains("192.168.0.7".parse().unwrap()));
         assert!(!single.contains("192.168.0.8".parse().unwrap()));
 
-        // A prefix that ends inside a byte still compares that byte.
         let partial = TrustedProxy::parse("192.168.128.0/17").unwrap();
         assert!(partial.contains("192.168.200.1".parse().unwrap()));
         assert!(!partial.contains("192.168.127.1".parse().unwrap()));
 
-        // A v6 network never matches a v4 address.
         let v6 = TrustedProxy::parse("::1/128").unwrap();
         assert!(v6.contains("::1".parse().unwrap()));
         assert!(!v6.contains("127.0.0.1".parse().unwrap()));
@@ -4770,9 +4047,6 @@ mod route_params_tests {
         assert!(TrustedProxy::parse("not-an-address").is_none());
     }
 
-    /// The header is evidence only when the machine that sent it is one the
-    /// operator listed. Otherwise a caller could present a new address per
-    /// request and never reach a limit.
     #[test]
     fn a_forwarded_client_is_read_only_from_a_trusted_peer() {
         let mut headers = axum::http::HeaderMap::new();
@@ -4792,8 +4066,6 @@ mod route_params_tests {
         );
     }
 
-    /// A selected header replaces the conventional forwarding headers, but
-    /// only after the peer itself has passed the trusted-proxy check.
     #[test]
     fn a_custom_identity_header_is_trusted_only_from_a_trusted_peer() {
         let mut headers = axum::http::HeaderMap::new();
@@ -4818,8 +4090,6 @@ mod route_params_tests {
         );
     }
 
-    /// Only the hops the trusted chain vouched for count. Anything further left
-    /// was written by the caller.
     #[test]
     fn forwarded_chains_stop_at_the_first_untrusted_hop() {
         let mut headers = axum::http::HeaderMap::new();
@@ -4840,8 +4110,6 @@ mod route_params_tests {
         );
     }
 
-    /// Both spellings are read, each as its own chain, and both tolerate a port
-    /// and a bracketed IPv6 literal.
     #[test]
     fn forwarded_addresses_are_read_in_every_shape_they_arrive_in() {
         let mut headers = axum::http::HeaderMap::new();
@@ -4866,8 +4134,6 @@ mod route_params_tests {
         );
     }
 
-    /// A caller behind a trusted proxy must not be able to choose its own
-    /// identity by sending the forwarding header the proxy leaves alone.
     #[test]
     fn forwarding_headers_that_disagree_fall_back_to_the_peer() {
         let peer: IpAddr = "127.0.0.1".parse().unwrap();
@@ -4876,8 +4142,6 @@ mod route_params_tests {
             ..HttpServerConfig::default()
         });
 
-        // The proxy appended the real client; the caller wrote the other
-        // header itself, naming an address of its choosing.
         let mut forged = axum::http::HeaderMap::new();
         forged.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
         forged.insert(
@@ -4886,8 +4150,6 @@ mod route_params_tests {
         );
         assert_eq!(client_address(peer, &forged, &config), peer);
 
-        // Both spellings naming the same client is a proxy writing both, and
-        // it is believed.
         let mut agreeing = axum::http::HeaderMap::new();
         agreeing.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
         agreeing.insert(
@@ -4899,8 +4161,6 @@ mod route_params_tests {
             "203.0.113.9".parse::<IpAddr>().unwrap()
         );
 
-        // A declared identity header is the only one read, so the caller's
-        // spare header has nothing to disagree with.
         let declared = std::sync::RwLock::new(HttpServerConfig {
             trusted_proxies: vec![TrustedProxy::parse("127.0.0.0/8").unwrap()],
             trusted_proxy_identity_header: Some("x-client-ip".to_string()),
@@ -4939,8 +4199,6 @@ mod route_params_tests {
         let start = StdInstant::now();
         assert!(limiter.allow_at(peer, start).is_ok());
         assert!(limiter.allow_at(peer, start).is_ok());
-        // Half a window creates exactly one token, not a new two-request
-        // window as the old fixed-window implementation did.
         assert!(limiter
             .allow_at(peer, start + Duration::from_millis(500))
             .is_ok());
@@ -5020,8 +4278,6 @@ mod route_params_tests {
         let state = limiter.state.lock().unwrap();
         assert_eq!(state.buckets.get(&second).unwrap().credit, limiter.capacity);
         drop(state);
-        // At one second both buckets have refilled, and the second identity can
-        // use its original credit because the rejected request did not spend it.
         assert!(limiter
             .allow_at(second, start + Duration::from_millis(1_000))
             .is_ok());

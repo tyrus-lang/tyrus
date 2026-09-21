@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Reading a field, from the `process.env` schema down to a narrowed payload.
     pub(super) fn emit_field_access_expr(
         &mut self,
         expr: &Expr,
@@ -31,13 +30,11 @@ impl<'ctx> Codegen<'ctx> {
             if let Some(value) = self.emit_numeric_constant(type_name, field) {
                 return Ok(value);
             }
-            // Enum member: lower to the member's resolved literal value.
             if let Some(enum_info) = self.enums.get(type_name) {
                 if let Some((_, value)) =
                     enum_info.members.iter().find(|(member, _)| member == field)
                 {
                     if enum_info.is_algebraic {
-                        // Algebraic enum: create a tagged union value.
                         let enum_info = enum_info.clone();
                         return self.emit_enum_variant(type_name, field, &enum_info);
                     }
@@ -55,8 +52,6 @@ impl<'ctx> Codegen<'ctx> {
         let object_type = self
             .expr_type_hint(object)
             .ok_or_else(|| format!("error: cannot infer object type for field `{field}`"))?;
-        // A tuple's length is fixed by its type, so it folds to a
-        // constant instead of being read out of a header at runtime.
         if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
             if field == "length" {
                 return Ok(self
@@ -82,9 +77,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|error| error.to_string());
             }
         }
-        // A payload-free union answers a member access as the type its
-        // literals belong to: the tag picks which constant, and from
-        // there it is an ordinary `string`.
         if let Some((variants, underlying)) = self.payload_free_union_underlying(&object_type) {
             if matches!(underlying, Type::Str) && field == "length" {
                 let union_value = self.emit_expr(object)?;
@@ -95,15 +87,6 @@ impl<'ctx> Codegen<'ctx> {
         }
         if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length" {
             let s = self.emit_expr(object)?.into_struct_value();
-            // Code points, not UTF-8 bytes: `length` has to agree with
-            // the unit every string index uses, so that
-            // `s.charAt(s.length - 1)` is the last character.
-            //
-            // This is the whole point of the representation: the count
-            // is a field of the value, so `length` is a shift of a
-            // register. It used to be a call into the runtime that
-            // walked the entire string decoding UTF-8, every read,
-            // every loop iteration, on a length that never changed.
             return Ok(self.string_char_len(s)?.into());
         }
         if matches!(transparent_codegen_type(&object_type), Type::Regex) {

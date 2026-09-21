@@ -84,36 +84,22 @@ use std::sync::atomic::{AtomicU32, Ordering};
 #[path = "kani_proofs/kani_proofs.rs"]
 mod kani_proofs;
 
-/// Marks the buffer as owned by the value holding it, in the high bit of the
-/// byte length.
 const OWNED: u32 = 1 << 31;
 
-/// Longest string representable, in bytes, since the high bit of the length
-/// field carries ownership instead. Two gibibytes of text in one string is far
-/// past anything this language is meant to hold, and the limit is checked
-/// rather than assumed: every constructor rejects a longer buffer instead of
-/// silently overwriting the ownership bit with a length.
 pub const MAX_BYTE_LEN: usize = (OWNED - 1) as usize;
 
-/// Why a `string` could not be handed to a C API: it holds a NUL, which would
-/// end the C string early. Carries the position, like Rust's `NulError`, so the
-/// caller can report *where* rather than only *that*.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InteriorNul {
     position: usize,
 }
 
-/// Why a string could not be securely erased.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ZeroizeError {
-    /// The value points at static storage or is a non-owning borrow.
     NotOwned,
-    /// Another live value still references the same allocation.
     Shared,
 }
 
 impl InteriorNul {
-    /// Byte offset of the first NUL in the text.
     pub fn position(&self) -> usize {
         self.position
     }
@@ -126,30 +112,17 @@ impl InteriorNul {
 #[repr(C)]
 #[derive(Debug)]
 pub struct TyrusString {
-    /// UTF-8 bytes. Not NUL-terminated, and free to contain a NUL.
     ptr: *const u8,
-    /// Byte length, with [`OWNED`] in the high bit.
     bytes: u32,
-    /// Character count (Unicode scalar values) which is what `length` reads.
     chars: u32,
 }
 
 extern "C" {
-    // Declared here rather than reached through the `libc` crate, which does
-    // not expose them for `wasm32-unknown-unknown`, a target with no libc at
-    // all. The symbols themselves exist on both: the system's natively, and
-    // the playground runtime's own exports (`tyrus-runtime-wasm/src/stubs.rs`)
-    // over `dlmalloc` on wasm. Declaring them directly is what lets this one
-    // representation compile for both targets without a second allocation
-    // path to keep in step.
     fn malloc(size: usize) -> *mut core::ffi::c_void;
     fn free(ptr: *mut core::ffi::c_void);
 }
 
 impl TyrusString {
-    /// A string over text that outlives the program, such as a literal the
-    /// compiler placed in `.rodata`. Safe, because a `&'static str` already
-    /// carries every guarantee the representation needs.
     pub fn from_static(text: &'static str) -> Option<Self> {
         Self::from_bytes(text.as_bytes())
     }
@@ -170,31 +143,15 @@ impl TyrusString {
         }
     }
 
-    /// Whether this is [`null`](Self::null) rather than text.
     #[inline]
     pub fn is_null(&self) -> bool {
         self.ptr.is_null()
     }
 
-    /// Copies text into a fresh heap buffer this value owns.
-    ///
-    /// This is the single allocation point for strings the runtime produces,
-    /// the role `alloc_string` played for the C representation. Unlike it, this
-    /// cannot fail on an interior NUL, there is no terminator to collide with,
-    /// so the only rejection left is a buffer past [`MAX_BYTE_LEN`].
-    ///
-    /// The buffer is allocated with byte alignment and no terminator, so its
-    /// size is exactly the text's. The generated code releases it with libc
-    /// `free`, which is sound for the same reason it already was for
-    /// `CString::into_raw`: this crate allocates through Rust's global
-    /// allocator, and both the system allocator and the mimalloc override this
-    /// project links resolve that to the same heap as `free`.
     pub fn from_str_owned(text: &str) -> Option<Self> {
         let bytes = text.as_bytes();
         let (bytes_field, chars_field) = Self::length_fields(bytes)?;
         if bytes.is_empty() {
-            // A zero-sized allocation is undefined, and an empty string has
-            // nothing to free anyway: hand back the borrowed empty value.
             return Self::from_static("");
         }
         let buffer = Self::alloc_buffer(bytes.len());
@@ -228,10 +185,6 @@ impl TyrusString {
         }
         // SAFETY: ownership was checked, so the buffer carries a count.
         let count = unsafe { self.reference_count() };
-        // `Release` so everything this thread did with the text happens before
-        // the reference goes away, and an `Acquire` fence on the last one so
-        // the thread that frees sees all of it. This is `Arc`'s arrangement,
-        // for `Arc`'s reason.
         if count.fetch_sub(1, Ordering::Release) != 1 {
             return;
         }
@@ -275,25 +228,8 @@ impl TyrusString {
         Ok(())
     }
 
-    // `buffer_layout` went away with the last caller. The layout is stated
-    // once now, as `HEADER + bytes` at the allocation site, because freeing
-    // through `libc` needs no size, which is exactly what lets the release
-    // take a bare pointer.
-
-    /// Bytes reserved before the text for the reference count.
-    ///
-    /// Eight rather than four, so the text starts aligned and the arithmetic
-    /// linking a text pointer to its count is a single constant that the
-    /// generated code can share verbatim.
     pub const HEADER: usize = 8;
 
-    /// The reference count belonging to an owned buffer.
-    ///
-    /// # Safety
-    ///
-    /// The value must own a heap buffer, a static or borrowed one has no
-    /// header, and reading eight bytes before a literal in `.rodata` is a read
-    /// of whatever the linker put there.
     unsafe fn reference_count(&self) -> &AtomicU32 {
         debug_assert!(self.is_owned(), "only an owned buffer carries a count");
         // SAFETY: `from_str_owned` allocated `HEADER + len` and returned the
@@ -301,24 +237,10 @@ impl TyrusString {
         unsafe { &*self.ptr.sub(Self::HEADER).cast::<AtomicU32>() }
     }
 
-    /// Allocates a buffer with its reference count, returning the text pointer.
-    ///
-    /// The one allocation site for owned text. The generated code reaches it
-    /// through `tyrus_string_alloc` rather than reproducing the layout, so the
-    /// header's size and the count's initial value are stated once.
     pub fn alloc_buffer(bytes: usize) -> *mut u8 {
         if bytes == 0 {
-            // Nothing to own, and a zero-sized allocation is undefined. The
-            // empty string is static everywhere else too.
             return std::ptr::null_mut();
         }
-        // `malloc` rather than `std::alloc::alloc`, because freeing
-        // through the latter requires handing back the same `Layout`, that is,
-        // knowing the length. Releasing from a bare pointer is what lets the
-        // generated code pass one, which is in turn what lets LLVM recognize
-        // the pair as an allocation and its free, and delete both when the
-        // buffer is never read. The alignment `malloc` guarantees already
-        // exceeds what the count needs.
         let allocation = unsafe { malloc(Self::HEADER + bytes) }.cast::<u8>();
         if allocation.is_null() {
             std::alloc::handle_alloc_error(
@@ -353,21 +275,6 @@ impl TyrusString {
         unsafe { free(text.sub(Self::HEADER) as *mut core::ffi::c_void) };
     }
 
-    /// Another value over the same buffer, sharing rather than copying it.
-    ///
-    /// This is what replaced "a clone allocates and copies": strings are
-    /// immutable, so two values over one buffer can never disagree, and the
-    /// only reason a copy was ever needed is that two owners would have freed
-    /// it twice. A count answers that directly.
-    ///
-    /// A value that owns nothing has to be *copied*, not aliased, and the
-    /// reason is a distinction this representation deliberately does not draw.
-    /// A literal in `.rodata` is immortal and could be aliased safely; a borrow
-    /// of someone else's buffer cannot, because the caller asking to share is
-    /// asking for something it may keep after the source is gone. Both have the
-    /// ownership bit clear and nothing tells them apart, so the safe answer is
-    /// the one that is always right, which is also exactly what a clone cost
-    /// before, so nothing regressed to buy the owned case its increment.
     pub fn share(&self) -> Self {
         if !self.is_owned() {
             // SAFETY: a non-owned value's buffer is live for this call, which
@@ -377,9 +284,6 @@ impl TyrusString {
         }
         // SAFETY: ownership was just checked.
         let count = unsafe { self.reference_count() };
-        // `Relaxed` is enough to *add* a reference: the thread doing so already
-        // holds one, so the buffer cannot be freed underneath it, and no other
-        // memory is being published by the increment.
         let previous = count.fetch_add(1, Ordering::Relaxed);
         assert!(
             previous < u32::MAX,
@@ -403,16 +307,6 @@ impl TyrusString {
         u64::from(self.bytes) | (u64::from(self.chars) << 32)
     }
 
-    /// A compiler-known literal, for the fixed messages the runtime hands back.
-    ///
-    /// [`from_static`](Self::from_static) is fallible only because a buffer can
-    /// exceed [`MAX_BYTE_LEN`], which no literal in this codebase comes near.
-    /// Spelling that out at every call site buried the message in ceremony, so
-    /// the impossible case is named once, here.
-    ///
-    /// # Panics
-    ///
-    /// If the text is longer than two gibibytes, which no literal is.
     pub fn literal(text: &'static str) -> Self {
         Self::from_static(text).expect("a literal is far below the length limit")
     }
@@ -520,10 +414,6 @@ impl TyrusString {
         Self::from_bytes(unsafe { std::slice::from_raw_parts(ptr, bytes) })
     }
 
-    /// Builds the value from the buffer's bytes.
-    ///
-    /// The whole of this crate's logic lives here, over a plain slice, where
-    /// the verifier can reach it.
     #[inline]
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let (bytes_field, chars_field) = Self::length_fields(bytes)?;
@@ -534,8 +424,6 @@ impl TyrusString {
         })
     }
 
-    /// The two length fields for a buffer, or `None` when it is too long to
-    /// describe without overwriting the ownership bit.
     #[inline]
     fn length_fields(bytes: &[u8]) -> Option<(u32, u32)> {
         if bytes.len() > MAX_BYTE_LEN {
@@ -547,31 +435,21 @@ impl TyrusString {
         ))
     }
 
-    // `into_owned` went with `from_owned`: claiming ownership of a buffer is
-    // no longer a bit to set, it is a reference to hold, and the only way to
-    // hold one is to have allocated it.
-
-    /// The number of characters, in constant time. This is what `length`
-    /// returns, and reading it is the point of the whole representation.
     #[inline]
     pub fn char_len(&self) -> usize {
         self.chars as usize
     }
 
-    /// The number of UTF-8 bytes, in constant time.
     #[inline]
     pub fn byte_len(&self) -> usize {
         (self.bytes & !OWNED) as usize
     }
 
-    /// Whether this value is responsible for freeing the buffer.
     #[inline]
     pub fn is_owned(&self) -> bool {
         self.bytes & OWNED != 0
     }
 
-    /// The raw pointer, for code that already knows the length. This is *not* a
-    /// C string: use [`to_c_string`](Self::to_c_string) for that.
     pub fn as_raw_ptr(&self) -> *const u8 {
         self.ptr
     }
@@ -582,8 +460,6 @@ impl TyrusString {
     ///
     /// The buffer must still be live.
     pub unsafe fn as_bytes(&self) -> &[u8] {
-        // `from_raw_parts` requires a non-null pointer even for an empty slice,
-        // and [`null`](Self::null) is a value callers do read lengths off.
         if self.ptr.is_null() {
             return &[];
         }
@@ -619,7 +495,6 @@ impl TyrusString {
     }
 }
 
-/// Convenience for the FFI side, which speaks `*const c_char`.
 impl TyrusString {
     /// A string over a C-owned buffer, given its length.
     ///

@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Runtime calls of `AvlTree`, `SortedSet`, `SkipList`, and `SortedMap`.
     pub(super) fn emit_sorted_container_call(
         &mut self,
         target: &str,
@@ -49,7 +48,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedSet.new(element_size, compare) -> *mut TyrusSortedSet
             tyrus_core::algorithm::SORTED_SET_NEW_TARGET => {
                 let elem_ty = element_type.ok_or_else(|| {
                     "error: `SortedSet` requires a type argument like `SortedSet<i32>()`"
@@ -77,7 +75,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SkipList.new(element_size, compare) -> *mut TyrusSkipList
             tyrus_core::algorithm::SKIP_LIST_NEW_TARGET => {
                 let elem_ty = element_type.ok_or_else(|| {
                     "error: `SkipList` requires a type argument like `SkipList<i32>()`".to_string()
@@ -104,7 +101,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedMap.new(key_size, value_size, compare) -> *mut TyrusSortedMap
             tyrus_core::algorithm::SORTED_MAP_NEW_TARGET => {
                 let key_ty = element_type.ok_or_else(|| {
                     "error: `SortedMap` requires type arguments like `SortedMap<i32, string>()`"
@@ -139,7 +135,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Ordered tree insert(key) -> void
             tyrus_core::algorithm::AVL_TREE_INSERT_TARGET
             | tyrus_core::algorithm::RED_BLACK_TREE_INSERT_TARGET
             | tyrus_core::algorithm::SPLAY_TREE_INSERT_TARGET
@@ -171,7 +166,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // Ordered tree contains(key) -> bool
             tyrus_core::algorithm::AVL_TREE_CONTAINS_TARGET
             | tyrus_core::algorithm::RED_BLACK_TREE_CONTAINS_TARGET
             | tyrus_core::algorithm::SPLAY_TREE_CONTAINS_TARGET
@@ -208,7 +202,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Ordered tree len() -> usize
             tyrus_core::algorithm::AVL_TREE_LEN_TARGET
             | tyrus_core::algorithm::RED_BLACK_TREE_LEN_TARGET
             | tyrus_core::algorithm::SPLAY_TREE_LEN_TARGET
@@ -239,7 +232,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Ordered tree isEmpty() -> bool
             tyrus_core::algorithm::AVL_TREE_IS_EMPTY_TARGET
             | tyrus_core::algorithm::RED_BLACK_TREE_IS_EMPTY_TARGET
             | tyrus_core::algorithm::SPLAY_TREE_IS_EMPTY_TARGET
@@ -272,7 +264,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedSet insert(item) -> bool
             tyrus_core::algorithm::SORTED_SET_INSERT_TARGET
             | tyrus_core::algorithm::SORTED_SET_REMOVE_TARGET
             | tyrus_core::algorithm::SORTED_SET_CONTAINS_TARGET => {
@@ -306,7 +297,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedSet min()/max() -> T?
             tyrus_core::algorithm::SORTED_SET_MIN_TARGET
             | tyrus_core::algorithm::SORTED_SET_MAX_TARGET => {
                 if args.len() != 1 {
@@ -328,7 +318,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedSet len() -> usize
             tyrus_core::algorithm::SORTED_SET_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -346,7 +335,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedSet isEmpty() -> bool
             tyrus_core::algorithm::SORTED_SET_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -364,7 +352,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedSet clear() -> void
             tyrus_core::algorithm::SORTED_SET_CLEAR_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `clear` expects 0 arguments".into());
@@ -377,7 +364,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // SkipList insert(item) -> bool
             tyrus_core::algorithm::SKIP_LIST_INSERT_TARGET
             | tyrus_core::algorithm::SKIP_LIST_REMOVE_TARGET
             | tyrus_core::algorithm::SKIP_LIST_CONTAINS_TARGET => {
@@ -411,7 +397,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SkipList min()/max() -> T?
             tyrus_core::algorithm::SKIP_LIST_MIN_TARGET
             | tyrus_core::algorithm::SKIP_LIST_MAX_TARGET => {
                 if args.len() != 1 {
@@ -433,7 +418,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SkipList len() -> usize
             tyrus_core::algorithm::SKIP_LIST_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -451,7 +435,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SkipList isEmpty() -> bool
             tyrus_core::algorithm::SKIP_LIST_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -469,7 +452,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SkipList clear() -> void
             tyrus_core::algorithm::SKIP_LIST_CLEAR_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `clear` expects 0 arguments".into());
@@ -481,7 +463,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // SortedMap set(key, value) -> void
             tyrus_core::algorithm::SORTED_MAP_SET_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `set` expects 2 arguments".into());
@@ -511,7 +492,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // SortedMap get(key) -> V?
             tyrus_core::algorithm::SORTED_MAP_GET_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `get` expects 1 argument".into());
@@ -534,7 +514,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedMap has(key)/delete(key) -> bool
             tyrus_core::algorithm::SORTED_MAP_HAS_TARGET
             | tyrus_core::algorithm::SORTED_MAP_DELETE_TARGET => {
                 if args.len() != 2 {
@@ -564,7 +543,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedMap min()/max() -> K?
             tyrus_core::algorithm::SORTED_MAP_MIN_TARGET
             | tyrus_core::algorithm::SORTED_MAP_MAX_TARGET => {
                 if args.len() != 1 {
@@ -586,7 +564,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedMap len() -> usize
             tyrus_core::algorithm::SORTED_MAP_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -604,7 +581,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedMap isEmpty() -> bool
             tyrus_core::algorithm::SORTED_MAP_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -622,7 +598,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SortedMap clear() -> void
             tyrus_core::algorithm::SORTED_MAP_CLEAR_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `clear` expects 0 arguments".into());

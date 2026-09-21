@@ -27,21 +27,12 @@ const BASE64URL_ALPHABET: &[u8; 64] =
 const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
 
-/// Longest spelling of any `i64` in any supported base: 64 binary digits and a
-/// sign.
 pub const RADIX_MAX_LEN: usize = 65;
 
-/// Joins byte pairs into UTF-16 code units in the requested byte order.
-///
-/// Returns `None` for an odd byte count: half a code unit is malformed input,
-/// not something to pad or drop.
 pub fn utf16_from_bytes(bytes: &[u8], little_endian: bool) -> Option<Vec<u16>> {
     if !bytes.len().is_multiple_of(2) {
         return None;
     }
-    // `as_chunks` gives `[u8; 2]` directly, which is what `from_le_bytes` and
-    // `from_be_bytes` take: the pair's length is in the type, so there is no
-    // indexing left to bounds-check. The remainder is empty by the guard above.
     Some(
         bytes
             .as_chunks::<2>()
@@ -58,8 +49,6 @@ pub fn utf16_from_bytes(bytes: &[u8], little_endian: bool) -> Option<Vec<u16>> {
     )
 }
 
-/// Decodes UTF-16 code units. The strict form returns `None` for an unpaired
-/// surrogate; the lossy form replaces each one with U+FFFD.
 pub fn decode_utf16(units: &[u16], lossy: bool) -> Option<String> {
     let decoded = std::char::decode_utf16(units.iter().copied());
     if lossy {
@@ -73,7 +62,6 @@ pub fn decode_utf16(units: &[u16], lossy: bool) -> Option<String> {
     }
 }
 
-/// Turns a buffer an encoder filled with ASCII into a `String`.
 fn ascii_string(mut buffer: Vec<u8>, written: Option<usize>) -> String {
     buffer.truncate(written.expect("the wrapper sizes the buffer for the input"));
     String::from_utf8(buffer).expect("every encoder writes ASCII")
@@ -87,8 +75,6 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-/// Writes the lowercase hexadecimal spelling of `bytes` into `out` and returns
-/// how many characters it wrote, or `None` when `out` is too short.
 pub fn hex_encode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
     let written = bytes.len().checked_mul(2)?;
     let out = out.get_mut(..written)?;
@@ -99,34 +85,24 @@ pub fn hex_encode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
     Some(written)
 }
 
-/// Encodes bytes as lowercase hexadecimal without a prefix.
 pub fn hex_encode(bytes: &[u8]) -> String {
-    // A slice holds at most `isize::MAX` bytes, so twice its length fits `usize`.
     let mut buffer = vec![0; bytes.len() * 2];
     let written = hex_encode_into(bytes, &mut buffer);
     ascii_string(buffer, written)
 }
 
-/// Decodes complete pairs of lowercase hexadecimal digits into `out` and
-/// returns how many bytes it wrote.
-///
-/// Returns `None` for odd length, a prefix, whitespace, uppercase digits, or
-/// any other byte, and when `out` is too short.
 pub fn hex_decode_into(text: &[u8], out: &mut [u8]) -> Option<usize> {
     if !text.len().is_multiple_of(2) {
         return None;
     }
     let count = text.len() / 2;
     let out = out.get_mut(..count)?;
-    // `as_chunks` gives `[u8; 2]` directly: the pair's length is in the type,
-    // so there is no indexing left to bounds-check.
     for (pair, byte) in text.as_chunks::<2>().0.iter().zip(out) {
         *byte = (hex_nibble(pair[0])? << 4) | hex_nibble(pair[1])?;
     }
     Some(count)
 }
 
-/// Decodes complete pairs of lowercase hexadecimal digits.
 pub fn hex_decode(text: &[u8]) -> Option<Vec<u8>> {
     let mut out = vec![0; text.len() / 2];
     let count = hex_decode_into(text, &mut out)?;
@@ -134,8 +110,6 @@ pub fn hex_decode(text: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Characters base64 needs for `len` bytes: four per full group, and for the
-/// last partial group either four (padded) or two or three (unpadded).
 pub fn base64_encoded_len(len: usize, url_safe: bool) -> usize {
     let full = len / 3 * 4;
     match (len % 3, url_safe) {
@@ -146,9 +120,6 @@ pub fn base64_encoded_len(len: usize, url_safe: bool) -> usize {
     }
 }
 
-/// Writes RFC 4648 base64 into `out`: the standard alphabet with mandatory `=`
-/// padding, or the URL-safe alphabet without padding. Returns how many
-/// characters it wrote, or `None` when `out` is too short.
 pub fn base64_encode_into(bytes: &[u8], url_safe: bool, out: &mut [u8]) -> Option<usize> {
     let alphabet = if url_safe {
         BASE64URL_ALPHABET
@@ -182,7 +153,6 @@ pub fn base64_encode_into(bytes: &[u8], url_safe: bool, out: &mut [u8]) -> Optio
     Some(written)
 }
 
-/// Encodes bytes as RFC 4648 base64.
 pub fn base64_encode(bytes: &[u8], url_safe: bool) -> String {
     let mut buffer = vec![0; base64_encoded_len(bytes.len(), url_safe)];
     let written = base64_encode_into(bytes, url_safe, &mut buffer);
@@ -202,21 +172,13 @@ fn base64_value(byte: u8, url_safe: bool) -> Option<u32> {
     })
 }
 
-/// Decodes the canonical form of one base64 variant, and only that form, into
-/// `out`. Returns how many bytes it wrote, or `None` for malformed input or
-/// when `out` is too short.
 pub fn base64_decode_into(bytes: &[u8], url_safe: bool, out: &mut [u8]) -> Option<usize> {
     let content: &[u8] = if url_safe {
-        // Unpadded alphabet: every length except `len % 4 == 1` is meaningful,
-        // and `=` is not part of the alphabet at all.
         if bytes.len() % 4 == 1 {
             return None;
         }
         bytes
     } else {
-        // Padded alphabet: the length is a multiple of 4 and padding, when
-        // present, fills the last group to 4 characters ("==" for 1 byte,
-        // "=" for 2).
         if !bytes.len().is_multiple_of(4) {
             return None;
         }
@@ -235,11 +197,7 @@ pub fn base64_decode_into(bytes: &[u8], url_safe: bool, out: &mut [u8]) -> Optio
     let mut buffer: u32 = 0;
     let mut bits: u32 = 0;
     for &byte in content {
-        // `=` has no alphabet value, so padding anywhere but the end is rejected
-        // here.
         let value = base64_value(byte, url_safe)?;
-        // Only the low `bits` bits are still pending; the rest were already
-        // written out, so dropping them keeps the shift inside `u32`.
         buffer = ((buffer << 6) | value) & 0x3fff;
         bits += 6;
         if bits >= 8 {
@@ -248,30 +206,23 @@ pub fn base64_decode_into(bytes: &[u8], url_safe: bool, out: &mut [u8]) -> Optio
             count += 1;
         }
     }
-    // Canonical encoding: the trailing bits that do not fill a byte must be
-    // zero, or the string smuggles extra information past the padding.
     if bits > 0 && buffer & ((1 << bits) - 1) != 0 {
         return None;
     }
     Some(count)
 }
 
-/// Decodes the canonical form of one base64 variant, and only that form.
 pub fn base64_decode(bytes: &[u8], url_safe: bool) -> Option<Vec<u8>> {
-    // Three bytes per four characters, plus room for a final partial group.
     let mut out = vec![0; bytes.len() / 4 * 3 + 3];
     let count = base64_decode_into(bytes, url_safe, &mut out)?;
     out.truncate(count);
     Some(out)
 }
 
-/// Characters base32 needs for `len` bytes: eight per started group.
 pub fn base32_encoded_len(len: usize) -> usize {
     len.div_ceil(5) * 8
 }
 
-/// Writes canonical uppercase RFC 4648 base32 with `=` padding into `out`.
-/// Returns how many characters it wrote, or `None` when `out` is too short.
 pub fn base32_encode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
     let written = base32_encoded_len(bytes.len());
     let out = out.get_mut(..written)?;
@@ -283,8 +234,6 @@ pub fn base32_encode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
         for &byte in chunk {
             buffer = (buffer << 8) | byte as u64;
         }
-        // Left-align the chunk into a `field`-bit window so the low pad bits
-        // stay zero: the encoding is canonical by construction.
         buffer <<= field - bits;
         for (index, symbol) in group.iter_mut().enumerate() {
             *symbol = if index < characters {
@@ -297,7 +246,6 @@ pub fn base32_encode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
     Some(written)
 }
 
-/// Encodes bytes as canonical uppercase RFC 4648 base32 with `=` padding.
 pub fn base32_encode(bytes: &[u8]) -> String {
     let mut buffer = vec![0; base32_encoded_len(bytes.len())];
     let written = base32_encode_into(bytes, &mut buffer);
@@ -312,9 +260,6 @@ fn base32_value(byte: u8) -> Option<u32> {
     }
 }
 
-/// Decodes canonical uppercase base32 with padding, and only that form, into
-/// `out`. Returns how many bytes it wrote, or `None` for malformed input or
-/// when `out` is too short.
 pub fn base32_decode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
     if bytes.is_empty() {
         return Some(0);
@@ -324,9 +269,6 @@ pub fn base32_decode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
     }
     let padding = bytes.iter().rev().take_while(|&&byte| byte == b'=').count();
     let content = &bytes[..bytes.len() - padding];
-    // Valid group sizes cover one byte (2 chars), two (4), three (5), four
-    // (7), and a full five-byte group (8). A padding count that leaves any
-    // other residue is malformed.
     if content.is_empty() || !matches!(content.len() % 8, 0 | 2 | 4 | 5 | 7) {
         return None;
     }
@@ -334,10 +276,7 @@ pub fn base32_decode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
     let mut buffer: u64 = 0;
     let mut bits: u32 = 0;
     for &byte in content {
-        // `=` has no alphabet value, so padding in the middle is rejected here.
         let value = base32_value(byte)?;
-        // Only the low `bits` bits are still pending; the rest were already
-        // written out, so dropping them keeps the shift inside `u64`.
         buffer = ((buffer << 5) | value as u64) & 0x1fff;
         bits += 5;
         if bits >= 8 {
@@ -352,28 +291,20 @@ pub fn base32_decode_into(bytes: &[u8], out: &mut [u8]) -> Option<usize> {
     Some(count)
 }
 
-/// Decodes canonical uppercase base32 with padding, and only that form.
 pub fn base32_decode(bytes: &[u8]) -> Option<Vec<u8>> {
-    // Five bytes per eight characters, plus room for a final partial group.
     let mut out = vec![0; bytes.len() / 8 * 5 + 5];
     let count = base32_decode_into(bytes, &mut out)?;
     out.truncate(count);
     Some(out)
 }
 
-/// Why a radix operation rejected its input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RadixFailure {
-    /// The base is not 2, 8, 10, or 16.
     InvalidBase,
-    /// The text is empty, carries a forbidden sign or prefix, or holds a digit
-    /// outside the base's lowercase alphabet.
     InvalidInput,
-    /// The digits spell a value outside the target integer type.
     Overflow,
 }
 
-/// Whether `base` is one of the supported radixes.
 pub fn valid_radix_base(base: i32) -> bool {
     matches!(base, 2 | 8 | 10 | 16)
 }
@@ -381,17 +312,12 @@ pub fn valid_radix_base(base: i32) -> bool {
 fn radix_digit(byte: u8, base: u32) -> Option<u32> {
     let value = match byte {
         b'0'..=b'9' => (byte - b'0') as u32,
-        // The canonical alphabet is lowercase: uppercase digits are rejected
-        // rather than silently normalized, the same rule `hex_decode` follows.
         b'a'..=b'f' => (byte - b'a' + 10) as u32,
         _ => return None,
     };
     (value < base).then_some(value)
 }
 
-/// Writes the spelling of a signed integer in base 2, 8, 10, or 16 into the
-/// tail of `out`, with lowercase digits and a leading `-` for negative values.
-/// Returns the index where the spelling starts; it runs to the end of `out`.
 pub fn radix_format_i64_into(
     value: i64,
     base: i32,
@@ -418,19 +344,12 @@ pub fn radix_format_i64_into(
     Ok(start)
 }
 
-/// Formats a signed integer in base 2, 8, 10, or 16 with lowercase digits and
-/// a leading `-` for negative values.
 pub fn radix_format_i64(value: i64, base: i32) -> Result<String, RadixFailure> {
     let mut buffer = [0u8; RADIX_MAX_LEN];
     let start = radix_format_i64_into(value, base, &mut buffer)?;
     Ok(String::from_utf8(buffer[start..].to_vec()).expect("radix digits are ASCII"))
 }
 
-/// Accumulates digits into a magnitude no larger than `limit`.
-///
-/// The digits are validated before any arithmetic, so text that is both
-/// malformed and too long reports the malformation: a stray character is the
-/// more actionable of the two answers.
 fn radix_magnitude(digits: &[u8], base: u32, limit: u64) -> Result<u64, RadixFailure> {
     if digits.is_empty() || !digits.iter().all(|&byte| radix_digit(byte, base).is_some()) {
         return Err(RadixFailure::InvalidInput);
@@ -445,8 +364,6 @@ fn radix_magnitude(digits: &[u8], base: u32, limit: u64) -> Result<u64, RadixFai
     })
 }
 
-/// Parses a signed integer. One leading `-` is allowed; `+`, prefixes,
-/// whitespace, separators, and uppercase digits are not.
 pub fn radix_parse_i64(text: &[u8], base: i32) -> Result<i64, RadixFailure> {
     if !valid_radix_base(base) {
         return Err(RadixFailure::InvalidBase);
@@ -455,8 +372,6 @@ pub fn radix_parse_i64(text: &[u8], base: i32) -> Result<i64, RadixFailure> {
     match text.split_first() {
         Some((b'-', digits)) => {
             let magnitude = radix_magnitude(digits, base, i64::MIN.unsigned_abs())?;
-            // `0 - magnitude` for every magnitude up to `2^63`, which is exactly
-            // `i64::MIN`: no intermediate positive value that would overflow.
             Ok(0i64.wrapping_sub_unsigned(magnitude))
         }
         Some((b'+', _)) => Err(RadixFailure::InvalidInput),
@@ -467,8 +382,6 @@ pub fn radix_parse_i64(text: &[u8], base: i32) -> Result<i64, RadixFailure> {
     }
 }
 
-/// Parses an unsigned integer. Any sign, prefix, whitespace, separator, or
-/// uppercase digit is rejected.
 pub fn radix_parse_u64(text: &[u8], base: i32) -> Result<u64, RadixFailure> {
     if !valid_radix_base(base) {
         return Err(RadixFailure::InvalidBase);

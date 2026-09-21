@@ -1,5 +1,3 @@
-//! Native double-ended queue runtime for `tyrus:algorithm`.
-
 use crate::tyrus_panic;
 use std::ffi::c_void;
 use std::ptr;

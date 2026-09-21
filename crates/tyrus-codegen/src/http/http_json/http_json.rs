@@ -1,13 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Reads one request channel into its declared schema.
-    ///
-    /// `channel` is the route field the values came from (`body`, `params`,
-    /// `query`, `headers` or `cookies`). It decides two things: which parser
-    /// reads the document, because only `body` is JSON written by the sender
-    /// while the rest is text the runtime collected, and which channel a
-    /// rejection names, so `?limit=x` no longer reports an invalid body.
     pub(super) fn emit_http_schema_request_from_json(
         &mut self,
         name: &str,
@@ -17,8 +10,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<StructValue<'ctx>, String> {
         let schema_type = Type::Named(name.to_string());
         let invalid_message = http_invalid_channel_message(channel);
-        // Read in declared order, the order a rejected request's fields are
-        // reported in, and written to wherever each field is stored.
         let fields = self
             .declared_fields_with_index(&schema_type)
             .ok_or_else(|| format!("error: unknown HTTP request schema `{name}`"))?;
@@ -55,14 +46,6 @@ impl<'ctx> Codegen<'ctx> {
             400,
             &invalid_message,
         );
-        // Only the body is checked for fields the schema does not declare.
-        //
-        // The body is written by the sender for this route, so an unexpected
-        // field there is worth refusing. The other channels are not: every
-        // request carries `host`, `user-agent` and `accept` whether the schema
-        // mentions them or not, and a browser adds cookies of its own. Applying
-        // the same rule to them rejected every request a real client sends, so
-        // a `headers` schema could not be used at all.
         if channel == "body" {
             let known_fields = fields
                 .iter()
@@ -130,9 +113,6 @@ impl<'ctx> Codegen<'ctx> {
             .map(|value| value.into_struct_value())
     }
 
-    // The JSON field emitters take the document, the response and the
-    // description of one field; the shape is the refactor's business, not
-    // this phase's.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_http_json_field(
         &mut self,
@@ -167,12 +147,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(llvm_type, "http.json.out")
             .unwrap();
-        // Zeroed before the read, because a read that fails is not required to
-        // have written anything. The rejection path releases the value it was
-        // handed, and releasing an unwritten slot frees whatever the stack
-        // happened to hold there. That was a remotely reachable crash: a body
-        // with one field of the wrong type could take the server down, and
-        // whether it did depended on what was left on the stack.
         self.builder
             .build_store(out, llvm_type.const_zero())
             .map_err(|error| error.to_string())?;
@@ -216,9 +190,6 @@ impl<'ctx> Codegen<'ctx> {
                 )?;
                 return Ok(value);
             }
-            // A discriminated union is read the same way here as it is by
-            // `fromJson`: one reader, so a body and a `Type.fromJson` of the
-            // same interface cannot disagree about what the wire may say.
             Type::Union(variants) => {
                 let variants = variants.clone();
                 let (out, status) =
@@ -297,14 +268,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
-    /// Reads an enum field and refuses a value that is not a declared member.
-    ///
-    /// The membership check is the whole point. Without it the wire could hand
-    /// the program a `Role` holding `99`, which is not any member the program
-    /// declared: every `switch` over it would fall through, and the invariant
-    /// the enum exists to state would have been broken by a stranger. A value
-    /// outside the set is refused exactly like a value of the wrong type,
-    /// answering `400` and naming the field.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_http_json_enum_field(
         &mut self,
@@ -329,9 +292,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(llvm_type, "http.json.enum.out")
             .map_err(|error| error.to_string())?;
-        // Zeroed for the same reason as every other field slot, and for one
-        // more: the membership comparison below reads this value whether or not
-        // the read succeeded, and comparing a string means dereferencing it.
         self.builder
             .build_store(out, llvm_type.const_zero())
             .map_err(|error| error.to_string())?;
@@ -364,9 +324,6 @@ impl<'ctx> Codegen<'ctx> {
             .get(enum_name)
             .map(|info| info.members.clone())
             .unwrap_or_default();
-        // Starts at "not a member" and turns true on the first match, so an
-        // enum with no members at all refuses everything rather than accepting
-        // everything. That is the safe direction for an empty set.
         let mut is_member = self.context.bool_type().const_zero();
         for (member, literal) in &members {
             let declared = self.emit_expr_as(literal, repr).map_err(|error| {
@@ -402,9 +359,6 @@ impl<'ctx> Codegen<'ctx> {
                 .build_or(is_member, matches, "http.json.enum.any")
                 .map_err(|error| error.to_string())?;
         }
-        // A read that already failed keeps its own status: "the field is not a
-        // string" and "the string is not a member" are different mistakes, and
-        // the first one is the more accurate of the two to report.
         let membership_status = self
             .builder
             .build_select(
@@ -446,12 +400,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
-    /// Reads a field the schema marks optional.
-    ///
-    /// Three outcomes rather than two: present, absent, and wrong. Absent is
-    /// the one the required path has no room for, and conflating it with wrong
-    /// is what made an optional field impossible to express, a schema could
-    /// only demand a value or not mention it at all.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_http_json_optional_field(
         &mut self,
@@ -480,9 +428,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(inner_llvm, "http.json.optional.out")
             .map_err(|error| error.to_string())?;
-        // Zeroed like every other field slot: an absent or malformed field
-        // leaves nothing written here, and what follows must not read it as a
-        // value it owns.
         self.builder
             .build_store(out, inner_llvm.const_zero())
             .map_err(|error| error.to_string())?;
@@ -536,8 +481,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(is_present, present_bb, missing_check_bb)
             .map_err(|error| error.to_string())?;
 
-        // Status 1 is the runtime's "no such field", which for an optional
-        // field is an answer rather than a failure.
         self.builder.position_at_end(missing_check_bb);
         let is_absent = self
             .builder
@@ -631,16 +574,10 @@ impl<'ctx> Codegen<'ctx> {
             current_value,
             invalid_message,
         )?;
-        // The rejection returns, so what follows belongs to the accepted path.
         self.builder.position_at_end(ok_bb);
         Ok(())
     }
 
-    /// Answers the request as a rejected one, from whichever block the caller
-    /// is positioned in, and returns out of the wrapper.
-    ///
-    /// Everything the channel has built so far is released here, because this
-    /// path leaves the wrapper and nothing downstream will.
     pub(super) fn emit_http_json_rejection(
         &mut self,
         document: PointerValue<'ctx>,
@@ -757,13 +694,7 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         value: StructValue<'ctx>,
     ) -> Result<StructValue<'ctx>, String> {
-        // HTTP responses and `toJson()` must answer the same serialization
-        // question. Keeping the object walk here used to duplicate optional
-        // handling, field ordering, nested values, arrays, enums and unions.
-        // The automatic encoder is now the single writer for both surfaces.
         let body = self.emit_automatic_json_encode(value, &Type::Named(name.to_string()), false)?;
-        // A serialization failure comes back as the null string, so the check
-        // reads the value's own pointer.
         let valid_body = self
             .builder
             .build_not(self.string_is_null(body)?, "http.json.body.valid")
@@ -814,19 +745,11 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_string_release(text)?;
             return Ok(());
         }
-        // An enum travels as the value it is: a member declared `"admin"` is the
-        // JSON string `"admin"`, one declared `0` is the number `0`. Handled
-        // before the object branch below, which would otherwise try to encode
-        // an enum as if it had fields.
         if let Type::Named(name) = transparent_codegen_type(ty) {
             if let Some(repr) = self.http_schema_enum_repr(name) {
                 return self.emit_http_json_builder_add(builder, field, value, &repr);
             }
         }
-        // A discriminated union, an inline object and a literal field are all
-        // shapes the automatic JSON encoder already writes. Routing them there
-        // keeps one encoder for both `toJson()` and an HTTP response, which is
-        // the whole point of the shared builder.
         if matches!(
             transparent_codegen_type(ty),
             Type::Union(_) | Type::Object(_) | Type::Lit(_)

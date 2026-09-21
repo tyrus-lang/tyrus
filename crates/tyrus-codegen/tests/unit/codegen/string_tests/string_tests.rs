@@ -61,9 +61,6 @@ pub(super) fn releases_every_owned_temporal_string_result() {
 
 #[test]
 pub(super) fn split_at_clones_string_elements_into_both_halves() {
-    // Shares codegen with `.slice()`: a raw byte copy would only duplicate
-    // each `string` pointer, corrupting memory once both halves and their
-    // shared source try to free the same allocation.
     let source = r#"
         function main() {
             const words: string[] = ["a", "b", "c", "d"];
@@ -145,18 +142,6 @@ pub(super) fn clones_the_string_element_of_a_returned_owned_tuple() {
 
 #[test]
 pub(super) fn reassigning_a_mutable_string_in_a_loop_emits_a_runtime_release_check() {
-    // `prepare_owned_native_assignment` decides whether to release a
-    // binding's previous value exactly once, at the single point in the AST
-    // where an `Assign` statement compiles, correct for two separate
-    // statements in straight-line code, but a loop compiles the same
-    // `Assign` once and executes it many times, so a static decision can
-    // never see what a *prior runtime iteration* of that store produced.
-    // Every reassignment leaked but the last. Closed by giving a
-    // `let`-declared `string` its own runtime ownership bit
-    // (`mutable_string_ownership`), read and rewritten on every
-    // reassignment: this asserts the fix at the IR level, a conditional
-    // branch guarding the release, not a decision baked in once at compile
-    // time.
     let source = r#"
         function main() {
             let s: string = "";
@@ -355,9 +340,6 @@ pub(super) fn accepts_const_string_local_from_owned_function_return() {
 
 #[test]
 pub(super) fn consecutive_string_literals_fold_into_a_single_printf_call() {
-    // `print("a", "b", "c")` must compile to one static string and one
-    // `printf` call for the literal run, not one call per literal plus one
-    // per separating space (five calls, the naive count).
     let source = r#"const main = (): void => { print("a", "b", "c"); };"#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
@@ -371,8 +353,6 @@ pub(super) fn consecutive_string_literals_fold_into_a_single_printf_call() {
     );
     assert_eq!(
         ir.matches("@print.str").count(),
-        // One global-constant definition for the folded run, plus one
-        // reference to it in the single `printf` call.
         2,
         "expected exactly one printf call for the whole folded literal run"
     );
@@ -400,10 +380,6 @@ pub(super) fn emits_runtime_string_concatenation() {
     compile(&program, "concat_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // Concatenation is two `memcpy`s into one buffer whose size is the sum of
-    // two lengths the values already carry. What this replaced called `strlen`
-    // on both operands to learn those sizes, then walked both buffers again
-    // through `strcpy` and `strcat`, four traversals to copy two strings.
     assert!(
         ir.contains("@llvm.memcpy"),
         "expected the concatenation to copy by length:\n{ir}"
@@ -433,8 +409,6 @@ pub(super) fn emits_runtime_string_for_template_literal() {
     compile(&program, "template_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // Joined in one pass: the parts carry their lengths, so there is nothing
-    // to measure and no format string to walk.
     assert!(ir.contains("@llvm.memcpy"));
     assert!(ir.contains("@tyrus_string_alloc"));
     for absent in ["@snprintf", "@calloc"] {
@@ -448,9 +422,6 @@ pub(super) fn emits_runtime_string_for_template_literal() {
 
 #[test]
 pub(super) fn interpolates_wide_and_unsigned_primitives_as_strings() {
-    // Wide and unsigned integers, `boolean` and floats must each be rendered to
-    // a string (not passed as raw `%d`/`%lld` varargs, which would mis-size a
-    // 128-bit value and corrupt the remaining arguments).
     let source = r#"
         const main = (): void => {
             const a: u128 = 42;
@@ -470,8 +441,6 @@ pub(super) fn interpolates_wide_and_unsigned_primitives_as_strings() {
     compile(&program, "template_wide", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // Every interpolated scalar goes through a string formatter, so the format
-    // string only ever uses `%s` placeholders.
     assert!(ir.contains("tyrus_format_u128"));
     assert!(ir.contains("tyrus_format_i128"));
     assert!(ir.contains("tyrus_format_f64"));
@@ -555,13 +524,10 @@ pub(super) fn emits_native_string_methods() {
     ] {
         assert!(ir.contains(symbol), "missing native call `{symbol}`");
     }
-    // `length` and `+` are not calls at all any more: the count is a field of
-    // the value, and concatenation is emitted inline as two `memcpy`s.
     assert!(
         ir.contains("tyrus_string_concat"),
         "`.concat()` is still a runtime call:\n{ir}"
     );
-    // `length` is not a call at all any more: the count is a field of the value.
     assert!(
         !ir.contains("tyrus_string_len"),
         "`length` should read the character count from the value:\n{ir}"
@@ -669,8 +635,6 @@ pub(super) fn env_startup_releases_owned_strings_used_only_for_validation() {
 
 #[test]
 pub(super) fn a_string_switch_is_unaffected_by_the_jump_table() {
-    // Text has no ordinal to switch on; the chain of comparisons is the only
-    // form available and must survive untouched.
     let source = r#"
         function classify(s: string): i32 {
             switch (s) {
@@ -688,9 +652,6 @@ pub(super) fn a_string_switch_is_unaffected_by_the_jump_table() {
 
 #[test]
 pub(super) fn a_ternary_over_strings_keeps_its_branches() {
-    // A `select` over two owned strings would move an allocation without
-    // anyone deciding which arm owned it, so text stays on the branching form
-    // where the existing ownership bookkeeping runs.
     let source = r#"
         function label(n: i32): string {
             const a = "left";
@@ -719,9 +680,6 @@ pub(super) fn string_count_reads_the_length_field_or_calls_count_occurrences() {
     compile(&program, "string_count_ir", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // Argument-less `count()` counts code points, like `length`, and reads
-    // the count off the value instead of calling anything, which is why the
-    // runtime helper no longer appears.
     assert!(
         !ir.contains("@tyrus_string_len("),
         "`count()` should read the character count from the value:\n{ir}"
@@ -947,10 +905,6 @@ pub(super) fn a_string_literal_is_never_owned() {
     }
 }
 
-/// The value the generated code describes has to be the one the runtime reads:
-/// two fields, a pointer and a single word. Written as three fields it still
-/// verifies and still links, and silently drops the character count on every
-/// call, so the shape is pinned here rather than trusted.
 #[test]
 pub(super) fn a_string_is_two_fields_wide_as_the_c_abi_requires() {
     let context = Context::create();

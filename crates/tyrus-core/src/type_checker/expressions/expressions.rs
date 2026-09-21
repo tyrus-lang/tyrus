@@ -9,10 +9,6 @@ mod literals;
 #[path = "unary/unary.rs"]
 mod unary;
 impl TypeChecker {
-    /// A bare literal type (`"active"`, `42`, `true`) as a standalone annotation
-    /// on a binding or parameter pins the value to a single constant, which the
-    /// value already is, so it is rejected. Literal types stay valid inside a
-    /// union (`"a" | "b"`) and object fields (tagged unions), which are not bare.
     pub(super) fn reject_bare_literal_annotation(&mut self, ty: &Type, subject: Option<&str>) {
         let resolved = match ty {
             Type::Named(name) => self
@@ -34,10 +30,6 @@ impl TypeChecker {
         }
     }
 
-    /// The type of an expression, asked outside the scope that declares its names,
-    /// a loop condition is inspected here after the loop scope is gone, and the
-    /// `for` binding it mentions no longer resolves. The question is a query, not a
-    /// check, so whatever it complained about is discarded.
     pub(super) fn probe_expr(&mut self, expr: &Expr) -> ValueType {
         let reported = self.diagnostics.len();
         let ty = self.check_expr(expr);
@@ -50,8 +42,6 @@ impl TypeChecker {
     }
 
     pub(super) fn check_expr_as(&mut self, expr: &Expr, expected: &Type) -> ValueType {
-        // Resolve an alias name (e.g. `Keys = keyof T` → a literal union) so a
-        // literal expression can be matched against the literal type it names.
         let resolved = match expected {
             Type::Named(name) => self
                 .type_aliases
@@ -60,9 +50,6 @@ impl TypeChecker {
                 .unwrap_or_else(|| expected.clone()),
             _ => expected.clone(),
         };
-        // A function that throws is refused where the function type it is used
-        // as does not declare what it throws: whoever calls a value of that type
-        // is never told to handle it.
         if matches!(
             transparent_type(&resolved),
             Type::Function { .. } | Type::GenericFunction { .. }
@@ -92,12 +79,6 @@ impl TypeChecker {
                 );
             }
         }
-        // Hooked on the expected type rather than on the `cors(...)` call site so
-        // that `const cors: CorsOptions = { ... }` is checked too: the example
-        // that names the value is the one a program is most likely to copy.
-        // Through the `?`: `fetch`'s options parameter is `FetchOptions?`, and
-        // without looking past it the literal is compared to an optional and
-        // the named branch below never runs.
         let resolved_named = match transparent_type(&resolved) {
             Type::Optional(inner) => (**inner).clone(),
             other => other.clone(),
@@ -106,11 +87,6 @@ impl TypeChecker {
             if name == "CorsOptions" {
                 self.check_http_cors_literals(fields);
             }
-            // Hooked on the expected type rather than on the call, so it
-            // reaches `fetch(url, { method })` and `fetch.post(url, { method })`
-            // alike. Worth its own message because a reader arriving from the
-            // web `fetch` will write it, and the generic "unknown property"
-            // would leave them looking for a spelling rather than a verb.
             if name == "FetchOptions" {
                 if let Some((_, value)) = fields.iter().find(|(field, _)| field == "method") {
                     self.error_at_with_help(
@@ -124,10 +100,6 @@ impl TypeChecker {
                 }
             }
         }
-        // A `char` is written as a string literal of exactly one Unicode scalar
-        // value: `const letter: char = 'A';`. The annotation is what makes it a
-        // `char`, the quotes carry no meaning, so `"A"` reads the same. A
-        // literal of any other length is not a character.
         if matches!(transparent_type(&resolved), Type::Char) {
             if let ExprKind::StrLit(text) = expr.kind() {
                 let mut characters = text.chars();
@@ -152,11 +124,6 @@ impl TypeChecker {
                 return ValueType::Known(resolved.clone());
             }
         }
-        // An array literal whose elements are each a member of the expected
-        // element union is an array of that union. Without pushing the
-        // annotation down, the elements unify on their own to `string` and
-        // `const arr: Status[] = ["active", "pending"]` was rejected, valid
-        // TypeScript, and the natural way to write a table of states.
         if let Type::Array(element) = transparent_type(&resolved) {
             if matches!(transparent_type(element), Type::Union(_)) {
                 if let ExprKind::ArrayLit(values) = expr.kind() {
@@ -179,15 +146,6 @@ impl TypeChecker {
                 }
             }
         }
-        // A ternary whose branches are each a member of the expected union is
-        // that union. Without pushing the annotation down, the two branches
-        // unify on their own to `string`, a type no literal union accepts,
-        // and `const s: Status = flag ? "active" : "pending"` was rejected even
-        // though each branch names a variant.
-        //
-        // Checking the branches against the annotation also moves the
-        // diagnostic to where the cause is: a bad branch is now reported on
-        // that branch, not on the binding it was being assigned to.
         if matches!(transparent_type(&resolved), Type::Union(_)) {
             if let ExprKind::Ternary {
                 cond,
@@ -211,8 +169,6 @@ impl TypeChecker {
                 return ValueType::Known(resolved.clone());
             }
         }
-        // A literal expression matching a member of a literal union is typed as
-        // the union, so `const c: "a" | "b" = "a"` (and `keyof T` results) assign.
         if let Type::Union(variants) = transparent_type(&resolved) {
             if variants
                 .iter()
@@ -221,8 +177,6 @@ impl TypeChecker {
                 return ValueType::Known(resolved.clone());
             }
         }
-        // An object literal checked against a dynamic map types each value
-        // against the map's value type; the keys become dynamic string keys.
         if let (
             Type::Map(_, value_ty),
             Expr {
@@ -251,10 +205,6 @@ impl TypeChecker {
                 return parsed;
             }
         }
-        // A fixed-length array literal checked against a tuple type is typed
-        // positionally: each element is checked against the matching tuple slot
-        // (recursing into nested tuples and propagating mismatches), so hover
-        // and inference report `[i32, string]` instead of `integer literal[]`.
         if let (
             Expr {
                 kind: ExprKind::ArrayLit(values),
@@ -288,11 +238,6 @@ impl TypeChecker {
                 }
             }
         }
-        // An object literal assigned to an interface must pass that interface's
-        // field contexts down to its values. This preserves string literal
-        // unions inside nested arrays: without it, `{ methods: ["GET"] }`
-        // inferred `methods` as `string[]` before the `CorsOptions` contract
-        // could check its element literals.
         if let (
             Expr {
                 kind: ExprKind::ObjectLit(values),
@@ -355,14 +300,6 @@ impl TypeChecker {
             self.validate_object_literal_decorators(expected_ty, fields);
         }
         let ordinal = self.expressions.len() as u32;
-        // An integer literal checked against an integer type reports *that*
-        // type to the editor instead of the pending "integer literal" kind:
-        // the expected type is what the binding actually gets, so a hover or
-        // an inlay hint reading `integer literal` would be noise. Only the
-        // recorded string changes here, the value type returned to the rest
-        // of the checker is untouched. Same motivation as the tuple case
-        // above, which types positionally so hover reads `[i32, string]`
-        // rather than `integer literal[]`.
         let recorded = match (&ty, expected) {
             (ValueType::IntegerLiteral, Some(expected_ty))
                 if is_integer_type(transparent_type(expected_ty)) =>
@@ -385,25 +322,14 @@ impl TypeChecker {
         result
     }
 
-    /// `expected` is the type the surrounding context requires, when it has
-    /// one, the annotation on a binding, a parameter type, a return type. It
-    /// is only consulted by the arms that cannot type themselves without it;
-    /// everything else types bottom-up and is checked against the context by
-    /// the caller.
     pub(super) fn check_expr_kind(&mut self, expr: &Expr, expected: Option<&Type>) -> ValueType {
-        // `styleText(...)` and `styleText.a.b(...)` are recognized by shape and
-        // always produce a `string`; intercept before the generic call paths.
         if let Some(styled) = self.check_style_text(expr) {
             return styled;
         }
-        // `figlet(text, "font"?)` is likewise recognized by shape.
         if let Some(rendered) = self.check_figlet(expr) {
             return rendered;
         }
         match expr.kind() {
-            // Calling the result of an expression. The callee has to be a
-            // function value; there is no name to look a signature up by, so
-            // its type is the whole contract.
             ExprKind::CallValue {
                 callee,
                 type_args,
@@ -489,9 +415,6 @@ impl TypeChecker {
             | ExprKind::Typeof { .. } => self.check_unary_expr(expr),
             ExprKind::BinOp { op, left, right } => self.check_binary(op, left, right),
             ExprKind::ChainedComparison { terms, ops } => self.check_chained_comparison(terms, ops),
-            // `left |> right` has two modes. If the RHS contains `%`, evaluate
-            // it with `%` bound to the LHS type. Otherwise keep the existing
-            // first-argument injection fallback.
             ExprKind::Pipeline { left, right } => {
                 if contains_outer_topic(right) {
                     let topic = self.check_expr(left);
@@ -539,9 +462,6 @@ impl TypeChecker {
                 type_args,
                 args,
             } => {
-                // `Array.withCapacity(n)` infers its element type from the
-                // surrounding type annotation. Intercept before the general
-                // method-call path, which discards the expected type.
                 if matches!(object.kind(), ExprKind::Ident(name) if name == "Array")
                     && !self.has_symbol("Array")
                     && method == "withCapacity"
@@ -565,8 +485,6 @@ impl TypeChecker {
                             return ValueType::Known(expected.clone());
                         }
                     }
-                    // Without an annotation, fall through to the general
-                    // path which will report the error.
                 }
                 let result = self.check_method_call(
                     object,
@@ -669,11 +587,6 @@ impl TypeChecker {
                         inner.span,
                         vec!["store the `JoinHandle` in a variable, do other work, then `await` its `.join()`".to_string()],
                     );
-                    // Falls through to the normal unwrapping below instead of
-                    // returning early: `actual` here is `Promise<T>` (the
-                    // `.join()` call's own return type), and `await` still
-                    // has to peel it down to `T`, exactly as it would for any
-                    // other `Promise<T>`, the diagnostic just rides along.
                 }
                 match actual {
                     ValueType::Known(ty) => match promise_payload(&ty) {
@@ -755,9 +668,6 @@ impl TypeChecker {
     }
 
     pub(super) fn check_binary(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> ValueType {
-        // `&&`/`||` short-circuit, so the right operand is checked with the
-        // left's narrowing applied; both accept optional operands (present/
-        // absent truthiness), like an `if` condition.
         if matches!(op, BinOp::And | BinOp::Or) {
             let left_ty = self.check_expr(left);
             if !is_optional_value(&left_ty) {
@@ -849,9 +759,6 @@ impl TypeChecker {
                         expression_subject(right),
                     );
                 } else if let Some((kind, has_equals)) = self.compared_by_contents(&left_ty) {
-                    // The operator has no meaning for these: the code generator
-                    // used to abort with an `internal:` error at build time,
-                    // after `tyrus check` had reported nothing at all.
                     let operator = if matches!(op, BinOp::Eq) {
                         "==="
                     } else {
@@ -880,10 +787,7 @@ impl TypeChecker {
                 self.warn_validator_fact_condition(op, left, right);
                 ValueType::Known(Type::Bool)
             }
-            BinOp::And | BinOp::Or => {
-                // Handled above with short-circuit narrowing.
-                ValueType::Known(Type::Bool)
-            }
+            BinOp::And | BinOp::Or => ValueType::Known(Type::Bool),
             BinOp::BitAnd
             | BinOp::BitOr
             | BinOp::BitXor
@@ -897,9 +801,6 @@ impl TypeChecker {
             }
             BinOp::NullCoalesce => match &left_ty {
                 ValueType::Known(Type::Optional(inner)) => {
-                    // The fallback is checked against the payload type, so a
-                    // literal takes its meaning from it, `letter ?? 'x'` reads
-                    // `'x'` as the `char` the left side promises.
                     let inner = inner.as_ref().clone();
                     let right_ty = self.check_expr_as(right, &inner);
                     self.require_assignable(&inner, &right_ty, "right operand of `??`", "E0308");
@@ -939,10 +840,6 @@ impl TypeChecker {
         }
     }
 
-    /// What a function used as a value may throw at the point it is called: a
-    /// named function's `throws`, the `throws` a function type declares, or an
-    /// arrow function's own `throws`. An `async` function throws nothing where
-    /// it is called (its error becomes a rejection), so it contributes none.
     pub(super) fn expression_function_effects(&self, expr: &Expr) -> Vec<Type> {
         match expr.kind() {
             ExprKind::Ident(name) => {
@@ -1015,9 +912,6 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
-    /// Checks a single expression with an optional-presence narrowing applied,
-    /// used by ternary branches and `&&`/`||` right operands: they narrow the
-    /// same way an `if` body does, but over an expression rather than a block.
     pub(super) fn check_expr_narrowed(
         &mut self,
         expr: &Expr,
@@ -1065,17 +959,8 @@ impl TypeChecker {
         ValueType::Error
     }
 
-    /// An integer literal must fit the type it is written against. Nothing else
-    /// rejects it: the literal is assignable to every integer type, so without
-    /// this check the value silently wraps at code generation, `const a: i32 =
-    /// 3_000_000_000` would run as `-1294967296`.
-    ///
-    /// The caret lands on the literal, which is the value that is wrong, not on
-    /// the binding that holds it.
     pub(super) fn require_integer_literal_fits(&mut self, expected: &Type, value: &Expr) {
         let expected = transparent_type(expected).clone();
-        // An object literal carries its own literals: `{ red: 300 }` against a
-        // `{ red: u8 }` is the same error, one level down.
         if let ExprKind::ObjectLit(fields) = value.kind() {
             let declared = match &expected {
                 Type::Object(fields) => Some(fields.clone()),
@@ -1141,8 +1026,6 @@ impl TypeChecker {
         );
     }
 
-    /// An error anchored at `expr` itself, falling back to the name search only
-    /// for a synthesized node that has no place in the source.
     pub(super) fn error_on_expr(&mut self, code: &'static str, message: String, expr: &Expr) {
         if expr.span.is_dummy() {
             self.error(code, message, expression_subject(expr));

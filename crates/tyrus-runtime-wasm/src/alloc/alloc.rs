@@ -12,7 +12,6 @@ use core::fmt::Write;
 
 const OOM_MESSAGE_CAPACITY: usize = 160;
 
-/// Stack-only formatting target: the OOM path must not allocate.
 struct FixedBuf {
     buf: [u8; OOM_MESSAGE_CAPACITY],
     len: usize,
@@ -41,8 +40,6 @@ impl Write for FixedBuf {
     }
 }
 
-/// Builds the message without emitting it, so it can be asserted in tests,
-/// `report_oom` itself diverges and cannot be called from one.
 fn oom_message(size: usize) -> FixedBuf {
     let mut msg = FixedBuf::new();
     let _ = write!(
@@ -74,8 +71,6 @@ fn report_oom(size: usize) -> ! {
     }
 }
 
-/// Wraps dlmalloc so a failed allocation reports and traps instead of
-/// returning null.
 pub struct OomReporting;
 
 // SAFETY: every method forwards to `dlmalloc::GlobalDlmalloc` with the same
@@ -127,8 +122,6 @@ mod tests {
 
     #[test]
     fn the_largest_possible_size_still_fits_the_fixed_buffer() {
-        // usize::MAX is the worst case for the {size} placeholder; the message
-        // must not be truncated, or the reader loses the trailing explanation.
         let msg = oom_message(usize::MAX);
         let text = std::str::from_utf8(msg.as_bytes()).unwrap();
         assert!(
@@ -139,8 +132,6 @@ mod tests {
 
     #[test]
     fn writing_past_the_capacity_truncates_instead_of_panicking() {
-        // A formatting target that panicked on overflow would turn an
-        // out-of-memory report into a panic inside the OOM handler.
         let mut buf = FixedBuf::new();
         for _ in 0..10 {
             write!(buf, "{}", "x".repeat(OOM_MESSAGE_CAPACITY)).unwrap();

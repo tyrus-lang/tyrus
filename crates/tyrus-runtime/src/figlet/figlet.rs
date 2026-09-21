@@ -6,13 +6,6 @@
 use figlet_rs::FIGlet;
 use tyrus_string::TyrusString;
 
-/// Renders `text` as a FIGlet banner using `font`, returning a heap C string
-/// owned by the caller. Unknown fonts (rejected at compile time) and render
-/// failures fall back to returning the original text unchanged.
-///
-/// # Safety
-///
-/// `text`, `font` must each be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_figlet(text: TyrusString, font: TyrusString) -> TyrusString {
     let text = text_of(&text);
@@ -47,12 +40,9 @@ mod tests {
     #[test]
     fn renders_a_banner_and_falls_back_gracefully() {
         assert!(render("Hi", "standard").is_some_and(|art| art.contains('\n')));
-        // Every bundled font renders without error.
         for font in ["standard", "small", "big", "slant"] {
             assert!(render("A", font).is_some(), "font `{font}` should render");
         }
-        // An unknown font falls back to the standard font (compile time rejects
-        // it anyway), never returning `None` for a valid text.
         assert!(render("A", "does-not-exist").is_some());
     }
 }

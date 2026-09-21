@@ -5,12 +5,6 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
         (
             "EOL".to_string(),
             ExportInfo {
-                // A native constant: `ty` is a plain value type (not
-                // `Type::Function`), so it type-checks as a read-only import
-                // binding rather than a call. Codegen recognizes `target` in
-                // the identifier fallback and emits the value directly, see
-                // the "native constants" match in
-                // `crates/tyrus-codegen/src/expressions/expressions.rs`.
                 target: "__tyrus_os_EOL".to_string(),
                 ty: Type::Str,
                 interface_fields: None,
@@ -410,9 +404,6 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
             "cpuTemp".to_string(),
             ExportInfo {
                 target: "__tyrus_os_cpuTemp".to_string(),
-                // `unit` is optional (omitted = "celsius"); the type checker
-                // special-cases this native's arity in `mandatory_count`
-                // since native imports carry no `fn_param_metadata`.
                 ty: Type::Function {
                     params: vec![Type::Union(vec![
                         Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
@@ -536,9 +527,6 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
             "notify".to_string(),
             ExportInfo {
                 target: "__tyrus_os_notify".to_string(),
-                // `options` is optional (omitted = every field defaults);
-                // the type checker special-cases this native's arity in
-                // `mandatory_count`, the same mechanism `cpuTemp` uses.
                 ty: Type::Function {
                     params: vec![
                         Type::Str,

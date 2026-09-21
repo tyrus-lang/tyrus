@@ -29,8 +29,6 @@ pub(super) fn materializes_structured_net_error_bindings_in_async_catches() {
     compile(&program, "net_error", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_promise_error_code"), "{ir}");
-    // The value names are no longer net-specific: the same materialization
-    // serves every module error shaped as `code` then `message`.
     assert!(ir.contains("async.error.code"), "{ir}");
     assert!(ir.contains("async.error.message"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -653,10 +651,6 @@ pub(super) fn clones_and_drops_nested_object_async_payloads() {
 
 #[test]
 pub(super) fn clones_and_drops_owned_optional_async_payloads_and_parameters() {
-    // The widening box owns its slot, not the value inside it, so the release path
-    // must not free a static literal, and a bare `return;` must resolve with an
-    // empty optional rather than a void payload. Both used to compile and crash at
-    // run time; `async_runtime.rs` covers the behaviour end to end.
     let source = r#"
         interface User {
             name: string;
@@ -875,11 +869,6 @@ pub(super) fn emits_async_main_for_the_tokio_runtime() {
     let _ = std::fs::remove_file(output);
 }
 
-/// Emitting a function leaves the builder inside it, so a route registered from
-/// within another function has to put the builder back. Without that, the
-/// `router.get` call, `listen` and the caller's own return were appended to the
-/// handler instead: IR that names values from a different function, which
-/// `compile`'s verify step rejects.
 #[test]
 pub(super) fn registers_an_async_inline_handler_from_inside_a_function() {
     let source = r#"
@@ -904,7 +893,6 @@ pub(super) fn registers_an_async_inline_handler_from_inside_a_function() {
         "tyrus-http-async-inline-test-{}",
         std::process::id()
     ));
-    // `compile` runs `module.verify()`, so misplaced instructions fail here.
     compile(
         &program,
         "http_async_inline_test",
@@ -987,10 +975,6 @@ pub(super) fn lowers_await_inside_an_async_closure_stored_in_a_local() {
 
 #[test]
 pub(super) fn async_closures_do_not_clean_up_locals_of_the_enclosing_frame() {
-    // The closure body is emitted as its own poll function. With the caller's scopes
-    // still in place it emitted a cleanup for `one`, a slot in *main's* frame,
-    // inside the poll of `two`, which is a cross-function reference and invalid IR.
-    // `compile` verifies the module, so a regression fails right here.
     let source = r#"
         async function main(): Promise<void> {
             const one = async (): Promise<i32> => {
@@ -1070,10 +1054,6 @@ pub(super) fn lowers_multiple_awaits_inside_an_async_catch_with_owned_error_stor
 
 #[test]
 pub(super) fn lowers_multiple_awaits_inside_async_finally_with_pending_completion_state() {
-    // The try body suspends on a direct await; a suspension nested inside an `if`
-    // inside the try body has no continuation lowering yet and the analyzer rejects
-    // it with `E3002`. The `finally` still suspends twice
-    // and runs on both the fulfilled and rejected completion of the try.
     let source = r#"
         function step(shouldFail: boolean): Promise<void> {
             return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
@@ -1167,10 +1147,6 @@ pub(super) fn lowers_async_finally_after_a_suspending_if_try_body() {
 
 #[test]
 pub(super) fn rejects_the_promise_when_an_async_function_throws() {
-    // A `throw` is lowered as a jump to a catch context kept in thread-local storage.
-    // A poll function has none installed, so a throw that no `catch` of the async
-    // function itself handles used to abort the process instead of failing the
-    // Promise the caller is awaiting.
     let source = r#"
         async function failing(): Promise<void> throws Error {
             const boom: Error = { message: "boom", code: "ERR_BOOM" };

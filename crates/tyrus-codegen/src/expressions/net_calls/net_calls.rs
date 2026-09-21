@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:net` and `tyrus:http` client targets: name resolution, sockets, fetch, and websockets.
     pub(super) fn emit_net_fn_call(
         &mut self,
         callee: &str,
@@ -118,9 +117,6 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 let url = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                // `string[]?` is already a nullable pointer to the boxed
-                // array, which is the `*const TyrusStringArray` the
-                // runtime reads; absence is the null pointer.
                 let protocols = if args.len() == 2 {
                     self.emit_expr_as(
                         &args[1],
@@ -271,7 +267,6 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     "tyrus_net_traceroute"
                 };
-                // The address is text; the timeout is a boxed `u64?`.
                 let probe = self.declare_libc_fn(
                     symbol,
                     &[self.string_abi_type(), pointer.into()],

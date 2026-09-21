@@ -1,13 +1,6 @@
-//! Shared metadata for the public automatic data methods.
-//!
-//! The type checker, language server, and code generator must agree on the
-//! method names and their dispatch kind. This module intentionally carries no
-//! lowering logic: each implementation phase consumes the same registry.
-
 use crate::ast::{Field, Type};
 use std::collections::{HashMap, HashSet};
 
-/// A public automatic data method recognized by the language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AutomaticDataMethod {
     Copy,
@@ -18,8 +11,6 @@ pub enum AutomaticDataMethod {
 }
 
 impl AutomaticDataMethod {
-    /// Resolves an instance method name without claiming ordinary user-defined
-    /// methods with the same name.
     pub fn instance(name: &str) -> Option<Self> {
         match name {
             "copy" => Some(Self::Copy),
@@ -30,7 +21,6 @@ impl AutomaticDataMethod {
         }
     }
 
-    /// Resolves a static method name on a named data interface.
     pub fn static_method(name: &str) -> Option<Self> {
         match name {
             "fromJson" => Some(Self::JsonDecode),
@@ -38,7 +28,6 @@ impl AutomaticDataMethod {
         }
     }
 
-    /// The public spelling shown in diagnostics, completion, and hover.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Copy => "copy",
@@ -49,16 +38,11 @@ impl AutomaticDataMethod {
         }
     }
 
-    /// Whether the method is invoked from a type name rather than a value.
     pub const fn is_static(self) -> bool {
         matches!(self, Self::JsonDecode)
     }
 }
 
-/// Whether a type can be rendered by the Phase 2 automatic `toString()`.
-///
-/// The checker and editor completion both use this query so the editor never
-/// offers the automatic method for a type the compiler will reject.
 pub fn supports_debug(
     ty: &Type,
     interfaces: &HashMap<String, Vec<Field>>,
@@ -67,7 +51,6 @@ pub fn supports_debug(
     supports_debug_inner(ty, interfaces, data_interfaces, &mut HashSet::new())
 }
 
-/// Whether a type can be cloned by the Phase 2 automatic `copy()`.
 pub fn supports_copy(
     ty: &Type,
     interfaces: &HashMap<String, Vec<Field>>,
@@ -111,7 +94,6 @@ fn supports_copy_inner(
     }
 }
 
-/// Whether a type can be compared by the Phase 2 automatic `equals()`.
 pub fn supports_eq(
     ty: &Type,
     interfaces: &HashMap<String, Vec<Field>>,
@@ -120,20 +102,12 @@ pub fn supports_eq(
     supports_eq_inner(ty, interfaces, data_interfaces, &mut HashSet::new())
 }
 
-/// Which half of the JSON contract a type is being checked against.
-///
-/// The two directions are not symmetric. Writing a value only has to render
-/// what is already in hand; reading has to rebuild an ownership-safe native
-/// layout from arbitrary text, and to refuse everything it cannot. A shape can
-/// therefore be encodable before it is decodable, and a discriminated union is
-/// exactly that shape today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonDirection {
     Encode,
     Decode,
 }
 
-/// Whether a type can be written by `toJson()`.
 pub fn supports_json_encode(
     ty: &Type,
     interfaces: &HashMap<String, Vec<Field>>,
@@ -142,7 +116,6 @@ pub fn supports_json_encode(
     supports_json_in(ty, interfaces, data_interfaces, JsonDirection::Encode)
 }
 
-/// Whether a type can be read back by `Type.fromJson()`.
 pub fn supports_json(
     ty: &Type,
     interfaces: &HashMap<String, Vec<Field>>,
@@ -221,10 +194,6 @@ fn supports_json_inner(
         Type::Named(name) => {
             supports_json_named(name, interfaces, data_interfaces, visiting, direction)
         }
-        // A discriminated union writes as the object its live variant already
-        // is, and reads back by choosing the variant from the discriminant and
-        // refusing text that matches none. Both directions need the same thing
-        // of the shape: a field holding a distinct literal in each variant.
         Type::Union(variants) => {
             is_discriminated_union(variants)
                 && variants.iter().all(|variant| {
@@ -244,7 +213,6 @@ fn supports_json_inner(
     }
 }
 
-/// Every field of one union variant, the literal discriminant included.
 fn supports_json_variant(
     variant: &Type,
     interfaces: &HashMap<String, Vec<Field>>,
@@ -270,18 +238,10 @@ fn supports_json_variant(
     })
 }
 
-/// A literal type carries its value in the type, and JSON can render it as long
-/// as it is a string, a number or a boolean.
 fn json_literal_is_renderable(literal: &crate::ast::Expr) -> bool {
     json_literal_key(literal).is_some()
 }
 
-/// The value a literal type holds, written so two literals can be compared by
-/// value.
-///
-/// Comparing the expressions themselves would compare their source spans too,
-/// which would make two variants that both declare `kind: "done"` look
-/// distinct: exactly the union the discriminant cannot tell apart.
 fn json_literal_key(literal: &crate::ast::Expr) -> Option<String> {
     use crate::ast::ExprKind;
     Some(match literal.kind() {
@@ -294,7 +254,6 @@ fn json_literal_key(literal: &crate::ast::Expr) -> Option<String> {
     })
 }
 
-/// The field the variants are told apart by, when they have one.
 pub fn union_discriminant_field(variants: &[Type]) -> Option<String> {
     if variants.len() < 2 {
         return None;
@@ -310,9 +269,6 @@ pub fn union_discriminant_field(variants: &[Type]) -> Option<String> {
         .map(|field| field.name.clone())
 }
 
-/// The literal one variant declares for the discriminant, rendered the way the
-/// runtime renders the value it reads: the text of a string, the digits of a
-/// number, `true` or `false`.
 pub fn union_variant_discriminant_text(variant: &Type, discriminant: &str) -> Option<String> {
     let Type::Object(fields) = variant else {
         return None;
@@ -331,7 +287,6 @@ pub fn union_variant_discriminant_text(variant: &Type, discriminant: &str) -> Op
     })
 }
 
-/// Whether `name` holds a distinct literal in every variant.
 fn discriminates(variants: &[Type], name: &str) -> bool {
     let mut seen: Vec<String> = Vec::new();
     for variant in variants {
@@ -355,12 +310,6 @@ fn discriminates(variants: &[Type], name: &str) -> bool {
     true
 }
 
-/// Whether the variants form a discriminated union: every one an object, and
-/// some shared field holding a distinct literal in each.
-///
-/// This is what makes the encoding honest. Without a discriminant the reader
-/// cannot tell the variants apart, so writing one would produce JSON that means
-/// nothing on its own.
 pub fn is_discriminated_union(variants: &[Type]) -> bool {
     if variants.len() < 2 {
         return false;

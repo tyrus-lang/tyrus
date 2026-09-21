@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The `argon2` and `jwt` targets: hashing a password and signing, verifying or decoding a token.
     pub(super) fn emit_crypto_token_call(
         &mut self,
         target: &str,
@@ -9,7 +8,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match target {
-            // argon2.hash(password, options?) -> Promise<string>
             tyrus_core::crypto::ARGON2_HASH_TARGET => {
                 if !(1..=2).contains(&args.len()) {
                     return Err("error: `argon2.hash` expects 1 or 2 arguments".into());
@@ -38,7 +36,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // argon2.verify(hash, password, options?) -> Promise<boolean>
             tyrus_core::crypto::ARGON2_VERIFY_TARGET => {
                 if !(2..=3).contains(&args.len()) {
                     return Err("error: `argon2.verify` expects 2 or 3 arguments".into());
@@ -73,7 +70,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // argon2.needsRehash(hash) -> boolean
             tyrus_core::crypto::ARGON2_NEEDS_REHASH_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `argon2.needsRehash` expects 1 argument".into());
@@ -93,7 +89,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // jwt.sign(payload, key, options?) -> string
             tyrus_core::crypto::JWT_SIGN_TARGET => {
                 if !(2..=3).contains(&args.len()) {
                     return Err("error: `jwt.sign` expects 2 or 3 arguments".into());
@@ -127,7 +122,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // jwt.verify(token, key, options?) / verifyWithJwks(token, jwks, options?) -> string
             tyrus_core::crypto::JWT_VERIFY_TARGET
             | tyrus_core::crypto::JWT_VERIFY_WITH_JWKS_TARGET => {
                 if !(2..=3).contains(&args.len()) {
@@ -167,7 +161,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // jwt.fetchJwks(url) -> Promise<string>
             tyrus_core::crypto::JWT_FETCH_JWKS_TARGET => {
                 if !(1..=2).contains(&args.len()) {
                     return Err("error: `jwt.fetchJwks` expects 1 or 2 arguments".into());
@@ -196,7 +189,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // jwt.decodeUnverified(token) -> string
             tyrus_core::crypto::JWT_DECODE_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `jwt.decodeUnverified` expects 1 argument".into());

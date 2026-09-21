@@ -64,20 +64,12 @@ impl Parser {
             return Ok(ExprKind::Await(Box::new(expr)).spanned(self.finish_span(__start)));
         }
 
-        // `Set(...)` and `Map(...)` are built-in constructors, written as plain
-        // calls. They used to require `new`, which was the only thing keeping
-        // that keyword alive: `new` exists in tyrus solely as a word reserved
-        // for a future feature, and a reserved word that one built-in still
-        // depends on is not reserved. The type arguments are what distinguishes
-        // a construction from an ordinary call here, so both spellings,
-        // `Set<i32>()` and `Set([1, 2])`, route through the same parse.
         if matches!(self.peek(), Some(Token::Ident(name)) if name == "Set" || name == "Map")
             && matches!(self.peek2(), Some(Token::Lt | Token::LParen))
         {
             return self.parse_collection_constructor();
         }
 
-        // &mut name  or  &name
         if matches!(self.peek(), Some(Token::Ampersand)) {
             self.advance();
             let mutable = if matches!(self.peek(), Some(Token::Ident(s)) if s == "mut") {
@@ -95,10 +87,6 @@ impl Parser {
                     ));
                 }
             };
-            // `&order.items` borrows a part. The reference still reads through
-            // `order`, so the name stays the root binding and the place records
-            // which part: every pass that asks what is borrowed keeps asking
-            // about the binding, and only the value produced is the field.
             let place = if matches!(self.peek(), Some(Token::Dot | Token::LBracket)) {
                 let base = ExprKind::Ident(name.clone()).spanned(self.finish_span(__start));
                 Some(Box::new(self.parse_postfix_from(base)?))
@@ -253,15 +241,13 @@ impl Parser {
                 Ok(ExprKind::Comptime(Box::new(expr)).spanned(self.finish_span(__start)))
             }
 
-            // [async] function [name](params): RetType { body } , function expression
             Some(Token::Function) | Some(Token::Async) => {
                 let is_async = matches!(self.peek(), Some(Token::Async));
                 if matches!(self.peek(), Some(Token::Async)) {
-                    self.advance(); // consume async
+                    self.advance();
                 }
                 if matches!(self.peek(), Some(Token::Function)) {
                     self.advance();
-                    // consume optional function name
                     if matches!(self.peek(), Some(Token::Ident(_))) {
                         self.advance();
                     }
@@ -314,11 +300,6 @@ impl Parser {
                                 ));
                             }
                         };
-                        // Shorthand (`{ name }`, sugar for `{ name: name }`): a
-                        // field with no `:` is only legal when the name is a
-                        // plain identifier, an int-literal or keyword field
-                        // name has no matching local to reference, so those
-                        // still require the explicit form.
                         let value = if matches!(self.peek(), Some(Token::Colon)) {
                             self.advance();
                             if matches!(self.peek(), Some(Token::TyVoid)) {
@@ -362,9 +343,6 @@ impl Parser {
                             return Err(format!("Expected object field, found {}", found(&other)));
                         }
                     };
-                    // Shorthand (`{ name }`, sugar for `{ name: name }`): only
-                    // legal for a plain identifier field name, same reasoning
-                    // as the `ObjectUpdate` branch above.
                     let value = if matches!(self.peek(), Some(Token::Colon)) {
                         self.advance();
                         if matches!(self.peek(), Some(Token::TyVoid)) {
@@ -393,14 +371,11 @@ impl Parser {
 
             Some(Token::LBracket) => {
                 self.advance();
-                // Check for empty array first
                 if matches!(self.peek(), Some(Token::RBracket)) {
                     self.advance();
                     return Ok(ExprKind::ArrayLit(Vec::new()).spanned(self.finish_span(__start)));
                 }
-                // Check for array spread at the beginning: [...a, ...]
                 if matches!(self.peek(), Some(Token::Ellipsis)) {
-                    // This is a spread at the beginning, parse as regular array literal
                     let mut values = Vec::new();
                     while !matches!(self.peek(), Some(Token::RBracket) | None) {
                         if matches!(self.peek(), Some(Token::Comma)) {
@@ -423,11 +398,9 @@ impl Parser {
                     self.expect(&Token::RBracket)?;
                     return Ok(ExprKind::ArrayLit(values).spanned(self.finish_span(__start)));
                 }
-                // Parse the first element
                 let first_element = self.parse_expr()?;
-                // Check for array repeat syntax: [value; count]
                 if matches!(self.peek(), Some(Token::Semicolon)) {
-                    self.advance(); // consume ;
+                    self.advance();
                     let count = self.parse_expr()?;
                     self.expect(&Token::RBracket)?;
                     return Ok(ExprKind::ArrayRepeat {
@@ -436,7 +409,6 @@ impl Parser {
                     }
                     .spanned(self.finish_span(__start)));
                 }
-                // Regular array literal
                 let mut values = vec![first_element];
                 while !matches!(self.peek(), Some(Token::RBracket) | None) {
                     if matches!(self.peek(), Some(Token::Comma)) {
@@ -476,10 +448,6 @@ impl Parser {
                     .spanned(self.finish_span(__start)));
                 }
 
-                // Not an arrow function: backtrack and parse a parenthesized
-                // expression. `reset` also clears any reserved-keyword error the
-                // speculative parameter parse may have stashed, so a value like
-                // `(x as f64)` is not misreported as `as` being used as a name.
                 self.reset(mark);
                 self.advance();
                 let expr = self.parse_expr()?;
@@ -490,14 +458,8 @@ impl Parser {
             Some(Token::Ident(name)) => {
                 let name = name.clone();
                 let span = self.token_ranges.get(self.pos).cloned();
-                // A bare-identifier arrow parameter (`x => ...`) spans just the
-                // identifier, which is the token about to be consumed.
                 let param_span = self.current_span();
                 self.advance();
-                // A word reserved for a future feature is never a valid value or
-                // single-parameter arrow binding. Rejecting it here (E0003) also
-                // covers `(and) => ...`, which backtracks into a parenthesized
-                // expression whose inner primary is this identifier.
                 if crate::keywords::is_reserved_future(&name) {
                     return Err(self.stash_reserved_error(
                         &name,
@@ -506,11 +468,6 @@ impl Parser {
                     ));
                 }
                 if matches!(self.peek(), Some(Token::Arrow)) {
-                    // Unlike a future-reserved word, an ambient builtin (`print`,
-                    // `assert`, ...) *is* a valid value on its own -- only
-                    // rejected once confirmed as becoming a new binding here (a
-                    // bare-identifier arrow parameter), never as a plain
-                    // reference/call below.
                     if crate::keywords::is_ambient_builtin(&name) {
                         return Err(self.stash_reserved_error(
                             &name,
@@ -694,10 +651,7 @@ impl Parser {
         Ok(ExprKind::TemplateLit(parts).spanned(self.finish_span(__start)))
     }
 
-    /// Continues parsing after we already consumed an Ident token.
     pub(super) fn parse_expr_from_ident(&mut self, name: String) -> Result<Expr, String> {
-        // The caller already consumed the identifier, so the node's span opens on
-        // that token rather than on the one the parser is looking at now.
         let __start = self.previous_span();
         let mark = self.mark();
         let type_args = if matches!(self.peek(), Some(Token::Lt)) {
@@ -728,7 +682,6 @@ impl Parser {
         } else {
             Vec::new()
         };
-        // name(args) , function call
         if matches!(self.peek(), Some(Token::LParen)) {
             self.advance();
             let args = self.parse_args()?;
@@ -807,16 +760,9 @@ impl Parser {
         &mut self,
         mutable: bool,
     ) -> Result<Vec<DestructureBinding>, String> {
-        self.advance(); // consume [
+        self.advance();
         let mut bindings = Vec::new();
         while !matches!(self.peek(), Some(Token::RBracket) | None) {
-            // `_` discards the element: extracted and released like any
-            // other local at scope exit, but under a synthesized name `_`
-            // itself cannot spell, so it declares nothing a later `_` in the
-            // same pattern could collide with and reading `_` afterward is
-            // an ordinary "undeclared identifier" error. `self.pos` is
-            // already used the same way for `for...of` destructure's
-            // synthetic item name.
             let (name, discarded) = if matches!(self.peek(), Some(Token::Ident(s)) if s == "_") {
                 self.advance();
                 (format!("__tyrus_discard_{}", self.pos), true)
@@ -844,7 +790,7 @@ impl Parser {
         &mut self,
         mutable: bool,
     ) -> Result<Vec<DestructureBinding>, String> {
-        self.advance(); // consume {
+        self.advance();
         let mut bindings = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
             let name = self.expect_binding_ident(BindingKind::Variable)?;
@@ -874,7 +820,6 @@ impl Parser {
         let params = self.parse_params()?;
         self.expect(&Token::RParen)?;
 
-        // : ReturnType
         let ret_type = if matches!(self.peek(), Some(Token::Colon)) {
             self.advance();
             if matches!(self.peek(), Some(Token::Arrow)) {
@@ -890,7 +835,6 @@ impl Parser {
 
         self.expect(&Token::Arrow)?;
 
-        // => expr  (single expression body)
         if !matches!(self.peek(), Some(Token::LBrace)) {
             let expr = self.parse_expr()?;
             self.type_parameter_scopes.pop();
@@ -903,7 +847,6 @@ impl Parser {
             ));
         }
 
-        // => { body }
         let body = self.parse_block()?;
         self.type_parameter_scopes.pop();
         Ok((type_params, params, ret_type, throws, body))

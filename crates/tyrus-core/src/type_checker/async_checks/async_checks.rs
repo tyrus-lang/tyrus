@@ -11,11 +11,6 @@ impl TypeChecker {
                         Some("Promise"),
                     );
                 }
-                // `JoinHandle`, `Sender` and `Receiver` are exported by
-                // `tyrus:task`, and an annotation that names one needs that
-                // import. What stays refused is importing the name from any
-                // other module, or aliasing another export to it: the name
-                // always means the native handle.
                 let from_task =
                     |name: &str| import.source == "tyrus:task" && specifier.imported == name;
                 if specifier.local == "JoinHandle" && !from_task("JoinHandle") {
@@ -37,12 +32,6 @@ impl TypeChecker {
                         Some(&specifier.local),
                     );
                 }
-                // `Promise` is the one ambient type here that is never
-                // imported by name. `Mutex` names its own constructor call
-                // (`Mutex<T>(value)`), so the legitimate
-                // `import { Mutex } from "tyrus:task";` must remain valid.
-                // Only block importing (or aliasing another export as) the
-                // name `Mutex` from anywhere else.
                 if specifier.local == "Mutex"
                     && !(import.source == "tyrus:task" && specifier.imported == "Mutex")
                 {
@@ -59,9 +48,6 @@ impl TypeChecker {
                         Some("MutexGuard"),
                     );
                 }
-                // `RwLock` mirrors `Mutex`'s own exemption above: it is also
-                // both an ambient type name and its own importable
-                // constructor function.
                 if specifier.local == "RwLock"
                     && !(import.source == "tyrus:task" && specifier.imported == "RwLock")
                 {
@@ -81,9 +67,6 @@ impl TypeChecker {
                         Some(&specifier.local),
                     );
                 }
-                // `Semaphore` mirrors `Mutex`/`RwLock`'s own exemption:
-                // both an ambient type name and its own importable
-                // constructor function.
                 if specifier.local == "Semaphore"
                     && !(import.source == "tyrus:task" && specifier.imported == "Semaphore")
                 {
@@ -283,10 +266,6 @@ impl TypeChecker {
             if self.async_loop_condition_await_is_lowerable(statement) {
                 continue;
             }
-            // A loop condition guarded by a short-circuiting operand gets its own
-            // diagnostic: the guard decides whether the suspension happens at all,
-            // so the fix is to move the suspension into the body, never to reorder
-            // the operands, that would await even when the guard is false.
             if let Some(span) = async_loop_guard_before_await(statement) {
                 self.error_at(
                     "E3010",
@@ -297,12 +276,6 @@ impl TypeChecker {
                 continue;
             }
             if let Some(span) = first_await_in_statement(statement) {
-                // A loop inside a `try` gets a `help:` of its own, because the
-                // way around it is not obvious and it is not free: moving the
-                // `try` inside the loop compiles, and it also changes what the
-                // program does, since a failure then ends one iteration rather
-                // than the whole loop. Saying so is the difference between a
-                // suggestion and a trap.
                 let help = if statement_awaits_inside_a_loop(statement) {
                     vec![
                         "move the `try` inside the loop, around the `await` itself; note that this changes the behaviour, since a failure then ends one iteration instead of the loop".to_string(),
@@ -394,10 +367,6 @@ impl TypeChecker {
             if !ty.is_copy()
                 && !static_string
                 && !async_promise_handle(&ty)
-                // A handle is one pointer the frame can hold as it is, with or
-                // without a `?` around it. Reading through the `?` is what
-                // stops the checker refusing `let server: HttpServer?;` while
-                // accepting the same declaration without it.
                 && !crate::native_handles::is_handle_type(&ty)
                 && !owned_string
                 && !tracked_string
@@ -426,11 +395,6 @@ impl TypeChecker {
         }
     }
 
-    /// Whether a loop suspends through an `await` nested inside its condition, in a
-    /// shape code generation lowers: the suspension is the first thing the condition
-    /// evaluates, and the payload it resumes with is Copy, because the condition
-    /// consumes it on every iteration and no binding owns it. The shape itself comes
-    /// from `async_shapes`, so the analyzer and code generation cannot disagree.
     pub(super) fn async_loop_condition_await_is_lowerable(&mut self, statement: &Stmt) -> bool {
         let (condition, body) = match statement.kind() {
             StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => (cond, body),
@@ -815,9 +779,6 @@ impl TypeChecker {
         if !self.async_owned_value_supported(ty) {
             return false;
         }
-        // Every supported owned type has recursive clone/drop glue. Frame storage
-        // clones the initializer, so safety no longer depends on recognizing a
-        // small allowlist of expressions that happen to return owned values.
         true
     }
 
@@ -1191,10 +1152,6 @@ impl TypeChecker {
                 true
             }
             Type::Named(name) if name == "Error" => true,
-            // `Semaphore`/`SemaphorePermit` carry no type parameter (unlike
-            // `Mutex<T>`/`RwLock<T>`), so they are `Type::Named` rather than
-            // `Type::Apply`, otherwise the same reasoning as the channel
-            // endpoint/lock types below.
             Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
             Type::Named(name) if name == "WebSocket" => true,
             Type::Apply { name, args }
@@ -1230,11 +1187,6 @@ impl TypeChecker {
             Type::Union(variants) => variants
                 .iter()
                 .all(|variant| variant.is_copy() || self.async_owned_value_supported(variant)),
-            // A tuple is its elements, the same way an array is: code
-            // generation has answered for one since it gained clone and drop
-            // glue, and this side had never been told. So a `[string, i32]`
-            // local was refused from a frame while every piece needed to store
-            // one existed.
             Type::Tuple(elements) => elements
                 .iter()
                 .all(|element| element.is_copy() || self.async_owned_value_supported(element)),
@@ -1259,10 +1211,6 @@ impl TypeChecker {
         }
     }
 
-    /// A synchronous error that leaves a `try` whose `catch` does not name it is
-    /// carried by a jump, and a jump cannot wait for a `finally` that awaits:
-    /// that `finally` would be skipped. `catching_try` is the `try` that handles
-    /// the error, or `None` when it leaves the function.
     pub(super) fn refuse_throw_past_awaiting_finally(
         &mut self,
         effect: &Type,
@@ -1270,11 +1218,6 @@ impl TypeChecker {
         span: Span,
         catching_try: Option<usize>,
     ) {
-        // A `try` whose body suspends runs its `finally` before an error it does
-        // not catch goes on: the guarded poll routes the jump there. A `try`
-        // whose body does not suspend is lowered as a synchronous `try` whose
-        // jump cannot wait, so passing an error through its `finally` would
-        // skip it.
         let passed_from = catching_try.map_or(0, |index| index + 1);
         let skips_awaiting_finally = self
             .try_finally_suspends
@@ -1532,8 +1475,6 @@ impl TypeChecker {
         }
     }
 
-    /// Whether `name` was already consumed by an `await` other than the one at
-    /// `span`, in this or an enclosing scope.
     pub(super) fn is_promise_awaited(&self, name: &str, span: Span) -> bool {
         self.awaited_promise_names
             .iter()

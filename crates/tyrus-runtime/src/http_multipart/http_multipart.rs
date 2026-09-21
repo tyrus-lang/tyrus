@@ -1,44 +1,16 @@
-//! Reading a `multipart/form-data` request body into parts.
-//!
-//! The parse happens here, in the runtime's request dispatch, rather than in
-//! generated code. Everything it decides is a policy the runtime already owns
-//! for every other body: which content type a route accepts, how large a body
-//! may be, and which refusal a sender gets. Splitting those between two places
-//! is how two rules that must agree stop agreeing.
-//!
-//! Parts are held in memory, bounded by the route's `bodyLimit` before a single
-//! byte is read and by a per-part limit while reading. Spilling large parts to
-//! temporary files belongs with streaming, which needs a cancellation and
-//! backpressure contract this does not have yet.
-
 use crate::abi::TyrusArray;
 use crate::types::MultipartPart;
 use axum::body::Bytes;
 use tyrus_string::TyrusString;
 
-/// How many parts a body may carry.
-///
-/// A body under the size limit can still be thousands of empty parts, and each
-/// one costs allocations and an element the handler walks. The cap is on the
-/// count because the byte limit cannot see it.
 pub const MAX_MULTIPART_PARTS: usize = 128;
 
-/// How large a single part may be, when the route does not say.
-///
-/// This is not redundant with `bodyLimit`, which bounds the whole body: a route
-/// that raises the body limit to accept several files still wants each one
-/// bounded on its own.
 pub const DEFAULT_MAX_PART_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Why a multipart body was refused, and with which status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MultipartRefusal {
-    /// The route reads parts and the sender did not send any: a different
-    /// format entirely, which is `415` and not a complaint about the data.
     NotMultipart,
-    /// Well-formed enough to have a boundary, and then not.
     Malformed,
-    /// More parts, or a larger part, than the route allows.
     TooLarge,
 }
 
@@ -52,7 +24,6 @@ impl MultipartRefusal {
     }
 }
 
-/// A parsed part, owning its own storage.
 pub struct OwnedPart {
     pub name: String,
     pub file_name: Option<String>,
@@ -60,18 +31,6 @@ pub struct OwnedPart {
     pub bytes: Vec<u8>,
 }
 
-/// The file name a part claims, reduced to something that cannot name a
-/// directory.
-///
-/// Only the last segment survives, and both separators are cut regardless of
-/// the platform this runs on: a name is chosen by the sender, and a sender on
-/// Windows writes `\` where the server may be reading on Linux. A name that is
-/// empty, `.` or `..` after that names nothing and is reported as absent, which
-/// is a state the program already has to handle.
-///
-/// This does not make a name safe to use as a path on its own. It makes it
-/// impossible for the name to *escape* a directory the program chooses, which
-/// is the part the program cannot check for itself once the name reaches it.
 fn base_file_name(raw: &str) -> Option<String> {
     let name = raw
         .rsplit(['/', '\\'])
@@ -85,9 +44,6 @@ fn base_file_name(raw: &str) -> Option<String> {
     Some(name)
 }
 
-/// Parses a buffered `multipart/form-data` body.
-///
-/// `content_type` is the header as the sender wrote it, boundary included.
 pub async fn parse_multipart(
     body: Bytes,
     content_type: &str,
@@ -110,9 +66,6 @@ pub async fn parse_multipart(
         if parts.len() == MAX_MULTIPART_PARTS {
             return Err(MultipartRefusal::TooLarge);
         }
-        // A part with no name is not addressable: the program reads parts by
-        // the name the form gave them, and one without a name could only be
-        // found by position, which no sender guarantees.
         let name = field.name().unwrap_or_default().to_string();
         let file_name = field.file_name().and_then(base_file_name);
         let content_type = field.content_type().map(|value| value.to_string());
@@ -130,11 +83,6 @@ pub async fn parse_multipart(
     Ok(parts)
 }
 
-/// Which refusal a parser error is.
-///
-/// A size limit is the sender being told to send less; anything else is a body
-/// that could not be read. Answering one for the other tells a client to change
-/// something that was never the problem.
 fn refusal_for(error: &multer::Error) -> MultipartRefusal {
     match error {
         multer::Error::FieldSizeExceeded { .. } | multer::Error::StreamSizeExceeded { .. } => {
@@ -184,8 +132,6 @@ pub unsafe fn release_parts(parts: Vec<MultipartPart>) {
     }
 }
 
-/// An absent `string?` is the null pointer; a present one is a boxed value, the
-/// same shape generated code builds for an optional field.
 unsafe fn optional_string(value: Option<String>) -> *const TyrusString {
     let Some(value) = value else {
         return std::ptr::null();

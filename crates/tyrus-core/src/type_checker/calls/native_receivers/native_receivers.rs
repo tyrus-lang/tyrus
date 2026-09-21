@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// Method dispatch on the native handle receivers: the HTTP server and router, sockets, the child process, and the file watcher.
     pub(super) fn check_native_receiver_method(
         &mut self,
         object: &Expr,
@@ -80,8 +79,6 @@ impl TypeChecker {
                     promise_of(Type::Void),
                     true,
                 ),
-                // A plain close never fails: a peer that already left has
-                // closed it. A code or reason can be one the protocol refuses.
                 "close" => (vec![Type::I32, Type::Str], promise_of(Type::Void), false),
                 "protocol" => (Vec::new(), Type::Str, false),
                 "closeCode" => (Vec::new(), Type::Optional(Box::new(Type::I32)), false),
@@ -276,17 +273,6 @@ impl TypeChecker {
                 }
                 return Some(ValueType::Error);
             }
-            // The limit every route counts against unless it declares its own.
-            // Set on the router, beside the other two server policies, rather
-            // than in the `listen` options: a reader of the router sees
-            // everything the server enforces, and `listen` keeps to the address
-            // and the connection.
-            //
-            // Checked structurally rather than against the `RateLimit` name, as
-            // a route's own `config.rateLimit` already is. The object is read
-            // during compilation and never becomes a value, so requiring the
-            // program to import a type it never writes would be friction with
-            // nothing behind it.
             if method == "rateLimit" {
                 if args.len() != 1 {
                     self.error(
@@ -325,9 +311,6 @@ impl TypeChecker {
             }
             if method == "listen" {
                 self.check_http_listen(args);
-                // Binding a port fails for reasons the program can see coming
-                // (the address is taken, the port is privileged), so it is a
-                // recoverable `HttpError` rather than an abort.
                 self.check_unhandled_effect(
                     &Type::Named("HttpError".to_string()),
                     "call to `listen`",
@@ -383,13 +366,6 @@ impl TypeChecker {
             }
             let expected_len = expected.len();
             for (index, arg) in args.iter().enumerate() {
-                // The parameter type has to reach inside the argument, not just
-                // meet it afterwards: `app.cors({ methods: ["GET"] })` infers
-                // `string[]` on its own, and `CorsOptions` declares a union of
-                // method literals, so the two only agree once the expectation
-                // reaches the array elements. Limited to the methods whose
-                // parameter is a plain named type; the route methods below read
-                // the inferred shape of their handler and must keep it.
                 let actual = match expected.get(index) {
                     Some(parameter)
                         if matches!(method, "cors" | "csrf" | "fetchPolicy" | "trustedProxies") =>
@@ -465,13 +441,6 @@ impl TypeChecker {
         }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "HttpClientResponse")
         {
-            // `text` and `bytes` are two views of one body that was already
-            // read, so neither suspends and neither is a `Promise`. Making them
-            // asynchronous would say a wait happens where none does.
-            // `json<T>()` reads the body through the same decoder a
-            // `T.fromJson(text)` uses, so a response and a string carrying the
-            // same document cannot disagree about what it says, and a failure
-            // arrives as the same `JsonError` naming the same field.
             if method == "json" {
                 return Some(self.check_http_client_response_json(type_args, method, args));
             }
@@ -513,9 +482,6 @@ impl TypeChecker {
                 "ok" => Type::Bool,
                 "text" => Type::Str,
                 "bytes" => Type::Array(Box::new(Type::U8)),
-                // A header the response did not carry is absent, not empty: a
-                // server that sends `x-total: ` and one that sends nothing are
-                // different answers.
                 "header" => Type::Optional(Box::new(Type::Str)),
                 _ => Type::Void,
             };
@@ -787,8 +753,6 @@ impl TypeChecker {
                 method_span.unwrap_or(object.span),
             );
         }
-        // A field whose type is a function may be called directly
-        // (`obj.onClick(x)`), not only through an intermediate variable.
         None
     }
 }

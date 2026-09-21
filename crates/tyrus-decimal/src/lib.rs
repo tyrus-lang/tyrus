@@ -1,8 +1,3 @@
-//! Pure bounded decimal arithmetic shared by compile-time evaluation and the runtime.
-//!
-//! This crate intentionally contains no allocation, FFI, I/O, or process-abort
-//! behavior. Consumers map [`DecimalError`] to their own diagnostic mechanism.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecimalError {
     OutOfRange,

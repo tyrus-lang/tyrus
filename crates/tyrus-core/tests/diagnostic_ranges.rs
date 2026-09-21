@@ -1,18 +1,3 @@
-//! Golden snapshot of the range every diagnostic is published with.
-//!
-//! The AST carries no spans, so `analysis.rs` reconstructs a diagnostic's range
-//! by re-finding the subject in the token stream. This snapshot pins the result
-//! for a corpus that exercises each diagnostic code, so the span migration has a
-//! net: any change to an anchor shows up as a diff in the caret line, whether it
-//! is the intended fix or an accidental regression.
-//!
-//! Most cases refer to the offending symbol again after the offending site. That
-//! is deliberate: `find_subject_range` resolves a subject with `rfind`, the last
-//! reference, so a case shaped this way reveals whether the caret lands on the
-//! code that is actually wrong.
-//!
-//! Regenerate with `TYRUS_UPDATE_SNAPSHOT=1 cargo test -p tyrus-core --test diagnostic_ranges`.
-
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -20,9 +5,6 @@ use tyrus_core::analysis::{analyze, DiagnosticSeverity};
 
 const SNAPSHOT: &str = "tests/snapshots/diagnostic-ranges.md";
 
-/// The corpus. Each case is a self-contained program that publishes at least one
-/// diagnostic. Cases are grouped by the mechanism that anchors them so the
-/// snapshot doubles as the inventory the span migration works from.
 fn cases() -> Vec<(&'static str, &'static str)> {
     vec![
         (
@@ -381,8 +363,6 @@ const main = (): void => {
     ]
 }
 
-/// Renders the source with a caret under `range`, the way the terminal and the
-/// editor show it. The caret line is what makes a bad anchor visible in a diff.
 fn code_frame(source: &str, range: &std::ops::Range<usize>) -> String {
     let start = range.start.min(source.len());
     let end = range.end.min(source.len()).max(start);

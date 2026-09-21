@@ -19,8 +19,6 @@ struct TyrusDoubleLinkedListNode {
     next: *mut TyrusDoubleLinkedListNode,
 }
 
-/// Opaque doubly linked list handle shared with generated code through a raw
-/// pointer. `pushFront`/`pushBack`/`popFront`/`popBack` are all O(1).
 pub struct TyrusDoubleLinkedList {
     head: *mut TyrusDoubleLinkedListNode,
     tail: *mut TyrusDoubleLinkedListNode,
@@ -57,7 +55,6 @@ pub unsafe extern "C" fn tyrus_double_linked_list_new(
     }))
 }
 
-/// Creates a list from an array of elements.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_double_linked_list_from_array(
     element_size: usize,

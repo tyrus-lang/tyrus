@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Methods on the client side network handles: the two HTTP client responses, the TCP listener, and the UDP socket.
     pub(super) fn emit_network_handle_method(
         &mut self,
         object: &Expr,
@@ -62,12 +61,6 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 "header" if args.len() == 1 => {
                     let name = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
-                    // The runtime hands back the `string?` already boxed: a
-                    // null pointer for a header the response did not carry, and
-                    // a box that owns its text otherwise. Building that here
-                    // meant branching on a null string and deciding who frees
-                    // it, and the two attempts got opposite halves of that
-                    // wrong, one reading freed memory and one freeing twice.
                     let header = self.declare_libc_fn(
                         "tyrus_http_client_response_header",
                         &[pointer.into(), self.string_abi_type()],
@@ -84,10 +77,6 @@ impl<'ctx> Codegen<'ctx> {
                         .try_as_basic_value()
                         .basic()
                         .ok_or("internal: response header returned nothing")?;
-                    // The box and the text inside it are the caller's now.
-                    // Without this each header read leaked both, once per
-                    // request, which a server calling one is a program that
-                    // grows until it is killed.
                     self.record_owned_native_result(result, Type::Optional(Box::new(Type::Str)));
                     return Ok(Some(result));
                 }
@@ -122,10 +111,6 @@ impl<'ctx> Codegen<'ctx> {
                         ))
                         .map(Some);
                     };
-                    // The body as text, then the same decoder a
-                    // `T.fromJson(text)` runs. One reader, so a response and a
-                    // string carrying the same document cannot disagree about
-                    // what it says, nor about which field is wrong when it is.
                     let text = self.declare_libc_fn(
                         "tyrus_http_client_response_text",
                         &[pointer.into()],
@@ -140,11 +125,6 @@ impl<'ctx> Codegen<'ctx> {
                         .ok_or("internal: response text returned nothing")?
                         .into_struct_value();
                     let decoded = self.emit_automatic_json_decode_value(type_name, body)?;
-                    // The rendered text was built for this call and nothing
-                    // else holds it; what the program keeps is the decoded
-                    // value. Released as the `string` it is: freeing only the
-                    // buffer left the value's own bookkeeping behind, one
-                    // allocation per request.
                     self.emit_string_release(body)?;
                     self.record_owned_native_result(
                         decoded,
@@ -164,12 +144,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_call(free, &[response.into()], "http.response.close")
                         .map_err(|error| error.to_string())?;
-                    // Closing gives the response up, so the frame must stop
-                    // owning it: the drop glue releases whatever the slot still
-                    // holds, and leaving the handle there frees it a second
-                    // time. Writing the null back also makes a second `close()`
-                    // harmless, which is what a program that closes on more
-                    // than one path ends up doing.
                     if let ExprKind::Ident(name) = object.kind() {
                         if let Some((slot, _)) = self.async_frame_slot(name) {
                             self.builder

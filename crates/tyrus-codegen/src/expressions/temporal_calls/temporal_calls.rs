@@ -4,7 +4,6 @@ use super::*;
 mod zoned_calls;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:temporal` instant, zoned, and plain date-time targets.
     pub(super) fn emit_temporal_fn_call(
         &mut self,
         callee: &str,
@@ -294,10 +293,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_store(slot, value)
                     .map_err(|error| error.to_string())?;
-                // The formatter answers with a `string` value, not a
-                // pointer: declaring it as one takes the first half of
-                // the value as the buffer and leaves the length field
-                // reading whatever the second register held.
                 let function =
                     self.declare_libc_fn(symbol, &[pointer.into()], Some(self.string_abi_type()));
                 let result = self

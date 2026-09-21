@@ -1,16 +1,3 @@
-//! The HTTP client behind `fetch`.
-//!
-//! A response is a handle rather than a struct, so `text()` and `bytes()` can
-//! be two views of one body instead of two copies of it stored side by side.
-//! The body is read into memory when the request finishes, bounded before a
-//! byte of it is kept; streaming is a separate contract that needs cancellation
-//! and backpressure, which this does not have.
-//!
-//! A status is not a failure. `4xx` and `5xx` arrive as an ordinary response
-//! with `ok` false, because the request reached a server and got an answer:
-//! collapsing that into the same rejection as a DNS failure would leave a
-//! program unable to tell "the server said no" from "there was no server".
-
 use crate::abi::TyrusArray;
 use crate::promise::{PromiseReference, TyrusPromise};
 use crate::stream::{byte_readable_stream, take_owned_readable_stream, TyrusReadableStream};
@@ -21,7 +8,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tyrus_string::TyrusString;
 
-/// One request header, as generated code lays it out.
 #[repr(C)]
 pub struct HttpHeader {
     pub name: TyrusString,
@@ -50,9 +36,6 @@ enum RequestBody {
     Stream(std::sync::Arc<TyrusReadableStream>),
 }
 
-/// Owns the readable side while an outbound request pulls it. The application
-/// can retain a separate handle, so dropping the transport must explicitly
-/// close this reader to wake a producer blocked by backpressure.
 struct HttpRequestStreamSource(std::sync::Arc<TyrusReadableStream>);
 
 impl Drop for HttpRequestStreamSource {
@@ -61,31 +44,18 @@ impl Drop for HttpRequestStreamSource {
     }
 }
 
-/// How much of a response body is kept when the caller does not say.
 pub const DEFAULT_MAX_BODY_BYTES: u64 = 8 * 1024 * 1024;
 
-/// How many redirects are followed when the caller does not say.
-///
-/// Not zero, because following them is what a caller expects, and not unbounded,
-/// because a server that redirects to itself would otherwise never end.
 pub const DEFAULT_REDIRECTS: i64 = 5;
 
-/// The bounded hand-off between the HTTP transport and a program reading a
-/// streamed response. It is large enough for useful network throughput while
-/// still making a slow reader stop the socket from filling memory.
 const HTTP_STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
-/// A response the program holds: its head, and the body already read.
 pub struct HttpClientResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
-/// A response whose body remains in the transport until the program reads its
-/// `ReadableStream`. The response owns one stream reference and the request
-/// task; a reader receives a second reference, so it can finish safely after
-/// the response itself is closed.
 pub struct HttpClientStreamResponse {
     pub status: u16,
     pub headers: Vec<(String, String)>,
@@ -95,11 +65,6 @@ pub struct HttpClientStreamResponse {
 
 impl Drop for HttpClientStreamResponse {
     fn drop(&mut self) {
-        // `stream()` gives the program another ownership reference. That
-        // reader is a complete transfer capability, so releasing the response
-        // head must not tear down a download it still owns. If no reader was
-        // retained, the response was the last owner and aborting promptly
-        // closes the underlying request instead of leaving it in flight.
         if unsafe { !crate::stream::readable_stream_has_other_owner(self.stream) } {
             self.request.abort();
         }
@@ -107,16 +72,6 @@ impl Drop for HttpClientStreamResponse {
     }
 }
 
-/// The client for a redirect limit, built once per distinct limit.
-///
-/// A pool that is rebuilt per request is not a pool. That is exactly what this
-/// started as: the redirect policy belongs to a client rather than to a
-/// request, so a client was built per call, and ten requests to one host opened
-/// ten connections and, over HTTPS, performed ten handshakes.
-///
-/// Keyed by the limit because that is the only thing that varies, and a program
-/// uses one or two distinct values. The clients live for the process, which is
-/// what lets their connections outlive the request that opened them.
 fn client_for(redirects: i64) -> reqwest::Client {
     static CLIENTS: std::sync::OnceLock<Mutex<HashMap<i64, reqwest::Client>>> =
         std::sync::OnceLock::new();
@@ -128,16 +83,7 @@ fn client_for(redirects: i64) -> reqwest::Client {
     clients
         .entry(redirects)
         .or_insert_with(|| {
-            // A redirect is a destination the program never wrote, which is
-            // what makes it the interesting way to reach an internal address:
-            // the caller asks for a public host and the answer points inward.
-            // So each hop is checked exactly as the first URL was, and the
-            // limit is enforced here rather than by `Policy::limited` because
-            // one policy has to do both.
             let policy = if redirects <= 0 {
-                // Not following is not the same as refusing: the caller asked
-                // to be handed the `302` itself, and there is no second
-                // destination to have an opinion about.
                 reqwest::redirect::Policy::none()
             } else {
                 let limit = redirects as usize;
@@ -153,9 +99,6 @@ fn client_for(redirects: i64) -> reqwest::Client {
             };
             reqwest::Client::builder()
                 .redirect(policy)
-                // Standing in front of the system resolver is what closes DNS
-                // rebinding: a name is checked by what it resolves to, at the
-                // moment the connection is about to use it.
                 .dns_resolver(std::sync::Arc::new(crate::fetch_policy::PolicyResolver))
                 .build()
                 .unwrap_or_default()
@@ -163,10 +106,6 @@ fn client_for(redirects: i64) -> reqwest::Client {
         .clone()
 }
 
-/// Why a redirect chain ended, when it ended because it was too long.
-///
-/// `Policy::limited` would say this on its own, but the policy above has to
-/// answer for the destination too, and a custom policy owns both answers.
 #[derive(Debug)]
 struct TooManyRedirects;
 
@@ -188,11 +127,6 @@ fn reject(promise: *mut TyrusPromise, code: &'static str, message: &'static str)
     };
 }
 
-/// The text of an error and of everything it wraps.
-///
-/// The transport reports a cause by wrapping it, so what a caller receives is
-/// never the value that was raised; reading the chain is how the original one
-/// is recognised again.
 fn error_chain(error: &reqwest::Error) -> String {
     let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
     let mut chain = String::new();
@@ -204,30 +138,8 @@ fn error_chain(error: &reqwest::Error) -> String {
     chain
 }
 
-/// Which refusal a transport failure is.
-///
-/// Each names something the caller can act on differently, and this used to
-/// claim that while answering `ERR_HTTP_FETCH_CONNECT` to all three of them: a
-/// name that does not resolve is usually a typo or a stale configuration, a
-/// refused connection is often transient and worth retrying, and a handshake
-/// that fails is a certificate or a protocol problem that retrying will not
-/// change. A code that cannot tell them apart is a code the caller has to parse
-/// `message` to use, which is the thing having a code is for.
-///
-/// The two named cases are read from the error chain, whose wording comes from
-/// the transport rather than from here; the tests pin all three so a rename
-/// shows up as a failure rather than as a wrong code. The remaining case is
-/// decided structurally instead: what is left inside a connect failure to an
-/// `https` URL is the handshake, and a plain `http` URL has no handshake to
-/// fail, so it stays a connect failure whatever the wording says.
 fn transport_failure(error: &reqwest::Error) -> (&'static str, &'static str) {
     let chain = error_chain(error);
-    // Asked first, and about every kind of failure rather than only about a
-    // connect one, because the refusal reaches here by two different routes: a
-    // name whose addresses were all filtered fails as a resolution, and a
-    // redirect into a refused destination fails as a redirect. Answering
-    // `ERR_HTTP_FETCH_DNS` to the first would tell the caller their host name
-    // is wrong when the truth is that their own policy refused it.
     if chain.contains(crate::fetch_policy::BLOCKED_MARKER) {
         return crate::fetch_policy::BLOCKED;
     }
@@ -264,7 +176,6 @@ fn transport_failure(error: &reqwest::Error) -> (&'static str, &'static str) {
     ("ERR_HTTP_FETCH", "the request failed")
 }
 
-/// Reads a boxed optional string and frees the box with it.
 unsafe fn take_optional_string(value: *const TyrusString) -> Option<String> {
     let boxed = value.as_ref()?;
     let text = boxed.as_str().to_owned();
@@ -273,7 +184,6 @@ unsafe fn take_optional_string(value: *const TyrusString) -> Option<String> {
     Some(text)
 }
 
-/// Reads the headers and frees the array and the box holding it.
 unsafe fn take_headers(headers: *const TyrusArray) -> Vec<(String, String)> {
     let Some(array) = headers.as_ref() else {
         return Vec::new();
@@ -296,20 +206,6 @@ unsafe fn take_headers(headers: *const TyrusArray) -> Vec<(String, String)> {
     read
 }
 
-/// Performs one request and settles the promise with the response.
-///
-/// Takes the options: every boxed field is an allocation generated code made
-/// for this call and nothing else reads, and this is the only place that knows
-/// the shape of all of them. Leaving them to the caller leaked one allocation
-/// per option per request, which a client called in a loop turns into a program
-/// that grows until it is killed; freeing them from generated code instead
-/// meant emitting a walk with branches into the middle of an async state
-/// machine, which is where the `await` on this very call suspends.
-///
-/// # Safety
-///
-/// `url` must be readable, and `options` must be null or address a live
-/// [`FetchOptions`] whose boxed fields this call may free.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_fetch(
     url: TyrusString,
@@ -326,9 +222,6 @@ pub unsafe extern "C" fn tyrus_http_fetch(
         return promise;
     }
     let url = url.as_str().to_owned();
-    // Everything the options point at is read here, on the calling thread,
-    // because the pointers are borrowed for exactly this call and the request
-    // below outlives it.
     let (method, headers, body, timeout, max_body_bytes, redirects) = match options.as_ref() {
         None => (
             None,
@@ -364,16 +257,8 @@ pub unsafe extern "C" fn tyrus_http_fetch(
         }
     };
     crate::tyrus_promise_retain(promise);
-    // Held rather than released at the end of the body, because there may not
-    // be an end: cancelling the request aborts this task, which drops the
-    // future at whatever `await` it was sitting on, and nothing written after
-    // that point runs. A guard is reached by the drop either way.
     let held = PromiseReference(promise as usize);
     let running = crate::executor::executor().spawn(async move {
-        // The raw pointer is materialized after the await, not before: a raw
-        // pointer held across a suspension makes the whole future non-`Send`,
-        // and the executor cannot spawn one. The guard keeps a `usize` for the
-        // same reason.
         let outcome = perform(
             url,
             method,
@@ -390,13 +275,6 @@ pub unsafe extern "C" fn tyrus_http_fetch(
             Err((code, message)) => reject(promise, code, message),
         }
     });
-    // What stopping this request means.
-    //
-    // Without this the request is unstoppable: cancelling the task awaiting it
-    // settles the promise and nothing else, so the transfer runs on, holding a
-    // connection and filling a buffer that nobody will ever read, until the
-    // process ends. Dropping the future is what closes the socket, and the
-    // server sees the client go away.
     crate::tyrus_promise_on_cancel_request(
         promise,
         abort_request,
@@ -406,12 +284,6 @@ pub unsafe extern "C" fn tyrus_http_fetch(
     promise
 }
 
-/// Performs one request and resolves when its response head is available.
-///
-/// Unlike [`tyrus_http_fetch`], this leaves the body in the transport and
-/// feeds it through a bounded `ReadableStream`. The promise still represents
-/// the request head: transport failures before a response exists reject as
-/// `HttpError`; a failure while reading the body fails the stream instead.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_fetch_stream(
     url: TyrusString,
@@ -498,9 +370,6 @@ unsafe extern "C" fn drop_abort_handle(context: *mut c_void) {
     drop(Box::from_raw(context.cast::<tokio::task::AbortHandle>()));
 }
 
-/// Converts an owned Tyrus request body into the transport body. The stream is
-/// pulled only when the transport has room for another chunk, so a slow peer
-/// propagates its backpressure through `read()` to the original producer.
 fn request_body(body: RequestBody) -> reqwest::Body {
     match body {
         RequestBody::Text(text) => reqwest::Body::from(text),
@@ -531,10 +400,6 @@ async fn perform(
     max_body_bytes: u64,
     redirects: i64,
 ) -> Result<HttpClientResponse, (&'static str, &'static str)> {
-    // A streamed request body is a one-shot producer. Following a redirect
-    // would require replaying bytes that have already been consumed, so expose
-    // the redirect response to the program instead of silently issuing a
-    // second request with a partial body.
     let redirects = if matches!(body.as_ref(), Some(RequestBody::Stream(_))) {
         0
     } else {
@@ -545,9 +410,6 @@ async fn perform(
         Some(name) => reqwest::Method::from_bytes(name.as_bytes())
             .map_err(|_| ("ERR_HTTP_FETCH_METHOD", "the request method is not valid"))?,
     };
-    // Two calls in one program can want different redirect answers, and the
-    // policy belongs to a client, so there is a client per limit rather than a
-    // client per call.
     let client = client_for(redirects);
     let mut request = client.request(method, &url);
     for (name, value) in headers {
@@ -562,9 +424,6 @@ async fn perform(
     let request = request
         .build()
         .map_err(|_| ("ERR_HTTP_FETCH_URL", "the request URL is not valid"))?;
-    // A URL that names an address outright never reaches a resolver, so the
-    // resolver's filter cannot see it. `http://169.254.169.254/` is exactly
-    // that shape, and it is the destination this whole policy exists for.
     if !crate::fetch_policy::url_is_permitted(request.url()) {
         return Err(crate::fetch_policy::BLOCKED);
     }
@@ -583,9 +442,6 @@ async fn perform(
                 .map(|value| (name.as_str().to_owned(), value.to_owned()))
         })
         .collect::<Vec<_>>();
-    // The declared length is checked before the body is read, so an oversized
-    // response costs nothing beyond its head; the read is bounded again below
-    // for a server that did not declare one or lied about it.
     if response
         .content_length()
         .is_some_and(|length| length > max_body_bytes)
@@ -603,7 +459,6 @@ async fn perform(
     })
 }
 
-/// Starts a streamed response after its status and headers have arrived.
 async fn perform_stream(
     url: String,
     method: Option<String>,
@@ -613,8 +468,6 @@ async fn perform_stream(
     max_body_bytes: u64,
     redirects: i64,
 ) -> Result<HttpClientStreamResponse, (&'static str, &'static str)> {
-    // A streamed request body is not replayable. Preserve the redirect head
-    // for the same reason as the buffered-response path above.
     let redirects = if matches!(body.as_ref(), Some(RequestBody::Stream(_))) {
         0
     } else {
@@ -687,14 +540,6 @@ async fn perform_stream(
                 producer.fail();
                 return;
             }
-            // The transport decides how much of the body arrives at once, and
-            // it coalesces: a busy machine reads the socket late, so what the
-            // body yields in one piece grows with load. The stream's capacity
-            // is a backpressure bound, not a limit on what may arrive, and a
-            // piece larger than it is refused outright rather than made to
-            // wait. Splitting is what keeps a transfer from depending on how
-            // the bytes happened to be grouped, which is not something the
-            // program can see or control.
             for piece in chunk.chunks(HTTP_STREAM_BUFFER_BYTES) {
                 if producer.write(piece.to_vec()).await.is_err() {
                     producer.fail();
@@ -711,12 +556,6 @@ async fn perform_stream(
     })
 }
 
-/// Reads the body a chunk at a time, stopping at the limit.
-///
-/// Not `bytes()`: that reads to the end first and checks afterwards, which is
-/// the opposite of a limit. A server that declares no length, or declares a
-/// small one and sends more, is stopped here rather than after it has filled
-/// memory.
 async fn read_bounded_body(
     mut response: reqwest::Response,
     max_body_bytes: u64,
@@ -780,11 +619,6 @@ unsafe extern "C" fn drop_stream_response_payload(value: *mut c_void) {
     }
 }
 
-/// The status the server answered with.
-///
-/// # Safety
-///
-/// `handle` must be a live response handle.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_client_response_status(handle: *mut c_void) -> i32 {
     handle
@@ -793,7 +627,6 @@ pub unsafe extern "C" fn tyrus_http_client_response_status(handle: *mut c_void) 
         .map_or(0, |response| i32::from(response.status))
 }
 
-/// Whether the status is one the server used to say it succeeded.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_client_response_ok(handle: *mut c_void) -> bool {
     handle
@@ -838,11 +671,6 @@ pub unsafe extern "C" fn tyrus_http_client_response_header(
     boxed
 }
 
-/// The body as text.
-///
-/// A body that is not UTF-8 gets replacement characters rather than being cut
-/// short, which is the same answer a request body gets on the server side: this
-/// is the text view, and `bytes` is the one that keeps every byte.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_client_response_text(handle: *mut c_void) -> TyrusString {
     handle
@@ -852,11 +680,6 @@ pub unsafe extern "C" fn tyrus_http_client_response_text(handle: *mut c_void) ->
         .unwrap_or_else(TyrusString::null)
 }
 
-/// The body as the bytes that arrived, copied into an array the caller owns.
-///
-/// # Safety
-///
-/// `output` must address writable `TyrusArray` storage.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_client_response_bytes(
     handle: *mut c_void,
@@ -891,7 +714,6 @@ pub unsafe extern "C" fn tyrus_http_client_response_bytes(
     };
 }
 
-/// Releases the response.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_client_response_free(handle: *mut c_void) {
     if handle.is_null() {
@@ -900,7 +722,6 @@ pub unsafe extern "C" fn tyrus_http_client_response_free(handle: *mut c_void) {
     drop(Box::from_raw(handle.cast::<HttpClientResponse>()));
 }
 
-/// The status of a streamed response.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_client_stream_response_status(handle: *mut c_void) -> i32 {
     handle
@@ -909,7 +730,6 @@ pub unsafe extern "C" fn tyrus_http_client_stream_response_status(handle: *mut c
         .map_or(0, |response| i32::from(response.status))
 }
 
-/// Whether the status of a streamed response is successful.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_client_stream_response_ok(handle: *mut c_void) -> bool {
     handle
@@ -918,7 +738,6 @@ pub unsafe extern "C" fn tyrus_http_client_stream_response_ok(handle: *mut c_voi
         .is_some_and(|response| (200..300).contains(&response.status))
 }
 
-/// Looks up one header on a streamed response.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_client_stream_response_header(
     handle: *mut c_void,
@@ -946,7 +765,6 @@ pub unsafe extern "C" fn tyrus_http_client_stream_response_header(
     boxed
 }
 
-/// Gives the caller a retained reference to the streamed body.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_client_stream_response_stream(
     handle: *mut c_void,
@@ -970,8 +788,6 @@ unsafe extern "C" fn drop_readable_stream_payload(value: *mut c_void) {
     crate::stream::tyrus_readable_stream_free(stream);
 }
 
-/// Releases a streamed response, aborting its transport if a body read remains
-/// in flight.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_client_stream_response_free(handle: *mut c_void) {
     if !handle.is_null() {
@@ -1039,8 +855,6 @@ mod tests {
         let (stream, producer) = crate::stream::byte_readable_stream(64);
         let source =
             HttpRequestStreamSource(unsafe { crate::stream::take_owned_readable_stream(stream) });
-        // Keep the application's handle alive. Cancellation belongs to the
-        // transport reader rather than being delayed until every alias drops.
         let retained = unsafe { crate::stream::tyrus_readable_stream_retain(stream) };
         drop(source);
         assert_eq!(

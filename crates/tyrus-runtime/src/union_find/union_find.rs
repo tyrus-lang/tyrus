@@ -1,10 +1,3 @@
-//! Native Union-Find (Disjoint Set Union) runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusUnionFind` allocations.
-//! Element indices must be within `[0, size)`.
-
 use crate::tyrus_panic;
 use crate::TyrusArray;
 use std::ptr;
@@ -17,13 +10,11 @@ fn index_out_of_bounds() -> ! {
     unsafe { tyrus_panic(c"tyrus runtime error: UnionFind index is out of bounds".as_ptr()) }
 }
 
-/// Internal Union-Find node with path compression and union by rank.
 struct UfNode {
     parent: usize,
     rank: u32,
 }
 
-/// Opaque Union-Find handle shared with generated code through a raw pointer.
 pub struct TyrusUnionFind {
     nodes: Vec<UfNode>,
     set_count: usize,
@@ -47,7 +38,6 @@ unsafe fn find_root(uf: &mut TyrusUnionFind, mut x: usize) -> usize {
     while uf.nodes[root].parent != root {
         root = uf.nodes[root].parent;
     }
-    // Path compression
     while uf.nodes[x].parent != x {
         let next = uf.nodes[x].parent;
         uf.nodes[x].parent = root;
@@ -74,7 +64,6 @@ pub unsafe extern "C" fn tyrus_union_find_union(
     if rx == ry {
         return false;
     }
-    // Union by rank
     match uf.nodes[rx].rank.cmp(&uf.nodes[ry].rank) {
         std::cmp::Ordering::Less => uf.nodes[rx].parent = ry,
         std::cmp::Ordering::Greater => uf.nodes[ry].parent = rx,

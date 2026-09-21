@@ -1,17 +1,3 @@
-//! Reference counting for escaping closure environments.
-//!
-//! An escaping closure owns a heap environment laid out as
-//! `{ i64 refcount, void (*drop)(void*), <captures...> }`. A closure value is a
-//! `{ function, environment }` pair copied by value, so aliasing a closure,
-//! binding it again, capturing it, storing it, makes several owners share one
-//! environment. The count tracks how many; the block is torn down when the last
-//! owner releases it, which is what lets an aliased or captured closure be freed
-//! exactly once rather than either leaking or being freed per owner.
-//!
-//! The compiler creates the block with a count of one, emits a
-//! [`tyrus_closure_retain`] at each copy that adds an owner, and a
-//! [`tyrus_closure_release`] where each owner goes out of scope.
-
 use std::os::raw::c_void;
 
 type DropFn = unsafe extern "C" fn(*mut c_void);
@@ -20,8 +6,6 @@ extern "C" {
     fn free(ptr: *mut c_void);
 }
 
-/// One more owner now shares this environment. A null pointer is a closure with
-/// no captures, nothing is counted or freed.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_closure_retain(environment: *mut c_void) {
     if environment.is_null() {

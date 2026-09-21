@@ -1,5 +1,3 @@
-//! Codegen helpers for `tyrus:crypto` native namespace method calls.
-
 #[path = "cipher_calls/cipher_calls.rs"]
 mod cipher_calls;
 #[path = "digest_stream_calls/digest_stream_calls.rs"]
@@ -8,12 +6,6 @@ mod digest_stream_calls;
 mod token_calls;
 use super::*;
 
-/// Something a failed JWT JSON conversion has to release before it throws.
-///
-/// A runtime handle and a string are freed by different means, the handle by a
-/// named runtime symbol, the string through the ownership bit it carries, so
-/// the list says which kind each entry is instead of pairing every pointer with
-/// a symbol name.
 enum JwtCleanup<'ctx> {
     Handle(PointerValue<'ctx>, &'static str),
     Text(StructValue<'ctx>),
@@ -100,7 +92,6 @@ impl<'ctx> Codegen<'ctx> {
                 .try_as_basic_value()
                 .basic()
                 .unwrap();
-            // The claims JSON was built here, so it is released here.
             self.emit_string_release(payload)?;
             self.guard_crypto_runtime_error()?;
             self.record_owned_native_result(result, Type::Str);
@@ -418,8 +409,6 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value();
-        // The verified claims JSON was allocated by the runtime call above and
-        // is finished with once parsed.
         self.emit_string_release(json)?;
         let parse_status = self
             .builder
@@ -603,8 +592,6 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_struct_value();
-        // An absent error is the null string, so the presence test reads the
-        // value's own pointer rather than the value itself.
         let failed = self
             .builder
             .build_not(self.string_is_null(message)?, "crypto.error.present")
@@ -688,7 +675,6 @@ impl<'ctx> Codegen<'ctx> {
         self.clear_crypto_runtime_error();
 
         let result = match target {
-            // timingSafeEqual(a_ptr, a_len, b_ptr, b_len) -> bool
             tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `timingSafeEqual` expects 2 arguments".into());
@@ -718,7 +704,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // HMAC: (data_str, key_str) -> *mut TyrusArray
             tyrus_core::crypto::HMAC_SHA256_TARGET
             | tyrus_core::crypto::HMAC_SHA384_TARGET
             | tyrus_core::crypto::HMAC_SHA512_TARGET => {
@@ -759,7 +744,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(self.load_crypto_array_output(output))
             }
-            // Digest one-shot: (data_str) -> *mut TyrusArray
             tyrus_core::crypto::DIGEST_SHA256_TARGET
             | tyrus_core::crypto::DIGEST_SHA384_TARGET
             | tyrus_core::crypto::DIGEST_SHA512_TARGET
@@ -789,7 +773,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(self.load_crypto_array_output(output))
             }
-            // Rand: no-arg functions returning *mut c_char
             tyrus_core::crypto::RAND_UUIDV7_TARGET
             | tyrus_core::crypto::RAND_UUIDV4_TARGET
             | tyrus_core::crypto::RAND_ULID_TARGET => {
@@ -808,7 +791,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // rand.randomBytes(length: u32) -> *mut TyrusArray
             tyrus_core::crypto::RAND_RANDOM_BYTES_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `randomBytes` expects 1 argument".into());
@@ -825,7 +807,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(self.load_crypto_array_output(output))
             }
-            // rand.randomInt(min: i64, max: i64) -> i64
             tyrus_core::crypto::RAND_RANDOM_INT_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `randomInt` expects 2 arguments".into());
@@ -849,7 +830,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // rand.randomFloat() -> f64
             tyrus_core::crypto::RAND_RANDOM_FLOAT_TARGET => {
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_rand_random_float",
@@ -923,12 +903,6 @@ impl<'ctx> Codegen<'ctx> {
         result
     }
 
-    /// The runtime target a crypto namespace method call (`jwt.sign(...)`,
-    /// `cipher.aes.decryptText(...)`) would dispatch to, resolved read-only
-    /// from static types, the same flat/nested lookup
-    /// `emit_crypto_namespace_method` performs, without emitting any code.
-    /// Used by the async-frame ownership proof, which must decide a local's
-    /// storage before code generation begins.
     pub(super) fn crypto_call_target(&self, object: &Expr, method: &str) -> Option<&'static str> {
         let obj_ty = self.expr_type_hint(object)?;
         let Type::Named(ty_name) = &obj_ty else {
@@ -959,10 +933,6 @@ impl<'ctx> Codegen<'ctx> {
         None
     }
 
-    /// Whether an expression is a native crypto call whose result is a claims
-    /// aggregate owning its `string` fields, the aggregate counterpart of
-    /// `async_owned_string_expression`, used by async frame cleanup to release
-    /// the source it just cloned into the frame.
     pub(super) fn owned_crypto_claims_call(&self, expression: &Expr) -> bool {
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
             return false;
@@ -971,7 +941,6 @@ impl<'ctx> Codegen<'ctx> {
             .is_some_and(tyrus_core::crypto::method_returns_owned_claims)
     }
 
-    /// Emit a string argument, converting from the actual expression type.
     fn emit_string_arg(
         &mut self,
         arg: &Expr,
@@ -1101,7 +1070,6 @@ impl<'ctx> Codegen<'ctx> {
             .into())
     }
 
-    /// Emit a `u8[]` argument and return (data_ptr, length).
     fn emit_u8_array_as_ptr_len(
         &mut self,
         arg: &Expr,
@@ -1158,10 +1126,6 @@ impl<'ctx> Codegen<'ctx> {
             })?;
         match transparent_codegen_type(&ty) {
             Type::Str => {
-                // Hashing text means hashing its bytes, and the value carries
-                // both the pointer and how many there are. What this replaces
-                // called `strlen`, so a string holding a NUL was hashed only up
-                // to it, two different strings could hash the same.
                 let value = self.emit_expr_as(arg, &Type::Str)?.into_struct_value();
                 Ok((self.string_data_ptr(value)?, self.string_byte_len(value)?))
             }

@@ -1,5 +1,3 @@
-//! Async UDP sockets and capability-gated network probes.
-
 use crate::abi::TyrusArray;
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
@@ -27,8 +25,6 @@ pub struct TyrusUdpPacket {
     pub address: TyrusString,
 }
 
-/// The stable code and the message a rejection carries for `code`; a code
-/// without its own entry is the generic `ERR_NET`.
 fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
     match code {
         "ERR_NET_CLOSED" => ("ERR_NET_CLOSED", "the UDP socket is closed"),
@@ -307,8 +303,6 @@ mod tests {
 
     #[test]
     fn every_code_this_file_rejects_with_has_its_own_message() {
-        // A code missing from `rejection_text` rejects as the generic
-        // `ERR_NET`, and the program never learns what failed.
         let source = include_str!("net_udp.rs");
         let mut unmapped = Vec::new();
         for (index, _) in source.match_indices("\"ERR_NET_") {

@@ -141,9 +141,6 @@ fn timezone_name(ordinal: i32) -> Option<&'static str> {
     tyrus_temporal_data::name(ordinal)
 }
 
-/// Returns the IANA timezone identifier for the given `TimeZone` ordinal,
-/// or a null pointer if the ordinal is out of range.
-/// The caller owns the returned C string and must free it with `free`.
 #[no_mangle]
 pub extern "C" fn tyrus_temporal_timezone_name(ordinal: i32) -> TyrusString {
     let Some(name) = timezone_name(ordinal) else {
@@ -152,10 +149,6 @@ pub extern "C" fn tyrus_temporal_timezone_name(ordinal: i32) -> TyrusString {
     alloc_string(name)
 }
 
-/// Returns the UTC offset in seconds for the given `TimeZone` ordinal
-/// at the specified Unix timestamp (seconds since epoch).
-/// A negative offset means the timezone is behind UTC.
-/// Returns 0 if the ordinal is out of range.
 #[no_mangle]
 pub extern "C" fn tyrus_temporal_timezone_offset(ordinal: i32, timestamp: i64) -> i32 {
     let Some(name) = timezone_name(ordinal) else {
@@ -171,7 +164,6 @@ pub extern "C" fn tyrus_temporal_timezone_offset(ordinal: i32, timestamp: i64) -
     zoned.offset().seconds()
 }
 
-/// Returns the number of supported IANA timezones.
 #[no_mangle]
 pub extern "C" fn tyrus_temporal_timezone_count() -> i32 {
     tyrus_temporal_data::TIME_ZONE_COUNT as i32
@@ -179,9 +171,6 @@ pub extern "C" fn tyrus_temporal_timezone_count() -> i32 {
 
 fn instant_from_timestamp(timestamp: Timestamp) -> Instant {
     let subsecond = timestamp.subsec_nanosecond();
-    // Jiff exposes the fractional part with the sign of the timestamp. Keep
-    // the public representation canonical: nanoseconds are always unsigned
-    // and therefore negative instants borrow one second.
     let (seconds, nanoseconds) = if subsecond < 0 {
         (
             timestamp.as_second() - 1,
@@ -680,14 +669,6 @@ pub extern "C" fn tyrus_temporal_zoned_date_time_format(
     alloc_string(&timestamp.to_zoned(zone).strftime(&translated).to_string())
 }
 
-/// The current instant.
-///
-/// A WASM instance has no clock of its own: `Timestamp::now()` traps there
-/// because there is no syscall behind it. The host supplies the reading instead,
-/// through the single `env` import below, the playground worker already builds
-/// the import object, so this costs it one field. Everything else in this module
-/// is arithmetic over values and needs no such help, which is why the split is
-/// one function wide.
 #[cfg(not(target_arch = "wasm32"))]
 fn now_timestamp() -> Timestamp {
     Timestamp::now()
@@ -697,12 +678,9 @@ fn now_timestamp() -> Timestamp {
 fn now_timestamp() -> Timestamp {
     #[link(wasm_import_module = "env")]
     extern "C" {
-        /// Milliseconds since the Unix epoch, as the host reads them.
         fn tyrus_host_now_millis() -> f64;
     }
     let millis = unsafe { tyrus_host_now_millis() };
-    // A host that reports something unusable must not take the program down:
-    // the epoch is a defined instant and `now()` cannot fail in its signature.
     if !millis.is_finite() {
         return Timestamp::UNIX_EPOCH;
     }

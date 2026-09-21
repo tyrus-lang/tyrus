@@ -1,5 +1,3 @@
-//! Graph structure, connectivity, Eulerian, and matching algorithms.
-
 use crate::{tyrus_panic, TyrusArray, TyrusGraph};
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -226,16 +224,10 @@ fn topo_kahn_metrics(adj: &[Vec<usize>]) -> (Vec<usize>, Vec<usize>, usize, usiz
     (order, initial, decrements, max_queue, cycle)
 }
 
-/// Topological order, the entry depth of each vertex, how many edges the walk
-/// examined, the deepest recursion reached, and the back edge that proved a
-/// cycle when there was one.
 type TopoDfsMetrics = (Vec<usize>, Vec<usize>, usize, usize, Option<(usize, usize)>);
 
 fn topo_dfs_metrics(adj: &[Vec<usize>]) -> TopoDfsMetrics {
     validate(adj);
-    // A depth-first visit that threads every metric it updates. Bundling them
-    // into a struct would move the same fields behind one name without making
-    // the recursion easier to read.
     #[allow(clippy::too_many_arguments)]
     fn visit(
         u: usize,
@@ -478,8 +470,6 @@ fn fleury(adj: &[Vec<usize>]) -> Option<Vec<usize>> {
     fleury_with_metrics(adj).0
 }
 
-/// The bridges, the articulation points, the biconnected components, and the
-/// entry and low-link time of each vertex.
 type BridgesAndCuts = (
     Vec<(usize, usize)>,
     Vec<usize>,
@@ -498,8 +488,6 @@ fn bridges_and_cuts(adj: &[Vec<usize>]) -> BridgesAndCuts {
     let mut cuts = vec![false; n];
     let mut stack = Vec::new();
     let mut components = Vec::new();
-    // Same reason as `topo_dfs_metrics::visit`: a recursive walk carrying the
-    // state it mutates.
     #[allow(clippy::too_many_arguments)]
     fn dfs(
         u: usize,
@@ -754,9 +742,6 @@ fn hungarian(cost: &[Vec<i32>]) -> (i32, Vec<(usize, usize)>) {
         }
     }
     let mut result = Vec::new();
-    // `p` is indexed from one, the way the assignment problem is stated, and
-    // both the index and the value are converted back to zero-based positions
-    // here. Iterating `p` would give the value and hide the index.
     #[allow(clippy::needless_range_loop)]
     for j in 1..=m {
         if p[j] > 0 && p[j] <= n {

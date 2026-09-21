@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The `let` and `const` declaration, including its `onfail` form.
     pub(super) fn emit_var_decl_stmt(
         &mut self,
         stmt: &Stmt,
@@ -33,24 +32,11 @@ impl<'ctx> Codegen<'ctx> {
                     .ok_or("internal: unsupported `onfail` source reached code generation")?;
                     return self.emit_throwing_onfail(name, ty, value, onfail, exception, fn_val);
                 }
-                // The analysis answered for this declaration before anything
-                // was emitted; the flag carries the answer to the array literal
-                // that is about to be built for it.
-                // Taken before anything else so it is consumed exactly once,
-                // by the declaration `emit_for` parked it for.
                 let index_hint = self.for_index_hint.take();
                 self.stack_array_pending = self.contained_arrays.contains(stmt.span);
-                // A closure that never leaves this function may point at the
-                // slots it captures instead of copying them, which is what
-                // makes a write from inside it reach the binding outside.
                 self.confined_closure_pending = self.confined_closures.contains(stmt.span);
-                // Cleared here rather than trusted: a stale `true` from an
-                // earlier declaration would suppress a claim this one needs.
                 self.array_literal_on_stack = false;
                 let Some(value) = value else {
-                    // Deferred initialization (`let x: T;`): reserve the slot and
-                    // register the variable; the first assignment stores into it
-                    // (the checker guarantees it precedes any read).
                     let resolved = self.resolve_type(ty);
                     let alloca = if let Some((slot, _)) = self.async_frame_slot(name) {
                         slot
@@ -62,11 +48,6 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         let llvm_ty = self.llvm_type(&resolved);
                         let alloca = self.entry_alloca(llvm_ty, name)?;
-                        // An optional binding declared without an initializer
-                        // starts empty (absent), represented as a null pointer,
-                        // so a read observes absence instead of uninitialized
-                        // memory. tyrus has no `null` literal, so this deferred
-                        // form is one of the ways to produce an empty optional.
                         if matches!(transparent_codegen_type(&resolved), Type::Optional(_)) {
                             let null = self
                                 .context
@@ -74,17 +55,6 @@ impl<'ctx> Codegen<'ctx> {
                                 .const_null();
                             self.builder.build_store(alloca, null).unwrap();
                         }
-                        // A `Map`/`Set` binding is built empty right here, for
-                        // the same reason the optional above starts absent: the
-                        // annotation already says everything the empty value
-                        // needs. `let scores: Map<string, i32>;` names the key
-                        // and the value, so `= Map<string, i32>()` after it only
-                        // repeats the annotation, and repeating it is the kind
-                        // of ceremony that reads as required rather than chosen.
-                        //
-                        // The collection owns a native hash table, so it is
-                        // registered as owned exactly as the explicit
-                        // constructor's result is; scope exit releases it.
                         match transparent_codegen_type(&resolved).clone() {
                             Type::Map(key, value) => {
                                 let map = self.emit_new_map(&key, &value, None)?;
@@ -122,11 +92,6 @@ impl<'ctx> Codegen<'ctx> {
                             )
                         })
                         .unwrap_or(false)
-                        // A ternary is typed as the union but is not one value:
-                        // each branch has its own variant, and only
-                        // `build_union_value` builds each branch and joins them.
-                        // The generic emitter produced a `phi` mixing a union
-                        // with a bare string, which LLVM rejects outright.
                         && !matches!(value.kind(), ExprKind::Ternary { .. })
                     {
                         (self.emit_expr_as(value, &ty)?, None)
@@ -161,14 +126,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
                     self.take_field_moved_by_declaration(name, value, val, &ty)?;
-                    // A `let`-declared `string` may be reassigned later, and a
-                    // reassignment inside a loop needs the ownership question
-                    // ("does the *current* value need freeing before this
-                    // overwrites it?") answered at run time, see
-                    // `mutable_string_ownership` for why a static plan cannot
-                    // do this. Async locals already have their own bit
-                    // (`async_frame_string_ownership`); this is the plain,
-                    // synchronous sibling of that mechanism.
                     if *mutable
                         && matches!(transparent_codegen_type(&ty), Type::Str)
                         && self.async_results.is_empty()
@@ -323,13 +280,6 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     let nested_owned = self.has_nested_owned_native_results(val, &ty);
                     if self.async_frame_owns_value(name) {
-                        // A freshly allocated optional already has one sole
-                        // owner. Move that box into the frame instead of
-                        // cloning it and abandoning the source allocation.
-                        // This is especially important for the unique guards
-                        // returned by tryLock/tryRead/tryWrite: cloning the
-                        // pointer inside their optional would also invent a
-                        // second owner for the same guard.
                         let moved_owned_optional =
                             matches!(transparent_codegen_type(&ty), Type::Optional(_))
                                 && self.take_owned_native_result(val).is_some();
@@ -386,13 +336,6 @@ impl<'ctx> Codegen<'ctx> {
                         self.transfer_owned_native_result(name, val);
                         self.transfer_conditionally_owned_result(name, val);
                     }
-                    // A literal of `Copy` elements owns its buffer by
-                    // construction, whatever plan the literal itself recorded,
-                    // unless the buffer is not an allocation at all. This claim
-                    // is what freed a stack slot and crashed the first attempt
-                    // at the contained-array optimization: the literal declined
-                    // to register a plan, and this line claimed the binding
-                    // anyway, by syntax and type.
                     if matches!(
                         value.kind(),
                         ExprKind::ArrayLit(_) | ExprKind::ArrayRepeat { .. }
@@ -422,10 +365,6 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     self.store_var(name, alloca, ty);
                     if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
-                        // A fresh closure: its environment is created with a
-                        // reference count of one, so this scope owns it outright,
-                        // unless the environment is on the stack, which has no
-                        // count to own and is reclaimed with the frame.
                         if !self.closure_env_on_stack {
                             self.mark_owned_closure(name);
                         }
@@ -436,11 +375,6 @@ impl<'ctx> Codegen<'ctx> {
                             matches!(transparent_codegen_type(&hint), Type::Function { .. })
                         })
                     {
-                        // Any other closure-typed binding owns a reference this
-                        // scope must release. A call hands back a reference the
-                        // callee already accounted for; anything else, an alias,
-                        // a field, a ternary, copies an existing closure, so a
-                        // reference is added for this new owner.
                         if !matches!(
                             value.kind(),
                             ExprKind::FnCall { .. }

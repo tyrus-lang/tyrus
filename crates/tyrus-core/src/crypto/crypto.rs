@@ -1,11 +1,7 @@
-//! Type definitions and target constants for the `tyrus:crypto` native module.
-
 use crate::ast::*;
 use crate::module_loader::ExportInfo;
 use crate::span::Span;
 use std::collections::HashMap;
-
-// ─── Target constants ───
 
 pub const TIMING_SAFE_EQUAL_TARGET: &str = "__tyrus_crypto_timing_safe_equal";
 pub const HMAC_SHA256_TARGET: &str = "__tyrus_crypto_hmac_sha256";
@@ -38,8 +34,6 @@ pub const DIGEST_STREAM_DIGEST_TARGET: &str = "__tyrus_crypto_digest_stream_dige
 pub const DIGEST_STREAM_RESET_TARGET: &str = "__tyrus_crypto_digest_stream_reset";
 pub const DIGEST_STREAM_DISPOSE_TARGET: &str = "__tyrus_crypto_digest_stream_dispose";
 
-// ─── Helper: string → bytes conversion ───
-
 fn str_or_bytes_type() -> Type {
     Type::Union(vec![Type::Str, Type::Array(Box::new(Type::U8))])
 }
@@ -55,7 +49,6 @@ fn promise_type(inner: Type) -> Type {
     }
 }
 
-/// Helper to create a Field with defaults for native crypto interfaces.
 fn crypto_field(name: &str, ty: Type) -> Field {
     Field {
         name: name.to_string(),
@@ -120,7 +113,6 @@ pub fn jwks_fetch_options_type() -> Type {
     Type::Object(vec![crypto_optional_field("forceRefresh", Type::Bool)])
 }
 
-/// Returns the methods available on a `DigestStream` instance.
 pub fn digest_stream_methods() -> Vec<Field> {
     vec![
         crypto_field(
@@ -154,7 +146,6 @@ pub fn digest_stream_methods() -> Vec<Field> {
     ]
 }
 
-/// Looks up a method on a `DigestStream` by name, returning its target constant.
 pub fn digest_stream_method_target(method: &str) -> Option<&'static str> {
     match method {
         "update" => Some(DIGEST_STREAM_UPDATE_TARGET),
@@ -165,7 +156,6 @@ pub fn digest_stream_method_target(method: &str) -> Option<&'static str> {
     }
 }
 
-/// Returns all exports for the `tyrus:crypto` native module.
 pub(crate) fn crypto_builtins() -> HashMap<String, ExportInfo> {
     let mut builtins = HashMap::new();
     for (name, info) in crypto_root_builtins() {
@@ -176,8 +166,6 @@ pub(crate) fn crypto_builtins() -> HashMap<String, ExportInfo> {
     }
     builtins
 }
-
-// ─── Root exports ───
 
 pub(crate) fn crypto_root_builtins() -> Vec<(String, ExportInfo)> {
     vec![(
@@ -197,8 +185,6 @@ pub(crate) fn crypto_root_builtins() -> Vec<(String, ExportInfo)> {
         },
     )]
 }
-
-// ─── hmac namespace ───
 
 pub fn hmac_namespace_fields() -> Vec<Field> {
     vec![
@@ -225,8 +211,6 @@ pub fn hmac_namespace_fields() -> Vec<Field> {
         ),
     ]
 }
-
-// ─── digest namespace ───
 
 pub fn digest_namespace_fields() -> Vec<Field> {
     vec![
@@ -267,8 +251,6 @@ pub fn digest_namespace_fields() -> Vec<Field> {
         ),
     ]
 }
-
-// ─── cipher namespace ───
 
 pub fn cipher_namespace_fields() -> Vec<Field> {
     vec![crypto_field(
@@ -324,8 +306,6 @@ pub fn cipher_aes_namespace_fields() -> Vec<Field> {
     ]
 }
 
-// ─── rand namespace ───
-
 pub fn rand_namespace_fields() -> Vec<Field> {
     vec![
         crypto_field(
@@ -372,8 +352,6 @@ pub fn rand_namespace_fields() -> Vec<Field> {
         ),
     ]
 }
-
-// ─── argon2 namespace ───
 
 pub fn argon2_namespace_fields() -> Vec<Field> {
     vec![
@@ -445,8 +423,6 @@ pub fn crypto_method_parameter_names(
     }
 }
 
-// ─── jwt namespace ───
-
 pub fn jwt_namespace_fields() -> Vec<Field> {
     let claim_type_parameter = TypeParam {
         name: "T".to_string(),
@@ -509,8 +485,6 @@ pub fn jwt_namespace_fields() -> Vec<Field> {
         ),
     ]
 }
-
-// ─── Namespace type registration ───
 
 pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
     vec![
@@ -589,8 +563,6 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
     ]
 }
 
-// ─── Crypto method → runtime target mapping (for codegen) ───
-
 pub fn crypto_method_target(namespace: &str, method: &str) -> Option<&'static str> {
     match (namespace, method) {
         ("hmac", "sha256") => Some(HMAC_SHA256_TARGET),
@@ -607,7 +579,7 @@ pub fn crypto_method_target(namespace: &str, method: &str) -> Option<&'static st
         ("rand", "randomBytes") => Some(RAND_RANDOM_BYTES_TARGET),
         ("rand", "randomInt") => Some(RAND_RANDOM_INT_TARGET),
         ("rand", "randomFloat") => Some(RAND_RANDOM_FLOAT_TARGET),
-        ("cipher", "aes") => None, // cipher.aes is a nested namespace, handled specially
+        ("cipher", "aes") => None,
         ("argon2", "hash") => Some(ARGON2_HASH_TARGET),
         ("argon2", "verify") => Some(ARGON2_VERIFY_TARGET),
         ("argon2", "needsRehash") => Some(ARGON2_NEEDS_REHASH_TARGET),
@@ -620,7 +592,6 @@ pub fn crypto_method_target(namespace: &str, method: &str) -> Option<&'static st
     }
 }
 
-/// Returns true if the type name is a crypto namespace that needs special codegen.
 pub fn is_crypto_namespace(ty_name: &str) -> bool {
     matches!(
         ty_name,
@@ -634,7 +605,6 @@ pub fn is_crypto_namespace(ty_name: &str) -> bool {
     )
 }
 
-/// Maps a crypto namespace type name to its import name for method target lookup.
 pub fn crypto_type_to_import_name(ty_name: &str) -> Option<&'static str> {
     match ty_name {
         "DigestNamespace" => Some("digest"),
@@ -648,8 +618,6 @@ pub fn crypto_type_to_import_name(ty_name: &str) -> Option<&'static str> {
     }
 }
 
-/// Returns the inner type name for a nested crypto namespace.
-/// E.g., ("CipherNamespace", "aes") → Some("CipherAesNamespace")
 pub fn nested_crypto_inner_type_name(outer_type_name: &str, field: &str) -> Option<&'static str> {
     match (outer_type_name, field) {
         ("CipherNamespace", "aes") => Some("CipherAesNamespace"),
@@ -657,8 +625,6 @@ pub fn nested_crypto_inner_type_name(outer_type_name: &str, field: &str) -> Opti
     }
 }
 
-/// Maps a nested crypto method to its runtime target.
-/// E.g., ("CipherAesNamespace", "encrypt") → Some("__tyrus_crypto_cipher_aes_encrypt")
 pub fn nested_crypto_method_target(namespace: &str, method: &str) -> Option<&'static str> {
     match (namespace, method) {
         ("CipherAesNamespace", "encrypt") => Some(CIPHER_AES_ENCRYPT_TARGET),
@@ -671,14 +637,6 @@ pub fn nested_crypto_method_target(namespace: &str, method: &str) -> Option<&'st
     }
 }
 
-/// Whether a runtime target's native binding is proven, by construction, to
-/// always return a freshly allocated `*mut c_char` directly from its `libc`
-/// call, never a static or borrowed pointer. Async frame storage may only
-/// claim ownership of a syntactically provable source, and these one-shot
-/// crypto calls qualify the same way builtin string methods
-/// (`owned_string_frame_method`) do. Only targets whose codegen binding
-/// (`crates/tyrus-codegen/src/crypto/crypto.rs`) returns the call result directly,
-/// with no output-param/borrowed-argument path, belong here.
 pub fn method_returns_owned_string(target: &str) -> bool {
     matches!(
         target,
@@ -690,15 +648,6 @@ pub fn method_returns_owned_string(target: &str) -> bool {
     )
 }
 
-/// Whether a runtime target builds its result as a claims aggregate whose
-/// `string` fields are freshly allocated buffers handed to generated code
-/// (`tyrus_json_document_get_string`). Async frame storage *clones* such an
-/// aggregate field by field, so the original must be released at the source,
-/// unlike a plain `string` local, which is moved into the frame intact.
-///
-/// `DIGEST_CREATE_TARGET` is deliberately absent: a `DigestStream` handle is
-/// released through `dispose`, never through the field-wise string free this
-/// predicate authorizes.
 pub fn method_returns_owned_claims(target: &str) -> bool {
     matches!(
         target,
@@ -706,7 +655,6 @@ pub fn method_returns_owned_claims(target: &str) -> bool {
     )
 }
 
-/// Returns whether a synchronous native crypto method can raise a catchable `Error`.
 pub fn crypto_method_throws(namespace_type: &str, method: &str) -> bool {
     match namespace_type {
         "DigestNamespace" => method == "create",
@@ -719,7 +667,6 @@ pub fn crypto_method_throws(namespace_type: &str, method: &str) -> bool {
     }
 }
 
-/// Returns all crypto namespace types with their fields, for registration in `self.interfaces`.
 pub fn crypto_namespace_interface_fields() -> Vec<(String, Vec<Field>)> {
     vec![
         ("DigestNamespace".to_string(), digest_namespace_fields()),

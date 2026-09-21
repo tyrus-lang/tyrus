@@ -15,17 +15,12 @@ use config::Config;
 use printer::Printer;
 use tyrus_core::{ast::*, parser::Parser};
 
-/// Anchored comments keyed by original source line number.
-/// Value entries: `(is_trailing, comment_text)`.
 type Anchored = BTreeMap<usize, Vec<(bool, String)>>;
 
 pub fn format_source(source: &str, config: &Config) -> String {
     let comments = comments::extract_comments(source);
     let src_lines: Vec<&str> = source.lines().collect();
 
-    // Anchor each comment to the original line number of the code line it
-    // belongs to (its own line for trailing comments, the next code line for
-    // leading comments).
     let mut anchored: Anchored = BTreeMap::new();
     for comment in &comments {
         let line = comment.line;
@@ -37,7 +32,6 @@ pub fn format_source(source: &str, config: &Config) -> String {
         let anchor_line = if is_trailing {
             line
         } else {
-            // Leading comment – find the next code line.
             src_lines[line..]
                 .iter()
                 .enumerate()
@@ -77,9 +71,6 @@ pub fn format_source(source: &str, config: &Config) -> String {
     p.print_program(&program);
     let formatted = p.into_string();
 
-    // Build a content-based line map from original code lines to formatted
-    // code lines.  This survives AST expansion (e.g. arrow expression body →
-    // block body) because it matches by normalized content.
     let line_map = build_line_map(source, &formatted);
 
     if !comments.is_empty() {
@@ -94,9 +85,6 @@ fn remove_unused_imports(program: &mut Program) {
     for item in &program.items {
         collect_item_names(item, &mut used);
     }
-    // An export clause is a use: `import sum from "./m"; export default sum;`
-    // has no other reference to `sum`, and dropping the import would leave a
-    // file that no longer compiles.
     for export in &program.exports {
         if let ExportDecl::Named { local, .. } = export {
             used.insert(local.clone());
@@ -718,21 +706,14 @@ fn collect_match_pattern_names(pattern: &MatchPattern, used: &mut BTreeSet<Strin
     }
 }
 
-/// Build a mapping from original code line index to formatted code line index
-/// by comparing normalized content (whitespace-collapsed text).
-///
-/// Entries for comment-only or blank original lines are `None`.
 fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
     let orig_lines: Vec<&str> = original.lines().collect();
     let fmt_lines: Vec<&str> = formatted.lines().collect();
 
-    // Normalize by collapsing runs of whitespace to a single space.
     fn normalize(s: &str) -> String {
         s.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    // Collect original code lines (non-blank, non-comment-only) with their
-    // normalized content.
     let orig_code: Vec<(usize, String)> = orig_lines
         .iter()
         .enumerate()
@@ -741,7 +722,6 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
             if t.is_empty() || t.starts_with("//") || t.starts_with("/*") {
                 return None;
             }
-            // Strip trailing comments before normalizing.
             let code = if let Some(pos) = t.find("//") {
                 t[..pos].trim_end()
             } else {
@@ -751,7 +731,6 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         })
         .collect();
 
-    // Collect formatted code lines.
     let fmt_code: Vec<(usize, String)> = fmt_lines
         .iter()
         .enumerate()
@@ -767,7 +746,6 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
     let mut orig_to_fmt = vec![None; orig_lines.len()];
     let mut used_fmt: Vec<bool> = vec![false; fmt_lines.len()];
 
-    // Pass 1: exact normalized-content matching.
     for (orig_idx, orig_norm) in &orig_code {
         for (fmt_idx, fmt_norm) in &fmt_code {
             if !used_fmt[*fmt_idx] && orig_norm == fmt_norm {
@@ -778,9 +756,6 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         }
     }
 
-    // Pass 2: pipeline-chain expansion matching. A single source line such as
-    // `x |> a |> b` may format as multiple lines, so match the collapsed
-    // formatted chain while anchoring to the first formatted line.
     for (orig_idx, orig_norm) in &orig_code {
         if orig_to_fmt[*orig_idx].is_some() || !orig_norm.contains("|>") {
             continue;
@@ -808,9 +783,6 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         }
     }
 
-    // Pass 3: pipeline-chain contraction matching. A source chain already
-    // split as `x` then `|> step` lines may format back to one line when the
-    // inline layout is configured.
     for (orig_idx, orig_norm) in &orig_code {
         if orig_to_fmt[*orig_idx].is_some() {
             continue;
@@ -843,10 +815,6 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         }
     }
 
-    // Pass 4: prefix matching (first 2 whitespace tokens) for code lines
-    // whose content changed structurally (e.g. arrow header rewritten from
-    // `=> expr;` to `=> {`).  This fixes comment anchors on lines whose
-    // normalized text no longer matches anything in the formatted output.
     for (orig_idx, orig_norm) in &orig_code {
         if orig_to_fmt[*orig_idx].is_some() {
             continue;
@@ -868,11 +836,6 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
         }
     }
 
-    // Pass 5: prefix-of-normalized matching for expansion (single-line →
-    // multi-line).  When a line like `foo("long...")` expands to
-    // `foo(\n    "long..."\n)`, the formatted first line `foo(` will be a
-    // prefix of the original normalized text.  This ensures blank-line
-    // preservation and comment anchoring work for expanded expressions.
     for (orig_idx, orig_norm) in &orig_code {
         if orig_to_fmt[*orig_idx].is_some() {
             continue;
@@ -892,9 +855,6 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
     orig_to_fmt
 }
 
-/// Reinsert comments into the formatted output, optionally preserving original
-/// blank lines.  Both use the content-based `orig_to_fmt` line map so they
-/// survive AST-structure changes (expansion / contraction).
 fn reinsert_comments(
     formatted: &str,
     orig_lines: &[&str],
@@ -904,12 +864,6 @@ fn reinsert_comments(
 ) -> String {
     let fmt_lines: Vec<&str> = formatted.lines().collect();
 
-    // Build blank-line flags indexed by original code-line number.
-    // blank_before_comments[i] = blank line exists above a comment block
-    //   → inserts BEFORE leading comments.
-    // blank_after_comments[i]  = blank line exists between comment block
-    //   and the code → inserts AFTER leading comments (or before code
-    //   when there are no comments at all).
     let mut orig_blank_before: Vec<bool> = vec![false; orig_lines.len()];
     let mut blank_before_comments: Vec<bool> = vec![false; orig_lines.len()];
     let mut blank_after_comments: Vec<bool> = vec![false; orig_lines.len()];
@@ -923,12 +877,10 @@ fn reinsert_comments(
                 continue;
             }
             let mut j = i - 1;
-            // Check for blank immediately before this code line.
             if orig_lines[j].trim().is_empty() {
                 blank_after_comments[i] = true;
                 j = j.saturating_sub(1);
             }
-            // Skip past any comment block.
             while j > 0 {
                 let t = orig_lines[j].trim();
                 if t.starts_with("//") || t.starts_with("/*") {
@@ -937,8 +889,6 @@ fn reinsert_comments(
                     break;
                 }
             }
-            // Check for blank above the comment block (j > 0 avoids
-            // counting the same blank for both flags at the file start).
             if j > 0 && orig_lines[j].trim().is_empty() {
                 blank_before_comments[i] = true;
             }
@@ -946,7 +896,6 @@ fn reinsert_comments(
         }
     }
 
-    // Build fmt_to_orig reverse map.
     let fmt_to_orig: Vec<Option<usize>> = {
         let mut rev = vec![None; fmt_lines.len()];
         for (orig, fmt) in orig_to_fmt.iter().enumerate() {
@@ -957,15 +906,11 @@ fn reinsert_comments(
         rev
     };
 
-    // Collect comment data per formatted line.
     let mut leading_for_fmt: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut trailing_for_fmt: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut unplaced: Vec<String> = Vec::new();
 
     for (&anchor_line, comments) in anchored.iter() {
-        // For trailing comments the anchor_line IS a code line → direct
-        // mapping.  For leading comments the anchor_line is the next code
-        // line → also a direct mapping.
         if let Some(fmt_line) = orig_to_fmt.get(anchor_line).copied().flatten() {
             for (is_trailing, text) in comments {
                 if *is_trailing {
@@ -982,9 +927,6 @@ fn reinsert_comments(
                 }
             }
         } else {
-            // Anchor line doesn't appear in the formatted output (very rare
-            // edge case – e.g. comment at end of file).  Try to find the
-            // next code line that does.
             let next = (anchor_line + 1..orig_to_fmt.len())
                 .find(|&i| orig_to_fmt[i].is_some())
                 .and_then(|i| orig_to_fmt[i]);
@@ -995,7 +937,6 @@ fn reinsert_comments(
                     }
                 }
             } else {
-                // Truly unresolved – collect as unplaced.
                 for (t, text) in comments {
                     if !t {
                         unplaced.push(text.clone());
@@ -1011,8 +952,6 @@ fn reinsert_comments(
     for (fmt_idx, line) in fmt_lines.iter().enumerate() {
         let trimmed = line.trim();
 
-        // Preserve blank lines already in formatted output (from printer's
-        // built-in blank line between imports and items).
         if trimmed.is_empty() {
             if !last_was_blank {
                 result.push(String::new());
@@ -1024,7 +963,6 @@ fn reinsert_comments(
 
         let indent = " ".repeat(line.len() - line.trim_start().len());
 
-        // ── original blank line preservation (above-comment blanks go before comments) ──
         if preserve_blank_lines {
             if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
                 if blank_before_comments[orig_idx]
@@ -1035,14 +973,12 @@ fn reinsert_comments(
             }
         }
 
-        // ── leading comments ──
         if let Some(comments) = leading_for_fmt.remove(&fmt_idx) {
             for c in &comments {
                 result.push(format!("{indent}{c}"));
             }
         }
 
-        // ── original blank line preservation (blanks between comment and code, or simple blanks) ──
         if preserve_blank_lines {
             if let Some(orig_idx) = fmt_to_orig[fmt_idx] {
                 if blank_after_comments[orig_idx]
@@ -1053,7 +989,6 @@ fn reinsert_comments(
             }
         }
 
-        // ── code / comment line with trailing comments ──
         let is_code = !trimmed.starts_with("//") && !trimmed.starts_with("/*");
         if is_code {
             if let Some(comments) = trailing_for_fmt.remove(&fmt_idx) {
@@ -1066,7 +1001,6 @@ fn reinsert_comments(
         }
     }
 
-    // Flush unplaced comments at the end.
     for c in &unplaced {
         result.push(c.clone());
     }
@@ -1098,7 +1032,6 @@ fn trailing_comment_line(fmt_lines: &[&str], fmt_line: usize) -> usize {
     end
 }
 
-/// Preserve original blank lines when there are no comments to reinsert.
 fn preserve_blank_lines_only(
     formatted: &str,
     orig_lines: &[&str],
@@ -1106,7 +1039,6 @@ fn preserve_blank_lines_only(
 ) -> String {
     let fmt_lines: Vec<&str> = formatted.lines().collect();
 
-    // Build blank_before indexed by original line number.
     let mut orig_blank_before: Vec<bool> = vec![false; orig_lines.len()];
     for (i, line) in orig_lines.iter().enumerate() {
         let trimmed = line.trim();
@@ -1130,7 +1062,6 @@ fn preserve_blank_lines_only(
         orig_blank_before[i] = blank_before;
     }
 
-    // Build fmt_to_orig reverse map.
     let fmt_to_orig: Vec<Option<usize>> = {
         let mut rev = vec![None; fmt_lines.len()];
         for (orig, fmt) in orig_to_fmt.iter().enumerate() {
@@ -1241,13 +1172,11 @@ mod utility_type_fmt_tests {
         let out = fmt("type Ret<T> = T extends (x: i32) => infer R ? R : never;\n\
              interface Admin<T> extends User, Timestamps { role: T; keys: keyof T; }\n\
              type Cfg = Partial<Pick<User, keyof User>>;\n");
-        // Each new form survives formatting.
         assert!(out.contains("type Ret<T> ="));
         assert!(out.contains("T extends (i32) => infer R ? R : never"));
         assert!(out.contains("interface Admin<T> extends User, Timestamps"));
         assert!(out.contains("keyof T"));
         assert!(out.contains("Partial<Pick<User, keyof User>>"));
-        // Formatting is idempotent.
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 
@@ -1288,11 +1217,9 @@ mod utility_type_fmt_tests {
         ));
         assert!(out.contains("import sum, { minus as sub } from \"./math\";"));
         assert!(out.contains("import * as math from \"./math\";"));
-        // Consecutive clauses over the same source merge into one list.
         assert!(out.contains("export { local, local as alias };"));
         assert!(out.contains("export { add as plus } from \"./math\";"));
         assert!(out.contains("export * from \"./extra\";"));
-        // An `export` written on the declaration keeps that form.
         assert!(out.contains("export const shown: i32 = 2;"));
         assert!(out.contains("export default sum;"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
@@ -1300,8 +1227,6 @@ mod utility_type_fmt_tests {
 
     #[test]
     fn an_export_clause_keeps_the_import_it_refers_to() {
-        // Regression: an import used only by an export clause looked unused,
-        // so removing it produced a file that no longer compiles.
         let out = fmt("import sum from \"./math\";\nexport default sum;\n");
         assert!(
             out.contains("import sum from \"./math\";"),

@@ -1,15 +1,3 @@
-//! `app.docs()`: the OpenAPI document and the Swagger UI page for a router.
-//!
-//! The compiler describes every route when it registers it, as a JSON fragment
-//! built from the route's declared contract (see `tyrus_core::openapi`). The
-//! router keeps those fragments, and the document is assembled from them when
-//! it is requested, so a route registered after `app.docs()` still appears.
-//!
-//! Nothing here is served unless the program called `app.docs()`, and every
-//! path it adds runs the same `preHandler` chain an HTTP route runs, which is
-//! how a program keeps its API description away from anyone it did not mean to
-//! show it to.
-
 use crate::types::{HttpPreHandler, HttpRouter};
 use axum::http::{header, HeaderMap, Uri};
 use axum::response::{IntoResponse, Response};
@@ -17,9 +5,6 @@ use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
 use tyrus_string::TyrusString;
 
-/// The Swagger UI files, copied unmodified from `swagger-ui-dist` (Apache-2.0).
-/// They live in a module of their own so a program that never calls
-/// `app.docs()` does not link them.
 const SWAGGER_UI_BUNDLE: &[u8] = include_bytes!("../../assets/swagger-ui/swagger-ui-bundle.js");
 const SWAGGER_UI_CSS: &[u8] = include_bytes!("../../assets/swagger-ui/swagger-ui.css");
 
@@ -27,27 +12,18 @@ const DEFAULT_DOCS_PATH: &str = "/docs";
 const DEFAULT_TITLE: &str = "API";
 const DEFAULT_VERSION: &str = "1.0.0";
 
-/// Where a router keeps the descriptions of its routes.
 pub(crate) type RouteFragments = Arc<Mutex<Vec<String>>>;
 
 struct DocsInfo {
     title: String,
     version: String,
     description: String,
-    /// The authentication schemes `app.docs({ auth })` names, as the compiler
-    /// wrote them: `bearer`, `apiKey` and `oauth2`.
     auth: Option<Value>,
-    /// Styles written into the page after the Swagger UI stylesheet.
     css: String,
 }
 
-/// How deep an example follows references, so a schema that refers to itself
-/// ends instead of recursing.
 const EXAMPLE_DEPTH: usize = 8;
 
-/// An example value that satisfies `schema`, built from its type, format,
-/// validator keywords and references. `None` when the schema has no value an
-/// example can show, such as binary content.
 fn example_for(schema: &Value, schemas: &Map<String, Value>, depth: usize) -> Option<Value> {
     if depth > EXAMPLE_DEPTH {
         return None;
@@ -163,8 +139,6 @@ fn example_for(schema: &Value, schemas: &Map<String, Value>, depth: usize) -> Op
     }
 }
 
-/// Gives every JSON request and response body without an example one built
-/// from its schema, so the page shows a value a reader can send as it is.
 fn add_examples(paths: &mut Map<String, Value>, schemas: &Map<String, Value>) {
     for operations in paths.values_mut() {
         let Value::Object(operations) = operations else {
@@ -206,8 +180,6 @@ fn add_examples(paths: &mut Map<String, Value>, schemas: &Map<String, Value>) {
     }
 }
 
-/// The security schemes and the global requirement `auth` asks for. Each
-/// scheme is an alternative: a request authorized by any of them is allowed.
 fn security_from(auth: &Value) -> (Map<String, Value>, Vec<Value>) {
     let mut schemes = Map::new();
     let mut requirements = Vec::new();
@@ -258,11 +230,6 @@ fn security_from(auth: &Value) -> (Map<String, Value>, Vec<Value>) {
     (schemes, requirements)
 }
 
-/// Assembles the OpenAPI 3.1 document from route fragments.
-///
-/// A fragment that is not valid JSON is skipped rather than failing the whole
-/// document: the compiler writes every fragment, so one that does not parse is
-/// a bug to fix there, and the rest of the API is still worth describing.
 fn build_document(fragments: &[String], info: &DocsInfo) -> Value {
     let mut paths = Map::new();
     let mut schemas = Map::new();
@@ -270,9 +237,6 @@ fn build_document(fragments: &[String], info: &DocsInfo) -> Value {
         let Ok(mut fragment) = serde_json::from_str::<Value>(fragment) else {
             continue;
         };
-        // Two modules may declare interfaces with the same name and different
-        // fields. The second keeps its shape under a name of its own, and every
-        // reference in its route follows the rename.
         let mut renames = Vec::new();
         if let Value::Object(fragment_schemas) = &fragment["schemas"] {
             for (name, schema) in fragment_schemas {
@@ -365,14 +329,11 @@ fn escape_html(text: &str) -> String {
 }
 
 fn docs_page(base: &str, title: &str, css: &str) -> String {
-    // The URL is written into a script as a JSON string, so a path the program
-    // chose cannot end the string or the script.
     let spec_url = serde_json::to_string(&format!("{base}/openapi.json"))
         .unwrap_or_else(|_| "\"/docs/openapi.json\"".to_string())
         .replace("</", "<\\/");
     let base = escape_html(base);
     let title = escape_html(title);
-    // Written inside `<style>`, where `</` is the only way out of the element.
     let css = css.replace("</", "<\\/");
     format!(
         r##"<!doctype html>
@@ -396,8 +357,6 @@ window.ui = SwaggerUIBundle({{ url: {spec_url}, dom_id: "#swagger-ui", persistAu
     )
 }
 
-/// Runs a `preHandler` chain against a request that has no body, returning the
-/// response of the first callback that answers.
 pub(crate) fn refused_by_pre_handlers(
     pre_handlers: &[HttpPreHandler],
     route_params: &crate::http::RouteParams,
@@ -518,8 +477,6 @@ fn text_or(value: &TyrusString, default: &str) -> Result<String, ()> {
     })
 }
 
-/// Keeps the description of one route. The compiler calls this right after it
-/// registers the route.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_describe(
     router: *mut HttpRouter,
@@ -550,13 +507,10 @@ pub struct DocsOptions {
     pub title: TyrusString,
     pub version: TyrusString,
     pub description: TyrusString,
-    /// The JSON the compiler built from the `auth` literal.
     pub auth: TyrusString,
-    /// Styles written into the page.
     pub css: TyrusString,
 }
 
-/// `app.docs({ path?, title?, version?, description?, auth?, css?, preHandler? })`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_docs(
     router: *mut HttpRouter,

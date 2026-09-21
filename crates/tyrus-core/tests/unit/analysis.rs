@@ -300,9 +300,6 @@ fn caught_object_update_validation_has_no_unhandled_effect() {
     );
 }
 
-/// The response slot starts at 500 and only `status(...)` moves it, so a chain
-/// that sends without one serves the success body under a failure status. The
-/// diagnostic points at the `send` that would do it, not at the route object.
 #[test]
 fn missing_reply_status_diagnostic_uses_the_send_range() {
     let source = concat!(
@@ -332,9 +329,6 @@ fn missing_reply_status_diagnostic_uses_the_send_range() {
         .any(|help| help.contains(".status(HttpStatus.X)")));
 }
 
-/// A writable response starts leaving the handler immediately. Mark the later
-/// controller operation itself so the editor does not imply that the writer is
-/// invalid: only `reply` has been consumed by the transport hand-off.
 #[test]
 fn reply_use_after_writable_stream_marks_the_later_method_range() {
     let source = concat!(
@@ -364,9 +358,6 @@ fn reply_use_after_writable_stream_marks_the_later_method_range() {
         .any(|help| help.contains("WritableStream<u8[]>")));
 }
 
-/// A rejected header is a header that never existed, and the generated program
-/// discards the runtime's rejection, so a name written in the source is caught
-/// where it was written.
 #[test]
 fn rejected_reply_header_names_are_diagnosed_at_the_literal() {
     let source = concat!(
@@ -410,10 +401,6 @@ fn rejected_reply_header_names_are_diagnosed_at_the_literal() {
         .any(|help| help.contains("reply.setCookie")));
 }
 
-/// The value is what has to change, so that is where the diagnostic points.
-/// `expression_subject` resolves a name, and a response is usually an object
-/// literal with no name to resolve, which left the range on the whole
-/// `reply.status(...).send(...)` chain.
 #[test]
 fn a_rejected_response_value_is_diagnosed_at_the_value() {
     let source = concat!(
@@ -659,8 +646,6 @@ fn undeclared_initializer_identifier_points_to_its_initializer_use() {
 
 #[test]
 fn validator_diagnostic_anchors_to_the_offending_field() {
-    // The same validator appears on two fields; the error on the second field
-    // must mark the second `@email`, not the first occurrence in the file.
     let source = "interface A {\n    @email()\n    a: string;\n}\n\n\
                   interface B {\n    @email()\n    code: i32;\n}\n";
     let analysis = analyze(source);
@@ -691,14 +676,11 @@ fn exposes_types_for_hover() {
 fn tuple_literal_hover_does_not_leak_into_the_annotation() {
     let source = "const pair: [i32, string] = [1, \"one\"];\n";
     let analysis = analyze(source);
-    // The value node must start at the value, not at the `[` of the annotation.
     let annotation = source.find("i32").unwrap();
     assert!(
         analysis.type_at(annotation).is_none(),
         "annotation should not be covered by the value's expression node"
     );
-    // The tuple literal is typed as the tuple, not `integer literal[]`.
-    // Probe the opening `[` so the innermost node is the tuple, not an element.
     let literal = source.find("[1,").unwrap();
     assert_eq!(
         analysis
@@ -722,16 +704,6 @@ fn tuple_destructuring_bindings_get_positional_types() {
 
 #[test]
 fn undeclared_wildcard_read_points_at_the_read_not_the_discard_site() {
-    // The wildcard binding's synthesized name (`__tyrus_discard_N`) never
-    // appears literally in the source, so `NodeSpanCollector` must seek the
-    // `_` token itself when recording its `Binding` node, seeking the
-    // synthesized name instead used to stall the cursor, leave the `_` in
-    // `const [count, _] = pair;` unmarked as a declaration, and had it turn
-    // up as a spurious `Reference`. The borrow checker's "undeclared
-    // variable" diagnostic then picked that spurious reference, the first
-    // one named `_` in program order, over the real, later misuse in
-    // `console.log(_)`, so the caret landed on the destructuring line
-    // instead of the actual bad read.
     let source =
         "const pair: [i32, string] = [1, \"one\"];\nconst [count, _] = pair;\nconsole.log(_);\n";
     let analysis = analyze(source);
@@ -746,9 +718,6 @@ fn undeclared_wildcard_read_points_at_the_read_not_the_discard_site() {
 
 #[test]
 fn expression_hover_stays_aligned_after_console_log() {
-    // The `console` receiver is not type-checked but the analyzer records a node
-    // for it; a `console.log` statement must not shift the type of every later
-    // expression node (regression: nested tuple hovered as the outer tuple).
     let source = "const nested: [[i32, i32], boolean] = [[3, 4], true];\nconsole.log(nested);\nconst pair: [i32, string] = [1, \"two\"];\nconsole.log(pair);\n";
     let analysis = analyze(source);
     let inner = source.find("[3, 4]").unwrap();
@@ -761,7 +730,6 @@ fn expression_hover_stays_aligned_after_console_log() {
         analysis.type_at(truthy).map(|e| e.ty.clone()),
         Some("boolean".to_string())
     );
-    // A literal in a statement after the first console.log is still correct.
     let two = source.find("\"two\"").unwrap();
     assert_eq!(
         analysis.type_at(two).map(|e| e.ty.clone()),
@@ -771,12 +739,6 @@ fn expression_hover_stays_aligned_after_console_log() {
 
 #[test]
 fn shorthand_object_field_hovers_correctly_and_does_not_corrupt_later_spans() {
-    // `{ name }` desugars to a field whose value is `Ident(name)`, sharing
-    // its one `name` token with the key, the parser never emits a second
-    // occurrence for the value to seek. The span walker used to look for
-    // one anyway (the same shape a spelled-out `{ name: name }` value
-    // needs), running the cursor to the end of the file with no match and
-    // corrupting every span recorded afterward.
     let source = "const name: string = \"Ada\";\nconst age: i32 = 30;\nconst user = { name, age };\nconst pair: [i32, string] = [1, \"two\"];\n";
     let analysis = analyze(source);
     let shorthand_name = source.rfind("name").unwrap();
@@ -795,7 +757,6 @@ fn shorthand_object_field_hovers_correctly_and_does_not_corrupt_later_spans() {
 fn nested_tuple_literal_is_typed_positionally() {
     let source = "const nested: [[i32, i32], boolean] = [[3, 4], true];\n";
     let analysis = analyze(source);
-    // No spurious type mismatch from inferring the inner tuple as an array.
     assert!(
         analysis.diagnostics.iter().all(|d| d.code != "E0308"),
         "unexpected diagnostics: {:?}",
@@ -1086,12 +1047,10 @@ fn includes_previous_declaration_in_duplicate_declaration_diagnostic() {
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert!(diagnostic.message.contains("declared more than once"));
     assert_eq!(&source[diagnostic.range.clone()], "words");
-    // Second occurrence should be the primary range
     let first = source.find("const words").unwrap();
     let second = source.rfind("const words").unwrap();
-    assert_eq!(diagnostic.range.start, second + 6); // offset past "const "
+    assert_eq!(diagnostic.range.start, second + 6);
     assert_eq!(diagnostic.related.len(), 1);
-    // First occurrence should be the related information
     assert_eq!(&source[diagnostic.related[0].range.clone()], "words");
     assert_eq!(diagnostic.related[0].range.start, first + 6);
     assert!(diagnostic.related[0]
@@ -1514,8 +1473,6 @@ export interface Point {
 
 #[test]
 fn object_literal_keys_are_not_parameters() {
-    // 'x' and 'y' as object literal keys should NOT become Parameter symbols
-    // 'p' as a typed variable should NOT be Parameter either
     let source = r#"
 const p: Point = { x: 1.0, y: 2.0 };
 "#;
@@ -1532,9 +1489,7 @@ const p: Point = { x: 1.0, y: 2.0 };
         }
     }
     let param_refs = analysis.parameter_refs(source);
-    // No position in source should be highlighted as parameter reference
-    // (p, x, y are not semantic parameters)
-    let p_pos = source.find("= p").map(|i| i + 2); // any reference to 'p' outside decl
+    let p_pos = source.find("= p").map(|i| i + 2);
     if let Some(pos) = p_pos {
         assert!(
             !param_refs.iter().any(|r| r.contains(&pos)),
@@ -1756,7 +1711,6 @@ fn validator_failed_diagnostic_points_at_object_literal_field() {
         .iter()
         .find(|diagnostic| diagnostic.code == "E3165")
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    // The caret sits on the value that failed, not on the field name.
     let expected = source.find("pageSize: 3").unwrap() + "pageSize: ".len();
     assert_eq!(diagnostic.range, expected..expected + "3".len());
     assert!(diagnostic.message.contains("@min(5)"));
@@ -1764,8 +1718,6 @@ fn validator_failed_diagnostic_points_at_object_literal_field() {
 
 #[test]
 fn validator_failed_diagnostic_skips_a_valid_object_literal() {
-    // Anchoring used to scan backwards, so this reported the failure of the first
-    // literal on the *last* one, which is valid.
     let source = r#"
         interface ProductFilter {
             @min(5)
@@ -1788,8 +1740,6 @@ fn validator_failed_diagnostic_skips_a_valid_object_literal() {
 
 #[test]
 fn validator_failed_diagnostic_skips_a_valid_call_argument() {
-    // Same backwards scan, on the call-argument path: a failing `accept(3)` was
-    // reported on the later, valid `accept(9)`.
     let source = r#"
         const accept = (@min(5) size: i32): void => {
             console.log(size);
@@ -1964,9 +1914,6 @@ fn await_in_catch_without_a_try_suspension_lowers() {
 
 #[test]
 fn await_inside_an_if_within_a_try_body_lowers() {
-    // A try body that is a single `if` with a suspending branch reuses the
-    // if-branch lowering and routes rejection to the local catch, so no
-    // `E3002` is reported.
     let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { try { if (flag) { await step(); } } catch (error: Error) { console.log(error.message); } }\n";
     let analysis = analyze(source);
     assert!(
@@ -2058,8 +2005,6 @@ fn await_in_finally_after_a_suspending_if_try_body_lowers() {
 
 #[test]
 fn await_in_both_branches_of_an_if_lowers() {
-    // Both branches receive independent continuation states, so no
-    // `E3002` is reported.
     let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { if (flag) { console.log(\"then\"); await step(); } else { console.log(\"else\"); await step(); } console.log(\"after\"); }\n";
     let analysis = analyze(source);
     assert!(
@@ -2294,7 +2239,6 @@ fn process_env_access_is_clean_with_configured_schema() {
 #[test]
 fn undeclared_env_variable_diagnostic_anchors_on_the_variable_token() {
     let schema = env_schema_fixture("PORT=3000\n");
-    // A later reference to the same identifier must not steal the range.
     let source = "const HOST = process.env.HOST;\nconsole.log(HOST);\n";
     let analysis = analyze_with_context(
         source,
@@ -2350,7 +2294,6 @@ fn env_not_configured_diagnostic_anchors_on_process_env() {
 
 #[test]
 fn invalid_process_use_diagnostic_anchors_on_the_access() {
-    // `bogus` is not a real `process` member (unlike `pid`/`ppid`/`argv`/`env`).
     let source = "const id = process.bogus;\nconsole.log(id);\n";
     let analysis = analyze(source);
     let diagnostic = analysis
@@ -2375,7 +2318,6 @@ fn invalid_process_use_diagnostic_anchors_on_the_access() {
 #[test]
 fn undeclared_env_variable_in_destructure_anchors_on_the_binding() {
     let schema = env_schema_fixture("@type(u32)\nPORT=3000\n");
-    // A later `console.log(HOST)` must not steal the range from the binding.
     let source = "const { PORT, HOST } = process.env;\nconsole.log(PORT);\nconsole.log(HOST);\n";
     let analysis = analyze_with_context(
         source,
@@ -2442,8 +2384,6 @@ fn env_index_access_anchors_on_process_env() {
 
 #[test]
 fn pipeline_call_site_offsets_arguments_by_one() {
-    // `100 |> clamp(50)` fills `clamp`'s first parameter with the piped value,
-    // so the explicit `50` maps to the second parameter.
     let source = "const clamp = (n: i64, max: i64): i64 => n;\nconst r: i64 = 100 |> clamp(50);\nconsole.log(r);\n";
     let analysis = analyze(source);
     let call = analysis
@@ -2453,7 +2393,6 @@ fn pipeline_call_site_offsets_arguments_by_one() {
         .expect("clamp call site");
     assert_eq!(call.arg_offset, 1);
     assert_eq!(call.arguments.len(), 1);
-    // The piped value `100` fills parameter 0, so it is hinted as `n:`.
     assert_eq!(
         call.piped_value
             .as_ref()
@@ -2461,7 +2400,6 @@ fn pipeline_call_site_offsets_arguments_by_one() {
         Some("100")
     );
 
-    // A plain call keeps offset 0 and has no piped value.
     let plain = analyze("const f = (a: i64): i64 => a;\nconsole.log(f(1));\n");
     let call = plain
         .call_sites
@@ -2491,8 +2429,6 @@ fn topic_pipeline_call_site_keeps_written_argument_positions() {
 
 #[test]
 fn every_parameter_declaration_is_a_symbol_for_highlighting() {
-    // The editor colors parameter declarations from these symbols (the grammar
-    // only reaches the first parameter), so every parameter must be present.
     let source = "const clamp = (n: i64, max: i64): i64 => n + max;\nconsole.log(clamp(1, 2));\n";
     let analysis = analyze(source);
     let params: Vec<&str> = analysis
@@ -2507,12 +2443,8 @@ fn every_parameter_declaration_is_a_symbol_for_highlighting() {
 
 #[test]
 fn keyword_object_key_keeps_later_hover_ranges_aligned() {
-    // A reserved word used as an object key (`default`) must not desync the
-    // node-span cursor; otherwise every later expression's type is misattributed
-    // (e.g. hovering the `=` or a later name would report the object field type).
     let source = "const config = { default: 1 };\nconst port: i32 = 42;\nconsole.log(port);\n";
     let analysis = analyze(source);
-    // The `port` reference inside `console.log(port)` must still resolve to i32.
     let offset = source.rfind("port").unwrap();
     let info = analysis
         .type_at(offset)
@@ -2523,8 +2455,6 @@ fn keyword_object_key_keeps_later_hover_ranges_aligned() {
 
 #[test]
 fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
-    // The `Missing` in the annotation must carry the diagnostic, even with a
-    // later reference to `value`.
     let source = "const run = (): void => {\n    const value: Missing<i32> = 0;\n    console.log(value);\n};\n";
     let analysis = analyze(source);
     let diagnostic = analysis
@@ -2537,10 +2467,6 @@ fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
 
 #[test]
 fn a_nul_inside_a_string_literal_is_kept() {
-    // A `string` carries its own byte length, so U+0000 is just another
-    // character in it, the same answer Rust, Python and JavaScript give. This
-    // was rejected (`E0718`) only while the representation was NUL-terminated
-    // and a NUL inside one would have ended the text early.
     let source = "const greeting: string = \"a\\u{0}b\";\nconsole.log(greeting);\n";
     let analysis = analyze(source);
     assert!(
@@ -2563,8 +2489,6 @@ fn a_nul_inside_a_template_literal_is_kept() {
 
 #[test]
 fn future_reserved_keyword_as_binding_name_is_rejected() {
-    // `class` is reserved for a future feature; using it as a binding name is
-    // an E0003 error anchored to the keyword, even with a later reference.
     let source = "const class = 1;\nconsole.log(class);\n";
     let analysis = analyze(source);
     let diagnostic = analysis
@@ -2575,7 +2499,6 @@ fn future_reserved_keyword_as_binding_name_is_rejected() {
     let start = source.find("class").unwrap();
     assert_eq!(diagnostic.range, start..start + "class".len());
     assert!(diagnostic.message.contains("reserved for future use"));
-    // The help must name the offending identifier, not say a generic "it".
     assert!(
         diagnostic.help.iter().any(|line| line.contains("`class`")),
         "help should cite the name: {:?}",
@@ -2585,10 +2508,6 @@ fn future_reserved_keyword_as_binding_name_is_rejected() {
 
 #[test]
 fn and_or_not_as_binding_names_are_rejected_as_active_keywords() {
-    // `and`/`or`/`not` are the written equivalents of `&&`/`||`/`!` and lex to
-    // the same active tokens, so using one as a binding name is the same
-    // E0003 an already-active keyword like `interface` produces, not the
-    // "reserved for future use" wording, since these are implemented now.
     for word in ["and", "or", "not"] {
         let source = format!("const {word} = 1;\n");
         let analysis = analyze(&source);
@@ -2615,8 +2534,6 @@ fn and_or_not_as_binding_names_are_rejected_as_active_keywords() {
 
 #[test]
 fn active_keyword_as_binding_name_is_rejected() {
-    // `interface` is an active keyword; as a binding name it is an E0003 error
-    // anchored to the keyword token.
     let source = "const interface = 1;\n";
     let analysis = analyze(source);
     let diagnostic = analysis
@@ -2632,7 +2549,6 @@ fn active_keyword_as_binding_name_is_rejected() {
 
 #[test]
 fn reserved_word_as_object_key_is_allowed() {
-    // A reserved word is still valid as an object-literal key; no E0003.
     let source = "const config = { and: 1, class: 2 };\nconsole.log(config.and);\n";
     let analysis = analyze(source);
     assert!(
@@ -2647,18 +2563,16 @@ fn reserved_word_as_object_key_is_allowed() {
 
 #[test]
 fn reserved_keyword_rejected_across_binding_sites() {
-    // Each snippet places a still-reserved word in a distinct declaration
-    // position; all must report E0003 at parse time.
     let cases = [
-        "function and(): void {}\n",                         // function name
-        "function foo(when: i32): void {}\n",                // function parameter
-        "type or = i32;\n",                                  // type alias name
-        "interface get {}\n",                                // interface name
-        "enum Color { get }\n",                              // enum variant name
-        "const run = (): void => { const [set] = [1]; };\n", // array destructure
-        "const run = (): void => { const { class: y } = obj; };\n", // object destructure
-        "const run = (): void => { for (const or of [1]) { console.log(or); } };\n", // for-of variable
-        "import { foo as class } from \"tyrus:fs\";\n",                              // import alias
+        "function and(): void {}\n",
+        "function foo(when: i32): void {}\n",
+        "type or = i32;\n",
+        "interface get {}\n",
+        "enum Color { get }\n",
+        "const run = (): void => { const [set] = [1]; };\n",
+        "const run = (): void => { const { class: y } = obj; };\n",
+        "const run = (): void => { for (const or of [1]) { console.log(or); } };\n",
+        "import { foo as class } from \"tyrus:fs\";\n",
     ];
     for source in cases {
         let analysis = analyze(source);
@@ -2675,8 +2589,6 @@ fn reserved_keyword_rejected_across_binding_sites() {
 
 #[test]
 fn non_reserved_type_names_are_ordinary_identifiers() {
-    // TypeScript type names tyrus does not have are not reserved; `number` in
-    // particular is the `tyrus:cli` prompt and must stay importable/usable.
     let source = "const run = (): void => { const number: i32 = 1; const object: i32 = 2; console.log(number + object); };\n";
     let analysis = analyze(source);
     assert!(
@@ -2691,8 +2603,6 @@ fn non_reserved_type_names_are_ordinary_identifiers() {
 
 #[test]
 fn reserved_word_in_reference_position_is_rejected() {
-    // A future-reserved word used as a value is E0003 (not a generic
-    // "cannot find name"), anchored to the word, even with a later reference.
     let source = "const run = (): void => { console.log(class); console.log(class); };\n";
     let analysis = analyze(source);
     let diagnostic = analysis
@@ -2707,8 +2617,6 @@ fn reserved_word_in_reference_position_is_rejected() {
 
 #[test]
 fn reserved_word_as_arrow_parameter_is_rejected() {
-    // Parenthesized and shorthand arrow parameters both reject reserved words
-    // via the reference-position check after backtracking.
     for source in [
         "const f = (class): void => {};\n",
         "const f = class => class;\n",
@@ -2756,10 +2664,6 @@ fn call_site_range_spans_through_closing_paren() {
     assert_eq!(call.range, start..end);
 }
 
-/// This handler names `HttpRequest`, which the file never imports, so the route
-/// cannot resolve its signature. Naming that type is more useful than describing
-/// the shape the handler was supposed to have, and the diagnostic still anchors
-/// on the handler reference at the route rather than the start of the file.
 #[test]
 fn http_handler_with_an_unimported_type_names_it_and_anchors_on_the_handler() {
     let source = concat!(
@@ -2785,8 +2689,6 @@ fn http_handler_with_an_unimported_type_names_it_and_anchors_on_the_handler() {
     assert_eq!(diagnostic.range, start..start + "badHandler".len());
 }
 
-/// With every type resolved, a handler that does not fit the route still gets
-/// the shape mismatch, anchored the same way.
 #[test]
 fn http_handler_mismatch_diagnostic_anchors_on_handler_name() {
     let source = concat!(
@@ -2898,10 +2800,6 @@ fn switch_break_paths_participate_in_definite_assignment() {
 
 #[test]
 fn unhandled_throw_anchors_on_the_call_that_is_not_handled() {
-    // The original bug this whole migration exists to kill. The range used to be
-    // found by searching the token stream for the callee's name with `rfind`, so
-    // the error landed on the *last* mention of `acceptAge`, the call that is
-    // correctly wrapped in `try`/`catch`. It must land on the first one.
     let source = r#"const readAge = (): i32 => 16;
 
 const acceptAge = (@min(18) age: i32): void => {
@@ -2925,24 +2823,17 @@ const main = (): void => {
         .collect();
     assert_eq!(unhandled.len(), 1, "expected exactly one unhandled call");
 
-    // The caret covers the offending call, and that call is the one outside the
-    // `try` block: the first of the two.
     let anchored = &source[unhandled[0].range.clone()];
     assert_eq!(anchored, "acceptAge(readAge())");
     let first = source.find("acceptAge(readAge())").unwrap();
     assert_eq!(unhandled[0].range.start, first);
 
-    // And it is not the call inside the `try`, which is handled.
     let handled = source.rfind("acceptAge(readAge())").unwrap();
     assert_ne!(unhandled[0].range.start, handled);
 }
 
 #[test]
 fn every_diagnostic_the_checker_raises_carries_a_span() {
-    // The precondition for retiring the name-based search: no diagnostic may be
-    // published without knowing where it belongs. A node the compiler synthesized
-    // has no place in the source and is the only allowed exception, none of the
-    // programs below produce one.
     let sources = [
         "const main = (): void => {\n    const t: i32 = \"x\";\n    console.log(t);\n};\n",
         "interface P { x: i32; }\nconst main = (): void => {\n    const p: P = { x: 1 };\n    console.log(p.y);\n};\n",
@@ -2992,8 +2883,6 @@ fn integer_literal_out_of_range_points_at_the_literal_and_suggests_a_wider_type(
     assert!(diagnostic
         .message
         .contains("integer literal `300` does not fit in `u8`, which holds values from 0 to 255"));
-    // The suggestion keeps the signedness the code asked for: `u8` widens to
-    // `u16`, never to `i16`.
     assert!(diagnostic.help.iter().any(|help| {
         help == "the narrowest type that holds this value is `u16`; widen the type or change the value to fit"
     }));
@@ -3060,7 +2949,6 @@ fn pointer_sized_types_have_no_min_or_max() {
         .help
         .iter()
         .any(|help| help.contains("use a fixed-width type")));
-    // The borrow checker must not also read `usize` as an undeclared variable.
     assert!(!analysis
         .diagnostics
         .iter()
@@ -3108,14 +2996,6 @@ fn char_literal_of_the_wrong_length_points_at_the_literal() {
 
 #[test]
 fn destructured_param_binding_does_not_leak_its_prototype_to_a_later_same_named_local() {
-    // A destructured object parameter used to be recorded with a node span
-    // covering only its opening `{`, so its own binding names (`name`,
-    // `aliases`, `score`) were never recognized as declarations at their own
-    // site. Each one's queued type prototype stayed unconsumed and was later
-    // grabbed by the next unrelated declaration sharing the same name
-    // anywhere else in the file, here, `main`'s own local `let name`, which
-    // wrongly inherited the parameter's kind (`Parameter`) and interface type
-    // (`AsyncUser`) instead of its own (`Variable`, `string`).
     let source = "interface AsyncUser {\n\
                   \x20   name: string;\n\
                   \x20   aliases: string[];\n\
@@ -3142,8 +3022,6 @@ fn destructured_param_binding_does_not_leak_its_prototype_to_a_later_same_named_
     assert_eq!(symbol.kind, SymbolKind::Variable, "symbol: {symbol:#?}");
     assert_eq!(symbol.ty, "string", "symbol: {symbol:#?}");
 
-    // The destructured parameter's own bindings must each get their own
-    // declaration site too, not just the opening brace.
     let param_names: Vec<&str> = analysis
         .symbols
         .iter()
@@ -3203,10 +3081,6 @@ fn destructured_array_param_bindings_resolve_to_the_element_type() {
     }
 }
 
-// An object literal the checker rejects under E0310 (ambiguous or missing
-// interface match) left `symbol.ty` as `<inferred>`, which used to make the
-// inlay-hint fallback in `tyrus-lsp` pick up the initializer's raw pre-error
-// expression type (`object`) instead of showing no hint at all.
 #[test]
 fn rejected_object_literal_binding_has_no_resolved_type() {
     let source = r#"
@@ -3309,9 +3183,6 @@ fn invalid_typeof_category_anchors_on_the_literal_with_the_compared_typeof() {
     );
 }
 
-/// What a file sees after `import { utf8, utf16 as wide, radix, EncodingError }
-/// from "tyrus:encoding"`: the namespaces by their types, and the error
-/// interface's fields.
 fn encoding_imports() -> (HashMap<String, Type>, HashMap<String, Vec<Field>>) {
     let types = HashMap::from([
         ("utf8".to_string(), Type::Named("Utf8Namespace".to_string())),
@@ -3337,8 +3208,6 @@ fn encoding_imports() -> (HashMap<String, Type>, HashMap<String, Vec<Field>>) {
 
 #[test]
 fn encoding_strict_decoders_must_be_handled_and_encoders_need_not_be() {
-    // The unhandled call comes first and the same method is called again,
-    // handled, afterwards: the range must land on the first one.
     let source = r#"import { EncodingError, radix, utf16 as wide, utf8 } from "tyrus:encoding";
 
 const main = (): void => {
@@ -3508,8 +3377,6 @@ fn reachable_address_context() -> ReachableAddressContext {
 
 #[test]
 fn a_field_of_an_imported_interface_resolves_without_importing_its_type() {
-    // `person.address.city` failed with `E0609` unless `Address` was imported
-    // too, although the program never writes that name.
     let (import_types, import_interfaces, reachable) = reachable_address_context();
     assert!(reachable.contains_key("Address"));
     let source =
@@ -3574,9 +3441,6 @@ fn a_throwing_function_argument_is_reported_on_the_argument() {
 
 #[test]
 fn a_throwing_http_route_handler_is_refused_once_with_a_help_it_can_follow() {
-    // The server calls a handler with no `catch` around it. The generic
-    // refusal fired twice and told the program to declare `throws` on a
-    // function type the route owns.
     let source = "interface HttpReply<T> {}\ninterface HttpRouter {}\nenum HttpStatus { Ok = 200 }\ninterface UserResponse {\n    id: string;\n}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.get(\"/users\", {\n    response: { 200: UserResponse },\n    handler: (request, reply) throws string => {\n        throw \"invalid\";\n    }\n});\n";
     let analysis = analyze(source);
     let refusals = analysis
@@ -3633,8 +3497,6 @@ fn a_synchronous_error_that_would_skip_an_awaiting_finally_is_refused_on_the_cal
 
 #[test]
 fn a_synchronous_error_passed_through_the_awaiting_finally_of_a_suspending_try_is_accepted() {
-    // The guarded poll runs that `finally` before the error goes on, so only a
-    // `try` whose body does not suspend is still refused.
     let source = "interface ReadError {\n    code: string;\n    message: string;\n}\ninterface WriteError {\n    code: string;\n    message: string;\n}\nasync function pause(): Promise<void> {}\nfunction writeNow(): void throws WriteError {\n    const failure: WriteError = { code: \"ERR_WRITE\", message: \"disk is full\" };\n    throw failure;\n}\nasync function copy(): Promise<void> throws WriteError {\n    try {\n        await pause();\n        writeNow();\n    } catch (error: ReadError) {\n        console.log(error.code);\n    } finally {\n        await pause();\n    }\n}\n";
     let analysis = analyze(source);
     assert!(

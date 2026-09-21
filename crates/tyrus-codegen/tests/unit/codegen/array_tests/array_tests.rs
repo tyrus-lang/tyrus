@@ -245,8 +245,6 @@ pub(super) fn emits_memory_drop_for_owned_strings_and_u8_arrays() {
 
 #[test]
 pub(super) fn array_element_in_dispatches_to_the_same_helper_as_includes() {
-    // `x in arr` must reuse `tyrus_array_index_of` (the `.includes()` path),
-    // not a bespoke array-membership implementation.
     let source = r#"
         function main() {
             const nums: i32[] = [1, 2, 3];
@@ -862,20 +860,14 @@ pub(super) fn emits_narrow_integer_conversions_parsing_and_arrays() {
     compile(&program, "narrow_conv", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // A checked conversion into a narrower type, and the fallible one that
-    // yields absence instead of aborting.
     assert!(ir.contains("cast.range.error"));
     assert!(ir.contains("tyrus_parse_u8"));
-    // A `u8[]` stores one byte per element, not four.
     assert!(ir.contains("i8"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
 #[test]
 pub(super) fn expands_array_spread_with_runtime_length_and_memcpy() {
-    // `[...a, 4, 5]` must expand `a` element-by-element, not store the whole
-    // array struct into one slot. The buffer is copied with `llvm.memcpy` and
-    // the length is computed at run time (fixed elements + spread lengths).
     let source = r#"
         const main = (): void => {
             const a: i32[] = [1, 2, 3];
@@ -1158,7 +1150,6 @@ pub(super) fn emits_contextual_synchronous_functional_array_methods() {
     ] {
         assert!(ir.contains(marker), "missing LLVM marker `{marker}`");
     }
-    // Synchronous callbacks use stack-allocated environments, no free is needed.
     assert!(
         !ir.contains("closure_environment"),
         "synchronous callbacks must not use heap-allocated closure environments"
@@ -1403,9 +1394,6 @@ pub(super) fn emits_for_of_loop_over_array() {
 
 #[test]
 pub(super) fn lowers_rest_parameters_to_a_single_array_argument() {
-    // Rest parameters used to compile to fragile LLVM varargs (garbage values,
-    // and invalid IR for the empty call). They now take a single array
-    // parameter, collected at the call site, so the function is not variadic.
     let source = r#"
         function sum(...xs: i32[]): i32 {
             let total: i32 = 0;
@@ -1424,7 +1412,6 @@ pub(super) fn lowers_rest_parameters_to_a_single_array_argument() {
     let output = std::env::temp_dir().join(format!("tyrus-rest-{}", std::process::id()));
     compile(&program, "rest_params", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // `sum` takes a single array-struct parameter, not LLVM varargs.
     assert!(ir.contains("define i32 @sum({ ptr, i64, i64 }"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -1453,8 +1440,6 @@ pub(super) fn releases_allocated_strings_and_arrays_at_scope_exit() {
     let output = std::env::temp_dir().join(format!("tyrus-scope-release-{}", std::process::id()));
     compile(&program, "scope_release", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The release is a `free` of the allocation the method handed over. Before
-    // the fix this program emitted none at all.
     let releases = ir.matches("call void @free(").count();
     assert!(
         releases >= 2,
@@ -1466,7 +1451,6 @@ pub(super) fn releases_allocated_strings_and_arrays_at_scope_exit() {
 
 #[test]
 pub(super) fn array_count_with_no_argument_emits_no_runtime_call_at_all() {
-    // Same value already extracted for `.length`, zero allocation, zero loop.
     let source = r#"
         function main() {
             const numbers: i32[] = [1, 2, 3];
@@ -1525,9 +1509,6 @@ pub(super) fn array_count_with_an_implicit_condition_emits_a_loop_that_never_exi
         ir.contains("array.count.condition") || ir.contains("array.count"),
         "expected the dedicated `array.count` loop:\n{ir}"
     );
-    // Unlike `.some()`/`.every()`, `.count()` never leaves the loop once a
-    // match is found, every element must still be visited to tally the
-    // rest, so there is no dedicated "terminal" early-exit block.
     assert!(
         !ir.contains("predicate.terminal"),
         "count must not short-circuit like some()/every() do:\n{ir}"
@@ -1537,13 +1518,6 @@ pub(super) fn array_count_with_an_implicit_condition_emits_a_loop_that_never_exi
 
 #[test]
 pub(super) fn string_count_with_an_explicit_type_annotation_does_not_take_the_array_only_path() {
-    // Regression test: `emit_expr_as`'s functional-array-method fast path
-    // matched on method name alone (`is_functional_array_method("count")`),
-    // with no check that the receiver was actually an array, so
-    // `const len: usize = text.count();` (an explicit-type binding, which is
-    // exactly what routes through `emit_expr_as`) forced the array-only
-    // `functional_array_view` onto a `string` receiver and failed with
-    // "functional method requires an array, found `string`".
     let source = r#"
         function main() {
             const text: string = "banana";
@@ -1569,10 +1543,6 @@ pub(super) fn string_count_with_an_explicit_type_annotation_does_not_take_the_ar
 
 #[test]
 pub(super) fn array_join_keys_and_entries_register_their_result_as_owned() {
-    // `join` builds a fresh `string` (excluded by the registration call
-    // site's `Type::Array`-only filter until widened) and `keys`/`entries`
-    // build fresh arrays, all three were missing from
-    // `array_method_allocates` and leaked unconditionally.
     let source = r#"
         function main() {
             const words: string[] = ["a", "b"];
@@ -1701,11 +1671,6 @@ pub(super) fn array_pop_on_a_static_string_literal_frees_only_the_box_not_the_el
 
 #[test]
 pub(super) fn array_pop_on_a_dynamically_built_array_still_frees_the_element_deeply() {
-    // The dynamically-owned sibling of the test above: every element here
-    // is a fresh `toUpperCase()` allocation, so the receiver's own plan is
-    // `Deep`, and popping must still fully free the removed element, not
-    // just the box, this is the case the first, unconditional-`Deep`
-    // attempt got right, and the fix must not regress.
     let source = r#"
         function main() {
             const words: string[] = ["alpha".toUpperCase(), "beta".toUpperCase()];
@@ -1764,18 +1729,6 @@ pub(super) fn mixed_array_literal_releases_the_buffer_and_only_the_owned_element
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // What this asserts moved when a `string[]` began recording `Deep`
-    // whatever its elements looked like at construction. The per-element
-    // release the `ArrayElements` plan emitted inline now happens inside
-    // `tyrus_array_drop_string_contents`, which releases every element, each
-    // deciding by its own ownership bit, so the two static ones stay untouched,
-    // and frees the buffer. Counting inline `free` calls therefore
-    // undercounts by exactly the element this case is named after.
-    //
-    // The two calls below are the branches of the array's runtime ownership
-    // mode, not a sequence: deep when the array holds allocations, a plain
-    // buffer free when it does not. Both must exist; a literal left unclaimed
-    // has neither, which is the regression this still catches.
     assert!(
         ir.contains("call void @tyrus_array_drop_string_contents("),
         "expected the owned element to be released with the array:\n{ir}"
@@ -1790,10 +1743,6 @@ pub(super) fn mixed_array_literal_releases_the_buffer_and_only_the_owned_element
 
 #[test]
 pub(super) fn fuses_a_run_of_pushes_and_emits_no_array_growth() {
-    // `tyrus_array_push` is a runtime call the optimizer cannot see through, so
-    // it survives every optimization level. Fusing the run into the literal is
-    // what removes it, and removing it is what lets the escape analysis put the
-    // array on the stack: measured at 12.7x on a loop building four `i32`.
     let ir = compile_to_ir(
         r#"
             const build = (seed: i32): i32 => {
@@ -1820,9 +1769,6 @@ pub(super) fn fuses_a_run_of_pushes_and_emits_no_array_growth() {
 
 #[test]
 pub(super) fn keeps_array_growth_when_an_element_reads_the_array() {
-    // The falsifying half: the same shape with one element reading the array it
-    // is being pushed into must keep going through `tyrus_array_push`, because
-    // the literal would evaluate that read before the array exists.
     let ir = compile_to_ir(
         r#"
             const build = (seed: i32): i32 => {
@@ -1965,8 +1911,6 @@ pub(super) fn emits_suffix_array_study_result_with_owned_snapshot() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// The proof is about the binding, not about arrays in general: an index into
-/// something whose length nothing settled keeps its check in the same program.
 #[test]
 pub(super) fn an_index_into_a_mutable_array_keeps_its_bounds_check() {
     let ir = emitted_ir(
@@ -1988,8 +1932,6 @@ pub(super) fn an_index_into_a_mutable_array_keeps_its_bounds_check() {
     );
 }
 
-/// Growing the array inside the loop invalidates the length the condition
-/// tested, so the check has to stay.
 #[test]
 pub(super) fn growing_the_array_inside_the_loop_keeps_the_bounds_check() {
     let ir = emitted_ir(
@@ -2108,8 +2050,6 @@ pub(super) fn emits_array_repeat_string_value_with_clone() {
         "#,
         "array_repeat_string",
     );
-    // String literals are static references (mode bit set), no deep clone needed.
-    // The IR stores the same literal pointer into all slots.
     assert!(
         ir.contains("getelementptr") && ir.contains("store { ptr, i64 }"),
         "array repeat of string literals should store the same literal pointer:\n{ir}"

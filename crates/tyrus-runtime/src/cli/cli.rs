@@ -20,10 +20,6 @@ use inquire::{CustomType, InquireError, MultiSelect, Password, PasswordDisplayMo
 use std::io::IsTerminal;
 use tyrus_string::TyrusString;
 
-// Field-layout note: a required `string` is a single `*const c_char`, but an
-// optional `string?` is *boxed* by the code generator, `Optional(Str)` wraps an
-// already-pointer `Str`, yielding a pointer-to-pointer (`OptStr`). Optional
-// scalars box a value, so they stay single pointers (`*const i32`, etc.).
 type OptStr = *const TyrusString;
 
 #[repr(C)]
@@ -99,7 +95,6 @@ fn cli_panic(message: String) -> ! {
     unsafe { tyrus_panic(message.as_ptr()) }
 }
 
-/// Aborts unless there is an interactive terminal to read from.
 fn require_tty(prompt: &str) {
     if !std::io::stdin().is_terminal() {
         cli_panic(format!(
@@ -108,8 +103,6 @@ fn require_tty(prompt: &str) {
     }
 }
 
-/// Unwraps a prompt result, mapping cancellation and environment failures to a
-/// clean runtime abort on stderr.
 fn finish<T>(result: Result<T, InquireError>, prompt: &str) -> T {
     match result {
         Ok(value) => value,
@@ -127,9 +120,6 @@ fn required_text(value: TyrusString, prompt: &str) -> String {
     text(&value).unwrap_or_else(|_| cli_panic(format!("error: `{prompt}` requires a `message`")))
 }
 
-/// Reads an optional `string?` field. It is boxed (pointer-to-pointer): null at
-/// the outer level means the field was omitted; otherwise dereference once to
-/// reach the C string.
 unsafe fn optional_text(value: OptStr) -> Option<String> {
     if value.is_null() {
         return None;
@@ -137,7 +127,6 @@ unsafe fn optional_text(value: OptStr) -> Option<String> {
     text(&*value).ok()
 }
 
-/// Reads an optional scalar behind a possibly-null pointer.
 unsafe fn read_opt<T: Copy>(pointer: *const T) -> Option<T> {
     if pointer.is_null() {
         None
@@ -162,9 +151,6 @@ fn alloc(value: &str) -> TyrusString {
     crate::strings::alloc_string(value)
 }
 
-/// Builds a validator from an optional `pattern` (a normalized Regex string,
-/// already validated at compile time) and its custom message. `None` when no
-/// pattern is set. The prompt re-asks until the input matches.
 unsafe fn pattern_validator(
     pattern: OptStr,
     pattern_message: OptStr,
@@ -186,8 +172,6 @@ unsafe fn pattern_validator(
     })
 }
 
-/// # Safety
-/// `options` must point to a valid `InputOpts` with valid C-string fields.
 #[no_mangle]
 pub unsafe extern "C" fn __tyrus_cli_input(options: *const InputOpts) -> TyrusString {
     require_tty("input");
@@ -237,8 +221,6 @@ pub unsafe extern "C" fn __tyrus_cli_input(options: *const InputOpts) -> TyrusSt
     alloc(&finish(prompt.prompt(), "input"))
 }
 
-/// # Safety
-/// `options` must point to a valid `PasswordOpts`.
 #[no_mangle]
 pub unsafe extern "C" fn __tyrus_cli_password(options: *const PasswordOpts) -> TyrusString {
     require_tty("password");
@@ -248,8 +230,6 @@ pub unsafe extern "C" fn __tyrus_cli_password(options: *const PasswordOpts) -> T
     let confirm = read_opt(options.confirm).unwrap_or(false);
     let confirm_message = optional_text(options.confirm_message);
 
-    // Mask input with `*` so the cursor tracks typing; hidden mode leaves the
-    // cursor parked on the prompt prefix, which reads as broken.
     let mut prompt = Password::new(&message).with_display_mode(PasswordDisplayMode::Masked);
     if confirm {
         if let Some(confirm_message) = confirm_message.as_deref() {
@@ -268,11 +248,6 @@ pub unsafe extern "C" fn __tyrus_cli_password(options: *const PasswordOpts) -> T
     alloc(&finish(prompt.prompt(), "password"))
 }
 
-/// # Safety
-/// `options` must point to a valid `ConfirmOpts`.
-///
-/// Rendered as an arrow-navigable two-option selection (Yes/No, or the custom
-/// `yes`/`no` labels). Returns `true` when the affirmative option is chosen.
 #[no_mangle]
 pub unsafe extern "C" fn __tyrus_cli_confirm(options: *const ConfirmOpts) -> bool {
     require_tty("confirm");
@@ -283,8 +258,6 @@ pub unsafe extern "C" fn __tyrus_cli_confirm(options: *const ConfirmOpts) -> boo
     let yes = optional_text(options.yes).unwrap_or_else(|| "Yes".to_string());
     let no = optional_text(options.no).unwrap_or_else(|| "No".to_string());
 
-    // The affirmative option is first, so `default == true` starts the cursor on
-    // it (index 0) and `false` on the negative option (index 1).
     let choices = vec![yes.clone(), no];
     let mut prompt =
         Select::new(&message, choices).with_starting_cursor(if default { 0 } else { 1 });
@@ -294,8 +267,6 @@ pub unsafe extern "C" fn __tyrus_cli_confirm(options: *const ConfirmOpts) -> boo
     finish(prompt.prompt(), "confirm") == yes
 }
 
-/// # Safety
-/// `options` must point to a valid `SelectOpts`.
 #[no_mangle]
 pub unsafe extern "C" fn __tyrus_cli_select(options: *const SelectOpts) -> TyrusString {
     require_tty("select");
@@ -321,8 +292,6 @@ pub unsafe extern "C" fn __tyrus_cli_select(options: *const SelectOpts) -> Tyrus
     alloc(&finish(prompt.prompt(), "select"))
 }
 
-/// # Safety
-/// `options` must point to a valid `MultiSelectOpts`; `out` to a valid slot.
 #[no_mangle]
 pub unsafe extern "C" fn __tyrus_cli_multiselect(
     options: *const MultiSelectOpts,
@@ -367,8 +336,6 @@ pub unsafe extern "C" fn __tyrus_cli_multiselect(
     }
 }
 
-/// # Safety
-/// `options` must point to a valid `NumberOpts`.
 #[no_mangle]
 pub unsafe extern "C" fn __tyrus_cli_number(options: *const NumberOpts) -> f64 {
     require_tty("number");
@@ -407,8 +374,6 @@ pub unsafe extern "C" fn __tyrus_cli_number(options: *const NumberOpts) -> f64 {
     finish(prompt.prompt(), "number")
 }
 
-/// # Safety
-/// `options` must point to a valid `IntegerOpts`.
 #[no_mangle]
 pub unsafe extern "C" fn __tyrus_cli_integer(options: *const IntegerOpts) -> i64 {
     require_tty("integer");
@@ -447,11 +412,6 @@ pub unsafe extern "C" fn __tyrus_cli_integer(options: *const IntegerOpts) -> i64
     finish(prompt.prompt(), "integer")
 }
 
-/// Reports whether stdout is attached to an interactive terminal. This is the
-/// fact a generated program needs before deciding whether a prompt will work or
-/// whether it should fall back to non-interactive defaults: with stdout piped,
-/// redirected, or absent (CI, `$(program)`, tests), it returns `false`. It never
-/// aborts.
 #[no_mangle]
 pub extern "C" fn __tyrus_cli_is_tty() -> bool {
     std::io::stdout().is_terminal()
@@ -463,9 +423,6 @@ mod tests {
 
     #[test]
     fn optional_text_dereferences_boxed_strings() {
-        // Optional `string?` fields are boxed by codegen: the struct holds a
-        // pointer to the string pointer. A single-pointer read (the previous bug)
-        // would treat the address bytes as text and drop the value.
         let owned = TyrusString::literal("Confirm password");
         let inner: TyrusString = owned.borrow();
         let boxed: OptStr = &inner as *const TyrusString;
@@ -473,7 +430,6 @@ mod tests {
             unsafe { optional_text(boxed) },
             Some("Confirm password".to_string())
         );
-        // An omitted optional is a null outer pointer.
         assert_eq!(unsafe { optional_text(std::ptr::null()) }, None);
     }
 }

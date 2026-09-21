@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The streaming digest targets: create, update, digest, reset, and dispose.
     pub(super) fn emit_crypto_digest_stream_call(
         &mut self,
         target: &str,
@@ -9,7 +8,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match target {
-            // digest.create(algorithm) -> *mut DigestStream
             tyrus_core::crypto::DIGEST_CREATE_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `digest.create` expects 1 argument".into());
@@ -29,7 +27,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(result)
             }
-            // digestStream.update(data) -> void
             tyrus_core::crypto::DIGEST_STREAM_UPDATE_TARGET => {
                 if args.len() != 2 {
                     return Err(
@@ -50,10 +47,8 @@ impl<'ctx> Codegen<'ctx> {
                         "crypto.digest.update",
                     )
                     .unwrap();
-                // Return an opaque void-like value: use the stream pointer as a passthrough.
                 Ok(stream)
             }
-            // digestStream.digest() -> *mut TyrusArray
             tyrus_core::crypto::DIGEST_STREAM_DIGEST_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `DigestStream.digest` expects 1 argument (self)".into());
@@ -74,7 +69,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(self.load_crypto_array_output(output))
             }
-            // digestStream.reset() -> void
             tyrus_core::crypto::DIGEST_STREAM_RESET_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `DigestStream.reset` expects 1 argument (self)".into());

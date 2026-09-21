@@ -32,9 +32,6 @@ impl TypeChecker {
             | StmtKind::ForOf { .. }
             | StmtKind::ForIn { .. } => self.check_loop_stmt(statement),
             StmtKind::Expr(expr) => {
-                // A logical expression statement (`cond && effect();`) runs the
-                // right side for its short-circuit side effect, so, unlike the
-                // expression form, the right operand need not be boolean.
                 if self.check_panic_statement(expr) {
                 } else if let Expr {
                     kind:
@@ -62,11 +59,6 @@ impl TypeChecker {
                             expr.span,
                         );
                     }
-                    // A discarded `JoinHandle<T>` has the same failure shape as
-                    // a discarded `Promise<T>`, plus one more: the caller also
-                    // loses the only way to observe whether the spawned task
-                    // panicked or its Promise rejected, since that only
-                    // surfaces through `handle.join()`.
                     if matches!(value, ValueType::Known(ref ty) if join_handle_payload(ty).is_some())
                     {
                         self.error_at(
@@ -94,16 +86,6 @@ impl TypeChecker {
         self.pop_scope();
     }
 
-    /// `panic(message)`: unconditionally aborts the process (see
-    /// `../tyrus-roadmaps/panic.md`). Recognized only as a bare statement,
-    /// `panic("x");`, not `let y = panic("x");` or `f(panic("x"))`, because
-    /// codegen ends the block with an LLVM `unreachable` and the statement
-    /// loop already skips whatever (dead) code follows a terminated block;
-    /// consuming `panic`'s "value" from inside a larger expression would
-    /// require every expression-consuming codegen site (variable
-    /// initializers, call arguments, binary operands, ...) to guard against
-    /// evaluating an already-terminated block, which is not audited yet.
-    /// Anywhere else, `panic` is simply an unresolved name (`E0425`).
     pub(super) fn check_panic_statement(&mut self, expr: &Expr) -> bool {
         let ExprKind::FnCall {
             callee,

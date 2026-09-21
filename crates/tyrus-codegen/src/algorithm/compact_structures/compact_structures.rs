@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Runtime calls of the lazy segment tree, the suffix tree, `Lca`, `Hld`, `Centroid`, `BloomFilter`, `Trie` construction, and `BitSet`.
     pub(super) fn emit_compact_structure_call(
         &mut self,
         target: &str,
@@ -36,7 +35,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // SegmentTreeLazy.query(from, to) -> i32
             tyrus_core::algorithm::SEGMENT_TREE_LAZY_QUERY_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `query` expects 2 arguments".into());
@@ -64,7 +62,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: segment_tree_lazy_query did not return a value")?
             }
-            // SegmentTreeLazy.len() -> usize
             tyrus_core::algorithm::SEGMENT_TREE_LAZY_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -82,7 +79,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: segment_tree_lazy_len did not return a value")?
             }
-            // SegmentTreeLazy.isEmpty() -> bool
             tyrus_core::algorithm::SEGMENT_TREE_LAZY_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -100,7 +96,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: segment_tree_lazy_is_empty did not return a value")?
             }
-            // BitSet.new(size) -> *mut TyrusBitSet
             tyrus_core::algorithm::BIT_SET_NEW_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `BitSet` expects 1 argument".into());
@@ -118,7 +113,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bit_set_new did not return a value")?
             }
-            // Trie.new() -> *mut TyrusTrie
             tyrus_core::algorithm::TRIE_NEW_TARGET => {
                 if !args.is_empty() {
                     return Err("error: `Trie` expects 0 arguments".into());
@@ -131,7 +125,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: trie_new did not return a value")?
             }
-            // SuffixTree.new(text) -> *mut TyrusSuffixTree
             tyrus_core::algorithm::SUFFIX_TREE_NEW_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `suffixTreeUkkonen` expects 1 argument".into());
@@ -159,7 +152,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: suffix_tree_new did not return a value")?
             }
-            // SuffixTree.getSuffixArray() -> usize[]
             tyrus_core::algorithm::SUFFIX_TREE_GET_SUFFIX_ARRAY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `getSuffixArray` expects 0 arguments".into());
@@ -196,7 +188,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(result, array_ty);
                 result
             }
-            // Lca.new(adj, root) -> *mut TyrusLca
             tyrus_core::algorithm::LCA_NEW_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `lcaBinaryLifting` expects 2 arguments".into());
@@ -234,7 +225,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: lca_new did not return a value")?
             }
-            // Lca.query(u, v) -> usize
             tyrus_core::algorithm::LCA_QUERY_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `query` expects 2 arguments".into());
@@ -258,7 +248,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: lca_query did not return a value")?
             }
-            // Hld.new(adj, root) -> *mut TyrusHld
             tyrus_core::algorithm::HLD_NEW_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `heavyLightDecomposition` expects 2 arguments".into());
@@ -296,7 +285,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: hld_new did not return a value")?
             }
-            // Hld.queryPath(u, v) -> Array<[usize, usize]>
             tyrus_core::algorithm::HLD_QUERY_PATH_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `queryPath` expects 2 arguments".into());
@@ -344,7 +332,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(result, array_ty);
                 result
             }
-            // Hld.position(v) -> usize
             tyrus_core::algorithm::HLD_POSITION_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `position` expects 1 argument".into());
@@ -363,7 +350,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: hld_position did not return a value")?
             }
-            // Hld.head(v) -> usize
             tyrus_core::algorithm::HLD_HEAD_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `head` expects 1 argument".into());
@@ -382,7 +368,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: hld_head did not return a value")?
             }
-            // Centroid.new(adj) -> *mut TyrusCentroidTree
             tyrus_core::algorithm::CENTROID_NEW_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `centroidDecomposition` expects 1 argument".into());
@@ -415,7 +400,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: centroid_new did not return a value")?
             }
-            // Centroid.parentOf(v) -> usize?
             tyrus_core::algorithm::CENTROID_PARENT_OF_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `parentOf` expects 1 argument".into());
@@ -446,7 +430,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, &Type::Usize, "centroid.parent_of")?
             }
-            // Centroid.depth(v) -> usize
             tyrus_core::algorithm::CENTROID_DEPTH_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `depth` expects 1 argument".into());
@@ -465,7 +448,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: centroid_depth did not return a value")?
             }
-            // BloomFilter.new(k, m) -> *mut TyrusBloomFilter
             tyrus_core::algorithm::BLOOM_FILTER_NEW_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `BloomFilter` expects 2 arguments".into());
@@ -484,7 +466,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bloom_filter_new did not return a value")?
             }
-            // BloomFilter.insert(key) -> void
             tyrus_core::algorithm::BLOOM_FILTER_INSERT_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `insert` expects 1 argument".into());
@@ -501,7 +482,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // BloomFilter.contains(key) -> bool
             tyrus_core::algorithm::BLOOM_FILTER_CONTAINS_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `contains` expects 1 argument".into());
@@ -520,7 +500,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bloom_filter_contains did not return a value")?
             }
-            // BitSet.set(index, value = true) -> void
             tyrus_core::algorithm::BIT_SET_SET_TARGET => {
                 if args.len() < 2 || args.len() > 3 {
                     return Err("error: `set` expects 1 or 2 arguments".into());
@@ -550,7 +529,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // BitSet.flip(index) -> void
             tyrus_core::algorithm::BIT_SET_FLIP_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `flip` expects 1 argument".into());
@@ -567,7 +545,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // BitSet.clear() -> void
             tyrus_core::algorithm::BIT_SET_CLEAR_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `clear` expects 0 arguments".into());
@@ -579,7 +556,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // BitSet.get(index) -> bool
             tyrus_core::algorithm::BIT_SET_GET_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `get` expects 1 argument".into());
@@ -598,7 +574,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bit_set_get did not return a value")?
             }
-            // BitSet.count() -> usize
             tyrus_core::algorithm::BIT_SET_COUNT_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `count` expects 0 arguments".into());
@@ -616,7 +591,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bit_set_count did not return a value")?
             }
-            // BitSet.isEmpty() -> bool
             tyrus_core::algorithm::BIT_SET_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -634,7 +608,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bit_set_is_empty did not return a value")?
             }
-            // BitSet.isSubset(other) -> bool
             tyrus_core::algorithm::BIT_SET_IS_SUBSET_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `isSubset` expects 1 argument".into());
@@ -653,7 +626,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bit_set_is_subset did not return a value")?
             }
-            // BitSet.isSuperset(other) -> bool
             tyrus_core::algorithm::BIT_SET_IS_SUPERSET_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `isSuperset` expects 1 argument".into());
@@ -672,7 +644,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bit_set_is_superset did not return a value")?
             }
-            // BitSet.union(other) -> BitSet
             tyrus_core::algorithm::BIT_SET_UNION_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `union` expects 1 argument".into());
@@ -691,7 +662,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bit_set_union did not return a value")?
             }
-            // BitSet.intersection(other) -> BitSet
             tyrus_core::algorithm::BIT_SET_INTERSECTION_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `intersection` expects 1 argument".into());
@@ -714,7 +684,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bit_set_intersection did not return a value")?
             }
-            // BitSet.difference(other) -> BitSet
             tyrus_core::algorithm::BIT_SET_DIFFERENCE_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `difference` expects 1 argument".into());
@@ -733,7 +702,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: bit_set_difference did not return a value")?
             }
-            // BitSet.complement() -> BitSet
             tyrus_core::algorithm::BIT_SET_COMPLEMENT_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `complement` expects 0 arguments".into());

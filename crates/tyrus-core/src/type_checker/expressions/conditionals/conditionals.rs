@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// The expressions that choose a branch or assert a type: ternary, `if`, `loop`, and the two assertions.
     pub(super) fn check_conditional_expr(&mut self, expr: &Expr) -> ValueType {
         match expr.kind() {
             ExprKind::Ternary {
@@ -13,8 +12,6 @@ impl TypeChecker {
                 if !is_optional_value(&condition) {
                     self.require_bool(&condition, "ternary condition");
                 }
-                // An optional condition narrows its variable to the present type
-                // in the branch where it is truthy, exactly like an `if` body.
                 let narrow = null_narrowing(cond);
                 let then_ty = self.check_expr_narrowed(then_expr, narrow.as_ref(), true);
                 let else_ty = self.check_expr_narrowed(else_expr, narrow.as_ref(), false);
@@ -127,8 +124,6 @@ impl TypeChecker {
                 let loop_type = value_type.borrow().clone();
                 match loop_type {
                     Some(ty) => ValueType::Known(ty),
-                    // A loop with no `break` never exits (infinite), and a loop
-                    // whose breaks carry no value yields nothing: both are void.
                     None => ValueType::Known(Type::Void),
                 }
             }

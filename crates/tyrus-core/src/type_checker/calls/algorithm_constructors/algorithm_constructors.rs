@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// The `tyrus:algorithm` constructors, each of which settles its own element and value types.
     pub(super) fn check_algorithm_constructor_call(
         &mut self,
         callee: &str,
@@ -59,7 +58,6 @@ impl TypeChecker {
             };
             return Some(ValueType::Known(heap_ty));
         }
-        // UnionFind<T> is generic: thread the type argument and validate unsigned integer.
         if callee_short == "UnionFind" {
             let element = if type_args.is_empty() {
                 Type::Usize
@@ -82,7 +80,6 @@ impl TypeChecker {
             };
             return Some(ValueType::Known(Type::UnionFind(Box::new(element))));
         }
-        // Counter<T> is generic: thread the type argument.
         if callee_short == "Counter" {
             let element = if type_args.is_empty() {
                 self.error(
@@ -125,7 +122,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::Counter(Box::new(element))));
         }
-        // Deque<T> is generic: thread the type argument.
         if callee_short == "Deque" {
             let element = if type_args.is_empty() {
                 self.error(
@@ -166,7 +162,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::Deque(Box::new(element))));
         }
-        // FenwickTree is non-generic: it stores `i32` deltas sized by `n`.
         if callee_short == "FenwickTree" {
             if args.len() != 1 {
                 self.error(
@@ -209,7 +204,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::BubbleSort));
         }
-        // SegmentTree is non-generic: it stores `i32` leaves built from an array.
         if callee_short == "SegmentTree" {
             if args.len() != 1 {
                 self.error(
@@ -228,8 +222,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::SegmentTree));
         }
-        // SparseTable is non-generic: it precomputes an immutable RMQ table
-        // from an array of `i32` values.
         if callee_short == "SparseTable" {
             if args.len() != 1 {
                 self.error(
@@ -248,8 +240,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::SparseTable));
         }
-        // SegmentTreeLazy is non-generic: it stores `i32` leaves and pending
-        // `i32` deltas built from an array.
         if callee_short == "SegmentTreeLazy" {
             if args.len() != 1 {
                 self.error(
@@ -268,8 +258,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::SegmentTreeLazy));
         }
-        // BitSet is non-generic: `BitSet(size)` creates a bit set with capacity
-        // for `size` bits, all cleared.
         if callee_short == "BitSet" {
             if args.len() != 1 {
                 self.error(
@@ -287,7 +275,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::BitSet));
         }
-        // Trie is non-generic: it stores strings and accepts no arguments.
         if callee_short == "Trie" {
             if !args.is_empty() {
                 self.error(
@@ -301,8 +288,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::Trie));
         }
-        // BloomFilter is non-generic: `BloomFilter(k, m)` builds a filter with
-        // `k` hash functions over `m` bits, all cleared.
         if callee_short == "BloomFilter" {
             if args.len() != 2 {
                 self.error(
@@ -324,7 +309,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::BloomFilter));
         }
-        // suffixTreeUkkonen is non-generic: it builds a SuffixTree from a string.
         if callee_short == "suffixTreeUkkonen" {
             if args.len() != 1 {
                 self.error(
@@ -342,8 +326,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::SuffixTree));
         }
-        // lcaBinaryLifting is non-generic: it builds an Lca from an adjacency
-        // list (`adj[v]` holds the neighbors of vertex `v`) and a root vertex.
         if callee_short == "lcaBinaryLifting" {
             if args.len() != 2 {
                 self.error(
@@ -366,9 +348,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::Lca));
         }
-        // heavyLightDecomposition is non-generic: it builds an Hld from an
-        // adjacency list (`adj[v]` holds the neighbors of vertex `v`) and a
-        // root vertex.
         if callee_short == "heavyLightDecomposition" {
             if args.len() != 2 {
                 self.error(
@@ -391,8 +370,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::Hld));
         }
-        // centroidDecomposition is non-generic: it builds a Centroid from an
-        // adjacency list (`adj[v]` holds the neighbors of vertex `v`).
         if callee_short == "centroidDecomposition" {
             if args.len() != 1 {
                 self.error(
@@ -411,7 +388,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::Centroid));
         }
-        // LinkedList<T> is generic: thread the type argument.
         if callee_short == "LinkedList" {
             let element = if type_args.is_empty() {
                 self.error(
@@ -464,7 +440,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::LinkedList(Box::new(element))));
         }
-        // DoubleLinkedList<T> is generic: thread the type argument.
         if callee_short == "DoubleLinkedList" {
             let element = if type_args.is_empty() {
                 self.error(
@@ -517,8 +492,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::DoubleLinkedList(Box::new(element))));
         }
-        // AvlTree<T>, RedBlackTree<T>, SplayTree<T> and Treap<T> are generic
-        // ordered sets: thread the element type through the return type.
         let ordered_tree_name = ["AvlTree", "RedBlackTree", "SplayTree", "Treap"]
             .into_iter()
             .find(|name| callee_short == *name);
@@ -558,8 +531,6 @@ impl TypeChecker {
                 _ => Type::Treap(Box::new(element)),
             }));
         }
-        // SortedSet<T> is a generic ordered set: thread the element type through
-        // the return type.
         if callee_short == "SortedSet" {
             let element = if type_args.is_empty() {
                 self.error(
@@ -591,8 +562,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::SortedSet(Box::new(element))));
         }
-        // SkipList<T> is a generic ordered set backed by a probabilistic skip
-        // list: thread the element type through the return type.
         if callee_short == "SkipList" {
             let element = if type_args.is_empty() {
                 self.error(
@@ -624,8 +593,6 @@ impl TypeChecker {
             }
             return Some(ValueType::Known(Type::SkipList(Box::new(element))));
         }
-        // SortedMap<K, V> is a generic ordered map: thread the key and value
-        // types through the return type.
         if callee_short == "SortedMap" {
             if type_args.len() < 2 {
                 self.error(
@@ -661,8 +628,6 @@ impl TypeChecker {
                 Box::new(value),
             )));
         }
-        // Graph<N, W> is a generic directed, weighted graph: thread the node and
-        // weight types through the return type.
         if callee_short == "Graph" {
             if type_args.len() < 2 {
                 self.error(

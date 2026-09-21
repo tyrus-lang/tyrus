@@ -44,45 +44,10 @@ struct PromiseData {
     state: PromiseState,
     value: *mut c_void,
     drop_value: TyrusPromiseDrop,
-    /// Boxed rather than inline: the payload is three collections wide, and a
-    /// Promise that settles successfully (the overwhelming majority) would
-    /// otherwise carry that space for a value it never stores.
     error: Option<Box<PromiseError>>,
     waiters: Vec<Waiter>,
-    /// The reason a cancellation was asked for, while the work is still
-    /// unwinding.
-    ///
-    /// Cancellation is a request before it is an outcome. Settling the promise
-    /// the moment someone asks would wake everyone waiting on it while the task
-    /// is still inside its `finally`, releasing nothing yet: the caller would
-    /// learn the work stopped and then race its cleanup for the file, the port
-    /// or the connection it is about to reuse. So the state stays `Pending` and
-    /// this holds the reason until the work finishes unwinding, at which point
-    /// whatever the task tries to settle with becomes this cancellation.
-    /// A thrown cell handed over before the rejection that will carry it.
-    ///
-    /// The tag has to become visible at the same instant the rejection does.
-    /// It used to be attached by a second call, after `reject_pending` had
-    /// already released the lock and woken the waiters, so an awaiting task on
-    /// another worker could read the tag in the gap and get 0, "untyped". A
-    /// union `catch` then read a thrown `string` as the module error, with
-    /// `ERR_RUNTIME` for a code. Measured at 7 wrong results in 200 runs under
-    /// load, with the reader winning the race every one of those times.
     pending_thrown: Option<Arc<ThrownCell>>,
     cancel_requested: Option<CString>,
-    /// What to run when cancellation is asked for.
-    ///
-    /// Registered by whoever is actually producing the value: an async task
-    /// registers the hook that cancels the promise it is currently suspended on
-    /// (which is what makes cancellation reach a transfer in flight), and a
-    /// native operation registers the hook that stops its own work. A promise
-    /// with no hook has nobody computing it, so a request settles it at once.
-    /// The hook, its context, and how to release that context.
-    ///
-    /// The release is part of the registration because the common case is that
-    /// cancellation never happens: a promise that settles normally still has to
-    /// let go of whatever the hook was holding, and a hook that freed its own
-    /// context would only do so on the path that is almost never taken.
     cancel_hook: Option<(TyrusPromiseCancelHook, *mut c_void, TyrusPromiseDrop)>,
 }
 
@@ -112,14 +77,9 @@ struct PromiseError {
     message: CString,
     code: Option<CString>,
     errors: Vec<CString>,
-    /// The value that was thrown, when generated code attached it: an awaiting
-    /// `catch` that names its type reads every field instead of only the text.
-    /// Shared, because every Promise a failure propagates to carries the same
-    /// value.
     thrown: Option<Arc<ThrownCell>>,
 }
 
-/// A thrown value and the identity of its type, owned by the rejection.
 struct ThrownCell {
     tag: u64,
     data: *mut c_void,
@@ -136,8 +96,6 @@ impl Drop for ThrownCell {
     }
 }
 
-// The value is only read by generated code under the Promise's own lock, and
-// released once, by the last rejection that shares it.
 unsafe impl Send for ThrownCell {}
 unsafe impl Sync for ThrownCell {}
 
@@ -183,16 +141,6 @@ impl PromiseError {
 // compiler/runtime contract owns their lifetimes, while the mutex serializes all
 // state transitions and waiter-list access.
 impl PromiseData {
-    /// The cancellation this settle has to become, when one was asked for.
-    ///
-    /// A task that was told to stop ends cancelled whatever it managed to reach
-    /// on the way out: a value it computed is the product of work already asked
-    /// to stop, and an error it met while unwinding is the cancellation
-    /// arriving rather than a failure of its own. Every path that settles a
-    /// promise asks this first, because a rule spelled out at three of the four
-    /// settle sites is a rule the fourth one quietly breaks: that fourth site
-    /// was the one that turned `Aborted by caller` into the internal reason the
-    /// runtime had used to wake the task.
     fn take_requested_cancellation(&mut self) -> Option<Box<PromiseError>> {
         self.cancel_requested.take().map(PromiseError::from_cstring)
     }
@@ -200,7 +148,6 @@ impl PromiseData {
 
 unsafe impl Send for PromiseData {}
 
-/// A callback run once when the Promise settles, and the context it receives.
 struct Waiter {
     wake: unsafe extern "C" fn(*mut c_void),
     context: *mut c_void,
@@ -280,8 +227,6 @@ impl TyrusPromise {
 impl Drop for PromiseData {
     fn drop(&mut self) {
         unsafe {
-            // The overwhelmingly common path: nobody ever asked to cancel, so
-            // the hook's context is still here and nothing else will free it.
             if let Some((_, context, Some(drop_context))) = self.cancel_hook.take() {
                 drop_context(context);
             }
@@ -347,7 +292,6 @@ pub(crate) unsafe fn wait_until_settled(promise: *mut TyrusPromise) -> i32 {
     data.state.code()
 }
 
-/// What a waiter registered by [`settled`] and the future it returned share.
 struct SettleSignal {
     settled: AtomicBool,
     notify: tokio::sync::Notify,
@@ -361,8 +305,6 @@ struct SettleWaiter<K> {
 unsafe extern "C" fn wake_settle_waiter<K>(context: *mut c_void) {
     let waiter = Box::from_raw(context.cast::<SettleWaiter<K>>());
     waiter.signal.settled.store(true, Ordering::Release);
-    // A permit is stored when nobody is waiting yet, so a settlement that lands
-    // between the future's check and its next wait is not lost.
     waiter.signal.notify.notify_one();
 }
 
@@ -417,7 +359,6 @@ pub(crate) unsafe fn settled<K: Send + 'static>(
     if !registered {
         wake_settle_waiter::<K>(context);
     }
-    // An address rather than a pointer, so the future stays `Send`.
     let promise = promise as usize;
     async move {
         while !signal.settled.load(Ordering::Acquire) {
@@ -429,16 +370,6 @@ pub(crate) unsafe fn settled<K: Send + 'static>(
     }
 }
 
-/// Attaches the value a `throw` rejected `promise` with.
-///
-/// Takes ownership of `data`, released through `drop_data` together with the
-/// rejection. A Promise that is not rejected (it was cancelled while unwinding,
-/// or had already settled) releases it at once.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle, and `data` a value `drop_data`
-/// releases.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_attach_thrown(
     promise: *mut TyrusPromise,
@@ -458,12 +389,6 @@ pub unsafe extern "C" fn tyrus_promise_attach_thrown(
             return;
         }
     }
-    // Still pending: the rejection that will carry this cell has not been made
-    // yet, so hand it over and let that rejection publish both together under
-    // one lock. Attaching afterwards was the race described on
-    // `pending_thrown`. A cell nobody claims (the promise is fulfilled or
-    // cancelled instead) is dropped with the promise, and `ThrownCell::drop`
-    // frees the value it holds.
     if state.state == PromiseState::Pending {
         state.pending_thrown = Some(cell);
         return;
@@ -472,12 +397,6 @@ pub unsafe extern "C" fn tyrus_promise_attach_thrown(
     drop(cell);
 }
 
-/// The type identity of the value a rejection carries, or 0 when it carries
-/// none.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_error_thrown_tag(promise: *const TyrusPromise) -> u64 {
     promise_data(promise_ref(promise))
@@ -487,12 +406,6 @@ pub unsafe extern "C" fn tyrus_promise_error_thrown_tag(promise: *const TyrusPro
         .map_or(0, |cell| cell.tag)
 }
 
-/// The value a rejection carries, lent for as long as the Promise lives, or
-/// null when it carries none.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_error_thrown_data(
     promise: *const TyrusPromise,
@@ -504,13 +417,11 @@ pub unsafe extern "C" fn tyrus_promise_error_thrown_data(
         .map_or(std::ptr::null(), |cell| cell.data.cast_const())
 }
 
-/// Create a pending Promise handle.
 #[no_mangle]
 pub extern "C" fn tyrus_promise_pending() -> *mut TyrusPromise {
     Arc::into_raw(Arc::new(TyrusPromise::pending())).cast_mut()
 }
 
-/// Create a fulfilled Promise handle that owns `value`.
 #[no_mangle]
 pub extern "C" fn tyrus_promise_resolve(
     value: *mut c_void,
@@ -519,39 +430,23 @@ pub extern "C" fn tyrus_promise_resolve(
     Arc::into_raw(Arc::new(TyrusPromise::fulfilled(value, drop_value))).cast_mut()
 }
 
-/// Create a fulfilled `Promise<void>`.
 #[no_mangle]
 pub extern "C" fn tyrus_promise_resolve_void() -> *mut TyrusPromise {
     tyrus_promise_resolve(ptr::null_mut(), None)
 }
 
-/// Create a rejected Promise handle with a UTF-8 error message.
-///
-/// # Safety
-///
-/// `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_reject(message: TyrusString) -> *mut TyrusPromise {
     let message = message_from_ptr(message, "tyrus promise rejected");
     Arc::into_raw(Arc::new(TyrusPromise::rejected(message))).cast_mut()
 }
 
-/// Create a cancelled Promise handle with a UTF-8 reason.
-///
-/// # Safety
-///
-/// `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_cancelled(message: TyrusString) -> *mut TyrusPromise {
     let message = message_from_ptr(message, "tyrus promise cancelled");
     Arc::into_raw(Arc::new(TyrusPromise::cancelled(message))).cast_mut()
 }
 
-/// Retain a Promise handle for another owner, such as an executor task.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle returned by this runtime.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_retain(promise: *mut TyrusPromise) -> *mut TyrusPromise {
     let _ = promise_ref(promise);
@@ -559,11 +454,6 @@ pub unsafe extern "C" fn tyrus_promise_retain(promise: *mut TyrusPromise) -> *mu
     promise
 }
 
-/// Fulfill a pending Promise. Returns 1 when the transition succeeds.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle returned by this runtime.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_fulfill(
     promise: *mut TyrusPromise,
@@ -576,10 +466,6 @@ pub unsafe extern "C" fn tyrus_promise_fulfill(
         if data.state != PromiseState::Pending {
             return 0;
         }
-        // The work finished, but a cancellation was asked for while it ran, so
-        // what it finished is the unwinding and not the job. Settling as
-        // fulfilled here would hand the caller a value produced by a task that
-        // was told to stop.
         if let Some(cancellation) = data.take_requested_cancellation() {
             data.state = PromiseState::Cancelled;
             data.error = Some(cancellation);
@@ -617,11 +503,6 @@ pub unsafe extern "C" fn tyrus_promise_fulfill_owned(
     settled
 }
 
-/// Reject a pending Promise. Returns 1 when the transition succeeds.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle returned by this runtime, and `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_reject_pending(
     promise: *mut TyrusPromise,
@@ -653,7 +534,6 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending(
     1
 }
 
-/// Reject a pending Promise with a stable error code and human-readable message.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_reject_pending_structured(
     promise: *mut TyrusPromise,
@@ -688,11 +568,6 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending_structured(
     1
 }
 
-/// Cancel a pending Promise. Returns 1 when the transition succeeds.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle returned by this runtime, and `message` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_cancel_pending(
     promise: *mut TyrusPromise,
@@ -716,17 +591,6 @@ pub unsafe extern "C" fn tyrus_promise_cancel_pending(
     1
 }
 
-/// Register what to run when someone asks to cancel this promise.
-///
-/// Whoever is producing the value registers this: an async task registers the
-/// hook that cancels what it is currently suspended on, and a native operation
-/// registers the hook that stops its own work. Without one, a request has
-/// nobody to ask and settles the promise on the spot.
-///
-/// # Safety
-///
-/// `promise` must be valid, and `context` must stay valid until the promise
-/// settles.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_on_cancel_request(
     promise: *mut TyrusPromise,
@@ -743,29 +607,12 @@ pub unsafe extern "C" fn tyrus_promise_on_cancel_request(
     1
 }
 
-/// Ask for a promise to be cancelled.
-///
-/// Returns 1 for the call that starts the cancellation, and 0 for one that
-/// arrives after the promise already settled or was already asked to stop.
-///
-/// This is a request, not the outcome. With a hook registered the promise stays
-/// `Pending` while the work unwinds, so everyone waiting on it learns the work
-/// stopped only once its cleanup has actually run: waking them at the moment of
-/// the request would hand them a released resource that is not released yet.
-/// With no hook there is nothing to unwind, and the request settles the promise
-/// at once, which is what a plain pending promise nobody is computing needs.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle and `reason` a valid string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_request_cancel(
     promise: *mut TyrusPromise,
     reason: TyrusString,
 ) -> i32 {
     let promise = promise_ref(promise);
-    // Read once: the reason is needed by whichever of the two paths runs, and
-    // reading it twice would read a string this call has already consumed.
     let reason = message_from_ptr(reason, "tyrus promise cancelled");
     let (hook, waiters) = {
         let mut data = promise_data(promise);
@@ -777,8 +624,6 @@ pub unsafe extern "C" fn tyrus_promise_request_cancel(
                 data.cancel_requested = Some(cstring_lossy(reason));
                 (Some(hook), Vec::new())
             }
-            // Nobody is producing this value, so there is nothing to unwind,
-            // and waiting for cleanup that cannot happen would hang the caller.
             None => {
                 data.state = PromiseState::Cancelled;
                 data.error = Some(PromiseError::single(reason));
@@ -801,11 +646,6 @@ pub unsafe extern "C" fn tyrus_promise_request_cancel(
     1
 }
 
-/// Whether a cancellation has been asked for and not yet finished unwinding.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_cancel_requested(promise: *const TyrusPromise) -> i32 {
     i32::from(
@@ -815,14 +655,6 @@ pub unsafe extern "C" fn tyrus_promise_cancel_requested(promise: *const TyrusPro
     )
 }
 
-/// Register a wake callback for a pending Promise.
-///
-/// Returns 1 when the callback was registered. If the Promise is already
-/// settled, invokes the callback immediately and returns 0.
-///
-/// # Safety
-///
-/// `promise` must be valid. `context` must remain valid until the callback runs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_on_settle(
     promise: *mut TyrusPromise,
@@ -848,21 +680,11 @@ pub unsafe extern "C" fn tyrus_promise_on_settle(
     0
 }
 
-/// Return the numeric Promise state.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle returned by this runtime.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_state(promise: *const TyrusPromise) -> i32 {
     promise_data(promise_ref(promise)).state.code()
 }
 
-/// Return the fulfilled payload pointer without transferring ownership.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle returned by this runtime.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_value_ptr(promise: *const TyrusPromise) -> *mut c_void {
     let data = promise_data(promise_ref(promise));
@@ -873,10 +695,6 @@ pub unsafe extern "C" fn tyrus_promise_value_ptr(promise: *const TyrusPromise) -
     }
 }
 
-/// Transfer the fulfilled payload out of a Promise exactly once.
-///
-/// The caller becomes responsible for the allocation returned by this function.
-/// A second take, or a take from a non-fulfilled Promise, returns null.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_take_value(promise: *mut TyrusPromise) -> *mut c_void {
     tyrus_promise_take_payload(promise).0
@@ -926,11 +744,6 @@ pub(crate) unsafe fn promise_error_parts(promise: *const TyrusPromise) -> (Strin
         })
 }
 
-/// Return the rejection/cancellation message or null.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle returned by this runtime.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_error_message(promise: *const TyrusPromise) -> TyrusString {
     promise_data(promise_ref(promise))
@@ -940,11 +753,6 @@ pub unsafe extern "C" fn tyrus_promise_error_message(promise: *const TyrusPromis
         .unwrap_or_else(TyrusString::null)
 }
 
-/// Return the stable structured error code, or the null string for an
-/// unstructured error.
-///
-/// Lends rather than allocates, exactly like [`tyrus_promise_error_message`]:
-/// the caller clones it into its own frame when it needs to keep it.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_error_code(promise: *const TyrusPromise) -> TyrusString {
     promise_data(promise_ref(promise))
@@ -954,7 +762,6 @@ pub unsafe extern "C" fn tyrus_promise_error_code(promise: *const TyrusPromise) 
         .unwrap_or_else(TyrusString::null)
 }
 
-/// Return the number of ordered child errors carried by an AggregateError.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_aggregate_error_count(
     promise: *const TyrusPromise,
@@ -966,7 +773,6 @@ pub unsafe extern "C" fn tyrus_promise_aggregate_error_count(
         .unwrap_or(0)
 }
 
-/// Return one ordered AggregateError child message, or null when out of bounds.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_aggregate_error_at(
     promise: *const TyrusPromise,
@@ -988,7 +794,6 @@ pub(crate) fn rejected_aggregate(messages: Vec<String>) -> *mut TyrusPromise {
     Arc::into_raw(Arc::new(promise)).cast_mut()
 }
 
-/// Copy a rejected or cancelled state from `source` into pending `target`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_propagate_failure(
     source: *const TyrusPromise,
@@ -1024,11 +829,6 @@ pub unsafe extern "C" fn tyrus_promise_propagate_failure(
     1
 }
 
-/// Return the fulfilled payload pointer or abort on stderr for pending/rejected/cancelled promises.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle returned by this runtime.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_await(promise: *mut TyrusPromise) -> *mut c_void {
     let data = promise_data(promise_ref(promise));
@@ -1057,11 +857,6 @@ pub unsafe extern "C" fn tyrus_promise_await(promise: *mut TyrusPromise) -> *mut
     }
 }
 
-/// Free a Promise handle and its owned payload.
-///
-/// # Safety
-///
-/// `promise` must be null or a handle returned by this runtime that has not already been freed.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_free(promise: *mut TyrusPromise) {
     if !promise.is_null() {
@@ -1094,17 +889,10 @@ mod tests {
 
     #[test]
     fn a_thrown_value_handed_over_before_the_rejection_is_published_with_it() {
-        // The order generated code uses, and the reason it has to: a tag
-        // attached *after* `reject_pending` is attached after the lock was
-        // released and the waiters woken, so an awaiting task on another
-        // worker can read it as 0. Handed over first, it is staged on the
-        // pending promise and becomes visible at the same instant the
-        // rejection does.
         let drops = Arc::new(AtomicUsize::new(0));
         let promise = tyrus_promise_pending();
         unsafe {
             tyrus_promise_attach_thrown(promise, 7, drop_tracked_i32(42, &drops), Some(count_drop));
-            // Staged, not published: there is no rejection to carry it yet.
             assert_eq!(tyrus_promise_error_thrown_tag(promise), 0);
             assert_eq!(drops.load(Ordering::SeqCst), 0);
             tyrus_promise_reject_pending(promise, TyrusString::literal("boom"));
@@ -1135,9 +923,6 @@ mod tests {
 
     #[test]
     fn a_thrown_value_attached_to_a_settled_promise_is_released_at_once() {
-        // Only a *pending* promise stages one. A promise that already settled
-        // without a rejection has nothing to carry it, so the cell is released
-        // on the spot rather than riding along to no purpose.
         let drops = Arc::new(AtomicUsize::new(0));
         let value_drops = Arc::new(AtomicUsize::new(0));
         let promise = tyrus_promise_resolve(drop_tracked_i32(1, &value_drops), Some(count_drop));
@@ -1241,8 +1026,6 @@ mod tests {
 
     #[test]
     fn a_promise_pays_only_a_pointer_for_the_error_it_may_never_hold() {
-        // The niche in `Box` makes the absent case free, so a fulfilled Promise
-        // carries one pointer instead of the whole three-collection payload.
         assert_eq!(
             std::mem::size_of::<Option<Box<PromiseError>>>(),
             std::mem::size_of::<*const c_void>()

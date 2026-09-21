@@ -84,8 +84,6 @@ pub(super) fn rejects_mutation_of_const_asserted_array() {
 
 #[test]
 pub(super) fn rejects_assigning_a_readonly_array_to_a_mutable_array() {
-    // A readonly array must not be laundered into a mutable binding that could
-    // then mutate it.
     let source = r#"
         const readonlyPorts: readonly i32[] = [3000, 3001];
         let ports: i32[] = readonlyPorts;
@@ -103,10 +101,6 @@ pub(super) fn rejects_assigning_a_const_asserted_array_to_a_mutable_array() {
 
 #[test]
 pub(super) fn accepts_a_const_asserted_array_without_an_annotation() {
-    // Without an annotation the declared type is the one `as const` produces, so
-    // the check is `readonly [3000, 3001]` against itself. It used to fail with a
-    // mismatch that printed the same type on both sides, because assignability
-    // peeled `readonly` off the target but not off the value.
     let source = r#"
         const ports = [3000, 3001] as const;
         const first: i32 = ports[0];
@@ -209,8 +203,6 @@ pub(super) fn fills_a_readonly_array_from_a_readonly_tuple() {
 
 #[test]
 pub(super) fn rejects_filling_a_mutable_array_from_a_readonly_tuple() {
-    // Rule 5 holds for tuples too: a readonly value must not reach a binding
-    // that could mutate it.
     let source = r#"
         const point: readonly [i32, i32] = [1, 2];
         let mutable: i32[] = point;
@@ -229,8 +221,6 @@ pub(super) fn rejects_filling_an_array_from_a_tuple_whose_positions_do_not_fit()
 
 #[test]
 pub(super) fn transforming_methods_on_a_tuple_return_an_array() {
-    // The result may have a different length than the receiver, so the fixed
-    // length is not carried over: these produce a normal, growable array.
     let source = r#"
         const point: [i32, i32, i32] = [10, 20, 30];
         const part: i32[] = point.slice(1);
@@ -257,8 +247,6 @@ pub(super) fn exposes_the_array_surface_on_a_string_tuple() {
 
 #[test]
 pub(super) fn rejects_sort_on_a_readonly_array_bound_mutably() {
-    // The functional path used to skip the readonly gate entirely, so a readonly
-    // array could be sorted in place through a `let` binding.
     let source = r#"
         let ports: readonly i32[] = [3, 1, 2];
         ports.sort();
@@ -348,9 +336,6 @@ pub(super) fn rejects_nested_array_match_patterns_until_they_have_safe_codegen()
     );
 }
 
-/// An array field of a `Readonly<T>` becomes a readonly array, so the mutating
-/// methods are refused as well. Without the recursive wrap this pushed happily
-/// into a value the type had frozen.
 #[test]
 pub(super) fn rejects_mutating_an_array_field_of_the_readonly_utility_type() {
     let source = r#"

@@ -22,8 +22,6 @@ impl Parser {
         match self.peek() {
             Some(Token::Break) => {
                 self.advance();
-                // `break expr;` carries the value a `loop` evaluates to. The
-                // expression is optional: `break;` alone is the plain exit.
                 let value = if matches!(
                     self.peek(),
                     None | Some(Token::Semicolon) | Some(Token::RBrace) | Some(Token::RParen)
@@ -93,9 +91,6 @@ impl Parser {
                     let mark = self.mark();
                     let mutable = matches!(self.peek(), Some(Token::Let));
                     self.advance();
-                    // `for (const [a, b] of xs)` / `for (const { x, y } of xs)`:
-                    // desugar into `for (const __item of xs) { const <pattern> =
-                    // __item; ... }`, reusing the destructuring machinery.
                     if matches!(self.peek(), Some(Token::LBracket) | Some(Token::LBrace)) {
                         let is_object = matches!(self.peek(), Some(Token::LBrace));
                         let bindings = if is_object {
@@ -103,9 +98,6 @@ impl Parser {
                         } else {
                             self.parse_array_destructure_bindings(mutable)?
                         };
-                        // `for...in` yields string keys, which cannot be
-                        // destructured; only `for...of` binds destructurable
-                        // elements.
                         if matches!(self.peek(), Some(Token::In)) {
                             return Err("`for...in` does not support destructuring; its keys are strings, use `for...of` to destructure elements, or bind a single name".to_string());
                         }
@@ -241,14 +233,12 @@ impl Parser {
                     return Err(READONLY_LET_MESSAGE.to_string());
                 }
 
-                // Array destructure: const [a, b] = expr;
                 if matches!(self.peek(), Some(Token::LBracket)) {
                     if is_readonly {
                         return Err(READONLY_DESTRUCTURE_MESSAGE.to_string());
                     }
                     return self.parse_array_destructure_stmt(mutable);
                 }
-                // Object destructure: const { x, y } = expr;
                 if matches!(self.peek(), Some(Token::LBrace)) {
                     if is_readonly {
                         return Err(READONLY_DESTRUCTURE_MESSAGE.to_string());
@@ -265,9 +255,8 @@ impl Parser {
                     return Err(READONLY_FUNCTION_MESSAGE.to_string());
                 }
 
-                // const name = (params): RetType => { ... } , function
                 if matches!(self.peek(), Some(Token::Eq)) && self.arrow_signature_follows_eq() {
-                    self.advance(); // consume =
+                    self.advance();
                     let (type_params, params, ret_type, throws, body) =
                         self.parse_arrow_fn_parts()?;
                     self.skip_semicolon();
@@ -343,10 +332,6 @@ impl Parser {
                 self.expect(&Token::Catch)?;
                 self.expect(&Token::LParen)?;
                 let catch_binding = self.expect_binding_ident(BindingKind::Catch)?;
-                // `catch (error)` binds `Error`. The empty span at the end of the
-                // binding marks the type as not written: the formatter keeps the
-                // source as it was, and a diagnostic about the type anchors at
-                // the binding instead of at the start of the file.
                 let (catch_type, catch_type_span) = if matches!(self.peek(), Some(Token::Colon)) {
                     self.advance();
                     let __catch_type_start = self.start_span();
@@ -376,7 +361,6 @@ impl Parser {
             }
 
             Some(Token::Ident(_)) => {
-                // Could be: assign (x = ...), compound assign (x += ...) or expr stmt
                 let stmt_start = self.mark();
                 let name = match self.advance() {
                     Some(Token::Ident(s)) => s.clone(),
@@ -407,14 +391,8 @@ impl Parser {
                         .spanned(self.finish_span(__stmt_start)));
                 }
 
-                // Not a bare-identifier assignment: reparse from the start as a
-                // full expression so an expression statement supports the
-                // complete operator grammar (e.g. `cond && effect();`,
-                // `x > 0 || abort();`), not just call/postfix chains.
                 self.reset(stmt_start);
                 let expr = self.parse_expr()?;
-                // A place expression followed by an assignment operator is a
-                // field or nested index assignment (`obj.f = v`, `a[i].f += v`).
                 if let Some(op) = self.parse_assign_op() {
                     return self.finish_place_assignment(expr, op, __stmt_start);
                 }
@@ -459,14 +437,6 @@ impl Parser {
         })
     }
 
-    /// The statements of one `case`/`default` clause.
-    ///
-    /// A braced body is an ordinary block. A braceless body runs until the next
-    /// `case`, `default` or the closing `}` (the ECMAScript rule) so
-    /// `case 0: total += 1; break;` is a clause with two statements. Parsing
-    /// only one left the following `break` stranded, which made valid switches
-    /// fail and let `tyrus fmt` rewrite a braced clause into a form that no
-    /// longer parsed.
     pub(super) fn parse_switch_clause_body(&mut self) -> Result<Vec<Stmt>, String> {
         if matches!(self.peek(), Some(Token::LBrace)) {
             return self.parse_block();
@@ -553,16 +523,12 @@ impl Parser {
             self.expect(&Token::Arrow)?;
             let (compact, body) = if matches!(self.peek(), Some(Token::LBrace)) {
                 let body = self.parse_block()?;
-                // A separator after a block arm is allowed but not required.
                 self.skip_semicolon();
                 (false, body)
             } else {
                 let expression = self.parse_expr()?;
                 let span = expression.span;
                 self.expect(&Token::Semicolon)?;
-                // A compact arm is an expression-returning arm, not an
-                // expression statement. This keeps return checking, control
-                // flow and code generation identical to block arms.
                 (
                     true,
                     vec![Stmt::new(StmtKind::Return(Some(expression)), span)],
@@ -587,7 +553,6 @@ impl Parser {
     }
 
     pub(super) fn parse_match_pattern(&mut self) -> Result<MatchPattern, String> {
-        // Allow optional parentheses around patterns: (pattern) =>
         let parenthesized = matches!(self.peek(), Some(Token::LParen));
         if parenthesized {
             self.advance();
@@ -647,7 +612,6 @@ impl Parser {
                     });
                 }
                 self.reject_reserved_name(&name, span)?;
-                // Check for enum variant pattern: EnumName.Variant or EnumName.Variant(payload)
                 if matches!(self.peek(), Some(Token::Dot)) {
                     self.advance();
                     let variant_name = match self.advance() {
@@ -659,10 +623,8 @@ impl Parser {
                             ));
                         }
                     };
-                    // Check for payload binding
                     let binding = if matches!(self.peek(), Some(Token::LParen)) {
                         self.advance();
-                        // Parse comma-separated patterns for tuple variant destructuring
                         let mut patterns = Vec::new();
                         while !matches!(self.peek(), Some(Token::RParen) | None) {
                             patterns.push(self.parse_match_pattern()?);
@@ -680,7 +642,6 @@ impl Parser {
                         };
                         Some(Box::new(inner))
                     } else if matches!(self.peek(), Some(Token::LBrace)) {
-                        // Struct variant pattern: EnumName.Variant { field1: x, field2: y }
                         self.advance();
                         let mut fields = vec![];
                         while !matches!(self.peek(), Some(Token::RBrace) | None) {
@@ -861,9 +822,6 @@ impl Parser {
                     span: self.finish_span(array_start),
                 })
             }
-            // `..b` / `..=b`, open-start range. `parse_expr` cannot parse this
-            // (it has no left operand to hang the range off of), so it is
-            // handled here, before falling through to a literal pattern.
             Some(Token::DotDot) | Some(Token::DotDotEq) => {
                 let inclusive = matches!(self.peek(), Some(Token::DotDotEq));
                 self.advance();
@@ -874,12 +832,6 @@ impl Parser {
                     inclusive,
                 })
             }
-            // Literal expressions, and `a..b` / `a..=b` / `a..` range patterns.
-            // A range bound is parsed at `parse_addition` precedence, not
-            // through `parse_expr`/`parse_range`, the latter would try to
-            // consume an end for `a..` and fail on the `=>`/`if` that follows
-            // an open-end range, the same reasoning as index-slicing's
-            // `try_parse_slice_spec`.
             _ => {
                 let expr = self.parse_addition()?;
                 match self.peek() {

@@ -43,11 +43,6 @@ impl<'ctx> Codegen<'ctx> {
                 .emit_closure_call(callback, &callback_params, output_element, &arguments)?
                 .ok_or("internal: map callback returned void")?;
             this.push_array_value(output, output_element, mapped)?;
-            // An owned callback return is a temporary. `push_array_value`
-            // clones it so the output array has independent storage, but the
-            // callback's original still belongs to this iteration and must be
-            // released before the loop advances. Copy results borrow no
-            // allocation and need no cleanup.
             if !this.resolve_type(output_element).is_copy() {
                 this.emit_owned_native_release(mapped, output_element, &crate::ReleasePlan::Deep);
             }
@@ -332,12 +327,6 @@ impl<'ctx> Codegen<'ctx> {
             let pointer = this.context.ptr_type(inkwell::AddressSpace::default());
             let i64_type = this.context.i64_type();
             let i32_type = this.context.i32_type();
-            // The two slice helpers do not take the same arguments:
-            // `tyrus_array_slice_owned_strings` knows its element size (it
-            // duplicates each string) and so has no `element_size` parameter.
-            // Declaring both with the byte-copy signature made a `string[]`
-            // receiver pass `element_size` where the callee reads `output`,
-            // and the copy landed on address 8.
             let owned_strings = matches!(transparent_codegen_type(&view.element_type), Type::Str);
             let element_size = this.llvm_type(&view.element_type).size_of().unwrap();
             let (slice, arguments) = if owned_strings {
@@ -391,9 +380,6 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_load(window_type, window, "windows_value")
                 .unwrap();
-            // The slice is already a fresh owned array. Cloning it here made
-            // the outer result own the clone while the original buffer was
-            // overwritten in `window` on the next iteration and leaked.
             this.push_owned_array_value(output, &output_element, value)
         })?;
         self.builder.build_unconditional_branch(done).unwrap();
@@ -594,8 +580,6 @@ impl<'ctx> Codegen<'ctx> {
             .map(|callback| self.emit_callback(callback, &available, &key_type))
             .transpose()?;
         let pointer = self.collection_ptr_type();
-        // Both sizes are `usize` at the runtime boundary, so they follow the
-        // target's pointer width rather than a fixed `i64`.
         let key_size = self
             .llvm_type(&key_type)
             .size_of()
@@ -699,8 +683,6 @@ impl<'ctx> Codegen<'ctx> {
             .get_insert_block()
             .and_then(|block| block.get_parent())
             .ok_or("internal: zip outside function")?;
-        // The two collections must have the same length. A mismatch is a
-        // recoverable `ZipError`, never a panic, so the caller can catch it.
         let same_length = self
             .builder
             .build_int_compare(
@@ -741,10 +723,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// Builds and throws the recoverable `ZipError` for a length mismatch,
-    /// mirroring the failure path of `guard_os_runtime_error`. The static
-    /// `code`/`message` literals live over `.rodata`, so nothing here allocates
-    /// and the ownership bit keeps the release path a no-op.
     pub(super) fn emit_zip_mismatch_error(
         &mut self,
         function: inkwell::values::FunctionValue<'ctx>,
@@ -772,8 +750,6 @@ impl<'ctx> Codegen<'ctx> {
         let async_throw = self.async_results.last().copied().map(|promise| {
             (
                 promise,
-                // `ZipError` is `{ code, message }`, so the rejection
-                // carries both and an awaiting `catch` reads the code.
                 super::statements::AsyncRejection::Structured {
                     code_index: 0,
                     message_index: 1,
@@ -1550,7 +1526,6 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap(),
             Type::Str => {
-                // Ordering, not equality: the default sort needs the sign.
                 return self.emit_string_compare(
                     left.into_struct_value(),
                     right.into_struct_value(),
@@ -1644,14 +1619,6 @@ impl<'ctx> Codegen<'ctx> {
                 .emit_closure_call(callback, &callback_params, &callback_return, &arguments)?
                 .ok_or("internal: flatMap callback returned void")?;
             this.emit_flattened_value(output, output_element, &callback_return, mapped, 1)?;
-            // `mapped` is a fresh array built once per call by the callback,
-            // unlike `.flat()`'s own recursive case, which flattens an
-            // element already owned by the *receiver* array (freeing it here
-            // would double-free that receiver's own later cleanup), this one
-            // has no other owner. Every element was already copied out by
-            // value above, so only the buffer, never reachable again after
-            // this call returns, needs releasing, mirroring the
-            // buffer-only release an array literal's own buffer gets.
             let data = this
                 .builder
                 .build_extract_value(mapped.into_struct_value(), 0, "flat_map.mapped.data")

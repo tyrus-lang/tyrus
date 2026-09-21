@@ -1,12 +1,3 @@
-//! `tyrus watch`: rebuilds, runs, or tests the project whenever its sources
-//! change.
-//!
-//! Every cycle runs in a child process (`tyrus build`, `tyrus test`, the
-//! program itself, or a shell command) rather than calling the build inline.
-//! The build ends its process on the first error, which is right for a one-shot
-//! command and wrong for a watcher: a failed build must print its diagnostics
-//! and leave the watcher observing for the fix.
-
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command};
 use std::sync::mpsc;
@@ -90,9 +81,6 @@ pub(crate) fn parse_watch_args(args: &[String]) -> Result<WatchOptions, String> 
     })
 }
 
-/// Parses the development shortcut without creating a second watcher
-/// contract: `tyrus dev` is exactly `tyrus watch --run` with only the shared
-/// debounce and screen-clearing options available.
 pub(crate) fn parse_dev_args(args: &[String]) -> Result<WatchOptions, String> {
     let mut forwarded = Vec::with_capacity(args.len() + 1);
     forwarded.push("--run".to_string());
@@ -100,12 +88,6 @@ pub(crate) fn parse_dev_args(args: &[String]) -> Result<WatchOptions, String> {
     parse_watch_args(&forwarded)
 }
 
-/// Paths a project asks the watcher to ignore, read from `.tyrusignore`.
-///
-/// One entry per line; blank lines and lines starting with `#` are skipped. An
-/// entry ignores the path it names relative to the project root and everything
-/// below it (`src/generated`), or any path with a component of that name
-/// (`fixtures`).
 pub(crate) struct IgnoreRules {
     entries: Vec<String>,
 }
@@ -141,8 +123,6 @@ impl IgnoreRules {
     }
 }
 
-/// Whether a changed path is one a cycle should react to: a `.tyr` source or
-/// the project manifest, outside every ignored path.
 pub(crate) fn is_relevant(root: &Path, path: &Path, ignore: &IgnoreRules) -> bool {
     let relative = path.strip_prefix(root).unwrap_or(path);
     let watched = path.extension().is_some_and(|extension| extension == "tyr")
@@ -259,8 +239,6 @@ fn seconds(started: Instant) -> String {
 }
 
 fn cycle(root: &Path, options: &WatchOptions, running: &mut Option<Child>) {
-    // A program still running from the previous cycle is stopped first: the
-    // new build replaces its binary, and a server would still hold its port.
     stop(running);
     if options.clear {
         eprint!("\x1b[2J\x1b[H");
@@ -386,9 +364,6 @@ pub(crate) fn run(root: &Path, options: WatchOptions) {
         if changed.is_empty() {
             continue;
         }
-        // Editors write a file in several steps, and a save often touches more
-        // than one. Collecting everything that arrives within the debounce
-        // window turns those into one cycle.
         let deadline = Instant::now() + options.debounce;
         while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
             match receiver.recv_timeout(remaining) {

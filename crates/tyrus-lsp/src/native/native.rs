@@ -1,5 +1,3 @@
-//! Native module signatures, parameter names, and usage examples.
-
 use super::*;
 use tyrus_core::ast::{expr_display, lit_display, ExprKind};
 use tyrus_core::doc_comments::DocComment;
@@ -57,13 +55,9 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
         ("tyrus:http", "FetchPolicyOptions") => Some(Type::Named("FetchPolicyOptions".to_string())),
         ("tyrus:http", "CookieOptions") => Some(Type::Named("CookieOptions".to_string())),
         ("tyrus:http", "HttpCookie") => Some(Type::Named("HttpCookie".to_string())),
-        // `styleText` is polymorphic (three syntaxes), so it carries the marker
-        // type the analyzer recognizes rather than a plain function signature.
         ("tyrus:utils", "styleText") => Some(Type::Named(
             tyrus_core::style_text::STYLE_TEXT_MARKER.to_string(),
         )),
-        // `figlet` validates its font literals in the analyzer, so it carries
-        // the same marker type as the compiler import table.
         ("tyrus:utils", "figlet") => {
             Some(Type::Named(tyrus_core::figlet::FIGLET_MARKER.to_string()))
         }
@@ -633,9 +627,6 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             ret: Box::new(Type::Named("Centroid".to_string())),
         }),
         ("tyrus:algorithm", "Centroid") => Some(Type::Named("Centroid".to_string())),
-        // Fall back to the compiler's native export table (`tyrus-core` is the
-        // single source of truth for native exports; keep only editor-specific
-        // signatures above, e.g. polymorphic marker types).
         _ => tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty),
     }
 }
@@ -2141,9 +2132,6 @@ pub(super) fn hover_markdown(
     sections.join("\n\n")
 }
 
-/// Render an interface for hover: the full declaration with its fields, plus an
-/// optional clickable link that opens the definition file at the declaration
-/// line.
 pub(super) fn interface_hover_markdown(
     name: &str,
     fields: &[Field],
@@ -2544,15 +2532,6 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
 mod tests {
     use super::*;
 
-    /// Every math constant the compiler resolves must also be visible in the
-    /// editor.
-    ///
-    /// The two live in different crates and in four hand-written lists here, so
-    /// adding a constant to `tyrus-core` and forgetting one of these leaves it
-    /// compiling but with no hover, no type and no completion entry, a gap a
-    /// user finds and a test never would, because nothing on the compiler side
-    /// is wrong. Driving the check from `math_constant_names()` is what ties the
-    /// two sides together.
     #[test]
     fn every_math_constant_is_visible_to_the_editor() {
         let indexed: Vec<String> = native_exports()

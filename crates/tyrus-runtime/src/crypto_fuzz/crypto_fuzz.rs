@@ -1,5 +1,3 @@
-//! Pure, bounded entry points used only by `cargo fuzz` harnesses.
-
 use crate::crypto::{
     argon2_hash_needs_rehash, bytes_from_raw, decrypt_aes_bytes, validate_fetched_jwks,
 };

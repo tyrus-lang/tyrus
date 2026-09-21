@@ -1,11 +1,3 @@
-//! Workspace automation. Generates per-editor artifacts from the compiler
-//! lexicon (`tyrus_core::keywords`) so keyword lists live in exactly one place.
-//! Adding an editor means adding an artifact here.
-//!
-//! Usage:
-//!   cargo run -p xtask            # write generated artifacts
-//!   cargo run -p xtask -- --check # verify; exit non-zero if any drifted
-
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,12 +41,6 @@ fn public_error_code_literals(source: &str) -> BTreeSet<String> {
     codes
 }
 
-/// The kebab-case code literals a diagnostic is emitted with.
-///
-/// Matched at the call site rather than anywhere in the file, because a
-/// kebab-case string is ordinary text everywhere else: a header name, a lint
-/// rule name, a CLI flag. Only the first argument of a diagnostic constructor
-/// is a code.
 fn kebab_diagnostic_code_literals(source: &str) -> BTreeSet<String> {
     const EMITTERS: &[&str] = &[
         "self.error(",
@@ -64,14 +50,9 @@ fn kebab_diagnostic_code_literals(source: &str) -> BTreeSet<String> {
         "self.error_at_with_help(",
         "self.warning_at_with_help(",
         "self.error_on_declaration(",
-        // The emitter this guard was missing. `async-owned-local-unsupported`
-        // reached users through it, in kebab, long after the migration that was
-        // supposed to have removed every one of them: a guard is only as wide
-        // as its list of ways to emit.
         "self.error_at_with_subject(",
         "self.error_with_help(",
         "code: ",
-        // A code compared by name elsewhere is a code that was emitted.
         "diagnostic.code == ",
     ];
     let mut codes = BTreeSet::new();
@@ -92,10 +73,6 @@ fn kebab_diagnostic_code_literals(source: &str) -> BTreeSet<String> {
             }
         }
     }
-    // A code chosen before it is emitted: `let code = if async { "a-b" } else {
-    // "E0308" };` and then `self.error(code, ...)`. The literal is not next to
-    // any emitter, which is how `async-return-type-mismatch` outlived the
-    // migration, so every literal in the binding's initializer counts.
     let mut rest = source;
     while let Some(index) = rest.find("let code = ") {
         rest = &rest[index + "let code = ".len()..];
@@ -116,17 +93,6 @@ fn is_kebab_code(literal: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-/// Rejects a diagnostic emitted with a kebab-case code.
-///
-/// Every public compiler diagnostic is an `E####` registered in
-/// `tyrus_core::diagnostics`, which is what makes `tyrus explain <code>` work
-/// and what keeps the documented table complete. Kebab-case codes were the old
-/// shape and are gone; this is what stops one from coming back, since a new
-/// diagnostic written in the old style would otherwise pass every other check.
-///
-/// `crates/tyrus-lint` is excluded on purpose: a lint rule is named, not
-/// numbered, and its kebab name is the identity a user writes in the lint
-/// configuration.
 fn verify_no_kebab_diagnostic_codes() -> Result<(), String> {
     let root = workspace_dir();
     let source_roots = [
@@ -156,9 +122,6 @@ fn verify_no_kebab_diagnostic_codes() -> Result<(), String> {
     }
 }
 
-/// Rejects a new public-looking compiler code unless it is first registered in
-/// `tyrus_core::diagnostics`. The registry itself is excluded because its unit
-/// tests intentionally probe unknown codes.
 fn verify_public_diagnostic_codes() -> Result<(), String> {
     let root = workspace_dir();
     let source_roots = [
@@ -212,22 +175,11 @@ fn render_error_codes() -> String {
     output
 }
 
-/// The `match` regex (as it appears inside the JSON string) for the reserved
-/// future keywords. The `(?<!\.)` skips member access (`obj.get`); `\b` bounds
-/// whole words. The doubled backslashes are the JSON escaping of `\.` and `\b`.
 fn reserved_keyword_match() -> String {
     let alternation = tyrus_core::keywords::RESERVED_FUTURE.join("|");
     format!(r"(?<!\\.)\\b(?:{alternation})\\b")
 }
 
-/// Replaces the `match` of the `keyword.other.reserved.tyr` pattern in the VS
-/// Code TextMate grammar, leaving the rest of the file byte-for-byte unchanged.
-/// The grammar's other keyword and type patterns stay hand-written so VS Code
-/// keeps its fine-grained scopes (control vs loop vs import), which one
-/// generated scope would flatten. Generated catch-all patterns (see
-/// `render_fallback_pattern`) are appended afterwards as a safety net, so a
-/// keyword or primitive type someone forgets to add to a hand-written scope
-/// still renders as one instead of unstyled text.
 fn render_grammar(content: &str) -> Result<String, String> {
     let anchor = r#""name": "keyword.other.reserved.tyr", "match": ""#;
     let anchor_pos = content
@@ -272,12 +224,6 @@ fn render_grammar(content: &str) -> Result<String, String> {
     )
 }
 
-/// Words already claimed by *some* hand-written `match` pattern anywhere in
-/// the grammar, scanned from the file itself so the fallback below never
-/// needs a second, hand-maintained "already covered" list: hand-adding a
-/// keyword to an existing scope (e.g. folding `and`/`or`/`not` into
-/// `keyword.operator.logical.tyr`) is automatically picked up here on the
-/// next generation.
 fn words_already_scoped(content: &str) -> std::collections::HashSet<String> {
     let mut words = std::collections::HashSet::new();
     let anchor = "\"match\": \"";
@@ -289,8 +235,6 @@ fn words_already_scoped(content: &str) -> std::collections::HashSet<String> {
         while end < bytes.len() && !(bytes[end] == b'"' && bytes[end - 1] != b'\\') {
             end += 1;
         }
-        // Identifier characters, not just letters: type names like `i32` or
-        // `u128` must survive as one token, not fragment at the first digit.
         let mut word = String::new();
         for ch in content[start..end].chars() {
             if ch.is_ascii_alphanumeric() || ch == '_' {
@@ -307,29 +251,13 @@ fn words_already_scoped(content: &str) -> std::collections::HashSet<String> {
     words
 }
 
-/// Configuration for one generated catch-all fallback pattern.
 struct FallbackPattern {
-    /// The TextMate scope this pattern assigns (its `"name"` field). May
-    /// legitimately equal an existing hand-written scope's name -- the
-    /// primitive-type fallback reuses `storage.type.tyr` so a caught word
-    /// gets the same color as the hand-written ones -- because stripping and
-    /// re-detection key on `comment`, not `name`.
     generated_name: &'static str,
-    /// A substring, unique in the file, identifying the hand-written pattern
-    /// object this fallback is inserted right after.
     insert_after_anchor: &'static str,
-    /// Every word this fallback should catch if nothing else already claims
-    /// it.
     words: Vec<&'static str>,
-    /// A fixed, unique comment stamped on the generated object, used to find
-    /// and strip it on the next run before recomputing "already scoped".
     comment: &'static str,
 }
 
-/// Removes a previously generated fallback pattern (identified by its fixed
-/// `comment`), if present, so regeneration starts from a clean baseline
-/// instead of treating the fallback's own words as "already scoped" and
-/// shrinking it every run.
 fn strip_generated_pattern(content: &str, comment: &str) -> String {
     let anchor = format!("\"comment\": \"{comment}\"");
     let Some(comment_pos) = content.find(&anchor) else {
@@ -344,12 +272,6 @@ fn strip_generated_pattern(content: &str, comment: &str) -> String {
     format!("{}{}", &content[..comma_start], &content[obj_end..])
 }
 
-/// Appends a generated pattern right after `spec.insert_after_anchor`,
-/// matching every word in `spec.words` not already claimed by a hand-written
-/// pattern elsewhere in the grammar. Placed last among its siblings, it never
-/// wins over a more specific hand-written scope for a word both cover
-/// (TextMate tries patterns in list order and the first match wins), so it
-/// only ever catches words nothing else claimed yet.
 fn render_fallback_pattern(content: &str, spec: FallbackPattern) -> Result<String, String> {
     let clean = strip_generated_pattern(content, spec.comment);
     let scoped = words_already_scoped(&clean);
@@ -389,10 +311,6 @@ fn render_fallback_pattern(content: &str, spec: FallbackPattern) -> Result<Strin
     ))
 }
 
-/// The full Neovim base-syntax file, generated from scratch. Editors without a
-/// Tree-sitter grammar (Neovim, plain Vim) get keyword/type highlighting here;
-/// richer semantics (parameters, reserved-word errors) arrive via the tyrus LSP
-/// semantic tokens.
 fn render_neovim_syntax() -> String {
     use tyrus_core::keywords::{
         ACTIVE_KEYWORDS, LITERAL_KEYWORDS, PRIMITIVE_TYPES, RESERVED_FUTURE,
@@ -442,8 +360,6 @@ let b:current_syntax = "tyrus"
     )
 }
 
-/// Control/declaration keywords: the active keywords that are neither primitive
-/// types nor value literals. Shared by the Neovim and Tree-sitter generators.
 fn control_keywords() -> Vec<&'static str> {
     use tyrus_core::keywords::{ACTIVE_KEYWORDS, LITERAL_KEYWORDS, PRIMITIVE_TYPES};
     ACTIVE_KEYWORDS
@@ -453,10 +369,6 @@ fn control_keywords() -> Vec<&'static str> {
         .collect()
 }
 
-/// The Tree-sitter highlight query (Zed, Neovim's nvim-treesitter, ...). Node
-/// captures are static; the keyword and reserved-word lists come from the
-/// lexicon. Reserved-for-future words lex as identifiers, so they are matched
-/// with an `#any-of?` predicate rather than as anonymous tokens.
 fn render_treesitter_highlights() -> String {
     let keywords = control_keywords()
         .iter()
@@ -505,22 +417,13 @@ fn render_treesitter_highlights() -> String {
     )
 }
 
-/// The TextMate grammar for JetBrains IDEs (IntelliJ, WebStorm, PyCharm, ...).
-/// JetBrains reads the same `.tmLanguage.json` format as VS Code; the bundle
-/// is placed under `editors/intellij/` so it can be registered via
-/// Settings → Editor → TextMate Bundles without touching the VS Code copy.
 fn render_intellij_grammar() -> Result<String, String> {
     let vscode_grammar_path = editors_dir().join("vscode/syntaxes/tyrus.tmLanguage.json");
     let content = fs::read_to_string(&vscode_grammar_path)
         .map_err(|error| format!("could not read {}: {error}", vscode_grammar_path.display()))?;
-    // The reserved-keyword regex is regenerated from the lexicon so the
-    // JetBrains grammar stays in sync when keywords change.
     render_grammar(&content)
 }
 
-/// Kate XML syntax definition. The `<keywords>` section is generated from the
-/// compiler lexicon; the rest of the XML (contexts, number formats, comments,
-/// strings) is static.
 fn render_kate_syntax() -> String {
     use tyrus_core::keywords::{ACTIVE_KEYWORDS, PRIMITIVE_TYPES, RESERVED_FUTURE};
     let mut all_keywords: Vec<&str> = ACTIVE_KEYWORDS
@@ -663,7 +566,6 @@ fn render_kate_syntax() -> String {
     )
 }
 
-/// Every generated artifact as `(path, desired content)`.
 fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
     verify_public_diagnostic_codes()?;
     verify_no_kebab_diagnostic_codes()?;
@@ -692,19 +594,10 @@ fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
     ])
 }
 
-/// Directories the scan leaves out: build output, installed dependencies, the
-/// knowledge graph, git itself, and third-party agent tooling that is not
-/// Tyrus content.
 const EM_DASH_SKIPPED_DIRECTORIES: &[&str] = &[
     "target",
     "node_modules",
     "graphify-out",
-    // The rendered documentation site. VitePress runs the markdown-it
-    // typographer, which turns `--` in a clean source page into U+2014 in the
-    // HTML and the JS chunk beside it. The directory is generated and ignored
-    // by Git, so scanning it reports the renderer's punctuation as if it were
-    // repository content and fails this check on every machine that has run
-    // `npm run docs:build`.
     "dist",
     ".git",
     ".claude",
@@ -718,7 +611,6 @@ fn repository_root() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Every text file line under `root` that contains U+2014.
 fn em_dash_occurrences(root: &Path) -> Vec<(PathBuf, usize)> {
     let mut found = Vec::new();
     let mut pending = vec![root.to_path_buf()];
@@ -789,8 +681,6 @@ fn main() -> ExitCode {
         println!("updated {}", path.display());
     }
 
-    // The repository never carries U+2014; see `AGENTS.md`. Checked on every
-    // run so the character cannot come back unnoticed.
     let em_dashes = em_dash_occurrences(&repository_root());
     for (path, line) in &em_dashes {
         eprintln!("U+2014 found: {}:{line}", path.display());
@@ -840,7 +730,6 @@ mod tests {
         fs::write(root.join("clean.rs"), "// plain comment\n").unwrap();
         fs::write(root.join("dirty.md"), "first\nsecond \u{2014} third\n").unwrap();
         fs::write(root.join("node_modules/vendor.js"), "\u{2014}\n").unwrap();
-        // Rendered documentation: the typographer wrote this, not an author.
         fs::write(root.join("dist/page.html"), "\u{2014}\n").unwrap();
         let found = em_dash_occurrences(&root);
         assert_eq!(found, vec![(root.join("dirty.md"), 2)]);
@@ -898,10 +787,6 @@ mod tests {
     #[test]
     fn fallback_pattern_catches_an_active_keyword_missing_from_every_hand_written_scope() {
         use tyrus_core::keywords::{ACTIVE_KEYWORDS, LITERAL_KEYWORDS, PRIMITIVE_TYPES};
-        // A grammar whose only pattern is the reserved-keyword one, so every
-        // non-type, non-literal active keyword is "missing" from hand-written
-        // scopes -- the exact situation `await` was silently in before this
-        // safety net existed.
         let bare_grammar =
             r#"{ "comment": "x", "name": "keyword.other.reserved.tyr", "match": "" } ]"#;
         let rendered = render_fallback_pattern(bare_grammar, keyword_fallback_spec()).unwrap();
@@ -948,11 +833,6 @@ mod tests {
 
     #[test]
     fn type_fallback_pattern_catches_a_primitive_type_missing_from_every_hand_written_scope() {
-        // The exact bug report this fallback exists for: `i8`/`i16`/`u8`/`u16`
-        // and `char` were absent from the hand-written `storage.type.tyr`
-        // pattern in `#types`, so they fell through to whatever scope covers
-        // plain identifiers -- green instead of the blue every other
-        // primitive type gets.
         let bare_grammar = r#"{ "comment": "x", "name": "support.type.tyr", "match": "" } ]"#;
         let rendered = render_fallback_pattern(bare_grammar, type_fallback_spec()).unwrap();
         assert!(rendered.contains("\"name\": \"storage.type.tyr\""));

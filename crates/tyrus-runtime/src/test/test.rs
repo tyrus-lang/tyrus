@@ -32,22 +32,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tyrus_string::TyrusString;
 
-/// Assertion failures collected while one runnable test callback executes.
-/// This must not be thread-local: the runner itself is an `atexit` handler,
-/// after Rust may already have destroyed thread-local storage. Tests execute
-/// serially, and the mutex also covers async continuations safely.
 fn assertion_failures() -> &'static Mutex<Vec<String>> {
     static FAILURES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
     FAILURES.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// Start a fresh assertion-failure collection for one generated test wrapper.
 #[no_mangle]
 pub extern "C" fn tyrus_test_begin_assertions() {
     assertion_failures().lock().unwrap().clear();
 }
 
-/// Record a failed built-in assertion without unwinding out of its test.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_test_record_assertion_failure(message: TyrusString, offset: u64) {
     let detail = format_assertion_failure(message.as_str(), offset as usize);
@@ -84,14 +78,9 @@ fn format_assertion_failure(message: &str, offset: usize) -> String {
         .and_then(|cwd| source.strip_prefix(cwd).ok().map(Path::to_path_buf))
         .unwrap_or_else(|| source.clone());
     let location = format!("{}:{line}:{column}", display.display());
-    // Keep this as plain `path:line:column` text. Terminals and editor
-    // integrations already recognize that convention and select their native
-    // file-link action and shortcut. Wrapping it in an OSC 8 `file://` URI
-    // bypasses that resolver and can make the link unusable.
     format!("{location} {message}")
 }
 
-/// How a test or suite was registered: plainly, with `.skip`, or with `.only`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Normal,
@@ -110,11 +99,8 @@ impl Mode {
     }
 }
 
-/// Per-registration closure a test or hook registers. Contexts are released
-/// after the suite run; the runtime invokes the wrapper exactly once per test.
 struct TestClosure {
     name: Option<String>,
-    /// Only meaningful for tests; hooks are always `Normal`.
     mode: Mode,
     wrapper: unsafe extern "C" fn(*mut TyrusTestResult, *mut c_void) -> i32,
     context: *mut c_void,
@@ -129,23 +115,12 @@ impl Drop for TestClosure {
     }
 }
 
-// Registration and the runner always run on the main thread (top-level code
-// and the at-exit handler), so the closure context pointers never cross
-// threads; this only lets `TestState` live in a `static`.
 unsafe impl Send for TestClosure {}
 
-/// One child of a suite, in the order the source declared it.
-///
-/// Tests and nested suites live in separate vectors because they are consumed
-/// differently, but a reader expects them reported in the order they were
-/// written, so the declaration order is recorded alongside them.
 #[derive(Clone, Copy)]
 enum Entry {
-    /// Index into the suite's own `tests`.
     Test(usize),
-    /// Id of a nested suite.
     Suite(usize),
-    /// Index into the suite's own `todos`.
     Todo(usize),
 }
 
@@ -153,7 +128,6 @@ struct SuiteNode {
     name: String,
     parent: usize,
     mode: Mode,
-    /// Names registered with `test.todo`, which have no body to run.
     todos: Vec<String>,
     entries: Vec<Entry>,
     tests: Vec<TestClosure>,
@@ -198,16 +172,10 @@ fn state() -> &'static Mutex<TestState> {
     STATE.get_or_init(|| Mutex::new(TestState::root()))
 }
 
-/// The per-invocation result slot a generated wrapper writes into.
 #[repr(C)]
 pub struct TyrusTestResult {
-    /// 0 when the closure returned normally, 1 when it unwound through a
-    /// `throw`. A rejected async test settles through the promise instead.
     pub status: i32,
-    /// Owned by the slot when `status != 0`; the runner reads and releases it.
     pub message: TyrusString,
-    /// Returned by an async closure (or null for a synchronous one). The
-    /// runner awaits it and then releases the handle.
     pub promise: *mut TyrusPromise,
 }
 
@@ -221,14 +189,6 @@ impl Default for TyrusTestResult {
     }
 }
 
-/// Reads the message a wrapper left in the slot and releases the slot's claim
-/// on it, whether or not the wrapper also set `status`.
-///
-/// The authority on "did this throw" is the wrapper's *return value*, not this
-/// field: the field is a second copy of the same fact, and trusting it alone
-/// silently swallowed every assertion message while also leaking the string.
-/// The message is taken unconditionally so the slot never owns a `TyrusString`
-/// past this call.
 unsafe fn take_result_message(result: &mut TyrusTestResult) -> Option<String> {
     if result.message.is_null() {
         return None;
@@ -239,17 +199,12 @@ unsafe fn take_result_message(result: &mut TyrusTestResult) -> Option<String> {
     Some(text)
 }
 
-/// Invoke one closure through its wrapper, then await and consume its returned
-/// promise when there is one (an async test or hook). Returns the failure
-/// message on `throw` or async rejection, or `None` on success.
 unsafe fn invoke_closure(closure: &TestClosure) -> Result<(), String> {
     let mut result = TyrusTestResult::default();
     unsafe {
         let status = (closure.wrapper)(&mut result, closure.context);
         let message = take_result_message(&mut result);
         if status != 0 {
-            // A wrapper that returns "threw" must not also hand back a promise;
-            // if it somehow did, release it rather than leaking the handle.
             if !result.promise.is_null() {
                 crate::promise::tyrus_promise_free(result.promise);
             }
@@ -277,9 +232,6 @@ unsafe fn invoke_closure(closure: &TestClosure) -> Result<(), String> {
     }
 }
 
-/// Arms the at-exit runner exactly once, on the first registration. When
-/// nothing was ever registered, the handler reports nothing and exits with the
-/// process status unchanged.
 fn boot() {
     static BOOTED: AtomicBool = AtomicBool::new(false);
     if BOOTED.swap(true, Ordering::SeqCst) {
@@ -288,10 +240,6 @@ fn boot() {
     extern "C" fn run_at_exit() {
         let failed = unsafe { crate::test::run_registered_suites() };
         if failed {
-            // `std::process::exit` runs the `atexit` chain, and this *is* an
-            // `atexit` handler: calling it here re-enters `exit`, which C
-            // leaves undefined. `_exit` skips the chain, so the libc stdout
-            // buffer is flushed by hand first.
             crate::print_lock::flush_stdout();
             unsafe { libc::_exit(1) };
         }
@@ -299,9 +247,6 @@ fn boot() {
     unsafe { libc::atexit(run_at_exit) };
 }
 
-/// Open a suite frame and run its callback synchronously. A throw escaping the
-/// callback is caught by the wrapper and recorded as a suite setup error: the
-/// suite's tests are reported as failed rather than skipped silently.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_test_describe(
     name: TyrusString,
@@ -312,9 +257,6 @@ pub unsafe extern "C" fn tyrus_test_describe(
     unsafe { tyrus_test_describe_mode(0, name, wrapper, context, drop_context) };
 }
 
-/// `describe` with a mode: 0 plain, 1 `describe.skip`, 2 `describe.only`.
-/// The callback runs in every mode, so the tests of a skipped suite are still
-/// registered and can be listed as skipped rather than vanishing.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_test_describe_mode(
     mode: i32,
@@ -329,10 +271,6 @@ pub unsafe extern "C" fn tyrus_test_describe_mode(
     } else {
         unsafe { name.as_str() }.to_string()
     };
-    // The id of the frame this call opens, remembered across the callback.
-    // Re-deriving it afterwards as `suites.len() - 1` named whichever suite a
-    // *nested* `describe` had pushed last, so a setup error landed on the
-    // wrong suite whenever the callback contained one.
     let (parent, id) = {
         let mut guard = state()
             .lock()
@@ -369,9 +307,6 @@ pub unsafe extern "C" fn tyrus_test_describe_mode(
             None
         }
     };
-    // The describe callback context is done; release it now rather than
-    // waiting for the suite run, which never invokes it again. The tests and
-    // hooks it registered own their own contexts.
     if !context.is_null() {
         unsafe { (drop_context)(context) };
     }
@@ -385,7 +320,6 @@ pub unsafe extern "C" fn tyrus_test_describe_mode(
     }
 }
 
-/// Register a test or a hook into the current suite frame.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_test_register(
     kind: i32,
@@ -417,7 +351,6 @@ pub unsafe extern "C" fn tyrus_test_register(
     let current = guard.current;
     let suite = &mut guard.suites[current];
     match kind {
-        // 0 a plain test, 5 `test.skip`, 6 `test.only`.
         0 | 5 | 6 => {
             suite.entries.push(Entry::Test(suite.tests.len()));
             suite.tests.push(closure);
@@ -427,21 +360,11 @@ pub unsafe extern "C" fn tyrus_test_register(
         3 => suite.before_each.push(closure),
         4 => suite.after_each.push(closure),
         _ => {
-            // Unknown kinds are a codegen bug; the closure is dropped here and
-            // never run. Failing loudly beats silently dropping a test.
             panic!("tyrus runtime error: unknown test registration kind {kind}");
         }
     }
 }
 
-// ── Reporting ────────────────────────────────────────────────────────────────
-
-/// Whether the report is painted, decided once per run.
-///
-/// `NO_COLOR` is honored without a value, per the no-color.org convention.
-/// `TYRUS_TEST_COLOR` is not a user option: it is how `tyrus test` passes its
-/// own decision down to a file it runs in a child process, whose output goes
-/// to a pipe and would otherwise always come out plain.
 fn color_from_env() -> bool {
     match std::env::var("TYRUS_TEST_COLOR").ok().as_deref() {
         Some("always") => true,
@@ -452,8 +375,6 @@ fn color_from_env() -> bool {
     }
 }
 
-/// ANSI wrappers that collapse to the bare text when color is off, so the
-/// reporter never has to branch at every call site.
 struct Palette {
     color: bool,
 }
@@ -483,8 +404,6 @@ impl Palette {
         self.paint("1", text)
     }
 
-    /// A nonzero test count is both colored and bold; zero remains neutral so
-    /// a successful count never obscures a failure in the same summary.
     fn summary_count(&self, count: u32, color: &str) -> String {
         let text = count.to_string();
         if count == 0 {
@@ -495,8 +414,6 @@ impl Palette {
     }
 }
 
-/// Render a duration the way a reader scans it: whole milliseconds while the
-/// number is small, seconds once it stops being.
 fn format_duration(elapsed: std::time::Duration) -> String {
     let millis = elapsed.as_secs_f64() * 1000.0;
     if millis < 1000.0 {
@@ -506,8 +423,6 @@ fn format_duration(elapsed: std::time::Duration) -> String {
     }
 }
 
-/// Everything the run mutates, kept in one place so the recursive walk carries
-/// a single `&mut` instead of a widening tuple of counters.
 struct Runner {
     palette: Palette,
     passed: u32,
@@ -526,12 +441,6 @@ impl Runner {
         self.out.push('\n');
     }
 
-    /// Flush what has been rendered so far to the shared libc stdout stream.
-    ///
-    /// Buffering the whole run and writing once keeps the reporter off the
-    /// per-line syscall path, and writing through libc (not `io::stdout`)
-    /// keeps it in the same buffer as the `console.log` calls the tests
-    /// themselves make, so the two cannot come out reordered.
     fn flush(&mut self) {
         if self.out.is_empty() {
             return;
@@ -543,50 +452,26 @@ impl Runner {
     }
 }
 
-// ── Selection ────────────────────────────────────────────────────────────────
-
-/// What becomes of one registered test in this run.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
-    /// Runs and is reported.
     Run,
-    /// Listed as skipped without running: `.skip` on the test or on a suite
-    /// around it.
     Skip,
-    /// Neither run nor listed: left out because another test in the file is
-    /// focused with `.only`. Counted as skipped.
     Hidden,
 }
 
-/// Which tests run, computed before anything executes.
-///
-/// The pre-pass is what keeps a focused run honest: a suite with
-/// no test left to run must not run its `beforeAll`/`afterAll`, which may open
-/// resources no test will use, and prints no header when nothing under it is
-/// listed.
 struct Selection {
-    /// Per suite, one status per registered test.
     tests: Vec<Vec<Status>>,
-    /// Per suite, whether each `test.todo` entry is listed.
     todos: Vec<Vec<bool>>,
-    /// Whether anything under the suite is listed: run, skipped or todo.
     visible: Vec<bool>,
-    /// Whether anything under the suite runs, which is when its hooks do.
     runnable: Vec<bool>,
-    /// Tests skipped or left out, reported in the summary.
     skipped: u32,
-    /// `test.todo` entries listed.
     todo: u32,
-    /// Whether any test or suite in the program is focused with `.only`.
     has_only: bool,
 }
 
-/// What a suite hands down to everything inside it.
 #[derive(Clone, Copy, Default)]
 struct Inherited {
-    /// Inside a `describe.skip`.
     skip: bool,
-    /// Inside a `describe.only`.
     focused: bool,
 }
 
@@ -608,8 +493,6 @@ fn select(state: &TestState) -> Selection {
     selection
 }
 
-/// Depth-first pass filling `Selection`, threading the inherited modifiers
-/// down. Returns whether the suite is `(visible, runnable)`.
 fn visit_selection(
     state: &TestState,
     id: usize,
@@ -627,8 +510,6 @@ fn visit_selection(
     let mut statuses = Vec::with_capacity(suite.tests.len());
     for test in &suite.tests {
         let focused = inherited.focused || test.mode == Mode::Only;
-        // `.skip` wins over `.only`: focusing a test never brings back one
-        // its author turned off on purpose.
         let status = if inherited.skip || test.mode == Mode::Skip {
             Status::Skip
         } else if selection.has_only && !focused {
@@ -673,10 +554,6 @@ fn visit_selection(
     (visible, runnable)
 }
 
-// ── Execution ────────────────────────────────────────────────────────────────
-
-/// Hook chains that apply to every test inside a suite: `beforeEach` from the
-/// outermost ancestor inward, `afterEach` in the reverse order, matching Jest.
 struct EachHooks<'a> {
     before: Vec<&'a TestClosure>,
     after: Vec<&'a TestClosure>,
@@ -690,10 +567,6 @@ struct EachHooks<'a> {
 /// *first*, which reported a child's tests before its parent's and, worse, ran
 /// them before the parent's `beforeAll` had set anything up.
 pub unsafe fn run_registered_suites() -> bool {
-    // Take the registry out of the mutex rather than holding the guard across
-    // the run. A test body that calls `it(...)` would otherwise re-enter
-    // `state().lock()` and deadlock the process; now it registers into a fresh
-    // state that nothing runs, which is inert instead of fatal.
     let state = {
         let mut guard = state()
             .lock()
@@ -757,26 +630,15 @@ pub unsafe fn run_registered_suites() -> bool {
             runner.palette.summary_count(runner.todo, "90")
         ));
     }
-    // The summary always reads in seconds: it is the number a reader compares
-    // between runs, and `0ms` vs `1ms` is not that number.
     summary.push_str(&format!(" ({:.2}s)", elapsed.as_secs_f64()));
     runner.line(0, &summary);
     runner.flush();
     write_report(&runner);
 
-    // The registry owns every closure context; dropping it here releases them
-    // all while the program is still a going concern, rather than leaving them
-    // to a static that never drops.
     drop(state);
     runner.failed > 0
 }
 
-/// Leave the counts where the `tyrus test` CLI can read them back.
-///
-/// A project with several test files runs one binary per file and prints a
-/// combined summary at the end; parsing the human report for that would tie
-/// the CLI to its wording and colors. The file is a single line of three
-/// integers, `passed failed skipped`, and is only written when the CLI asks.
 fn write_report(runner: &Runner) {
     let Some(path) = std::env::var_os("TYRUS_TEST_REPORT") else {
         return;
@@ -786,8 +648,6 @@ fn write_report(runner: &Runner) {
         runner.passed, runner.failed, runner.skipped, runner.todo
     );
     if let Err(error) = std::fs::write(&path, line) {
-        // The run itself already reported every result; a lost summary is
-        // worth a warning, not a failed run.
         eprintln!("warning: could not write the test report: {error}");
     }
 }
@@ -802,16 +662,6 @@ fn has_any_registration(state: &TestState) -> bool {
         || !state.suites[0].after_each.is_empty()
 }
 
-/// Block until `promise` settles and report its state, the way the runner
-/// awaits a test's own promise.
-///
-/// This is what `expect(promise).rejects.toThrow(...)` waits with. The matcher
-/// is emitted as an ordinary expression, with no async state machine around
-/// it, so it waits here instead of suspending, which also lets a synchronous
-/// test assert a rejection.
-///
-/// The promise is left alive: its rejection message is borrowed from it, and
-/// the caller reads that message before releasing the promise itself.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_test_settle(promise: *mut TyrusPromise) -> i32 {
     if promise.is_null() {
@@ -820,12 +670,6 @@ pub unsafe extern "C" fn tyrus_test_settle(promise: *mut TyrusPromise) -> i32 {
     unsafe { wait_until_settled(promise) }
 }
 
-/// The message a settled promise carries, or the empty string when it carries
-/// none, lent for as long as the promise lives.
-///
-/// `tyrus_promise_error_message` lends a null string for a promise that did not
-/// reject, and generated code would have to branch before reading it. Answering
-/// with an empty static string keeps the caller's job to one copy.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_test_rejection_message(promise: *const TyrusPromise) -> TyrusString {
     if promise.is_null() {
@@ -839,7 +683,6 @@ pub unsafe extern "C" fn tyrus_test_rejection_message(promise: *const TyrusPromi
     }
 }
 
-/// Register a `test.todo(name)` placeholder into the current suite frame.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_test_todo(name: TyrusString) {
     boot();
@@ -857,7 +700,6 @@ pub unsafe extern "C" fn tyrus_test_todo(name: TyrusString) {
     suite.todos.push(text);
 }
 
-/// Ancestor chain from the root suite down to `id`.
 fn ancestors(state: &TestState, id: usize) -> Vec<usize> {
     let mut chain = Vec::new();
     let mut cursor = id;
@@ -886,10 +728,6 @@ fn each_hooks<'a>(state: &'a TestState, id: usize) -> EachHooks<'a> {
     EachHooks { before, after }
 }
 
-/// Run one suite and, below it, its nested suites.
-///
-/// `depth` is the indentation level: the root suite is unnamed and prints no
-/// header, so its tests sit at depth 0 alongside the first level of headers.
 unsafe fn run_suite(
     state: &TestState,
     id: usize,
@@ -913,9 +751,6 @@ unsafe fn run_suite(
         .filter(|status| **status == Status::Run)
         .count() as u32;
 
-    // A `describe` body that threw never finished registering, so nothing
-    // under it can be trusted to have been set up: report the suite once and
-    // count its tests as failed instead of running them against half a frame.
     if let Some(error) = &suite.setup_error {
         let label = runner.palette.red("✗");
         runner.line(inner, &format!("{label} {} (describe failed)", suite.name));
@@ -925,12 +760,7 @@ unsafe fn run_suite(
         return;
     }
 
-    // Put the header (and, for the root, the `Running N tests...` banner) out
-    // before `beforeAll` runs, so whatever the hook prints lands under the
-    // suite it belongs to instead of above the whole report.
     runner.flush();
-    // Hooks set up for tests that run; a suite whose tests are all skipped or
-    // unfocused has nothing for them to set up.
     let runnable = selection.runnable[id];
     if runnable {
         if let Err(message) = unsafe { run_hooks(&suite.before_all) } {
@@ -994,12 +824,6 @@ unsafe fn run_hooks(hooks: &[TestClosure]) -> Result<(), String> {
     Ok(())
 }
 
-/// Run one test with its `beforeEach`/`afterEach` chain and report the line.
-///
-/// `afterEach` runs whatever the test did, so a failing test still releases
-/// what its setup acquired; an `afterEach` that itself fails is appended to the
-/// report rather than replacing the test's own failure, which is the one the
-/// reader needs.
 unsafe fn run_one_test(
     test: &TestClosure,
     hooks: &EachHooks<'_>,
@@ -1007,9 +831,6 @@ unsafe fn run_one_test(
     runner: &mut Runner,
 ) {
     let display = test.name.as_deref().unwrap_or("unnamed").to_string();
-    // Push what is already rendered out before the test runs, so anything the
-    // test itself prints appears under its own suite header rather than in one
-    // block ahead of the whole report.
     runner.flush();
     let started = std::time::Instant::now();
 
@@ -1063,8 +884,6 @@ unsafe fn run_one_test(
         None => {
             runner.passed += 1;
             let label = runner.palette.green("✓");
-            // Only slow tests earn a duration; annotating every fast one turns
-            // the report into a column of noise.
             let timing = if elapsed.as_millis() >= 1 {
                 runner
                     .palette
@@ -1075,8 +894,6 @@ unsafe fn run_one_test(
             runner.line(indent, &format!("{label} {display}{timing}"));
         }
     }
-    // The result line belongs next to the output of the test that produced it,
-    // not after whatever the next hook prints, so it goes out now.
     runner.flush();
 }
 

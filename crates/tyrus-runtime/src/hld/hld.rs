@@ -1,19 +1,3 @@
-//! Native Heavy-Light Decomposition runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! `adj_data` must point to `adj_length` readable `TyrusArray` rows: row `i`
-//! holds the neighbors of vertex `i` (an undirected tree, `data`/`length`
-//! describing a slice of `usize`). The `Hld` handle is built once from the
-//! adjacency list with two iterative passes (subtree sizes + heavy child,
-//! then chain heads + positions); `root` must be within `[0, adj_length)`.
-//! `tyrus_hld_query_path` fills `output` with a fresh array of `[l, r]` pair
-//! slots whose union covers the tree path `u -> v` (each slot is two `usize`
-//! values at offsets `0` and `size_of::<usize>()`, spaced `pair_stride` bytes
-//! apart). `tyrus_hld_position`/`tyrus_hld_head` only read the handle. The
-//! handle is heap-allocated and owned by the caller, which releases it through
-//! `tyrus_hld_free`.
-
 use std::ffi::c_void;
 use std::ffi::CString;
 use std::ptr;
@@ -36,18 +20,12 @@ fn allocation_failed() -> ! {
     unsafe { tyrus_panic(message.as_ptr()) }
 }
 
-/// Opaque HLD handle shared with generated code through a raw pointer.
-///
-/// `parent[v]` is the tree parent of `v` (`parent[root] == root`); `head[v]`
-/// is the topmost vertex of the heavy chain containing `v`; `pos[v]` is `v`'s
-/// index in the chain-linear order used to feed a range data structure.
 pub struct TyrusHld {
     parent: Vec<usize>,
     head: Vec<usize>,
     pos: Vec<usize>,
 }
 
-/// Builds the heavy-light decomposition of `adjacency` rooted at `root`.
 fn build(adjacency: &[Vec<usize>], root: usize) -> TyrusHld {
     let n = adjacency.len();
     let mut size = vec![0usize; n];
@@ -55,8 +33,6 @@ fn build(adjacency: &[Vec<usize>], root: usize) -> TyrusHld {
     let mut depth = vec![0usize; n];
     let mut heavy = vec![None; n];
 
-    // First pass: subtree sizes and the heavy child (largest subtree), with
-    // an explicit stack carrying a `processed` flag to simulate post-order.
     let mut stack = vec![(root, root, false)];
     while let Some((u, p, processed)) = stack.pop() {
         if processed {
@@ -83,8 +59,6 @@ fn build(adjacency: &[Vec<usize>], root: usize) -> TyrusHld {
         }
     }
 
-    // Second pass: chain heads and positions. The heavy child is pushed last
-    // so it pops first, keeping every heavy chain contiguous in `pos`.
     let mut head = vec![0usize; n];
     let mut pos = vec![0usize; n];
     let mut next_pos = 0usize;
@@ -107,9 +81,6 @@ fn build(adjacency: &[Vec<usize>], root: usize) -> TyrusHld {
     TyrusHld { parent, head, pos }
 }
 
-/// Builds an HLD handle for the tree described by `adj_data` (a row per
-/// vertex) with `root` as the root. Returns a heap-allocated handle the caller
-/// owns.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_hld_new(
     adj_data: *const TyrusArray,
@@ -134,9 +105,6 @@ pub unsafe extern "C" fn tyrus_hld_new(
     Box::into_raw(Box::new(build(&adjacency, root)))
 }
 
-/// Writes to `output` a fresh array of `[l, r]` slots covering the tree path
-/// `u -> v`, in descending-depth order: the deeper endpoint's chains first,
-/// ending with the range that joins the two sides. The caller owns the array.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_hld_query_path(
     hld: *const TyrusHld,
@@ -208,7 +176,6 @@ pub unsafe extern "C" fn tyrus_hld_query_path(
     };
 }
 
-/// Returns the chain-linear position of vertex `v`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_hld_position(hld: *const TyrusHld, v: usize) -> usize {
     let hld = &*hld;
@@ -218,7 +185,6 @@ pub unsafe extern "C" fn tyrus_hld_position(hld: *const TyrusHld, v: usize) -> u
     hld.pos[v]
 }
 
-/// Returns the topmost vertex of the heavy chain containing vertex `v`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_hld_head(hld: *const TyrusHld, v: usize) -> usize {
     let hld = &*hld;
@@ -228,7 +194,6 @@ pub unsafe extern "C" fn tyrus_hld_head(hld: *const TyrusHld, v: usize) -> usize
     hld.head[v]
 }
 
-/// Frees the HLD handle and all of its allocations.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_hld_free(hld: *mut TyrusHld) {
     if !hld.is_null() {
@@ -255,8 +220,6 @@ mod tests {
     }
 
     fn path_positions(hld: &TyrusHld, mut u: usize, mut v: usize) -> Vec<usize> {
-        // Naive reference: climb one level at a time, collecting the chain
-        // positions of every vertex on the path.
         let mut path = Vec::new();
         while hld.pos[u] != hld.pos[v] {
             if hld.pos[u] < hld.pos[v] {
@@ -289,7 +252,6 @@ mod tests {
     fn star_tree_decomposition() {
         let tree = vec![vec![1, 2, 3], vec![0], vec![0], vec![0]];
         let hld = build(&tree, 0);
-        // One heavy chain is the root plus its first-listed child.
         assert_eq!(hld.head[0], 0);
         assert_eq!(hld.head[1], 0);
         assert_eq!(hld.head[2], 2);
@@ -329,8 +291,6 @@ mod tests {
         }
     }
 
-    /// Mirrors the runtime `query_path` (duplicated here so the FFI-facing
-    /// function stays a thin wrapper over a plain `&TyrusHld`-free routine).
     fn query_path(hld: &TyrusHld, mut u: usize, mut v: usize) -> Vec<(usize, usize)> {
         let mut ranges = Vec::new();
         while hld.head[u] != hld.head[v] {

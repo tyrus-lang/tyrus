@@ -1,5 +1,3 @@
-//! Diagnostic and UTF-16 source position conversion.
-
 use super::*;
 
 pub(super) fn diagnostic_to_lsp(
@@ -124,10 +122,6 @@ pub(super) fn byte_range_to_lsp(source: &str, range: std::ops::Range<usize>) -> 
     )
 }
 
-/// The byte range of the imported name inside an import specifier. For
-/// `import { foo }` it is the local binding itself; for `import { foo as bar }`
-/// it is `foo`, the part that must change when the exported symbol is renamed,
-/// leaving the local alias `bar` untouched.
 pub(super) fn imported_specifier_range(
     source: &str,
     imported: &str,
@@ -136,7 +130,6 @@ pub(super) fn imported_specifier_range(
 ) -> Option<std::ops::Range<usize>> {
     use tyrus_core::lexer::Token;
     if imported == local {
-        // No alias: the imported name is the local binding.
         return Some(declaration.clone());
     }
     let tokens = tyrus_core::lexer::lex_spanned(source).ok()?;
@@ -154,10 +147,6 @@ pub(super) fn imported_specifier_range(
     None
 }
 
-/// The index of the parameter the cursor is filling in `call`: the first
-/// argument reaching the cursor, or the next one being typed past the last
-/// argument, shifted by `arg_offset` (for pipeline receivers) and clamped to the
-/// parameter list.
 pub(super) fn signature_active_parameter(
     call: &tyrus_core::analysis::CallSite,
     offset: usize,
@@ -171,10 +160,6 @@ pub(super) fn signature_active_parameter(
     ((call.arg_offset + explicit) as u32).min(param_count.saturating_sub(1) as u32)
 }
 
-/// Every byte range that refers to `symbol`: its declaration plus each bound
-/// reference. Works uniformly for every symbol kind, parameters included,
-/// because `analysis.references` resolves param uses to their declaration too.
-/// Ranges are sorted and de-duped.
 pub(super) fn symbol_occurrence_ranges(
     analysis: &DocumentAnalysis,
     symbol: &Symbol,
@@ -190,10 +175,6 @@ pub(super) fn symbol_occurrence_ranges(
     ranges
 }
 
-/// Project-wide occurrences of the exported symbol `(defining_uri, name)`,
-/// grouped by file, over an already-gathered set of `(uri, source)` pairs. Pure
-/// so the cross-file logic is unit-testable without a running server. See
-/// `Backend::cross_file_occurrences` for the `rename` semantics.
 pub(super) fn cross_file_occurrences_in(
     files: &[(Url, String)],
     defining_uri: &Url,
@@ -254,13 +235,9 @@ pub(super) fn cross_file_occurrences_in(
     result
 }
 
-/// Semantic token type indices into the legend declared in `initialize`. The
-/// order here must match the `token_types` vector there.
 pub(super) const SEMANTIC_TOKEN_PARAMETER: u32 = 0;
 pub(super) const SEMANTIC_TOKEN_KEYWORD: u32 = 1;
 
-/// Byte ranges for the active `comptime` keyword and the `const` keyword that
-/// forms a `comptime const` arrow declaration.
 pub(super) fn comptime_keyword_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
     use tyrus_core::lexer::Token;
     let Ok(tokens) = tyrus_core::lexer::lex_spanned(source) else {
@@ -369,12 +346,6 @@ fn summarize_const_value(value: &tyrus_core::ctfe::ConstValue) -> String {
     }
 }
 
-/// Byte ranges of words reserved for a future language feature
-/// (`tyrus_core::keywords::RESERVED_FUTURE`) used outside member position. They
-/// lex as identifiers, so surfacing them as `keyword` semantic tokens gives
-/// editors the reserved-word highlighting from the compiler's single source,
-/// without a per-editor grammar. Member access (`obj.get`) is permissive and is
-/// skipped, mirroring the `(?<!\.)` guard in the TextMate grammar.
 pub(super) fn reserved_keyword_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
     use tyrus_core::lexer::Token;
     let Ok(tokens) = tyrus_core::lexer::lex_spanned(source) else {
@@ -394,9 +365,6 @@ pub(super) fn reserved_keyword_ranges(source: &str) -> Vec<std::ops::Range<usize
     ranges
 }
 
-/// Delta-encodes `(range, token_type)` entries into LSP semantic tokens. Entries
-/// are sorted by start and de-duplicated so callers can merge several token
-/// kinds (e.g. parameters and keywords) freely.
 pub(super) fn encode_semantic_tokens(
     source: &str,
     mut entries: Vec<(std::ops::Range<usize>, u32)>,
@@ -428,10 +396,6 @@ pub(super) fn encode_semantic_tokens(
     tokens
 }
 
-/// Formats `source` with `tyrus-fmt` and returns a single whole-document edit, or
-/// `None` when it is already formatted. Kept separate from the async
-/// `formatting` handler so the formatting logic is unit-testable without a
-/// running server.
 pub(super) fn format_document_edits(
     source: &str,
     config: &tyrus_fmt::config::Config,

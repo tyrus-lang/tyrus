@@ -1,22 +1,9 @@
-//! Native Fenwick Tree (binary indexed tree) runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusFenwickTree`
-//! allocations. `add` indices must be within `[0, size)` and `sum` indices
-//! within `[0, size]`; anything else aborts through `tyrus_panic`.
-//!
-//! Indexing follows the reference implementation: `sum(k)` returns the sum of
-//! the first `k` elements (indices `[0, k)`), and `add(i, delta)` applies
-//! `delta` to the element at 0-based index `i`.
-
 use crate::tyrus_panic;
 
 fn out_of_bounds() -> ! {
     unsafe { tyrus_panic(c"tyrus runtime error: FenwickTree index is out of bounds".as_ptr()) }
 }
 
-/// Opaque Fenwick Tree handle shared with generated code through a raw pointer.
 pub struct TyrusFenwickTree {
     size: usize,
     tree: Vec<i32>,

@@ -1,25 +1,3 @@
-//! WebSocket routes and clients for `tyrus:http`.
-//!
-//! One handle type serves both ends of a connection. A route accepts the
-//! upgrade and hands its handler a `WebSocket`; `connectWebSocket` opens one to
-//! a server. Both are adapted to the same frame sink and source, so `receive`,
-//! `sendText`, `sendBytes` and `close` behave identically whichever side the
-//! program is on.
-//!
-//! Three properties shape the implementation:
-//!
-//! **Messages keep their boundaries.** A `receive` resolves with one whole text
-//! or binary message, never with a chunk of one, and control frames never reach
-//! the program: pings are answered by the protocol layer while it reads.
-//!
-//! **Sending waits for the transport.** A send resolves once the frame has been
-//! written and flushed, so a producer faster than its peer is slowed down
-//! instead of queueing without bound.
-//!
-//! **Size is bounded before memory is spent.** Every connection has a maximum
-//! message size, enforced while the frame is read, and a message above it fails
-//! the receive with `ERR_HTTP_WS_MESSAGE_TOO_LARGE`.
-
 use crate::abi::{TyrusArray, TyrusStringArray};
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
@@ -37,17 +15,11 @@ use tokio::sync::{mpsc, watch, Mutex};
 use tokio_tungstenite::tungstenite;
 use tyrus_string::TyrusString;
 
-/// The largest message a connection accepts when its route or client does not
-/// name one.
 const DEFAULT_MAX_MESSAGE_BYTES: usize = 1024 * 1024;
-/// Idle connections are probed independently from application calls to
-/// `receive`. A peer that misses the next probe interval is treated as gone.
 #[cfg(not(test))]
 const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 #[cfg(test)]
 const HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
-/// Whole binary messages stay whole stream chunks, so a read has one precise
-/// meaning rather than ambiguously returning a fragment or a full message.
 const WEBSOCKET_STREAM_CAPACITY_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,19 +96,15 @@ pub(crate) enum Outgoing {
     Binary(Vec<u8>),
     Ping(Vec<u8>),
     Pong(Vec<u8>),
-    /// A close frame with its code and reason, already validated.
     Close(u16, String),
 }
 
 pub(crate) enum Incoming {
     Text(String),
     Binary(Vec<u8>),
-    /// The peer closed the connection. A close frame carries its protocol
-    /// code; an ended transport has no code to report.
     Closed(Option<u16>),
     Ping(Vec<u8>),
     Pong,
-    /// An internal protocol frame that carries no application message.
     Control,
 }
 
@@ -152,28 +120,13 @@ type FrameSource = Pin<Box<dyn Stream<Item = Result<Incoming, Failure>> + Send>>
 
 pub struct WebSocketHandle {
     sink: Mutex<FrameSink>,
-    /// Only the frame-driver task reads the transport. It forwards application
-    /// messages through this bounded queue while it keeps consuming control
-    /// frames for the heartbeat in parallel.
     source: Mutex<mpsc::Receiver<Result<Incoming, Failure>>>,
-    /// The subprotocol both ends agreed on, empty when none was negotiated.
     protocol: String,
     closed: AtomicBool,
-    /// Direct message operations cannot race the duplex pumps after ownership
-    /// moves to `stream()`.
     streamed: AtomicBool,
-    /// The duplex writable side may start the close handshake without ending
-    /// the independent readable side.
     write_closed: AtomicBool,
-    /// The close code last received from the peer. `-1` means the connection
-    /// has not received a close frame (including an unclean transport end).
     peer_close_code: AtomicI32,
-    /// Set when the server closed this socket because it is shutting down. A
-    /// receive the handler has pending then resolves with no message, the same
-    /// answer as a peer that left, instead of an error the program did not cause.
     going_away: AtomicBool,
-    /// Holds `true` once `close` ran. A `watch` rather than a bare notification
-    /// because a waiter that subscribes after the close still sees it.
     close_signal: watch::Sender<bool>,
 }
 
@@ -226,17 +179,6 @@ impl WebSocketHandle {
             let mut closed = socket
                 .upgrade()
                 .map(|handle| handle.close_signal.subscribe());
-            // The reference is taken inside the branches that need it and never
-            // held across the `select!`. Holding one there defeated the `Weak`
-            // this driver is given: the driver's own strong reference kept the
-            // handle alive, so the last user-facing `Arc` going away never
-            // dropped it, never dropped the `close_signal` sender, and so never
-            // woke the close branch. The driver then only had the heartbeat
-            // left, and since the peer's driver was alive for the same reason
-            // and answered every ping, the two kept each other running for as
-            // long as the process did, holding their buffers, a 512 KiB payload
-            // among them. Released here, dropping the last handle drops the
-            // sender, `changed()` fails at once, and the close branch returns.
             loop {
                 tokio::select! {
                     _ = async {
@@ -362,8 +304,6 @@ impl WebSocketHandle {
         Self::new(Box::pin(sink), Box::pin(source), protocol)
     }
 
-    /// Resolves with the next whole message, or with `None` once the peer has
-    /// closed the connection.
     pub(crate) async fn receive(&self) -> Result<Option<Incoming>, WebSocketError> {
         if self.streamed.load(Ordering::Acquire) {
             return Err(WebSocketError::STREAMED);
@@ -376,15 +316,9 @@ impl WebSocketHandle {
         if self.closed.load(Ordering::Acquire) {
             return self.closed_receive();
         }
-        // Two concurrent receives would race for the same frames and hand each
-        // a message the other expected, so the second one is refused.
         let Ok(mut source) = self.source.try_lock() else {
             return Err(WebSocketError::BUSY);
         };
-        // One `recv` answers this call. The pump task is what loops: it
-        // consumes `Ping`, `Pong` and `Control` itself and forwards only the
-        // frames a receiver is allowed to see, so there is no frame here worth
-        // skipping and nothing to read a second time.
         let read = async {
             match source.recv().await {
                 Some(Ok(Incoming::Closed(code))) => {
@@ -421,14 +355,11 @@ impl WebSocketHandle {
         }
     }
 
-    /// The close code received from the peer, after `receive` observed its
-    /// close frame. An unclean transport end has no close code.
     fn peer_close_code(&self) -> Option<i32> {
         let code = self.peer_close_code.load(Ordering::Acquire);
         (code >= 0).then_some(code)
     }
 
-    /// Resolves once the frame has been written and flushed.
     pub(crate) async fn send(&self, frame: Outgoing) -> Result<(), WebSocketError> {
         if self.streamed.load(Ordering::Acquire) {
             return Err(WebSocketError::STREAMED);
@@ -453,15 +384,10 @@ impl WebSocketHandle {
         }
     }
 
-    /// Sends a normal close frame and ends the connection.
     pub(crate) async fn close(&self) {
         self.close_frame(1000, String::new()).await;
     }
 
-    /// Closes with a code and reason the program chose. Only the codes a program
-    /// may send are accepted: `1000` for a normal close and the `3000`-`4999`
-    /// range left to libraries and applications; the rest belong to the
-    /// protocol. A reason has to fit in a control frame beside its code.
     pub(crate) async fn close_with(&self, code: u16, reason: &str) -> Result<(), WebSocketError> {
         if code != 1000 && !(3000..=4999).contains(&code) {
             return Err(WebSocketError::CLOSE_CODE);
@@ -473,29 +399,22 @@ impl WebSocketHandle {
         Ok(())
     }
 
-    /// Closes because the server is shutting down, with `1001` (going away).
     pub(crate) async fn go_away(&self) {
         self.going_away.store(true, Ordering::Release);
         self.close_frame(1001, "server shutting down".to_owned())
             .await;
     }
 
-    /// Closing twice is not an error, and a peer that already left does not
-    /// make it one either: the connection was asked to end, and it has.
     async fn close_frame(&self, code: u16, reason: String) {
         if self.closed.swap(true, Ordering::AcqRel) {
             return;
         }
-        // Cancels a pending receive or send first, so the close below is not
-        // left waiting for the sink a blocked send is holding.
         self.close_signal.send_replace(true);
         let mut sink = self.sink.lock().await;
         let _ = sink.send(Outgoing::Close(code, reason)).await;
         let _ = sink.close().await;
     }
 
-    /// Starts the close handshake for a duplex writable close. The socket can
-    /// still receive the peer's final messages and close frame afterwards.
     async fn close_write(&self) {
         if self.write_closed.swap(true, Ordering::AcqRel) || self.closed.load(Ordering::Acquire) {
             return;
@@ -515,8 +434,6 @@ impl WebSocketHandle {
         {
             return Err(WebSocketError::STREAMED);
         }
-        // The direct receiver and the readable pump both consume the one
-        // application-message queue. Refuse the handoff while it is busy.
         if self.source.try_lock().is_err() {
             self.streamed.store(false, Ordering::Release);
             return Err(WebSocketError::BUSY);
@@ -551,8 +468,6 @@ pub struct TyrusWebSocketMessage {
     pub bytes: TyrusArray,
 }
 
-/// A `WebSocketMessage?` payload: a pointer to the boxed message, null when the
-/// peer closed the connection.
 #[repr(C)]
 struct OptionalMessagePayload {
     message: *mut TyrusWebSocketMessage,
@@ -630,8 +545,6 @@ unsafe fn fulfill_message(promise: *mut TyrusPromise, message: Option<Incoming>)
     };
 }
 
-/// Runs `operation` on the executor and settles the returned Promise with its
-/// outcome through `settle`.
 unsafe fn spawn_operation<F, T>(
     operation: F,
     settle: unsafe fn(*mut TyrusPromise, T),
@@ -734,10 +647,6 @@ fn spawn_duplex_pumps(
     });
 }
 
-/// Transfers binary message I/O to a bounded `DuplexStream<u8[], u8[]>`.
-/// Every readable chunk and every writable chunk is exactly one complete
-/// binary WebSocket message. A received text message fails the readable side
-/// with `ERR_STREAM_WS_TEXT_MESSAGE` instead of silently changing its bytes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_websocket_stream_duplex(
     handle: *const WebSocketHandle,
@@ -788,7 +697,6 @@ pub unsafe extern "C" fn tyrus_websocket_send_text(
     let Some(socket) = (unsafe { retained(handle) }) else {
         return closed_promise();
     };
-    // Copied before the call returns: the argument is borrowed from the caller.
     let message = if message.is_null() {
         String::new()
     } else {
@@ -835,8 +743,6 @@ pub unsafe extern "C" fn tyrus_websocket_close(
         unsafe { crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None) };
         return promise;
     };
-    // `-1` is an omitted code. The reason is borrowed, so it is copied before
-    // the call returns.
     let code = if code < 0 {
         Some(1000)
     } else {
@@ -900,7 +806,6 @@ pub unsafe extern "C" fn tyrus_websocket_free(handle: *const WebSocketHandle) {
     }
 }
 
-/// A route handler: receives a borrowed socket and returns its Promise.
 pub type WebSocketHandler = unsafe extern "C" fn(*const WebSocketHandle) -> *mut TyrusPromise;
 
 struct WebSocketRoute {
@@ -908,18 +813,12 @@ struct WebSocketRoute {
     origins: Vec<String>,
     protocols: Vec<String>,
     max_message_bytes: usize,
-    /// The router's settings, read when a connection is accepted rather than
-    /// when the route is registered: the server that serves it starts later.
     config: Arc<std::sync::RwLock<crate::types::HttpServerConfig>>,
-    /// Run against the upgrade request before it is accepted, like an HTTP
-    /// route's: the first that answers refuses the upgrade with its response.
     pre_handlers: Vec<crate::types::HttpPreHandler>,
     route_params: crate::http::RouteParams,
-    /// The route's own `config.rateLimit`, which replaces the server-wide one.
     rate_limiter: Option<Arc<crate::http::RateLimiter>>,
 }
 
-/// What an upgrade request carries besides the upgrade itself.
 struct UpgradeRequest {
     headers: HeaderMap,
     uri: axum::http::Uri,
@@ -927,7 +826,6 @@ struct UpgradeRequest {
     request_id: Option<String>,
 }
 
-/// The axum handler for one WebSocket route.
 fn websocket_route_service(route: Arc<WebSocketRoute>) -> axum::routing::MethodRouter {
     axum::routing::get(
         move |upgrade: WebSocketUpgrade,
@@ -972,13 +870,6 @@ unsafe fn string_list(values: *const TyrusStringArray, field: &str) -> Option<Ve
     Some(list)
 }
 
-/// Whether a browser page at the request's `Origin` may open this socket.
-///
-/// A WebSocket upgrade carries the user's cookies but, unlike `fetch`, is not
-/// covered by CORS, so without this check any site the user visits could open a
-/// socket that acts as them. With no `origins` configured only the server's own
-/// origin is accepted; a request with no `Origin` header did not come from a
-/// browser page and has no page to impersonate.
 fn origin_allowed(allowed: &[String], headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN) else {
         return true;
@@ -1002,8 +893,6 @@ fn origin_allowed(allowed: &[String], headers: &HeaderMap) -> bool {
         .is_some_and(|(_, authority)| authority.eq_ignore_ascii_case(host))
 }
 
-/// Runs the route's pre-handlers against the upgrade request, returning the
-/// response of the first one that refuses it.
 fn refused_by_pre_handlers(route: &WebSocketRoute, request: &UpgradeRequest) -> Option<Response> {
     crate::http_docs::refused_by_pre_handlers(
         &route.pre_handlers,
@@ -1023,8 +912,6 @@ fn accept(
     if !origin_allowed(&route.origins, headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    // An upgrade is a request, so it counts against the server's limit like
-    // any other; a client opening sockets in a loop is refused with `429`.
     let rate_limit = route
         .rate_limiter
         .clone()
@@ -1081,9 +968,6 @@ fn accept(
 /// way out.
 struct HandlerReference(*const WebSocketHandle);
 
-// The pointer is an `Arc<WebSocketHandle>` in disguise, and the handle is
-// shared across tasks as one already, so moving the guard between threads is
-// moving the `Arc` it stands for.
 unsafe impl Send for HandlerReference {}
 
 impl Drop for HandlerReference {
@@ -1099,33 +983,17 @@ async fn serve(
     in_flight: Arc<crate::types::InFlight>,
     mut going_away: watch::Receiver<bool>,
 ) {
-    // Counted like a request, so `server.close()` waits for the handler to
-    // finish and its `shutdownTimeout` bounds that wait: an upgraded socket is
-    // no longer a connection the HTTP layer tracks.
     let _in_flight = in_flight.enter();
     let socket = WebSocketHandle::from_axum(socket, protocol);
-    // The handler borrows this reference for as long as its Promise is pending;
-    // it is released only after the Promise settles.
     let borrowed = HandlerReference(Arc::into_raw(Arc::clone(&socket)));
     let promise = unsafe { handler(borrowed.0) };
     if !promise.is_null() {
         let held = crate::promise::PromiseReference(promise as usize);
-        // Waited for without a thread, so the number of open sockets is
-        // bounded by memory and not by the blocking pool; `held` keeps the
-        // Promise alive for as long as this wait reads it.
         let mut settled = std::pin::pin!(unsafe { crate::promise::settled(promise, ()) });
-        let going_away = async move {
-            // Reduced to a flag here: the `Ref` a `watch` hands back is a read
-            // guard, and holding it across the close below would make this
-            // future impossible to send to another thread.
-            going_away.wait_for(|going_away| *going_away).await.is_ok()
-        };
+        let going_away = async move { going_away.wait_for(|going_away| *going_away).await.is_ok() };
         let state = tokio::select! {
             state = &mut settled => state,
             true = going_away => {
-                // The server is shutting down: the peer is told, the handler's
-                // pending receive resolves with no message, and the handler is
-                // still waited for so it can finish what it was doing.
                 socket.go_away().await;
                 settled.await
             }
@@ -1143,8 +1011,6 @@ async fn serve(
         }
         drop(held);
     }
-    // A handler that returned without closing still ends the connection: the
-    // route's work for this socket is over.
     socket.close().await;
     drop(borrowed);
 }
@@ -1264,8 +1130,6 @@ async fn connect(
             .headers_mut()
             .insert(header::SEC_WEBSOCKET_PROTOCOL, value);
     }
-    // Resolved here rather than by the connector so the `fetchPolicy` sees the
-    // address that is actually connected to, the same gate `fetch` passes.
     let resolved = tokio::net::lookup_host((host.as_str(), port))
         .await
         .map_err(|_| WebSocketError::DNS)?
@@ -1349,7 +1213,6 @@ mod tests {
     use futures_util::stream;
     use std::time::Duration;
 
-    /// Echoes every message back, then resolves once the peer closes.
     unsafe extern "C" fn echo_handler(handle: *const WebSocketHandle) -> *mut TyrusPromise {
         let socket = unsafe { retained(handle) }.expect("the route passes a live socket");
         unsafe {
@@ -1602,8 +1465,6 @@ mod tests {
             .await
             .unwrap();
         socket.send(Outgoing::Binary(vec![7; 64])).await.unwrap();
-        // The server's receive fails, its handler ends, and the route closes the
-        // connection, so no echo ever arrives.
         let received = tokio::time::timeout(Duration::from_secs(5), socket.receive())
             .await
             .expect("the connection ends");
@@ -1749,11 +1610,6 @@ mod tests {
             .expect("the handler finishes once its socket goes away");
     }
 
-    /// One route serves many connections at once, and each of them is its own
-    /// conversation: a reply written for one socket reaching another would be
-    /// one client reading another client's data. The handlers also have to end
-    /// when their clients leave, or a server accumulates a task per connection
-    /// it ever served.
     #[tokio::test]
     async fn many_sockets_on_one_route_keep_their_own_messages_and_end_with_their_clients() {
         let config = test_config();
@@ -1773,9 +1629,6 @@ mod tests {
                     .unwrap(),
             );
         }
-        // Every client speaks before any of them listens, so a route that mixed
-        // its sockets up would have several answers in flight to choose wrongly
-        // from rather than one at a time.
         for (index, socket) in sockets.iter().enumerate() {
             socket
                 .send(Outgoing::Text(format!("client-{index}")))
@@ -1801,10 +1654,6 @@ mod tests {
             .expect("every handler ends when its client leaves");
     }
 
-    /// A send resolves when the connection took the message, so a peer that
-    /// stops reading slows the sender down instead of letting it queue without
-    /// limit. The sink here accepts one message and then waits, which is the
-    /// same shape as a transport whose window is full.
     #[tokio::test]
     async fn a_send_waits_for_a_peer_that_is_not_taking_messages() {
         let (accepted, mut taken) = mpsc::channel::<Outgoing>(1);
@@ -1823,7 +1672,6 @@ mod tests {
             let socket = Arc::clone(&socket);
             async move { socket.send(Outgoing::Text("second".into())).await }
         });
-        // Nothing has read the first message, so the second send cannot finish.
         assert!(
             tokio::time::timeout(Duration::from_millis(100), &mut waiting)
                 .await
@@ -1831,9 +1679,6 @@ mod tests {
             "the send resolved before the peer took the first message"
         );
 
-        // The peer reads, and the waiting send is relieved by the transport
-        // rather than by a queue that grew behind it. Heartbeat pings travel
-        // the same sink, so the read looks for the message itself.
         while let Some(message) = taken.recv().await {
             if matches!(message, Outgoing::Text(_)) {
                 break;
@@ -1846,9 +1691,6 @@ mod tests {
             .unwrap();
     }
 
-    /// A message the route allows arrives whole, however large: the framing is
-    /// the transport's business and never the program's, so a payload that
-    /// crosses several frames still reaches the handler as one message.
     #[tokio::test]
     async fn a_large_binary_message_below_the_limit_survives_the_round_trip() {
         let (address, _server) =
@@ -1856,8 +1698,6 @@ mod tests {
         let socket = connect(format!("ws://{address}/echo"), Vec::new())
             .await
             .unwrap();
-        // A repeating pattern rather than one byte over and over: a payload cut
-        // and rejoined at the wrong offset would still pass a uniform one.
         let payload: Vec<u8> = (0..512 * 1024).map(|index| (index % 251) as u8).collect();
         socket
             .send(Outgoing::Binary(payload.clone()))
@@ -1877,8 +1717,6 @@ mod tests {
         }
     }
 
-    /// Opens the upgrade by hand so a test can add headers and read the status
-    /// a refused upgrade answers with.
     async fn upgrade_status(
         address: SocketAddr,
         header: Option<(&'static str, &'static str)>,
@@ -1908,9 +1746,6 @@ mod tests {
         if headers.contains("authorization") {
             return 0;
         }
-        // A pre-handler answers with a whole response, body included, as the
-        // generated one does: an empty text body is a null string, which the
-        // server refuses as no body at all.
         unsafe {
             (*response).status = 401;
             (*response).body =

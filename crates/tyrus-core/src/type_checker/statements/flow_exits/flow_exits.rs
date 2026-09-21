@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// The statements that leave a block early: `return`, `break`, and `continue`.
     pub(super) fn check_flow_exit_stmt(&mut self, statement: &Stmt) {
         match statement.kind() {
             StmtKind::Return(value) => {
@@ -175,9 +174,6 @@ impl TypeChecker {
                         );
                     }
                     (Some(expected), Some(expr)) => {
-                        // Check against the declared return type so literals coerce
-                        // to it (e.g. `return false` to a `false` literal member of
-                        // a union), matching how variable annotations coerce.
                         let actual = self.check_expr_as(expr, &expected);
                         let code = if self.async_function_stack.last().copied().unwrap_or(false) {
                             "E3296"
@@ -202,8 +198,6 @@ impl TypeChecker {
                             && (self.missing_object_field(&expected, &actual).is_some()
                                 || self.excess_object_field(&expected, &actual).is_some())
                         {
-                            // A literal missing or adding a field says which one,
-                            // the same as a synchronous `return` does.
                             self.require_assignable(&expected, &actual, "return", code);
                         } else if code == "E3296" && !assignable {
                             let expected_subject = expected.to_string();
@@ -223,9 +217,6 @@ impl TypeChecker {
                         self.span_stack.pop();
                     }
                     (Some(expected), None) => {
-                        // A bare `return;` in a function whose return type is
-                        // optional yields the absent value, tyrus has no `null`
-                        // literal, so this is how absence is produced explicitly.
                         if !matches!(transparent_type(&expected), Type::Optional(_)) {
                             let is_async =
                                 self.async_function_stack.last().copied().unwrap_or(false);
@@ -276,9 +267,6 @@ impl TypeChecker {
                                     );
                                 }
                                 None => {
-                                    // Resolve literal breaks the way an inferred
-                                    // binding does (`break 10` widens to `i64`),
-                                    // so the loop's value type is concrete.
                                     if let Some(ty) = infer_binding_type(value_expr, value_ty) {
                                         *slot.borrow_mut() = Some(ty);
                                     }
@@ -296,8 +284,6 @@ impl TypeChecker {
                             );
                         }
                     }
-                    // A `break` under a non-breakable branch would otherwise target
-                    // an outer loop or switch, which is too surprising to accept.
                     Some(ControlContext::Branch(kind))
                         if self.control_stack.iter().any(|context| {
                             matches!(

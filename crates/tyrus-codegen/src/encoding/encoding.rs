@@ -1,5 +1,3 @@
-//! Code generation for `tyrus:encoding`.
-
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
@@ -8,8 +6,6 @@ impl<'ctx> Codegen<'ctx> {
         target: &str,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        // Only a target that can reject its input reads the error slot; the
-        // others never write it, so clearing and checking would be dead code.
         let throws = tyrus_core::encoding::encoding_target_throws(target);
         if throws {
             self.clear_encoding_runtime_error();

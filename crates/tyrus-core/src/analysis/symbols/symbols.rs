@@ -244,10 +244,8 @@ pub(crate) fn collect_type_declaration_symbols(
                         documentation: None,
                     });
                 }
-                // Advance past `{` to reach field tokens.
                 cursor = advance_token(tokens, cursor, |token| matches!(token, Token::LBrace));
                 for field in fields {
-                    // Skip `readonly` if the field has it.
                     if field.readonly {
                         cursor =
                             advance_token(tokens, cursor, |token| matches!(token, Token::Readonly));
@@ -346,7 +344,6 @@ pub(crate) fn collect_type_declaration_symbols(
                         documentation: None,
                     });
                 }
-                // Advance past `{` to reach member tokens.
                 cursor = advance_token(tokens, cursor, |token| matches!(token, Token::LBrace));
                 for member in members {
                     cursor = advance_token(
@@ -380,10 +377,6 @@ pub(crate) fn collect_type_declaration_symbols(
                 ret_type,
                 ..
             } => {
-                // Only handle `function name(...)` keyword declarations here.
-                // Arrow functions (`const name = (...) => ...`) also produce Item::FnDecl
-                // but their name token follows `const`/`let`, the main scan loop picks them up.
-                // Detect by checking that Token::Ident(name) immediately follows Token::Function.
                 let cursor_before = cursor;
                 cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Function));
                 let is_keyword_decl = tokens
@@ -455,11 +448,6 @@ pub(crate) fn assign_symbol_scopes(
     for (index, token) in tokens.iter().enumerate() {
         match token.token {
             Token::LBrace => {
-                // An object-destructuring pattern (`const { x, y } = …`) is not a
-                // lexical scope on its own: the bindings it introduces belong to
-                // the enclosing block. Without this exclusion the bindings would
-                // be scoped to the pattern braces and every later use would fail
-                // to resolve back to them.
                 let is_destructure = index
                     .checked_sub(1)
                     .is_some_and(|prev| matches!(tokens[prev].token, Token::Const | Token::Let));

@@ -1,21 +1,10 @@
-//! Stubs for modules unavailable in the WASM sandbox.
-//! All functions return an error indicator or safe default.
-
 use tyrus_string::TyrusString;
 
 /// An optional payload as it crosses the ABI: a pointer to a slot holding the
 /// value, or null for absence. Mirrors `os::BoxedPayload` on the native side.
 pub(crate) type BoxedPayload = *mut std::ffi::c_void;
 
-/// Boxes a `string` the way `os::box_optional_string` does natively: a slot
-/// holding the value, with null standing for absence. The size comes from the
-/// type so the two sides cannot drift.
 fn box_value_string(value: &str) -> BoxedPayload {
-    // Declared rather than reached through `libc`, which has no `malloc` for
-    // `wasm32-unknown-unknown`: on wasm this resolves to this crate's own
-    // export over `dlmalloc`, and on the host (where these tests run) to the
-    // system's. The box is freed with `free`, so it has to come from the
-    // matching allocator, which is exactly what the C symbols guarantee.
     extern "C" {
         fn malloc(size: usize) -> *mut c_void;
     }
@@ -29,13 +18,6 @@ fn box_value_string(value: &str) -> BoxedPayload {
 use std::ffi::{c_char, c_void};
 use std::ptr;
 
-// ── format string processor ─────────────────────────────────────────────────
-
-/// Trait for writing formatted bytes, implemented by stdout/stderr targets and
-/// by a memory buffer for `snprintf`/`sprintf`.
-///
-/// Only the libc shims use these, and those exist solely on `wasm32`: defining
-/// them on the host would hijack the test process's own libc.
 #[cfg(target_arch = "wasm32")]
 pub(crate) trait ByteSink {
     unsafe fn write_slice(&mut self, bytes: &[u8]);
@@ -59,7 +41,6 @@ impl ByteSink for OutputTarget {
     }
 }
 
-/// Writer that appends to a fixed-size memory buffer, tracking bytes written.
 #[cfg(target_arch = "wasm32")]
 struct BufWriter {
     ptr: *mut u8,
@@ -80,7 +61,6 @@ impl ByteSink for BufWriter {
     }
 }
 
-/// Write an i64 as a decimal string to any sink. Returns bytes written.
 #[cfg(target_arch = "wasm32")]
 unsafe fn emit_i64(sink: &mut impl ByteSink, mut val: i64) -> i32 {
     let mut buf = [0u8; 24];
@@ -109,7 +89,6 @@ unsafe fn emit_i64(sink: &mut impl ByteSink, mut val: i64) -> i32 {
     len as i32
 }
 
-/// Write a u64 as a decimal string to any sink. Returns bytes written.
 #[cfg(target_arch = "wasm32")]
 unsafe fn emit_u64(sink: &mut impl ByteSink, mut val: u64) -> i32 {
     let mut buf = [0u8; 24];
@@ -129,12 +108,6 @@ unsafe fn emit_u64(sink: &mut impl ByteSink, mut val: u64) -> i32 {
     len as i32
 }
 
-/// Core printf-style formatter. Processes %s, %d, %u, %lld, %llu, %%.
-/// Returns number of bytes written.
-///
-/// # Safety
-/// `format` must be a valid NUL-terminated C string; `varargs` must point to
-/// the stack-passed variadic arguments matching the format specifiers.
 #[cfg(target_arch = "wasm32")]
 unsafe fn format_into(
     sink: &mut impl ByteSink,
@@ -242,14 +215,6 @@ unsafe fn format_into(
     written
 }
 
-// ── libc stubs needed by codegen ─────────────────────────────────────────────
-
-/// Minimal printf implementation for WASM sandbox.
-/// Accepts 2 args because LLVM lowers `printf(ptr, ...)` to `(ptr, ptr) -> i32`
-/// on wasm32, second ptr is the hidden variadic args pointer.
-///
-/// # Safety
-/// `format` must be a valid NUL-terminated C string.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn printf(format: *const c_char, varargs: *const c_void) -> i32 {
@@ -257,11 +222,6 @@ pub unsafe extern "C" fn printf(format: *const c_char, varargs: *const c_void) -
     format_into(&mut sink, format, varargs)
 }
 
-/// Minimal fprintf for WASM sandbox.
-/// Accepts 3 args to match LLVM lowering of `fprintf(ptr, ptr, ...)`.
-///
-/// # Safety
-/// `format` must be a valid NUL-terminated C string.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn fprintf(
@@ -273,12 +233,6 @@ pub unsafe extern "C" fn fprintf(
     format_into(&mut sink, format, varargs)
 }
 
-/// Minimal dprintf for WASM sandbox.
-/// Matches libc signature: `dprintf(int fd, const char *format, ...)`.
-/// fd=2 (stderr) writes to stderr capture; all other fds go to stdout.
-///
-/// # Safety
-/// `format` must be a valid NUL-terminated C string.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn dprintf(fd: i32, format: *const c_char, varargs: *const c_void) -> i32 {
@@ -290,11 +244,6 @@ pub unsafe extern "C" fn dprintf(fd: i32, format: *const c_char, varargs: *const
     format_into(&mut sink, format, varargs)
 }
 
-/// Minimal sprintf for WASM sandbox.
-/// Writes formatted output to `buf`. Processes format specifiers like printf.
-///
-/// # Safety
-/// `buf` must be writable, `format` must be valid.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn sprintf(
@@ -315,13 +264,6 @@ pub unsafe extern "C" fn sprintf(
     written
 }
 
-/// Minimal snprintf for WASM sandbox.
-/// LLVM declares `snprintf(ptr, i64, ptr, ...)`, size is i64 on wasm32.
-/// When buf is null or size is 0, returns the number of bytes that would
-/// have been written (measurement mode used by template strings).
-///
-/// # Safety
-/// `format` must be a valid NUL-terminated C string.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn snprintf(
@@ -352,11 +294,6 @@ pub unsafe extern "C" fn snprintf(
     written
 }
 
-/// Minimal puts for WASM sandbox.
-/// Writes the string plus a newline to the stdout capture buffer.
-///
-/// # Safety
-/// `s` must be a valid NUL-terminated C string.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn puts(s: *const c_char) -> i32 {
@@ -373,8 +310,6 @@ pub unsafe extern "C" fn puts(s: *const c_char) -> i32 {
     0
 }
 
-/// Minimal putchar for WASM sandbox.
-/// Writes the character to the stdout capture buffer.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn putchar(c: i32) -> i32 {
@@ -383,10 +318,6 @@ pub unsafe extern "C" fn putchar(c: i32) -> i32 {
     c
 }
 
-/// Minimal malloc for WASM sandbox (delegates to dlmalloc via std::alloc).
-///
-/// # Safety
-/// `size` must be a valid allocation size.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
@@ -395,24 +326,10 @@ pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
     alloc(layout).cast()
 }
 
-/// Minimal free for WASM sandbox, no-op.
-///
-/// The WASM sandbox is ephemeral (one program execution per instance) and the
-/// browser reclaims all memory when the `WebAssembly.Instance` is destroyed.
-/// A real `dealloc` requires the original `Layout`, which C's `free` never
-/// receives; using a wrong layout corrupts dlmalloc's heap metadata, causing
-/// traps on subsequent allocations.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn free(_ptr: *mut c_void) {}
 
-/// Minimal realloc for WASM sandbox.
-/// Since `free` is a no-op (no layout tracking), we allocate new memory and
-/// copy the old contents rather than calling Rust's `realloc` with a wrong
-/// layout.
-///
-/// # Safety
-/// `ptr` must be null or a previously returned allocation.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
@@ -430,11 +347,6 @@ pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
     }
 }
 
-/// Minimal calloc for WASM sandbox.
-/// Codegen declares `calloc(usize, usize) -> ptr`, must match `usize` width.
-///
-/// # Safety
-/// `nmemb` and `size` must be valid.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn calloc(nmemb: usize, size: usize) -> *mut c_void {
@@ -444,10 +356,6 @@ pub unsafe extern "C" fn calloc(nmemb: usize, size: usize) -> *mut c_void {
     alloc_zeroed(layout).cast()
 }
 
-/// Minimal strdup for WASM sandbox.
-///
-/// # Safety
-/// `s` must be a valid NUL-terminated C string.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strdup(s: *const c_char) -> *mut c_char {
@@ -466,10 +374,6 @@ pub unsafe extern "C" fn strdup(s: *const c_char) -> *mut c_char {
     buf.cast()
 }
 
-/// Minimal strcmp for WASM sandbox.
-///
-/// # Safety
-/// Both `a` and `b` must be valid NUL-terminated C strings.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strcmp(a: *const c_char, b: *const c_char) -> i32 {
@@ -490,10 +394,6 @@ pub unsafe extern "C" fn strcmp(a: *const c_char, b: *const c_char) -> i32 {
     }
 }
 
-/// Minimal strncmp for WASM sandbox.
-///
-/// # Safety
-/// Both `a` and `b` must be valid NUL-terminated C strings.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strncmp(a: *const c_char, b: *const c_char, n: usize) -> i32 {
@@ -513,10 +413,6 @@ pub unsafe extern "C" fn strncmp(a: *const c_char, b: *const c_char, n: usize) -
     0
 }
 
-/// Minimal strlen for WASM sandbox.
-///
-/// # Safety
-/// `s` must be a valid NUL-terminated C string.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strlen(s: *const c_char) -> usize {
@@ -530,10 +426,6 @@ pub unsafe extern "C" fn strlen(s: *const c_char) -> usize {
     i
 }
 
-/// Minimal strcpy for WASM sandbox.
-///
-/// # Safety
-/// `src` must be a valid NUL-terminated C string, `dst` must be writable.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_char {
@@ -552,10 +444,6 @@ pub unsafe extern "C" fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_
     dst
 }
 
-/// Minimal strcat for WASM sandbox.
-///
-/// # Safety
-/// `src` must be a valid NUL-terminated C string, `dst` must be writable and NUL-terminated.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strcat(dst: *mut c_char, src: *const c_char) -> *mut c_char {
@@ -578,10 +466,6 @@ pub unsafe extern "C" fn strcat(dst: *mut c_char, src: *const c_char) -> *mut c_
     dst
 }
 
-/// Minimal strncat for WASM sandbox.
-///
-/// # Safety
-/// `src` must be a valid NUL-terminated C string, `dst` must be writable and NUL-terminated.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strncat(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char {
@@ -604,10 +488,6 @@ pub unsafe extern "C" fn strncat(dst: *mut c_char, src: *const c_char, n: usize)
     dst
 }
 
-/// Minimal strncpy for WASM sandbox.
-///
-/// # Safety
-/// `src` must be a valid NUL-terminated C string, `dst` must be writable with `n` bytes.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn strncpy(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char {
@@ -630,10 +510,6 @@ pub unsafe extern "C" fn strncpy(dst: *mut c_char, src: *const c_char, n: usize)
     dst
 }
 
-/// Minimal memcpy for WASM sandbox.
-///
-/// # Safety
-/// `dst` and `src` must be valid for `n` bytes.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
@@ -641,10 +517,6 @@ pub unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) 
     dst
 }
 
-/// Minimal memmove for WASM sandbox.
-///
-/// # Safety
-/// `dst` and `src` must be valid for `n` bytes.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
@@ -652,10 +524,6 @@ pub unsafe extern "C" fn memmove(dst: *mut c_void, src: *const c_void, n: usize)
     dst
 }
 
-/// Minimal memset for WASM sandbox.
-///
-/// # Safety
-/// `dst` must be valid for `n` bytes.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn memset(dst: *mut c_void, c: i32, n: usize) -> *mut c_void {
@@ -663,10 +531,6 @@ pub unsafe extern "C" fn memset(dst: *mut c_void, c: i32, n: usize) -> *mut c_vo
     dst
 }
 
-/// Minimal memcmp for WASM sandbox.
-///
-/// # Safety
-/// Both `a` and `b` must be valid for `n` bytes.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
@@ -682,34 +546,24 @@ pub unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) ->
     0
 }
 
-/// Minimal abs for WASM sandbox.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn abs(x: i32) -> i32 {
     x.abs()
 }
 
-/// Minimal labs for WASM sandbox.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub extern "C" fn labs(x: i64) -> i64 {
     x.abs()
 }
 
-/// fflush stub, no-op in WASM sandbox (output is captured immediately).
-///
-/// # Safety
-/// `stream` is ignored.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn fflush(_stream: *mut c_void) -> i32 {
     0
 }
 
-/// perror stub, writes to stderr in WASM sandbox.
-///
-/// # Safety
-/// `msg` must be a valid NUL-terminated C string or null.
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn perror(msg: *const c_char) {
@@ -725,17 +579,11 @@ pub unsafe extern "C" fn perror(msg: *const c_char) {
     }
 }
 
-/// exit stub, triggers a WASM trap in the sandbox.
-///
-/// # Safety
-/// `code` is the exit code (ignored, trap is unconditional).
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn exit(_code: i32) -> ! {
     crate::panic::tyrus_panic(c"exit() called in WASM sandbox".as_ptr());
 }
-
-// ── FS stubs ────────────────────────────────────────────────────────────────
 
 macro_rules! fs_stub {
     ($name:ident, $ret:ty, $default:expr) => {
@@ -777,8 +625,6 @@ fs_stub!(tyrus_fs_mime, *mut c_char, ptr::null_mut());
 fs_stub!(tyrus_fs_atomic_write, i32, -1);
 fs_stub!(tyrus_fs_watch, i32, -1);
 fs_stub!(tyrus_fs_watcher_close, i32, -1);
-
-// ── OS stubs ────────────────────────────────────────────────────────────────
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_system_name() -> TyrusString {
@@ -858,14 +704,10 @@ pub unsafe extern "C" fn tyrus_os_terminal_size() -> BoxedPayload {
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_clear_error() {}
 
-// ── Process stubs ───────────────────────────────────────────────────────────
-
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_cwd() -> TyrusString {
     crate::types::alloc_value_string("/")
 }
-
-// ── Env stubs ───────────────────────────────────────────────────────────────
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_init(_path: TyrusString) {}
@@ -875,15 +717,8 @@ pub unsafe extern "C" fn tyrus_env_init_sealed(_project: TyrusString, _fingerpri
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_str(_: TyrusString) -> TyrusString {
-    // The empty string rather than the null one: the generated boilerplate
-    // compares the result straight away, and the null value has no buffer to
-    // compare. This owns nothing, so releasing it is a no-op.
     TyrusString::literal("")
 }
-
-// ── HTTP stubs ──────────────────────────────────────────────────────────────
-
-// ── Crypto stubs ────────────────────────────────────────────────────────────
 
 macro_rules! crypto_stub_ret_null {
     ($name:ident) => {
@@ -917,21 +752,6 @@ pub unsafe extern "C" fn tyrus_crypto_rand_ulid() -> TyrusString {
     crate::types::alloc_value_string("00000000000000000000000000")
 }
 
-// ── Tasks stubs ─────────────────────────────────────────────────────────────
-
-// ── CLI stubs ───────────────────────────────────────────────────────────────
-
-/// Writes a `string` value's bytes to the playground's captured output.
-///
-/// The native side writes through libc's `FILE*` so its bytes interleave
-/// correctly with the generated code's own `printf` calls. There is no `FILE*`
-/// here: the sandbox collects both streams in its own buffers, which the host
-/// reads out after the run. What has to match is the *length* rule, write the
-/// recorded byte count, not up to a terminator, since the buffer has none.
-///
-/// # Safety
-///
-/// `value` must be a valid `string` value or the null one.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_print_str(value: TyrusString, fd: i32) {
     let bytes = value.byte_len();
@@ -960,18 +780,10 @@ pub unsafe extern "C" fn tyrus_stderr_lock_begin() {}
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_stderr_lock_end() {}
 
-// ── Style stubs ─────────────────────────────────────────────────────────────
-
-// ── Figlet stub ─────────────────────────────────────────────────────────────
-
-// ── Promise stubs (minimal, needed for linking) ────────────────────────────
-
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_new() -> *mut c_void {
     ptr::null_mut()
 }
-
-// ── Async stubs ─────────────────────────────────────────────────────────────
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_task_wake(_: *mut c_void) {}
@@ -991,10 +803,6 @@ pub unsafe extern "C" fn tyrus_drop_async_string_array(_: *mut c_void) {}
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_drop_promise_closure_context(_: *mut c_void) {}
 
-// ── Regex stubs (basic, real regex needs a WASM-compatible crate) ───────────
-
-// ── Net stubs ───────────────────────────────────────────────────────────────
-
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_parse_ip_address(_: TyrusString) -> *mut c_char {
     ptr::null_mut()
@@ -1005,22 +813,6 @@ pub unsafe extern "C" fn tyrus_net_parse_socket_address(_: TyrusString) -> *mut 
     ptr::null_mut()
 }
 
-// ── setjmp / longjmp for WASM try/catch ────────────────────────────────────
-//
-// WASM doesn't have native setjmp/longjmp. The codegen uses them for
-// try/catch: _setjmp saves a jmp_buf, returns 0 on first call; longjmp
-// restores and causes _setjmp to return non-zero.
-//
-// For the WASM sandbox (ephemeral instance, single-threaded), we implement
-// this via a thread-local jmp_buf that stores the "return slot" pointer.
-// _setjmp stores a pointer to its own return-value slot; longjmp writes the
-// desired value there and uses `core::hint::unreachable_unchecked` to unwind
-// back to the setjmp site. Because WASM doesn't support computed gotos, we
-// use a simpler approach: _setjmp always returns 0 on first call and longjmp
-// triggers a trap. For full try/catch support the codegen should use a
-// different strategy on wasm32 (e.g., error codes), but for the playground
-// this is sufficient since temporal stubs never actually error.
-
 #[no_mangle]
 pub unsafe extern "C" fn _setjmp(_buf: *mut c_void) -> i32 {
     0
@@ -1028,22 +820,11 @@ pub unsafe extern "C" fn _setjmp(_buf: *mut c_void) -> i32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn longjmp(_buf: *mut c_void, _val: i32) {
-    // WASM trap: try/catch across function boundaries is not supported
-    // in the playground sandbox. Temporal stubs never error, so this
-    // path should not be reached during normal execution.
     #[cfg(target_arch = "wasm32")]
     core::arch::wasm32::unreachable();
     #[cfg(not(target_arch = "wasm32"))]
     std::process::abort();
 }
-
-// ── Asynchronous runtime configuration ────────────────────────────────────
-//
-// The sandbox runs the program on a single browser thread, so there is no
-// worker pool to size and no executor to shut down. Both calls are emitted
-// unconditionally by codegen, so they exist here as no-ops rather than as
-// unavailable stubs: a program that never spawns anything must not be told it
-// used something the sandbox cannot provide.
 
 #[no_mangle]
 pub extern "C" fn tyrus_runtime_configure_worker_threads(_threads: u64) {}

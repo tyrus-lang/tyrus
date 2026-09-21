@@ -2,7 +2,6 @@ use crate::ast::*;
 use crate::mentions::{mention_expr, mention_stmt};
 use std::collections::{HashMap, HashSet};
 
-/// Tracks the ownership and borrow state of a variable.
 #[derive(Debug, Clone)]
 struct VarState {
     mutable: bool,
@@ -11,19 +10,9 @@ struct VarState {
     is_parameter: bool,
     availability: Availability,
     borrow: BorrowState,
-    /// Source variable borrowed by this binding while it remains in scope.
     active_borrow: Option<ActiveBorrow>,
-    /// True when control-flow analysis proved an optional value is not null.
     known_non_null: bool,
-    /// True once the binding is past its last mention in the block that holds
-    /// it. A dead binding still occupies the scope, names must stay resolvable
-    /// and a later declaration must still shadow rather than collide, but the
-    /// borrow it was holding is released. See the non-lexical lifetimes section
-    /// at the end of this file.
     dead: bool,
-    /// Field paths moved out of this binding (`items`, `inner.tag`). The
-    /// binding stays usable through its other fields; the whole value and
-    /// these paths are not, until they are assigned again.
     moved_fields: Vec<String>,
 }
 
@@ -40,11 +29,8 @@ mod tests;
 
 #[derive(Debug, Clone, PartialEq)]
 enum BorrowState {
-    /// Not borrowed.
     None,
-    /// Borrowed immutably N times.
     Immutable(usize),
-    /// Borrowed mutably once.
     Mutable,
 }
 
@@ -62,12 +48,8 @@ struct ReferenceOrigin {
     source_ty: Type,
 }
 
-/// A scope is a stack of variable maps.
-/// Inner scopes shadow outer ones; on exit, borrow states are released.
 type Scope = HashMap<String, VarState>;
 
-/// A finalizer registered in one lexical scope. Its captures remain live until
-/// that scope takes a structured exit.
 #[derive(Debug, Clone)]
 struct ScheduledFinalizer {
     captures: HashSet<String>,
@@ -80,27 +62,13 @@ pub struct BorrowChecker {
     errors: Vec<String>,
     warnings: Vec<String>,
     external_names: HashSet<String>,
-    /// Interfaces declared in this module. Their `fromJson` automatic method is
-    /// a type-level call, so its receiver is not an ordinary lexical variable.
     data_interface_names: HashSet<String>,
-    /// Enum names, declared as bindings so `Status.Success` resolves, but not
-    /// values anyone can own: `Status.Success` reads a constant, it does not
-    /// take a field out of an object.
     enum_namespaces: HashSet<String>,
-    /// Prefixes whose names are all externally provided (namespace imports).
     external_prefixes: Vec<String>,
-    /// Local names imported for native operations that consume their argument.
     consuming_imports: HashSet<String>,
     replacing_imports: HashSet<String>,
-    /// Nesting of the current async function context. Nested non-async
-    /// functions reset this to zero while their body is checked.
     async_depth: usize,
-    /// True while checking the callback argument of a known-synchronous array method.
-    /// Closures in this position borrow their captures by reference (stack env) rather
-    /// than moving them, so non-Copy captures must not be invalidated in the outer scope.
     in_non_escaping_callback: bool,
-    /// Fields of every interface this module can see, local and imported, so a
-    /// move out of a field can tell whether its owner carries validation rules.
     interface_fields: HashMap<String, Vec<Field>>,
 }
 
@@ -129,8 +97,6 @@ impl BorrowChecker {
         }
     }
 
-    /// The fields of the interfaces this module imports, or reaches through the
-    /// fields of those it imports. Local interfaces are added by `check_program`.
     pub fn set_interface_fields(&mut self, fields: HashMap<String, Vec<Field>>) {
         self.interface_fields.extend(fields);
     }
@@ -403,8 +369,6 @@ impl BorrowChecker {
         &self.warnings
     }
 
-    /// Returns `(variable, non_null_when_true)` for `x !== null`,
-    /// `null !== x`, `x === null`, and `null === x`.
     fn null_narrowing(expr: &Expr) -> Option<(&str, bool)> {
         let Expr {
             kind: ExprKind::BinOp { op, left, right },
@@ -455,8 +419,6 @@ impl BorrowChecker {
         }
     }
 
-    /// Returns `(variable, type_name, narrow_to_type_when_true)` for
-    /// `typeof x === "typename"` / `typeof x !== "typename"`.
     fn typeof_narrowing(expr: &Expr) -> Option<(String, String, bool)> {
         let Expr {
             kind: ExprKind::BinOp { op, left, right },
@@ -507,8 +469,6 @@ impl BorrowChecker {
         if let Some((name, _type_name, is_type_in_then)) = narrowing {
             if *is_type_in_then == branch_true {
                 if let Some(var) = self.lookup_mut(name) {
-                    // Mark the variable as known-non-null when narrowed to a concrete type
-                    // (typeof narrowing implies the value is not null/undefined)
                     var.known_non_null = true;
                 }
             }
@@ -544,7 +504,6 @@ impl BorrowChecker {
                         .and_then(|scope| scope.get(name))
                         .is_some_and(|branch_var| branch_var.known_non_null)
                 });
-                // A field moved on any path that reaches here may be gone.
                 let mut moved_fields = Vec::new();
                 for branch_var in branches
                     .iter()
@@ -562,8 +521,6 @@ impl BorrowChecker {
         merged
     }
 
-    /// What every binding visible before a loop body holds, to compare with
-    /// what it holds after one pass through the body.
     fn outer_move_state(&self) -> Vec<(usize, String, Availability, Vec<String>)> {
         self.scopes
             .iter()
@@ -581,11 +538,6 @@ impl BorrowChecker {
             .collect()
     }
 
-    /// A loop body runs again with whatever the previous pass left. A binding
-    /// from outside the loop that one pass moves, and does not assign again, is
-    /// moved when the next pass reaches it: the second pass would use it and
-    /// release it a second time. A body that always leaves the loop at its end
-    /// has no next pass.
     fn report_moves_repeated_by_loop(
         &mut self,
         before: &[(usize, String, Availability, Vec<String>)],
@@ -623,8 +575,6 @@ impl BorrowChecker {
         }
     }
 
-    /// The same checks a read of `name` as a whole value gets, except for moved
-    /// fields: a read through one of its fields asks about that path instead.
     fn check_binding_state(&mut self, name: &str) {
         match self.lookup(name) {
             None if !self.is_external(name) => {
@@ -643,9 +593,6 @@ impl BorrowChecker {
         }
     }
 
-    /// Merge only paths that can reach the statement after the branch. A value
-    /// consumed just before `return` or `throw` cannot make a value unavailable
-    /// on a sibling path which remains in the current function.
     fn merge_reachable_branch_scopes(
         base: &[Scope],
         branches: &[(Vec<Scope>, bool)],
@@ -662,9 +609,6 @@ impl BorrowChecker {
         }
     }
 
-    /// Whether at least one path through this block reaches the following
-    /// statement in the enclosing function. `break` and `continue` are kept
-    /// reachable here because they leave a loop, not the function itself.
     fn block_reaches_next_statement(stmts: &[Stmt]) -> bool {
         stmts.iter().all(Self::stmt_reaches_next_statement)
     }
@@ -943,7 +887,6 @@ impl BorrowChecker {
         }
     }
 
-    /// Whether a name is provided by another module rather than declared here.
     fn is_external(&self, name: &str) -> bool {
         self.external_names.contains(name)
             || self
@@ -951,8 +894,6 @@ impl BorrowChecker {
                 .iter()
                 .any(|prefix| name.starts_with(prefix))
     }
-
-    // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
         for item in &program.items {
@@ -992,10 +933,6 @@ impl BorrowChecker {
                 .flat_map(|import| import.specifiers.iter())
                 .map(|specifier| specifier.local.clone()),
         );
-        // `import * as m` binds one flat name per export of the source, and
-        // only the module loader knows which. Every name under the namespace
-        // prefix is external here; a member that does not exist is already
-        // rejected by the type checker.
         self.external_prefixes.extend(
             program
                 .imports
@@ -1006,8 +943,6 @@ impl BorrowChecker {
                     crate::module_loader::namespace_member_binding(&specifier.local, "")
                 }),
         );
-        // Module-level bindings are visible to every function in the module,
-        // including functions declared before the binding's initializer.
         for item in &program.items {
             if let Item::Stmt(Stmt {
                 kind:
@@ -1034,7 +969,6 @@ impl BorrowChecker {
                     },
                 );
             } else if let Item::EnumDecl { name, .. } = item {
-                // The enum name is a value namespace (`Status.Success`).
                 self.declare(name, false, Type::Named(name.clone()));
                 self.enum_namespaces.insert(name.clone());
             }
@@ -1107,13 +1041,6 @@ impl BorrowChecker {
         self.refresh_persistent_borrows();
     }
 
-    /// Check a block's statements in order, ending each borrow at its
-    /// borrower's last mention rather than at the closing brace.
-    ///
-    /// Every block goes through here rather than through a bare loop over
-    /// `check_stmt`, because the liveness that shortens a borrow is a property
-    /// of the block: it needs the whole statement list up front, which a
-    /// statement being checked one at a time does not have.
     fn check_stmt_sequence(&mut self, stmts: &[Stmt]) {
         let last_mentions = last_mentions(stmts);
         for (index, stmt) in stmts.iter().enumerate() {
@@ -1122,14 +1049,6 @@ impl BorrowChecker {
         }
     }
 
-    /// Release the borrows held by bindings of the current block that are past
-    /// their last mention.
-    ///
-    /// Only bindings of the block being walked are considered. A binding from
-    /// an enclosing block is absent from `last_mentions`, or present with an
-    /// index that means nothing at this level, and its liveness is decided by
-    /// the walk of its own block, which sees this whole construct as a single
-    /// statement, so a borrow used anywhere inside survives all of it.
     fn expire_dead_borrows(&mut self, last_mentions: &HashMap<String, usize>, index: usize) {
         let scope_level = self.current_scope_level();
         let mut expired_any = false;
@@ -1138,10 +1057,6 @@ impl BorrowChecker {
                 if var.dead || var.scope_level != scope_level {
                     continue;
                 }
-                // Only a binding that holds a borrow has anything to release.
-                // Leaving everything else alone keeps this out of the way of
-                // moves, of guards whose value must live to the end of the
-                // scope, and of the deferred-initialization state machine.
                 if var.active_borrow.is_none() && !is_reference_type(&var.ty) {
                     continue;
                 }
@@ -1167,8 +1082,6 @@ impl BorrowChecker {
                 ..
             } => {
                 let Some(value) = value else {
-                    // Deferred initialization (`let x: T;`): nothing to move or
-                    // borrow yet; the binding starts with no active borrow.
                     self.declare_with_active_borrow(name, *mutable, ty.clone(), None, false);
                     return;
                 };
@@ -1217,30 +1130,10 @@ impl BorrowChecker {
                     Some(actual)
                 } else if matches!(ty, Type::Infer) {
                     match value {
-                        // Aliasing another binding (`const alias = source`) without an
-                        // annotation carries the source's own registered type, so the
-                        // alias keeps the source's Copy-vs-move semantics and
-                        // callability (e.g. `const g = namedFn`) instead of falling
-                        // back to `Type::Infer`, which `is_copy()` treats as a move.
                         Expr {
                             kind: ExprKind::Ident(src),
                             ..
                         } => self.lookup(src).map(|var| var.ty.clone()),
-                        // `const guard = await mutex.lock();` / `const guard =
-                        // mutex.tryLock();`, this pass has no general
-                        // expression-typing of its own (unlike
-                        // `type_checker.rs`), so without this arm `guard`
-                        // would fall back to `Type::Infer`, which the
-                        // `MutexGuard<T>`-specific exemptions elsewhere in
-                        // this file (interior mutability through `.value`,
-                        // held-across-`await` tracking) would then silently
-                        // never recognize.
-                        // `const counter = Mutex<u32>(0);`, recorded here
-                        // for the same reason as the `Await`/`MethodCall`
-                        // arms below: without it, `counter` falls back to
-                        // `Type::Infer`, and `mutex_guard_return_type` (used
-                        // to type `guard.lock()`/`guard.tryLock()` results)
-                        // could never recognize `counter` as a `Mutex<T>`.
                         Expr {
                             kind:
                                 ExprKind::FnCall {
@@ -1251,8 +1144,6 @@ impl BorrowChecker {
                             name: "Mutex".to_string(),
                             args: type_args.clone(),
                         }),
-                        // `const config = RwLock<string>("production");` mirrors
-                        // the `Mutex` arm above, same rationale.
                         Expr {
                             kind:
                                 ExprKind::FnCall {
@@ -1263,8 +1154,6 @@ impl BorrowChecker {
                             name: "RwLock".to_string(),
                             args: type_args.clone(),
                         }),
-                        // `const limit = Semaphore(2);`, no type argument,
-                        // since `Semaphore` protects no value of its own.
                         Expr {
                             kind: ExprKind::FnCall { callee, .. },
                             ..
@@ -1283,9 +1172,6 @@ impl BorrowChecker {
                             .mutex_guard_return_type(value)
                             .or_else(|| self.rwlock_guard_return_type(value))
                             .or_else(|| self.semaphore_permit_return_type(value)),
-                        // A call that returns a function (`const add5 = makeAdder(5)`)
-                        // carries the callee's return type, so the result stays callable
-                        // without an explicit annotation.
                         Expr {
                             kind: ExprKind::FnCall { callee, .. },
                             ..
@@ -1296,12 +1182,6 @@ impl BorrowChecker {
                                 _ => None,
                             })
                             .filter(|ty| matches!(ty, Type::Function { .. })),
-                        // Literals have an unambiguous Copy type even without an
-                        // annotation. These defaults mirror the type checker's own
-                        // literal defaults (`value_type_to_type` in type_checker.rs),
-                        // so an unannotated `const n = 40;` is tracked as `i32`
-                        // instead of `Type::Infer`, which `is_copy()` treats as a
-                        // move and wrongly flags later reads as use-after-move.
                         Expr {
                             kind: ExprKind::IntLit(_),
                             ..
@@ -1323,7 +1203,6 @@ impl BorrowChecker {
                 } else {
                     None
                 };
-                // If the value is a move (non-Copy Ident), invalidate the source
                 if let ExprKind::Ident(src) = value.kind() {
                     self.maybe_move(src, ty);
                 }
@@ -1339,7 +1218,6 @@ impl BorrowChecker {
             }
 
             StmtKind::Assign { name, op: _, value } => {
-                // Check that name is declared and mutable
                 match self.lookup(name) {
                     None => self.error(format!("error: cannot assign to undeclared variable `{name}`")),
                     Some(v) if !v.mutable => {
@@ -1395,11 +1273,6 @@ impl BorrowChecker {
                 op: _,
             } => {
                 if let Some(name) = crate::ast::place_root_ident(object) {
-                    // `guard.value` on a `MutexGuard<T>` is interior
-                    // mutability through a handle, not a mutation of the
-                    // `guard` binding itself, see the matching exemption
-                    // (and its rationale) in `type_checker.rs`'s own
-                    // `StmtKind::FieldAssign` check.
                     let is_mutex_guard_value = field == "value"
                         && self.lookup(name).is_some_and(|v| {
                             crate::type_checker::is_mutex_guard_typed(&v.ty)
@@ -1421,9 +1294,6 @@ impl BorrowChecker {
                     }
                 }
                 self.check_expr_read(value);
-                // Writing a field is not a read of the whole value, and it gives
-                // back a field a move took out. Writing inside a field that is
-                // itself gone is still a use of it.
                 let assigned = Expr::synthetic(ExprKind::FieldAccess {
                     object: Box::new(object.clone()),
                     field: field.clone(),
@@ -1656,9 +1526,6 @@ impl BorrowChecker {
                 catch_body,
                 finally_body,
             } => {
-                // `try` and `catch` are alternative paths. Check each from the
-                // same incoming ownership state, then merge their outcomes before
-                // applying `finally`, which runs after either path.
                 let scopes_before_branches = self.scopes.clone();
 
                 self.push_scope();
@@ -1690,12 +1557,6 @@ impl BorrowChecker {
                 }
             }
             StmtKind::Defer { body, .. } => {
-                // The body runs later, when this lexical scope exits. Check its
-                // captures against the state at registration, but discard its
-                // simulated moves and borrows afterwards: treating them as
-                // immediate would reject a binding used between `defer` and the
-                // scope exit. Scheduled ownership consumption is modeled by the
-                // dedicated `tyrus:memory` integration phase.
                 let scopes_before_finalizer = self.scopes.clone();
                 let finalizer_scopes_before = self.finalizer_scopes.clone();
                 self.push_scope();
@@ -1738,25 +1599,17 @@ impl BorrowChecker {
                     Expr { kind: ExprKind::Ident(name), .. }
                         if matches!(
                             name.as_str(),
-                            // `isize`/`usize` stay here even though they have no
-                            // `MIN`/`MAX`: this only says the name is a type, not
-                            // a variable. The type checker is what rejects the
-                            // access, and it must be the only voice doing it.
                             "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "f128" | "decimal"
                         ) && matches!(field.as_str(), "MIN" | "MAX")
                 ) {
                     return;
                 }
-                // `process.env` is a compiler-provided namespace, not a
-                // variable in the user's lexical scope (unless shadowed).
                 if matches!(
                     object.as_ref(),
                     Expr { kind: ExprKind::Ident(name), .. } if name == "process" && self.lookup(name).is_none()
                 ) {
                     return;
                 }
-                // A read through a field of a binding asks whether that path is
-                // still there, not whether the whole binding is.
                 let read = Expr::synthetic(ExprKind::FieldAccess {
                     object: object.clone(),
                     field: field.clone(),
@@ -1810,8 +1663,6 @@ impl BorrowChecker {
                 name,
                 place,
             } => {
-                // A borrow of a moved field, or of the whole of a value one of
-                // whose fields was moved, reads what is no longer there.
                 if let Some(var) = self.lookup(name) {
                     let borrowed = place
                         .as_deref()
@@ -1830,7 +1681,6 @@ impl BorrowChecker {
                         return;
                     }
                 }
-                // Extract all needed data first to avoid simultaneous borrows of self
                 let state = self.lookup(name).map(|v| {
                     (
                         v.availability == Availability::Available,
@@ -1888,10 +1738,6 @@ impl BorrowChecker {
                 self.check_expr_read(right);
             }
 
-            // Each term is read exactly once here, matching the single
-            // `emit_expr` codegen gives it: a chain of 3+ terms desugars to
-            // `t0 op t1 && t1 op t2 && ...`, but `t1` must not be read twice
-            // just because it appears in two comparisons.
             ExprKind::ChainedComparison { terms, .. } => {
                 for term in terms {
                     self.check_expr_read(term);
@@ -2010,8 +1856,6 @@ impl BorrowChecker {
                     }
                 }
             }
-            // The callee is an expression, so callability is the type
-            // checker's job here; this pass only records the reads.
             ExprKind::CallValue { callee, args, .. } => {
                 self.check_expr_read(callee);
                 for arg in args {
@@ -2037,8 +1881,6 @@ impl BorrowChecker {
                 args,
                 ..
             } => {
-                // Built-in namespaces are resolved by codegen and are not
-                // variables in the user's lexical scope.
                 let builtin_namespace = matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "console")
                     || (matches!(method.as_str(), "isArray" | "of" | "from" | "withCapacity")
                         && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Array")
@@ -2064,27 +1906,6 @@ impl BorrowChecker {
                 if !builtin_namespace {
                     self.check_expr_read(object);
                 }
-                // `JoinHandle<T>.join()` consuming its receiver (a second
-                // `.join()`/`.abort()` afterward is a real use of freed
-                // memory, not just a style issue) is enforced in
-                // `type_checker.rs` instead of here: this pass never learns
-                // `spawn(...)`'s real return type (`self.lookup("spawn")`
-                // finds no local declaration for a native import), so
-                // `handle` is tracked only as `Type::Infer` here and a
-                // `JoinHandle<T>`-shaped check against it never matches.
-                // Predicate-based array methods accept an implicit condition
-                // (`numbers.count(number > 3)`) that is synthesized as a
-                // callback by the type checker and code generator.
-                // never desugars into a real `ArrowFn` node in this AST, the
-                // type checker only synthesizes one transiently for its own
-                // check, so a free identifier here would otherwise report
-                // as an ordinary undeclared variable. Declare every name the
-                // type checker would treat as free (same detection, same
-                // helper) as a synthetic local before reading the argument,
-                // so a genuinely undeclared *second* name still errors, but
-                // the sole free variable, or all of them, when there is more
-                // than one and the type checker's own `E1356` already owns
-                // that diagnostic, does not also get flagged here.
                 if matches!(
                     method.as_str(),
                     "count"
@@ -2134,9 +1955,6 @@ impl BorrowChecker {
                     }
                     return;
                 }
-                // For synchronous array methods the callback argument is non-escaping:
-                // the closure borrows its captures by stack pointer and never outlives
-                // the call, so non-Copy captures must not be moved in the outer scope.
                 let sync_callback = is_sync_array_method(method) && !args.is_empty();
                 let prev_flag = self.in_non_escaping_callback;
                 if sync_callback {
@@ -2211,21 +2029,17 @@ impl BorrowChecker {
                 body,
                 ..
             } => {
-                // Determine escape status from the flag set by the call site.
-                // Reset immediately so that nested closures default to escaping.
                 let is_escaping = !self.in_non_escaping_callback;
                 self.in_non_escaping_callback = false;
                 let previous_async_depth = self.async_depth;
                 self.async_depth = if *is_async { 1 } else { 0 };
 
-                // Collect captures that resolve to variables in the outer scope.
                 let capture_names = closure_capture_names(params, body);
                 let captures: Vec<(String, Type)> = capture_names
                     .iter()
                     .filter_map(|name| self.lookup(name).map(|v| (name.clone(), v.ty.clone())))
                     .collect();
 
-                // Validate capture states before entering the closure scope.
                 if is_escaping {
                     for (name, ty) in &captures {
                         if let Some(v) = self.lookup(name) {
@@ -2246,8 +2060,6 @@ impl BorrowChecker {
 
                 self.push_scope();
 
-                // For escaping closures, re-declare non-Copy captures as owned locals in the
-                // closure scope so the body can use them freely after the move.
                 if is_escaping {
                     for (name, ty) in &captures {
                         if !ty.is_copy() {
@@ -2292,8 +2104,6 @@ impl BorrowChecker {
                 self.pop_scope();
                 self.async_depth = previous_async_depth;
 
-                // After the body is checked, invalidate non-Copy captures in the outer
-                // scope, they were moved into the closure's heap-allocated environment.
                 if is_escaping {
                     for (name, ty) in &captures {
                         if !ty.is_copy() {
@@ -2337,7 +2147,6 @@ impl BorrowChecker {
                 self.check_expr_read(end);
             }
 
-            // Literals and null are always fine
             ExprKind::StrLit(_)
             | ExprKind::RegexLit { .. }
             | ExprKind::IntLit(_)
@@ -2370,10 +2179,6 @@ impl BorrowChecker {
         let ExprKind::FieldAccess { object, field } = value.kind() else {
             return;
         };
-        // Without an annotation the binding takes the field's own type, which
-        // the interfaces this module sees can answer. Skipping every inferred
-        // declaration left `const alias = basket.items` untracked: two owners
-        // of one buffer.
         let field_type = field_move_path(value).and_then(|(root, path)| {
             self.lookup(&root)
                 .map(|var| var.ty.clone())
@@ -2384,14 +2189,9 @@ impl BorrowChecker {
             (Type::Infer, None) => return,
             (declared, _) => declared.clone(),
         };
-        // A `Copy` field is read, not moved: nothing is shared afterwards.
         if moved_type.is_copy() {
             return;
         }
-        // Child-process descriptors are computed capability getters. Each read
-        // retains the stream handle in the runtime, so it does not move a field
-        // out of the process handle and the returned stream may outlive this
-        // expression independently.
         if matches!(field.as_str(), "stdin" | "stdout" | "stderr")
             && matches!(
                 object.kind(),
@@ -2401,10 +2201,6 @@ impl BorrowChecker {
         {
             return;
         }
-        // `process.env.NAME` is not a field of a value either: every read asks
-        // the runtime for the variable and hands back a value of its own, so
-        // there is no owner left holding a moved-from field. Refusing it broke
-        // the first line of every project `tyrus new` generates.
         if let ExprKind::FieldAccess {
             object: env_object,
             field: env_field,
@@ -2416,26 +2212,16 @@ impl BorrowChecker {
                 return;
             }
         }
-        // `Status.Created` is an enum member, not a field of a value: the name
-        // on the left is a namespace, declared as a binding only so the member
-        // resolves. There is nothing to take ownership of, and no binding that
-        // could be left holding a moved-from value.
         if let ExprKind::Ident(name) = object.kind() {
             if self.lookup(name).is_none() || self.enum_namespaces.contains(name) {
                 return;
             }
         }
-        // A borrow of the field is the supported way to reach it, and it is
-        // already spelled with `&`, so it must not be caught here.
         if matches!(object.kind(), ExprKind::Borrow { .. }) {
             return;
         }
-        // A path of fields down to a binding of this function is a partial
-        // move: the binding keeps its other fields and loses this one.
         if let Some((root, path)) = field_move_path(value) {
             if self.lookup(&root).is_some() {
-                // A binding written with another type than the field's would
-                // need the value converted in place, which a move cannot do.
                 if let Some(field_type) = field_type.as_ref().filter(|field_type| {
                     !matches!(declared, Type::Infer) && *field_type != declared
                 }) {
@@ -2449,29 +2235,14 @@ impl BorrowChecker {
                 return;
             }
         }
-        // The whole path, not just its root: for `request.query.tag` the owner
-        // is `request.query`, and naming only `request` made the suggestion
-        // `request.tag`, a field that does not exist. A diagnostic that quotes
-        // back an expression the reader cannot paste is worse than one that
-        // quotes nothing.
         let owner = crate::ast::place_path(object)
             .or_else(|| crate::ast::place_root_ident(object).map(str::to_string))
             .unwrap_or_else(|| "the object".to_string());
-        // `owner` leads the message because the published range is found by
-        // looking up the first name it quotes, and the owner is the name that
-        // appears at the offending access.
-        //
-        // `copy()` rather than a spread, because the rule covers every non-Copy
-        // field and a spread is array syntax: suggesting it for a `string` field
-        // sent the reader to a syntax error. A borrow of the field would be the
-        // natural third suggestion, but `&{owner}.{field}` does not parse either:
-        // `&` takes a name, not a place expression.
         self.error(format!(
             "error: cannot move out of `{owner}`: taking ownership of field `{field}` would leave `{owner}` holding a value it no longer owns; use `{owner}.{field}` directly to work on it in place, `&{owner}.{field}` to borrow it, or `{owner}.{field}.copy()` for an independent value"
         ));
     }
 
-    /// Takes `path` out of the binding `root`, or reports why it cannot go.
     fn record_field_move(&mut self, root: &str, path: &str, object: &Expr, field: &str) {
         let owner = crate::ast::place_path(object).unwrap_or_else(|| root.to_string());
         let Some(var) = self.lookup(root) else {
@@ -2524,9 +2295,6 @@ impl BorrowChecker {
         }
     }
 
-    /// The first type along `path` from `ty` whose fields carry validation
-    /// rules: those rules describe the value as a whole, which a partial move
-    /// would break.
     fn validated_owner_on_path(&self, ty: &Type, path: &str) -> Option<String> {
         let segments = path.split('.').collect::<Vec<_>>();
         let mut current = ty.clone();
@@ -2547,7 +2315,6 @@ impl BorrowChecker {
         None
     }
 
-    /// The declared type of the field at `path` inside a value of type `ty`.
     fn field_type_on_path(&self, ty: &Type, path: &str) -> Option<Type> {
         let mut current = ty.clone();
         for segment in path.split('.') {
@@ -2574,7 +2341,6 @@ impl BorrowChecker {
         }
     }
 
-    /// Invalidates ownership of `src` if the type is non-Copy.
     fn maybe_move(&mut self, src: &str, _target_ty: &Type) {
         if self.is_captured_by_pending_finalizer(src) {
             self.error(format!(
@@ -2595,11 +2361,6 @@ impl BorrowChecker {
         }
     }
 
-    /// The `MutexGuard<T>` (or `MutexGuard<T>?` for `tryLock`) a `mutex.lock()`
-    /// / `mutex.tryLock()` call produces, resolved from `mutex`'s own
-    /// registered type, this pass has no general method-call return-type
-    /// inference, so `Mutex<T>`'s two methods are recognized by shape here
-    /// directly instead.
     fn mutex_guard_return_type(&self, expr: &Expr) -> Option<Type> {
         let ExprKind::MethodCall { object, method, .. } = expr.kind() else {
             return None;
@@ -2631,9 +2392,6 @@ impl BorrowChecker {
         })
     }
 
-    /// The `RwReadGuard<T>`/`RwWriteGuard<T>` (or their `?` shape for
-    /// `tryRead`/`tryWrite`) an `rwlock.read()`/`.write()`/`.tryRead()`/
-    /// `.tryWrite()` call produces. Mirrors `mutex_guard_return_type` exactly.
     fn rwlock_guard_return_type(&self, expr: &Expr) -> Option<Type> {
         let ExprKind::MethodCall { object, method, .. } = expr.kind() else {
             return None;
@@ -2670,10 +2428,6 @@ impl BorrowChecker {
         })
     }
 
-    /// The `SemaphorePermit` (or `SemaphorePermit?` for `tryAcquire`) a
-    /// `semaphore.acquire()`/`.tryAcquire()` call produces. Mirrors
-    /// `mutex_guard_return_type`, except `Semaphore` is `Type::Named` (no
-    /// type parameter), not `Type::Apply`.
     fn semaphore_permit_return_type(&self, expr: &Expr) -> Option<Type> {
         let ExprKind::MethodCall { object, method, .. } = expr.kind() else {
             return None;
@@ -2747,9 +2501,6 @@ fn transparent_borrow_type(ty: &Type) -> &Type {
     }
 }
 
-/// Returns true for array methods whose callbacks are consumed synchronously and
-/// never outlive the call, the closure environment can be stack-allocated and
-/// captures are borrowed rather than moved.
 fn is_sync_array_method(method: &str) -> bool {
     matches!(
         method,
@@ -2774,10 +2525,6 @@ fn is_sync_array_method(method: &str) -> bool {
     )
 }
 
-/// Whether control can continue from one switch clause into the next.
-///
-/// Nested loops and switches own their terminators, so only statements that
-/// unconditionally leave the current clause are considered here.
 fn switch_clause_falls_through(body: &[Stmt]) -> bool {
     for statement in body {
         let exits = match statement.kind() {
@@ -2816,13 +2563,6 @@ fn switch_clause_falls_through(body: &[Stmt]) -> bool {
     true
 }
 
-/// Collects the names of variables that a closure body captures from its
-/// enclosing scope: all identifiers referenced in `body` minus the closure's
-/// own parameters and locally declared variables.
-///
-/// Mirrors the equivalent analysis in `tyrus-codegen::helpers::closure_captures`
-/// but lives in `tyrus-core` so the borrow checker can use it without depending
-/// on the codegen crate.
 pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
     fn expr_refs(expr: &Expr, names: &mut HashSet<String>) {
         match expr.kind() {
@@ -2925,7 +2665,6 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                     expr_refs(initial, names);
                 }
             }
-            // Nested closures form their own capture boundary, they are opaque here.
             ExprKind::ArrowFn { .. } => {}
             ExprKind::If {
                 cond,
@@ -3099,51 +2838,6 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
     refs
 }
 
-// ── Non-lexical lifetimes ─────────────────────────────────────────────────────
-//
-// A borrow used to last until the closing brace of the block that held the
-// borrowing binding, because that is when `pop_scope` dropped the binding. That
-// rejects the shape below, which is well-formed: nothing reads `borrowed` after
-// the assignment, so nothing can observe the stale reference.
-//
-//     let name: string = "Ada";
-//     const borrowed: &string = &name;
-//     console.log(borrowed);
-//     name = "Grace";            // no live borrow here
-//
-// The lifetime a borrow actually needs ends at the last point its borrower is
-// mentioned. `last_mentions` computes that point per block, as a statement
-// index, and `expire_dead_borrows` releases the borrow once the index is past.
-//
-// The direction of the risk decides the shape of the walker below. Missing a
-// mention would end a borrow that is still live and *accept* unsound code, so
-// `mention_expr` and `mention_stmt` match every variant with no catch-all: a
-// node added to the AST fails the build rather than quietly widening what the
-// checker lets through. Counting something that is not a use is harmless in
-// comparison, it only keeps a borrow alive longer than it had to be.
-
-/// The statement index of the last mention of each name in a block.
-///
-/// A mention is any appearance of the name, not only a read: a write, a call, a
-/// rebinding and a capture inside a closure all count, because each one is a
-/// point where the borrow must still be intact.
-///
-/// Textual mentions alone are not enough, because a binding can carry a borrow
-/// past its own last mention. A closure is the case that matters:
-///
-/// ```text
-/// const held: &string = &title;
-/// const show = (): void => { console.log(held); };  // last mention of `held`
-/// title = "Grace";                                  // but `show` still holds it
-/// show();
-/// ```
-///
-/// So a statement that binds a value also creates a dependency: whatever it
-/// mentions stays live for at least as long as what it defines. Those edges are
-/// propagated to a fixed point below, which is why `held` above survives to the
-/// call at the end and the assignment is still rejected. The propagation only
-/// ever extends a lifetime, so an edge that is not a real capture costs a later
-/// release, never a missed one.
 fn last_mentions(stmts: &[Stmt]) -> HashMap<String, usize> {
     let mut last = HashMap::new();
     let mut carriers: Vec<(Vec<String>, Vec<String>)> = Vec::new();
@@ -3160,12 +2854,6 @@ fn last_mentions(stmts: &[Stmt]) -> HashMap<String, usize> {
         }
     }
 
-    // A `defer` body runs on the way out of the block, not where it is written,
-    // so every name it uses is live until the closing brace. Recording those
-    // mentions at the defer's own index would release a borrow the finalizer
-    // still reads, `defer { console.log(borrowed); }` followed by an
-    // assignment to the borrowed value would be accepted, and the finalizer
-    // would then read through a reference to something that had been replaced.
     if let Some(last_index) = stmts.len().checked_sub(1) {
         for stmt in stmts {
             if !matches!(stmt.kind(), StmtKind::Defer { .. }) {
@@ -3204,12 +2892,6 @@ fn last_mentions(stmts: &[Stmt]) -> HashMap<String, usize> {
     last
 }
 
-/// The names a statement binds a value into, for the dependency edges above.
-///
-/// Only the forms that store an expression's value are listed. A loop variable
-/// is deliberately absent: it is bound inside the loop's own block, where every
-/// mention already shares one index at this level, so an edge from it could
-/// only extend a lifetime with no case that needs it.
 fn defined_names(stmt: &Stmt, visit: &mut dyn FnMut(&str)) {
     match stmt.kind() {
         StmtKind::VarDecl { name, .. }
@@ -3225,9 +2907,6 @@ fn defined_names(stmt: &Stmt, visit: &mut dyn FnMut(&str)) {
         StmtKind::Return(_)
         | StmtKind::Break(_)
         | StmtKind::Continue
-        // A `defer` binds nothing. Its body only *reads*, and the reading is
-        // already counted as a mention at this statement's index, which is what
-        // keeps a borrow it uses alive until the scope closes.
         | StmtKind::Defer { .. }
         | StmtKind::Throw(_)
         | StmtKind::Expr(_)
@@ -3242,8 +2921,6 @@ fn defined_names(stmt: &Stmt, visit: &mut dyn FnMut(&str)) {
     }
 }
 
-/// The binding and the dotted field path of `expr`, when it is a chain of
-/// field accesses that starts at a name (`order.items`, `outer.inner.tag`).
 fn field_move_path(expr: &Expr) -> Option<(String, String)> {
     let mut segments = Vec::new();
     let mut current = expr;
@@ -3262,8 +2939,6 @@ fn field_move_path(expr: &Expr) -> Option<(String, String)> {
     }
 }
 
-/// Whether two field paths of one binding share storage: the same field, or
-/// one inside the other.
 fn paths_overlap(left: &str, right: &str) -> bool {
     left == right
         || left.starts_with(&format!("{right}."))

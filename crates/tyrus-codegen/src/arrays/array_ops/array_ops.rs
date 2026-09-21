@@ -1,14 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// A tuple seen as a contiguous run of elements, with no allocation.
-    ///
-    /// A uniform tuple is laid out as adjacent elements of a single type, so
-    /// spilling the value to a stack slot makes that slot *already* the element
-    /// pointer: the sequence operations walk it in place instead of copying it
-    /// into a heap array. Returns `None` when `expr` is not a tuple, so callers
-    /// fall through to the array path; a mixed tuple is an error, because its
-    /// union representation has no contiguous run to point at.
     pub(crate) fn tuple_slice(
         &mut self,
         expr: &Expr,
@@ -40,10 +32,6 @@ impl<'ctx> Codegen<'ctx> {
         }))
     }
 
-    /// Emits a `tyrus_array_slice[_owned_strings]` call copying `[start, end)`
-    /// from `array_slot` into `output`. Shared by `.slice()` and `.splitAt()`,
-    /// which both need the exact same clone-vs-byte-copy dispatch on element
-    /// type (see the comment on the `"slice"` arm of `emit_array_method`).
     pub(crate) fn emit_array_slice_into(
         &mut self,
         array_slot: PointerValue<'ctx>,
@@ -104,8 +92,6 @@ impl<'ctx> Codegen<'ctx> {
             .into_int_value())
     }
 
-    /// Rotate an array in place with three reversals. This emits no allocation
-    /// and uses only stack temporaries for indices and one element swap.
     pub(super) fn emit_array_rotate(
         &mut self,
         array_slot: PointerValue<'ctx>,

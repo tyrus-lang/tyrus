@@ -14,7 +14,6 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
-/// Opaque set handle shared with generated code through a raw pointer.
 pub struct TyrusSet {
     members: HashSet<Vec<u8>>,
     order: Vec<Vec<u8>>,
@@ -23,8 +22,6 @@ pub struct TyrusSet {
 }
 
 impl TyrusSet {
-    /// Canonical byte key for a value pointer: string content for `kind` 1, raw
-    /// bytes otherwise.
     unsafe fn key(&self, value: *const u8) -> Option<Vec<u8>> {
         if value.is_null() {
             return None;
@@ -38,8 +35,6 @@ impl TyrusSet {
     }
 }
 
-/// Allocates an empty set. `elem_size` is the native size of a value; `kind` is
-/// 1 for string values (hash by content) and 0 otherwise (hash by bytes).
 #[no_mangle]
 pub extern "C" fn tyrus_set_new(elem_size: usize, kind: i32) -> *mut TyrusSet {
     Box::into_raw(Box::new(TyrusSet {
@@ -50,7 +45,6 @@ pub extern "C" fn tyrus_set_new(elem_size: usize, kind: i32) -> *mut TyrusSet {
     }))
 }
 
-/// Inserts `value` if not already present (unique membership).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_set_add(set: *mut TyrusSet, value: *const u8) {
     let Some(set) = set.as_mut() else {
@@ -64,7 +58,6 @@ pub unsafe extern "C" fn tyrus_set_add(set: *mut TyrusSet, value: *const u8) {
     }
 }
 
-/// Whether `value` is present.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_set_has(set: *const TyrusSet, value: *const u8) -> bool {
     let Some(set) = set.as_ref() else {
@@ -76,7 +69,6 @@ pub unsafe extern "C" fn tyrus_set_has(set: *const TyrusSet, value: *const u8) -
     }
 }
 
-/// Removes `value`, returning whether it was present.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_set_delete(set: *mut TyrusSet, value: *const u8) -> bool {
     let Some(set) = set.as_mut() else {
@@ -93,15 +85,11 @@ pub unsafe extern "C" fn tyrus_set_delete(set: *mut TyrusSet, value: *const u8) 
     }
 }
 
-/// The number of elements.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_set_size(set: *const TyrusSet) -> usize {
     set.as_ref().map_or(0, |set| set.members.len())
 }
 
-/// Fills `output` with the elements in insertion order. For string sets the
-/// array holds freshly allocated C strings; otherwise it holds the raw value
-/// bytes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_set_values(set: *const TyrusSet, output: *mut TyrusArray) {
     let Some(output) = output.as_mut() else {
@@ -150,7 +138,6 @@ pub unsafe extern "C" fn tyrus_set_values(set: *const TyrusSet, output: *mut Tyr
     };
 }
 
-/// Releases a set allocated by `tyrus_set_new`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_set_free(set: *mut TyrusSet) {
     if !set.is_null() {
@@ -211,12 +198,8 @@ mod tests {
             tyrus_set_values(set, &mut array);
             assert_eq!(array.length, 2);
             let slots = array.data.cast::<TyrusString>();
-            // Insertion order is preserved.
             assert_eq!(text(&*slots).unwrap(), "alpha");
             assert_eq!(text(&*slots.add(1)).unwrap(), "beta");
-            // String-kind output owns one `CString` per slot (from
-            // `tyrus_set_values`'s `into_raw`), which must be reclaimed
-            // before the backing `malloc` buffer itself.
             for index in 0..array.length {
                 std::mem::replace(&mut *slots.add(index), TyrusString::null()).release();
             }

@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Runtime calls of the singly and doubly linked lists and of the `Trie` queries.
     pub(super) fn emit_linked_list_call(
         &mut self,
         target: &str,
@@ -10,7 +9,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let result = match target {
-            // LinkedList.new(element_size) -> *mut TyrusLinkedList
             tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
                 let elem_ty = element_type.ok_or_else(|| {
                     "error: cannot infer element type for `LinkedList`".to_string()
@@ -28,7 +26,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: linked_list_new did not return a value")?
             }
-            // LinkedList.pushFront(item) -> void
             tyrus_core::algorithm::LINKED_LIST_PUSH_FRONT_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `pushFront` expects 1 argument".into());
@@ -49,7 +46,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // LinkedList.pushBack(item) -> void
             tyrus_core::algorithm::LINKED_LIST_PUSH_BACK_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `pushBack` expects 1 argument".into());
@@ -69,7 +65,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // LinkedList.popFront() -> T?
             tyrus_core::algorithm::LINKED_LIST_POP_FRONT_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `popFront` expects 0 arguments".into());
@@ -97,7 +92,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "ll.pop_front")?
             }
-            // LinkedList.popBack() -> T?
             tyrus_core::algorithm::LINKED_LIST_POP_BACK_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `popBack` expects 0 arguments".into());
@@ -125,7 +119,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "ll.pop_back")?
             }
-            // LinkedList.front() -> T?
             tyrus_core::algorithm::LINKED_LIST_FRONT_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `front` expects 0 arguments".into());
@@ -153,7 +146,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "ll.front")?
             }
-            // LinkedList.back() -> T?
             tyrus_core::algorithm::LINKED_LIST_BACK_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `back` expects 0 arguments".into());
@@ -181,7 +173,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "ll.back")?
             }
-            // LinkedList.len() -> usize
             tyrus_core::algorithm::LINKED_LIST_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -199,7 +190,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: linked_list_len did not return a value")?
             }
-            // LinkedList.isEmpty() -> bool
             tyrus_core::algorithm::LINKED_LIST_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -217,7 +207,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: linked_list_is_empty did not return a value")?
             }
-            // LinkedList.clear() -> void
             tyrus_core::algorithm::LINKED_LIST_CLEAR_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `clear` expects 0 arguments".into());
@@ -230,7 +219,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // DoubleLinkedList.new(element_size) -> *mut TyrusDoubleLinkedList
             tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
                 let elem_ty = element_type.ok_or_else(|| {
                     "error: cannot infer element type for `DoubleLinkedList`".to_string()
@@ -248,7 +236,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: double_linked_list_new did not return a value")?
             }
-            // DoubleLinkedList.pushFront(item) -> void
             tyrus_core::algorithm::DOUBLE_LINKED_LIST_PUSH_FRONT_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `pushFront` expects 1 argument".into());
@@ -269,7 +256,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // DoubleLinkedList.pushBack(item) -> void
             tyrus_core::algorithm::DOUBLE_LINKED_LIST_PUSH_BACK_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `pushBack` expects 1 argument".into());
@@ -289,7 +275,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // DoubleLinkedList.popFront() -> T?
             tyrus_core::algorithm::DOUBLE_LINKED_LIST_POP_FRONT_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `popFront` expects 0 arguments".into());
@@ -317,7 +302,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "dll.pop_front")?
             }
-            // DoubleLinkedList.popBack() -> T?
             tyrus_core::algorithm::DOUBLE_LINKED_LIST_POP_BACK_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `popBack` expects 0 arguments".into());
@@ -345,7 +329,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "dll.pop_back")?
             }
-            // DoubleLinkedList.front() -> T?
             tyrus_core::algorithm::DOUBLE_LINKED_LIST_FRONT_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `front` expects 0 arguments".into());
@@ -373,7 +356,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "dll.front")?
             }
-            // DoubleLinkedList.back() -> T?
             tyrus_core::algorithm::DOUBLE_LINKED_LIST_BACK_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `back` expects 0 arguments".into());
@@ -401,7 +383,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "dll.back")?
             }
-            // DoubleLinkedList.len() -> usize
             tyrus_core::algorithm::DOUBLE_LINKED_LIST_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -419,7 +400,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: double_linked_list_len did not return a value")?
             }
-            // DoubleLinkedList.isEmpty() -> bool
             tyrus_core::algorithm::DOUBLE_LINKED_LIST_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -437,7 +417,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: double_linked_list_is_empty did not return a value")?
             }
-            // DoubleLinkedList.clear() -> void
             tyrus_core::algorithm::DOUBLE_LINKED_LIST_CLEAR_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `clear` expects 0 arguments".into());
@@ -450,7 +429,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // Trie.insert(word) -> void
             tyrus_core::algorithm::TRIE_INSERT_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `insert` expects 1 argument".into());
@@ -467,7 +445,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // Trie.search(word) -> bool
             tyrus_core::algorithm::TRIE_SEARCH_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `search` expects 1 argument".into());
@@ -486,7 +463,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: trie_search did not return a value")?
             }
-            // Trie.startsWith(prefix) -> bool
             tyrus_core::algorithm::TRIE_STARTS_WITH_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `startsWith` expects 1 argument".into());
@@ -505,7 +481,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: trie_starts_with did not return a value")?
             }
-            // Trie.len() -> usize
             tyrus_core::algorithm::TRIE_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -523,7 +498,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: trie_len did not return a value")?
             }
-            // Trie.isEmpty() -> bool
             tyrus_core::algorithm::TRIE_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -541,7 +515,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: trie_is_empty did not return a value")?
             }
-            // Trie.clear() -> void
             tyrus_core::algorithm::TRIE_CLEAR_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `clear` expects 0 arguments".into());

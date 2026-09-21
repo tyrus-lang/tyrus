@@ -1,5 +1,3 @@
-//! Shared definitions for the `tyrus:task` builtins.
-
 use crate::ast::{Type, TypeParam};
 
 pub const CANCEL_TARGET: &str = "__tyrus_task_cancel";
@@ -27,23 +25,12 @@ pub fn cancel_type() -> Type {
                 args: vec![Type::Generic("T".to_string())],
             },
             Type::Str,
-            // How long the work may spend unwinding before it is cut, in
-            // milliseconds. Omitted means it is never cut: cleanup that is
-            // still making progress is not something to interrupt by default,
-            // and the caller who has somewhere to be says so.
             Type::Optional(Box::new(Type::U64)),
         ],
         ret: Box::new(Type::Bool),
     }
 }
 
-/// `isCancelled(): boolean`, the answer a loop with no `await` in it has no
-/// other way to get.
-///
-/// Cancellation is cooperative: it arrives at a suspension point, so a task
-/// spending a long time computing never reaches one and cannot be stopped. That
-/// is a consequence of the design rather than a hole in it, and this is what
-/// lets such a loop check for itself and return.
 pub fn is_cancelled_type() -> Type {
     Type::Function {
         params: Vec::new(),
@@ -170,9 +157,6 @@ pub fn rwlock_type() -> Type {
     }
 }
 
-/// Unlike `Mutex<T>`/`RwLock<T>`, `Semaphore` protects no value of its own,
-/// it only limits concurrency, so it carries no type parameter and is a
-/// plain `Type::Function`, not a `Type::GenericFunction`.
 pub fn semaphore_type() -> Type {
     Type::Function {
         params: vec![Type::Usize],

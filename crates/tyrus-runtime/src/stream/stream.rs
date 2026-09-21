@@ -1,9 +1,3 @@
-//! Shared bounded queue for native stream adapters.
-//!
-//! The public stream types are capability-separated. This module provides the
-//! common storage and lifecycle beneath those handles without tying it to HTTP,
-//! TCP, compression, or any other producer.
-
 #![allow(
     dead_code,
     reason = "the shared core is wired into native adapters in the next streaming phase"
@@ -135,9 +129,6 @@ impl<T> SharedStream<T> {
         }
     }
 
-    /// Resolves once nothing will read this queue again, because its reader
-    /// closed or the queue failed. A writer that is waiting on its own source
-    /// uses this to stop without first producing a chunk nobody consumes.
     async fn wait_for_reader_gone(&self) {
         loop {
             let notified = self.writable.notified();
@@ -668,9 +659,6 @@ pub(crate) fn close_owned_byte_stream(stream: &Arc<TyrusReadableStream>) {
     stream.inner.close();
 }
 
-/// Writes a byte chunk to an already-owned writable handle, split into pieces
-/// no larger than `piece_bytes` so a chunk above the queue capacity is carried
-/// rather than refused.
 pub(crate) async fn write_owned_byte_stream(
     stream: &Arc<TyrusWritableStream>,
     bytes: Vec<u8>,
@@ -689,19 +677,14 @@ pub(crate) async fn write_owned_byte_stream(
     Ok(())
 }
 
-/// Ends an owned writable side normally: its reader sees the end of data.
 pub(crate) fn close_owned_writable_stream(stream: &Arc<TyrusWritableStream>) {
     stream.inner.close();
 }
 
-/// Ends an owned writable side with a failure. Dropping the handle would look
-/// like a normal end of data, which a transform would finish into a complete
-/// but truncated output.
 pub(crate) fn fail_owned_writable_stream(stream: &Arc<TyrusWritableStream>) {
     stream.inner.shared.fail(StreamError::SOURCE_FAILED);
 }
 
-/// Resolves once the reader of an owned writable side is gone or failed.
 pub(crate) async fn owned_writable_reader_gone(stream: &Arc<TyrusWritableStream>) {
     stream.inner.shared.wait_for_reader_gone().await;
 }
@@ -713,19 +696,11 @@ impl TyrusTransformStream {
     }
 }
 
-/// A byte-to-byte transformation driven by the pump of a byte transform
-/// stream. It may produce any number of bytes per input chunk, including none,
-/// and a final tail once the input ends.
 pub(crate) trait ByteTransform: Send + 'static {
     fn transform(&mut self, chunk: &[u8]) -> std::io::Result<Vec<u8>>;
     fn finish(self: Box<Self>) -> std::io::Result<Vec<u8>>;
 }
 
-/// Composes a `TransformStream<u8[], u8[]>` from the two existing byte
-/// adapters and one pump task. Both sides are bounded by `capacity_bytes`, so
-/// a slow output reader stops the pump, which stops draining the input, which
-/// makes the input writer wait: backpressure crosses the transform. Output
-/// larger than the capacity is split into pieces instead of refused.
 pub(crate) fn byte_transform_stream(
     capacity_bytes: usize,
     transform: Box<dyn ByteTransform>,
@@ -766,9 +741,6 @@ async fn pump_byte_transform(
     piece_bytes: usize,
 ) {
     loop {
-        // An idle input must not hide a closed output: without this branch a
-        // client that disconnects while the source is quiet would keep the
-        // source's producer writing into a transform nobody reads.
         let next = tokio::select! {
             next = consumer.read() => next,
             () = producer.writable.shared.wait_for_reader_gone() => {
@@ -817,8 +789,6 @@ async fn pump_byte_transform(
                 return;
             }
             Err(_) => {
-                // A failed input must reach the output as a failure, never as
-                // a clean end that would finish a truncated result.
                 producer.fail();
                 return;
             }
@@ -865,11 +835,6 @@ fn record_first_failure(slot: &mut u8, error: u8) -> bool {
     }
 }
 
-/// Creates the two capability handles backed by one bounded queue.
-///
-/// This constructor is the internal adapter boundary. Public modules such as
-/// filesystem and HTTP return one or both handles rather than exposing a
-/// standalone stream constructor to Tyrus programs.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_stream_new(capacity_bytes: usize, out: *mut TyrusStreamPair) {
     let (readable, writable, _controller) = bounded_stream(capacity_bytes.max(1));
@@ -1553,8 +1518,6 @@ mod tests {
         }
     }
 
-    /// Emits the input only every second chunk, joined, and whatever is left
-    /// at the end, so input and output chunk counts differ.
     struct PairingTransform {
         held: Vec<u8>,
     }
@@ -1633,8 +1596,6 @@ mod tests {
         let (readable, writable) = transform.sides();
         drop(transform);
         close_owned_byte_stream(&readable);
-        // No chunk is written first: the pump must notice the closed output
-        // while it is waiting on the input.
         tokio::time::timeout(
             Duration::from_secs(5),
             owned_writable_reader_gone(&writable),

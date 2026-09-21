@@ -141,8 +141,6 @@ fn decode_float(s: &str) -> Result<FloatLiteral, ()> {
             return Err(());
         }
     }
-    // The source text travels with the value so an `f128` literal keeps the
-    // precision `f64` cannot hold; see `FloatLiteral`.
     Ok(FloatLiteral::new(value, s))
 }
 
@@ -331,11 +329,8 @@ fn is_float_literal_shape(s: &str) -> bool {
             .is_some_and(|character| character.is_ascii_digit())
 }
 
-/// All tokens recognized by the tyrus lexer.
-/// Keywords are matched before the generic Ident rule.
 #[derive(Logos, Debug, PartialEq, Clone)]
 pub enum Token {
-    // ── Keywords ────────────────────────────────────────────────────────────
     #[token("const")]
     Const,
 
@@ -462,7 +457,6 @@ pub enum Token {
     #[token("None")]
     None,
 
-    // ── Types ────────────────────────────────────────────────────────────────
     #[token("i8")]
     TyI8,
 
@@ -532,7 +526,6 @@ pub enum Token {
     #[token("readonly")]
     Readonly,
 
-    // ── Literals ─────────────────────────────────────────────────────────────
     #[regex(r"(?:[0-9](?:_?[0-9])*\.[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9](?:_?[0-9])*)?|[0-9](?:_?[0-9])*[eE][+-]?[0-9](?:_?[0-9])*|[0-9](?:_?[0-9])*)[dD]", |lex| decode_decimal(lex.slice()))]
     DecimalLit(DecimalLiteral),
 
@@ -581,11 +574,9 @@ pub enum Token {
     #[token("false")]
     False,
 
-    // ── Identifiers ──────────────────────────────────────────────────────────
     #[regex(r"[a-zA-Z_][a-zA-Z0-9_]*", |lex| lex.slice().to_string())]
     Ident(String),
 
-    // ── Operators ────────────────────────────────────────────────────────────
     #[token("===")]
     EqEqEq,
 
@@ -631,9 +622,6 @@ pub enum Token {
     #[token("|=")]
     PipeEq,
 
-    // Pipeline operator: `left |> right` injects `left` as the first argument
-    // of the call on the right. Longer than `|`, `||`, `|=`; logos picks it by
-    // maximal munch.
     #[token("|>")]
     PipeOperator,
 
@@ -697,11 +685,9 @@ pub enum Token {
     #[token("not")]
     Bang,
 
-    // ── Borrow / reference ───────────────────────────────────────────────────
     #[token("&")]
     Ampersand,
 
-    // ── Bitwise ───────────────────────────────────────────────────────────────
     #[token("|")]
     Pipe,
 
@@ -720,7 +706,6 @@ pub enum Token {
     #[token(">>>")]
     UShr,
 
-    // ── Punctuation ──────────────────────────────────────────────────────────
     #[token("...")]
     Ellipsis,
 
@@ -772,7 +757,6 @@ pub enum Token {
     #[token("]")]
     RBracket,
 
-    // ── Skipped ──────────────────────────────────────────────────────────────
     #[regex(r"//[^\n]*", logos::skip, allow_greedy = true)]
     LineComment,
 
@@ -811,12 +795,6 @@ fn scan_multiline_string_literal(source: &str, start: usize) -> Option<(Token, u
     None
 }
 
-/// Dedents the raw text captured between a `"""` opening and closing
-/// delimiter. The line directly before the closing delimiter is never part
-/// of the string's content: it only carries the indentation (the dedent
-/// margin) that gets stripped from every other line. That margin is read
-/// from `raw` itself, not from the closing delimiter's position in the
-/// surrounding source, so trailing code after the string cannot skew it.
 fn dedent_multiline_raw(raw: &str) -> String {
     let (body, closing_line) = match raw.rfind('\n') {
         Some(idx) => (&raw[..idx], &raw[idx + 1..]),

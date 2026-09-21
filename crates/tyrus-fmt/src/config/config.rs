@@ -13,7 +13,6 @@ pub enum IndentStyle {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum QuoteStyle {
-    /// Keep the delimiter and escapes exactly as written in the source.
     Off,
     Single,
     #[default]
@@ -23,7 +22,6 @@ pub enum QuoteStyle {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BraceStyle {
-    /// Preserve each source block and continuation keyword layout.
     Off,
     #[default]
     SameLine,
@@ -33,7 +31,6 @@ pub enum BraceStyle {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LiteralExpand {
-    /// Never expand the literal, even when it exceeds the configured line width.
     Off,
     #[default]
     Simple,
@@ -51,7 +48,6 @@ pub enum BlankLines {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PipelineChainLayout {
-    /// Preserve whether each source chain was inline or multi-line.
     Off,
     #[default]
     LineByLine,
@@ -153,8 +149,6 @@ impl Config {
     }
 }
 
-/// Serialize a `Config` to four-space-indented JSON, matching the layout the
-/// rest of the toolchain writes (`to_pretty_json` in the CLI).
 fn to_pretty_json(config: &Config) -> String {
     let mut buffer = Vec::new();
     let formatter = serde_json::ser::PrettyFormatter::with_indent(b"    ");
@@ -167,16 +161,10 @@ fn to_pretty_json(config: &Config) -> String {
     out
 }
 
-/// The default `tyrus-fmt.json` document. Used by `tyrus new` and
-/// `tyrus fmt --default`.
 pub fn default_config_json() -> String {
     to_pretty_json(&Config::default())
 }
 
-/// Merge `existing` (the current `tyrus-fmt.json`) with the defaults: every key
-/// already present keeps its value, and any missing key is filled with its
-/// default. Used by `tyrus fmt --init`. Invalid keys/values are reported as an
-/// error rather than silently dropped.
 pub fn merge_config_json(existing: &str) -> Result<String, String> {
     let merged: Config = serde_json::from_str(existing)
         .map_err(|error| format!("invalid tyrus-fmt.json: {error}"))?;
@@ -217,13 +205,10 @@ mod tests {
     fn merge_keeps_existing_and_adds_missing() {
         let existing = "{\n    \"line_width\": 100,\n    \"quote_style\": \"single\"\n}\n";
         let merged = merge_config_json(existing).unwrap();
-        // Existing values are kept...
         assert!(merged.contains("\"line_width\": 100"));
         assert!(merged.contains("\"quote_style\": \"single\""));
-        // ...and every other key is present with its default.
         assert!(merged.contains("\"brace_style\": \"same-line\""));
         assert!(merged.contains("\"blank_lines_around_decorations\": true"));
-        // Full canonical key order is preserved.
         assert_eq!(merged.lines().count(), DEFAULT_JSON.lines().count());
     }
 

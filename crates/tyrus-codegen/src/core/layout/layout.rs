@@ -1,14 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Create the LLVM struct type for a tagged union.
-    ///
-    /// LLVM spells the tag byte as `i8`; it is used as an unsigned internal
-    /// tag. The payload is opaque, word-aligned storage large enough for every
-    /// variant. Using the largest variant's structural type here is unsound:
-    /// bytes that are padding for that variant can hold live fields of a
-    /// smaller, differently laid-out variant, and LLVM may replace those bytes
-    /// with `undef` when the aggregate crosses a call, return, or phi.
     pub(crate) fn union_llvm_type(&self, variants: &[Type]) -> StructType<'ctx> {
         self.context.struct_type(
             &[
@@ -19,15 +11,6 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
-    /// Declares a union payload access with the alignment the payload really
-    /// has.
-    ///
-    /// The payload is an array of `i64` words, so it is only guaranteed an
-    /// 8-byte alignment. A variant stored through a pointer cast otherwise
-    /// inherits its own type's alignment: `f128` and `i128` ask for 16, and a
-    /// `store fp128 ..., align 16` into a slot aligned to 8 was emitted as an
-    /// aligned SSE move that faulted whenever the slot landed on an odd
-    /// multiple of 8 (`const value: string | f128 = x;` crashed outright).
     pub(super) fn align_to_union_payload(
         instruction: inkwell::values::InstructionValue<'ctx>,
     ) -> Result<(), String> {
@@ -36,13 +19,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| format!("union payload alignment: {error}"))
     }
 
-    /// A field type's `(alignment, size)` in bytes, as far as it can be known
-    /// without asking LLVM for a layout that may not exist yet.
-    ///
-    /// This only has to rank fields, never to predict the final struct size, so
-    /// an aggregate it cannot see through is treated as pointer-aligned. A type
-    /// it gets wrong costs some padding; it cannot cost correctness, because
-    /// every reader takes the order from the same list this produces.
     pub(super) fn layout_weight(&self, ty: &Type, seen: &mut HashSet<String>) -> (u32, u32) {
         let resolved = self.resolve_type(ty);
         let pointer = (8, 8);
@@ -52,9 +28,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::I32 | Type::U32 | Type::F32 | Type::Char => (4, 4),
             Type::I64 | Type::U64 | Type::F64 | Type::Isize | Type::Usize => (8, 8),
             Type::I128 | Type::U128 | Type::F128 => (16, 16),
-            // `{ i128, i32 }`, so the wide member sets the alignment.
             Type::Decimal => (16, 32),
-            // `{ ptr, len, cap }` and the sixteen-byte string representation.
             Type::Array(_) => (8, 24),
             Type::Str | Type::Regex => (8, 16),
             Type::Range(element) => {
@@ -73,9 +47,6 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Object(fields) => self.aggregate_weight(&fields.clone(), seen),
             Type::Named(name) => {
-                // A cycle can only run through a pointer, and a pointer is where
-                // the recursion stops anyway, but guard it so a malformed
-                // program cannot spin here.
                 if !seen.insert(name.clone()) {
                     return pointer;
                 }
@@ -122,7 +93,6 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .into(),
             Type::Bool => self.context.bool_type().into(),
-            // A Unicode scalar value fits in 32 bits, like Rust's `char`.
             Type::Char => self.context.i32_type().into(),
             Type::Apply { name, args }
                 if matches!(
@@ -182,7 +152,6 @@ impl<'ctx> Codegen<'ctx> {
                         .ptr_type(inkwell::AddressSpace::default())
                         .into();
                 }
-                // Algebraic enum: generate a tagged union struct.
                 if let Some(enum_info) = self.enums.get(name) {
                     if enum_info.is_algebraic {
                         return self.enum_llvm_type(name, enum_info);
@@ -221,15 +190,11 @@ impl<'ctx> Codegen<'ctx> {
                     false,
                 )
                 .into(),
-            // A `string` is the sixteen-byte representation; `Regex` shares it,
-            // because a pattern is text. An `Optional` is still a pointer to a
-            // box, whatever it boxes.
             Type::Str | Type::Regex => self.string_type().into(),
             Type::Optional(_) | Type::Generic(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
-            // A dynamic map or set is an opaque runtime handle (a single pointer).
             Type::Map(_, _)
             | Type::Set(_)
             | Type::BinaryHeap(_)
@@ -262,8 +227,6 @@ impl<'ctx> Codegen<'ctx> {
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
-            // A Range is a Copy, stack-only `{ start, end, inclusive }` struct,
-            // no heap, no ownership, no runtime handle.
             Type::Range(element) => {
                 let element = self.llvm_type(element);
                 self.context
@@ -298,14 +261,11 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Generate the LLVM type for an algebraic enum (tagged union).
-    /// The layout is: { i8 tag, [largest_variant_size x i8] payload }
     pub(super) fn enum_llvm_type(
         &self,
         _name: &str,
         enum_info: &tyrus_core::ast::ResolvedEnum,
     ) -> BasicTypeEnum<'ctx> {
-        // Find the largest variant payload size.
         let mut max_payload_size = 0;
         for member_kind in &enum_info.member_kinds {
             match member_kind {
@@ -327,9 +287,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // Tag is i8 (up to 256 variants).
         let tag_ty = self.context.i8_type();
-        // Payload is an array of i8 bytes (aligned to the largest variant).
         let payload_ty = self.context.i8_type().array_type(max_payload_size as u32);
 
         self.context
@@ -350,7 +308,6 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Usize
             | Type::Optional(_)
             | Type::Generic(_) => (8, 8),
-            // Pointer plus both lengths, in two registers.
             Type::Str | Type::Regex => (16, 8),
             Type::I128 | Type::U128 | Type::F128 => (16, 16),
             Type::Decimal => (32, 16),
@@ -454,11 +411,6 @@ impl<'ctx> Codegen<'ctx> {
         (align_to(size, aggregate_align), aggregate_align)
     }
 
-    /// Whether a catch binding's type is one this module can lay out.
-    ///
-    /// An interface that is not registered here belongs to the refusal path in
-    /// `emit_async_error_binding`, which names it; asking `llvm_type` for it
-    /// panics instead.
     pub(super) fn catch_binding_has_a_layout(&self, ty: &Type) -> bool {
         let resolved = self.resolve_type(ty);
         match transparent_codegen_type(&resolved) {

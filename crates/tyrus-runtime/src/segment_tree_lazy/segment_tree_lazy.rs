@@ -1,23 +1,9 @@
-//! Native Lazy Segment Tree (range sum with lazy propagation) runtime for
-//! `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusSegmentTreeLazy`
-//! allocations. `updateRange` and `query` ranges must be within `[0, n]` with
-//! `from <= to`; anything else aborts through `tyrus_panic`.
-//!
-//! Ranges follow the reference implementation: `query(from, to)` returns the
-//! sum over the half-open interval `[from, to)`, and `updateRange(from, to,
-//! delta)` adds `delta` to every element in `[from, to)`.
-
 use crate::tyrus_panic;
 
 fn out_of_bounds_range() -> ! {
     unsafe { tyrus_panic(c"tyrus runtime error: SegmentTreeLazy range is out of bounds".as_ptr()) }
 }
 
-/// Opaque lazy segment tree handle shared with generated code through a raw pointer.
 pub struct TyrusSegmentTreeLazy {
     size: usize,
     tree: Vec<i32>,
@@ -94,8 +80,6 @@ pub unsafe extern "C" fn tyrus_segment_tree_lazy_new(
     data: *const i32,
     length: usize,
 ) -> *mut TyrusSegmentTreeLazy {
-    // The reference builds `4 * n` arrays. A one-element sentinel keeps both
-    // trees indexable when `length == 0` so `query(0, 0)` can return 0.
     let capacity = match length.checked_mul(4).map(|capacity| capacity.max(1)) {
         Some(capacity) => capacity,
         None => out_of_bounds_range(),

@@ -613,8 +613,6 @@ pub(super) fn warns_about_a_loop_in_an_async_function_that_never_yields() {
 
 #[test]
 pub(super) fn an_async_return_literal_missing_a_field_names_the_field() {
-    // The same `E2741` a synchronous `return` reports, instead of a bare
-    // mismatch that does not say which field is absent.
     assert_error(
         "async function reason(): Promise<Error> { return { message: \"async failure\" }; }",
         "E2741",

@@ -1,5 +1,3 @@
-//! Document storage, semantic analysis, and workspace symbol indexing.
-
 use super::*;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::ast::StmtKind;
@@ -112,26 +110,17 @@ fn function_throws_from_source(source: &str, name: &str) -> Option<Vec<Type>> {
     Some(effects)
 }
 
-/// Whether `uri` is the project's entry module (`src/main.tyr`, found by
-/// walking up to the nearest `tyrus.json`). Only there does the compiler's
-/// `main` signature rule (E0580/E0601) apply, and it must be computed per
-/// document rather than assumed, so the editor flags a broken `main` exactly
-/// where the CLI does instead of staying silent until `tyrus build`.
 pub(super) fn is_entry_point_uri(uri: &Url) -> bool {
     uri.to_file_path()
         .is_ok_and(|path| tyrus_core::project::is_entry_module(&path))
 }
 
-/// Feature flags mirrored by the editor client from its own settings through
-/// `initializationOptions`. Each flag gates a capability advertised in
-/// `initialize`, so toggling one requires restarting the language server.
 pub(super) struct InitializationOptions {
     pub(super) format_enable: bool,
     pub(super) code_lens_quick_fixes_enable: bool,
 }
 
 impl InitializationOptions {
-    /// Missing or non-boolean values keep every feature enabled.
     pub(super) fn parse(options: &Option<serde_json::Value>) -> Self {
         let flag = |key: &str| {
             options
@@ -147,11 +136,9 @@ impl InitializationOptions {
     }
 }
 
-/// A resolved interface, shared by hover and completion.
 pub(super) struct InterfaceInfo {
     pub name: String,
     pub fields: Vec<Field>,
-    /// `file://…#L<line>` link to the declaration.
     pub link: String,
     pub documentation: Option<DocComment>,
 }
@@ -188,7 +175,6 @@ impl Backend {
             .map(|state| state.schema.clone())
     }
 
-    /// Whether `uri` is the env file configured in tyrus.json.
     pub(super) async fn is_env_document(&self, uri: &Url) -> bool {
         self.env_config
             .read()
@@ -197,10 +183,6 @@ impl Backend {
             .is_some_and(|config| &config.uri == uri)
     }
 
-    /// Handle an edit to the configured env document: re-parse the live buffer,
-    /// publish the env file's own diagnostics, refresh the shared schema so open
-    /// `.tyr` documents re-type `process.env`, and keep the `.env.example`
-    /// mirror in sync. Falls back to disk-based reload when the buffer is gone.
     pub(super) async fn reload_env_from_buffer(&self, uri: &Url, source: &str) {
         let Some(config) = self.env_config.read().await.clone() else {
             return;
@@ -238,9 +220,6 @@ impl Backend {
         self.reanalyze_open_documents().await;
     }
 
-    /// Re-publish analysis for every open `.tyr` document (used after the env
-    /// schema changes). Non-tyrus documents (`.env`, `.env.example`, ...) are
-    /// never analyzed as tyrus source.
     pub(super) async fn reanalyze_open_documents(&self) {
         let documents = self.documents.read().await.clone();
         for (uri, source) in documents {
@@ -251,10 +230,6 @@ impl Backend {
         }
     }
 
-    /// (Re)load the env schema from `security.envFile` in the workspace's
-    /// tyrus.json, keep the `.env.example` mirror in sync, and publish the
-    /// schema's own diagnostics against the `.env` document (clearing stale
-    /// ones when the file moves or the setting is removed).
     pub(super) async fn reload_env(&self) {
         let previous_uri = self
             .env_state
@@ -273,8 +248,6 @@ impl Backend {
             .and_then(|root| Url::from_file_path(root.join("tyrus.json")).ok());
         if let Some(root) = root {
             if let Ok(config) = tyrus_core::project::load_project(&root) {
-                // Track the configured env file even when it is missing, so the
-                // editor still treats it as an env document.
                 if let Some(env_file) = config
                     .security
                     .as_ref()
@@ -345,9 +318,6 @@ impl Backend {
         fs::read_to_string(uri.to_file_path().ok()?).ok()
     }
 
-    /// Analyze a document resolving its imports, so interface/type imports are
-    /// known to the type checker (suppresses spurious W0001/E0308 and yields
-    /// correct inferred types). Used by diagnostics, hover, and semantic tokens.
     pub(super) async fn analyze_document(&self, uri: &Url, source: &str) -> DocumentAnalysis {
         let env_schema = self.env_schema().await;
         let entry_point = is_entry_point_uri(uri);
@@ -430,8 +400,6 @@ impl Backend {
                 .iter()
                 .map(|diagnostic| lint_diagnostic_to_lsp(source, diagnostic)),
         );
-        // Keep the last published set so diagnostic-less requests (code lens)
-        // serve the same picture the client displays.
         self.published_diagnostics
             .write()
             .await
@@ -511,8 +479,6 @@ impl Backend {
                 .unwrap_or_else(|| import.declaration.clone());
             let imported = import.imported_name.as_deref().unwrap_or(&import.name);
             if source.starts_with("tyrus:") {
-                // Only a test file may import the test framework; the module
-                // arms a runner that executes when the program exits.
                 if source == tyrus_core::test::MODULE
                     && !tyrus_core::test::is_test_file(&document_path)
                 {
@@ -579,11 +545,6 @@ impl Backend {
                     {
                         import_enums.insert(import.name.clone(), enum_info);
                     }
-                    // A native module's exported object type (e.g. temporal's
-                    // `Duration`, `PlainDate`) carries field info the type
-                    // checker needs to recognize the name in annotations,
-                    // without it, `check_type_name` sees no interface/alias
-                    // for the name and raises a spurious E0412.
                     if let Some((_, Some(fields), _)) =
                         tyrus_core::module_loader::native_export_info(source, imported)
                     {
@@ -867,9 +828,6 @@ impl Backend {
         candidates
     }
 
-    /// Resolve an interface symbol (declared locally or imported) to its name,
-    /// fields, definition link, and doc-comment. Returns `None` when the symbol
-    /// is not an interface. Shared by hover and completion so both agree.
     pub(super) async fn interface_info(
         &self,
         document_uri: &Url,
@@ -913,9 +871,6 @@ impl Backend {
         None
     }
 
-    /// The object fields of a symbol usable as an object literal's type, an
-    /// interface, a `type` alias to an object, or an import resolving to either.
-    /// Returns `None` for anything else.
     pub(super) async fn object_type_fields(
         &self,
         document_uri: &Url,
@@ -944,7 +899,6 @@ impl Backend {
         None
     }
 
-    /// The full-declaration hover/completion markdown for an interface symbol.
     pub(super) async fn interface_markdown(
         &self,
         document_uri: &Url,
@@ -1065,10 +1019,6 @@ impl Backend {
         })
     }
 
-    /// The project directory that owns `uri`: the nearest ancestor with an
-    /// `tyrus.json`, else the editor's workspace root, else the file's own
-    /// directory. Scoping project-wide scans to the `tyrus.json` project keeps
-    /// them precise in a monorepo. `None` only when the file has no path.
     pub(super) async fn project_root_for(&self, uri: &Url) -> Option<PathBuf> {
         if let Ok(path) = uri.to_file_path() {
             if let Some(root) = nearest_project_root(&path) {
@@ -1082,10 +1032,6 @@ impl Backend {
         self.workspace_root.read().await.clone()
     }
 
-    /// Resolves the symbol under the cursor to a project-wide identity
-    /// `(defining file, exported name)` when it is exported or imported. Returns
-    /// `None` for a local symbol (whose references never leave the file) and for
-    /// native `tyrus:` imports (not user-renameable).
     pub(super) async fn resolve_symbol_target(
         &self,
         uri: &Url,
@@ -1111,12 +1057,6 @@ impl Backend {
         None
     }
 
-    /// Project-wide occurrences of the exported symbol `(defining_uri, name)`,
-    /// grouped by file. In the defining file: the declaration and its local
-    /// uses. In an importer: the imported specifier (the `foo` in
-    /// `import { foo as bar }`) plus, unless `rename` splits an alias, the local
-    /// uses. When `rename` is true an aliased importer contributes only the
-    /// specifier, so the alias `bar` and its uses keep their name.
     pub(super) async fn cross_file_occurrences(
         &self,
         defining_uri: &Url,
@@ -1161,13 +1101,6 @@ impl Backend {
             .await
     }
 
-    /// Signature help for one call, given the name of its receiver when the
-    /// call is a method on a plain binding.
-    ///
-    /// The receiver is consulted first and only for the `tyrus:task` types,
-    /// which is what closes the `join` collision: `handle.join()` and
-    /// `array.join(separator)` are one name for two signatures, and the
-    /// name-only dispatch below has to keep answering for the array.
     pub(super) async fn call_signature_with_receiver(
         &self,
         document_uri: &Url,
@@ -1312,7 +1245,6 @@ pub(super) fn native_crypto_call_signature(
     })
 }
 
-/// The resolved type of a plain binding, as the analysis recorded it.
 fn receiver_semantic_type(analysis: &DocumentAnalysis, receiver: &str) -> Option<Type> {
     analysis
         .symbols
@@ -1321,13 +1253,6 @@ fn receiver_semantic_type(analysis: &DocumentAnalysis, receiver: &str) -> Option
         .and_then(|symbol| symbol.semantic_type.clone())
 }
 
-/// Signature help for an instance method of a `tyrus:task` type.
-///
-/// The signatures are not written again here: they are read off the same
-/// completion items the editor already shows for that receiver, so a method
-/// cannot end up documented one way in completion and another in signature
-/// help. `detail` is the rendered signature (`(value: T) => Promise<void>`),
-/// and the parameter names come straight out of its parameter list.
 pub(super) fn tasks_instance_call_signature(
     receiver: &Type,
     method: &str,
@@ -1391,11 +1316,6 @@ fn automatic_data_static_call_signature(
     })
 }
 
-/// Whether `ty` is one of the types `tyrus:task` introduces.
-///
-/// `Promise<T>` is deliberately absent: its methods already have entries in
-/// [`native_promise_call_signature`], and `JoinHandle<T>` is the type whose
-/// method names collide with something else.
 fn is_tasks_native_type(ty: &Type) -> bool {
     match ty {
         Type::Apply { name, args } if args.len() == 1 => matches!(
@@ -1407,8 +1327,6 @@ fn is_tasks_native_type(ty: &Type) -> bool {
     }
 }
 
-/// The parameter names in a rendered signature such as
-/// `(value: T, retries: i32) => Promise<void>`.
 pub(super) fn signature_parameter_names(detail: &str) -> Vec<String> {
     let Some(open) = detail.find('(') else {
         return Vec::new();
@@ -1453,12 +1371,6 @@ pub(super) fn native_promise_call_signature(callee: &str) -> Option<CallSignatur
             vec!["onFinally"],
             "(onFinally: () => void | Promise<void>) => Promise<T>",
         ),
-        // `JoinHandle<T>.join()` deliberately has no entry here: this
-        // dispatch is name-only, with no receiver-type check, and `join` is
-        // already `Array.prototype.join(separator?)`'s name. Adding it would
-        // make every `array.join(...)` call show the wrong signature.
-        // Signature help for `JoinHandle.join()` needs the call-site's
-        // receiver type, which `call_signature` does not have access to yet.
         _ => return None,
     };
     Some(CallSignature {
@@ -1671,14 +1583,9 @@ pub(super) fn object_interface_help(
     })
 }
 
-/// Builds an `E3083` diagnostic anchored on the `envFile` string in
-/// tyrus.json when the configured env file cannot be found. Returns `None` when
-/// the JSON cannot be read or the string cannot be located.
 pub(super) fn env_file_missing_diagnostic(root: &Path, message: &str) -> Option<Diagnostic> {
     let config_path = root.join("tyrus.json");
     let source = fs::read_to_string(&config_path).ok()?;
-    // Anchor on the `"envFile"` value string so the squiggle points at the
-    // offending path rather than the whole file.
     let key = source.find("\"envFile\"")?;
     let colon = source[key..].find(':')? + key;
     let value_start = source[colon + 1..].find('"')? + colon + 2;
@@ -1697,9 +1604,6 @@ pub(super) fn env_file_missing_diagnostic(root: &Path, message: &str) -> Option<
     })
 }
 
-/// Analysis diagnostics that a `tyrus-lint` rule re-surfaces. The editor would
-/// otherwise show them twice (once from the compiler analysis, once from lint),
-/// so they are dropped from the analysis set and published only via lint.
 pub(super) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic) -> bool {
     diagnostic.code == tyrus_core::definite_assignment::USE_BEFORE_ASSIGN
         || (diagnostic.code == tyrus_core::definite_assignment::NEVER_ASSIGNED
@@ -1708,7 +1612,6 @@ pub(super) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic)
                 .contains("declared but never assigned a value"))
 }
 
-/// The fields of the interface `name` that `analysis` exports, if it does.
 fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<Vec<Field>> {
     analysis
         .symbols

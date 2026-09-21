@@ -1,17 +1,3 @@
-//! IR snapshot harness for the structural refactor.
-//!
-//! Compiles a fixed corpus to unoptimized `.ll`, one file per program, so that
-//! pure code movement can be proven to leave the generated code untouched. The
-//! test is ignored by default and driven by `scripts/refactor-baseline`; see
-//! `../tyrus-roadmaps/refactor.md`.
-//!
-//! Inputs:
-//!   TYRUS_IR_SNAPSHOT_ENTRIES         file with one entry point path per line
-//!   TYRUS_IR_SNAPSHOT_OUT             directory the `.ll` files are written to
-//!   TYRUS_IR_SNAPSHOT_ALLOW_FAILURES  set to keep going when a program does
-//!                                     not compile, used once to select which
-//!                                     corpus programs build on their own
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,10 +10,6 @@ fn required_var(name: &str) -> String {
         .unwrap_or_else(|_| panic!("{name} must be set; run scripts/refactor-baseline"))
 }
 
-/// Entry points to compile, read from the list file.
-///
-/// Blank lines and `#` comments are skipped so the list can explain why a
-/// program is in the corpus.
 fn entry_points(list_path: &Path) -> Vec<PathBuf> {
     let listing = fs::read_to_string(list_path)
         .unwrap_or_else(|error| panic!("could not read {}: {error}", list_path.display()));
@@ -39,10 +21,6 @@ fn entry_points(list_path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// A stable snapshot name for an entry point.
-///
-/// The file stem alone collides (every project has a `main.tyr`), so the parent
-/// directory is folded in, and a counter settles whatever still collides.
 fn snapshot_name(entry: &Path, taken: &mut BTreeMap<String, usize>) -> String {
     let stem = entry
         .file_stem()
@@ -95,9 +73,6 @@ fn ir_snapshot() {
         match result {
             Ok(()) => manifest.push_str(&format!("ok {name} {}\n", entry.display())),
             Err(error) => {
-                // The whole message goes to a file next to the snapshot: a
-                // corpus program that stops compiling is a finding to
-                // investigate, and the first line alone rarely says where.
                 let report = out_dir.join(format!("{name}.error.txt"));
                 fs::write(&report, &error).unwrap_or_else(|write_error| {
                     panic!("could not write {}: {write_error}", report.display())
@@ -113,9 +88,6 @@ fn ir_snapshot() {
     fs::write(&manifest_path, &manifest)
         .unwrap_or_else(|error| panic!("could not write {}: {error}", manifest_path.display()));
 
-    // Selecting the corpus needs a run that reports failures instead of
-    // stopping at the first one; every later run is strict, because by then a
-    // program that stopped compiling is a regression.
     let tolerate = std::env::var_os("TYRUS_IR_SNAPSHOT_ALLOW_FAILURES").is_some();
     if tolerate {
         eprintln!(

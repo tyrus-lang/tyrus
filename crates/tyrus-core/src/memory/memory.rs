@@ -1,5 +1,3 @@
-//! Type definitions and target constants for the `tyrus:memory` native module.
-
 use crate::ast::{Type, TypeParam};
 use crate::module_loader::ExportInfo;
 use std::collections::HashMap;
@@ -95,11 +93,6 @@ pub fn has_stable_layout(ty: &Type) -> bool {
     )
 }
 
-/// Types whose ownership can be deterministically released by `drop`.
-///
-/// This deliberately excludes `Copy` values and arbitrary objects: consuming
-/// either would add no useful cleanup contract. Every accepted native handle
-/// has matching drop glue in `tyrus-codegen`.
 pub fn supports_drop(ty: &Type) -> bool {
     matches!(
         ty,
@@ -140,9 +133,6 @@ pub fn supports_drop(ty: &Type) -> bool {
         Type::Named(name) if matches!(name.as_str(), "DigestStream" | "Semaphore" | "ChildProcess" | "WebSocket")
     ) || matches!(
         ty,
-        // Calls borrow these handles, so an explicit `drop` is the way to end a
-        // binding's reference early: dropping the last `Sender` is what lets a
-        // receiver observe the end of the channel.
         Type::Apply { name, args }
             if args.len() == 1 && matches!(name.as_str(), "Sender" | "Receiver" | "Mutex" | "RwLock")
     )

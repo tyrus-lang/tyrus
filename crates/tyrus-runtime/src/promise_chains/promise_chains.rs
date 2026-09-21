@@ -1,5 +1,3 @@
-//! Scheduled Promise continuation primitives used by `then`, `catch`, and `finally`.
-
 use crate::executor::schedule_runtime_callback;
 use crate::promise::{
     promise_error_string, tyrus_promise_take_payload, tyrus_promise_value_ptr, TyrusPromise,
@@ -67,16 +65,6 @@ unsafe extern "C" fn direct_adopt_wake(context: *mut c_void) {
     tyrus_promise_free(context.target);
 }
 
-/// Adopt the eventual state and owned payload of `source` into `target`.
-///
-/// Both handles are retained until `source` settles. The caller keeps ownership
-/// of its original references and may release them immediately after this call.
-/// Returns 0 without changing either Promise when a handle is null or both
-/// handles refer to the same Promise.
-///
-/// # Safety
-///
-/// Non-null arguments must be live Promise handles returned by this runtime.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_adopt(
     source: *mut TyrusPromise,
@@ -300,8 +288,6 @@ mod tests {
                 (&context as *const GatedCallback).cast_mut().cast(),
                 None,
             );
-            // If the callback ran inline, `tyrus_promise_then` would still be
-            // blocked at this barrier and the call above could not have returned.
             context.gate.wait();
             assert_eq!(tyrus_async_block_on(output), 0);
             assert_eq!(context.calls.load(Ordering::SeqCst), 1);

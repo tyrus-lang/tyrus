@@ -15,7 +15,6 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
     let mut i = 0;
 
     while i < source.len() {
-        // Line comment: //
         if i + 1 < source.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
             let start = i;
             i += 2;
@@ -34,7 +33,6 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
             continue;
         }
 
-        // Block comment: /* ... */ or /** ... */
         if i + 1 < source.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
             let start = i;
             let is_doc = i + 2 < source.len() && bytes[i + 2] == b'*';
@@ -43,7 +41,7 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
                 i += 1;
             }
             if i + 1 < source.len() {
-                i += 2; // skip */
+                i += 2;
             }
             let text = source[start..i].to_string();
             let line = source[..start].chars().filter(|&c| c == '\n').count();

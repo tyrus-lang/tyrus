@@ -1,5 +1,3 @@
-//! Semantic signatures and contextual typing for functional array methods.
-
 use super::*;
 use crate::ast::ExprKind;
 
@@ -356,8 +354,6 @@ impl TypeChecker {
                     );
                     return ValueType::Error;
                 };
-                // Two dynamic arrays can differ in length at runtime, so `zip`
-                // may throw a recoverable `ZipError` instead of aborting.
                 self.check_unhandled_effect(
                     &Type::Named("ZipError".to_string()),
                     "call to `zip`",

@@ -1,15 +1,8 @@
-//! Operating-system identification for `tyrus:os`.
-//!
-//! Ordinals here must stay in sync with `os_platform_enum`/`os_arch_enum` in
-//! `crates/tyrus-core/src/os/os.rs`, which is what the compiler and the LSP show
-//! to the user as `OsPlatform`/`OsArch` members.
-
 use super::abi::{ColorFfi, NotifyOptionsFfi, OsErrorTaken, TyrusArray, UserInfo};
 use std::ffi::CString;
 use std::ffi::{c_char, CStr};
 use tyrus_string::TyrusString;
 
-/// Returns the `OsPlatform` ordinal for the target this binary was compiled for.
 #[no_mangle]
 pub extern "C" fn tyrus_os_platform() -> i32 {
     match std::env::consts::OS {
@@ -20,7 +13,6 @@ pub extern "C" fn tyrus_os_platform() -> i32 {
     }
 }
 
-/// Returns the `OsArch` ordinal for the target this binary was compiled for.
 #[no_mangle]
 pub extern "C" fn tyrus_os_arch() -> i32 {
     match std::env::consts::ARCH {
@@ -32,8 +24,6 @@ pub extern "C" fn tyrus_os_arch() -> i32 {
     }
 }
 
-/// Returns the network hostname of this machine as a freshly allocated C
-/// string the caller owns, or `"unknown"` if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_hostname() -> TyrusString {
     let name = hostname::get()
@@ -44,18 +34,12 @@ pub extern "C" fn tyrus_os_hostname() -> TyrusString {
     crate::strings::alloc_string(&name)
 }
 
-/// Returns the kernel release/build version as a freshly allocated C string
-/// the caller owns, or `"unknown"` if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_release() -> TyrusString {
     let release = sysinfo::System::kernel_version().unwrap_or_else(|| "unknown".to_string());
     crate::strings::alloc_string(&release)
 }
 
-/// Returns the POSIX-style (`uname -s`) system name, `"Linux"`,
-/// `"Windows"`, or `"Darwin"`, as a freshly allocated C string the caller
-/// owns. Deliberately not `sysinfo::System::name()`, which reports the Linux
-/// distribution name (e.g. `"Linux Mint"`) rather than the kernel name.
 #[no_mangle]
 pub extern "C" fn tyrus_os_system_name() -> TyrusString {
     let name = match std::env::consts::OS {
@@ -67,18 +51,12 @@ pub extern "C" fn tyrus_os_system_name() -> TyrusString {
     crate::strings::alloc_string(name)
 }
 
-/// Returns the current locale (e.g. `"en-US"`, `"pt-BR"`) as a freshly
-/// allocated C string the caller owns, or `"und"` (the standard "undetermined
-/// locale" subtag) if the OS-reported locale cannot be read.
 #[no_mangle]
 pub extern "C" fn tyrus_os_locale() -> TyrusString {
     let locale = sys_locale::get_locale().unwrap_or_else(|| "und".to_string());
     crate::strings::alloc_string(&locale)
 }
 
-/// Returns the language subtag of the current locale (e.g. `"en"`, `"pt"`)
-/// as a freshly allocated C string the caller owns, or `"und"` if it cannot
-/// be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_language() -> TyrusString {
     let locale = sys_locale::get_locale().unwrap_or_else(|| "und".to_string());
@@ -86,23 +64,6 @@ pub extern "C" fn tyrus_os_language() -> TyrusString {
     crate::strings::alloc_string(language)
 }
 
-/// Field layout mirrors `UserInfo` (`crates/tyrus-core/src/builtin_interfaces/builtin_interfaces.rs`)
-/// exactly: `username`, `homedir`, `shell`, each an owned C string the caller
-/// takes ownership of (or null on invalid UTF-8, unreachable in practice
-/// since a tyrus `string` is already valid UTF-8 by construction).
-///
-/// Serializes every call into `whoami`/`directories`'s user/passwd lookups
-/// (`whoami::fallible::realname()`, `directories::BaseDirs`/`UserDirs::new()`,
-/// `passwd_shell()`'s own `getpwuid_r`). Added while chasing what first
-/// looked like a concurrency bug in this test suite; the actual root causes
-/// turned out to be elsewhere (a test helper that misread a boxed `string?`
-/// as the string itself, and a test mutating the real process environment
-/// via `std::env::set_var`, both fixed directly, see `optional_owned_string`
-/// and `env.rs`'s `real_environment_wins_over_file_values`). Kept as cheap,
-/// harmless defense in depth now that every call site it covers already
-/// uses a reentrant (`_r`) libc call on its own, real compiled binaries
-/// call these only a handful of times, so any contention here is not a
-/// production concern.
 static PASSWD_LOOKUP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn env_username() -> String {
@@ -111,10 +72,6 @@ fn env_username() -> String {
         .unwrap_or_else(|_| "unknown".to_string())
 }
 
-/// Returns the user's default shell. Tries `SHELL` (Unix) or `COMSPEC`
-/// (Windows) first; on Unix, when that is unset (e.g. some cron/service
-/// contexts), additionally consults the user database's own shell field via
-/// `passwd_shell()` before falling back to the literal string `"unknown"`.
 fn env_shell() -> String {
     #[cfg(unix)]
     let shell = std::env::var("SHELL")
@@ -135,11 +92,6 @@ fn base_dirs_home() -> String {
         .unwrap_or_default()
 }
 
-/// Fills `out` with the active user's username, home directory, and shell.
-///
-/// # Safety
-///
-/// `out` must point at a writable `UserInfo`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_user_info(out: *mut UserInfo) {
     if out.is_null() {
@@ -152,22 +104,16 @@ pub unsafe extern "C" fn tyrus_os_user_info(out: *mut UserInfo) {
     }
 }
 
-/// Returns the active user's username as a freshly allocated C string the
-/// caller owns, or `"unknown"` if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_user_name() -> TyrusString {
     crate::strings::alloc_string(&env_username())
 }
 
-/// Returns the user's home directory as a freshly allocated C string the
-/// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_home_dir() -> TyrusString {
     crate::strings::alloc_string(&base_dirs_home())
 }
 
-/// Returns the user's cache directory as a freshly allocated C string the
-/// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_cache_dir() -> TyrusString {
     let dir = {
@@ -179,8 +125,6 @@ pub extern "C" fn tyrus_os_cache_dir() -> TyrusString {
     crate::strings::alloc_string(&dir)
 }
 
-/// Returns the user's config directory as a freshly allocated C string the
-/// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_config_dir() -> TyrusString {
     let dir = {
@@ -192,8 +136,6 @@ pub extern "C" fn tyrus_os_config_dir() -> TyrusString {
     crate::strings::alloc_string(&dir)
 }
 
-/// Returns the user's data directory as a freshly allocated C string the
-/// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_data_dir() -> TyrusString {
     let dir = {
@@ -205,37 +147,14 @@ pub extern "C" fn tyrus_os_data_dir() -> TyrusString {
     crate::strings::alloc_string(&dir)
 }
 
-/// Returns the system's temporary directory as a freshly allocated C string
-/// the caller owns.
 #[no_mangle]
 pub extern "C" fn tyrus_os_temp_dir() -> TyrusString {
     let dir = std::env::temp_dir().to_string_lossy().into_owned();
     crate::strings::alloc_string(&dir)
 }
 
-/// Boxes `value` the way the compiler represents a present `T?`: a
-/// `malloc`-allocated slot exactly the size of `T`, holding a copy of `value`'s
-/// bytes. Absence is a null pointer, not an empty box, mirrors `tyrus_map_get`
-/// in `crates/tyrus-runtime/src/map/map.rs`, the existing precedent for a native
-/// `T?` return.
-///
-/// **The return is a box, not a string.** It stays a bare pointer because that
-/// is how `Type::Optional` is represented, and the slot it points at is what
-/// grew: a boxed `string?` now holds sixteen bytes rather than eight, and the
-/// A pointer to a box the compiler knows the layout of, never a C string.
-///
-/// These functions used to return `*mut c_char`, from when a `string` *was* a
-/// `char*` and returning one meant returning text. They now return a pointer to
-/// heap storage holding a compiler-laid-out value: a `TyrusString` for a
-/// `string?`, a struct for an interface, packed bytes for a tuple. Nothing
-/// dereferences it as a character, and `c_char` said otherwise for as long as
-/// the name survived the thing it described.
-///
-/// `c_void` is the honest type: opaque to this side, laid out by the compiler
-/// that allocated the shape and reads it back.
 pub type BoxedPayload = *mut std::ffi::c_void;
 
-/// size is taken from the type so the two cannot drift.
 fn box_optional_string(value: TyrusString) -> BoxedPayload {
     let storage = unsafe { libc::malloc(std::mem::size_of::<TyrusString>()) } as *mut TyrusString;
     if storage.is_null() {
@@ -245,8 +164,6 @@ fn box_optional_string(value: TyrusString) -> BoxedPayload {
     storage.cast()
 }
 
-/// Returns the user's desktop directory, boxed as `string?`, or null if the
-/// platform has no such directory.
 #[no_mangle]
 pub extern "C" fn tyrus_os_desktop_dir() -> BoxedPayload {
     let found = {
@@ -262,8 +179,6 @@ pub extern "C" fn tyrus_os_desktop_dir() -> BoxedPayload {
     box_optional_string(crate::strings::alloc_string(&path))
 }
 
-/// Returns the user's documents directory, boxed as `string?`, or null if
-/// the platform has no such directory.
 #[no_mangle]
 pub extern "C" fn tyrus_os_documents_dir() -> BoxedPayload {
     let found = {
@@ -279,13 +194,6 @@ pub extern "C" fn tyrus_os_documents_dir() -> BoxedPayload {
     box_optional_string(crate::strings::alloc_string(&path))
 }
 
-/// Returns the application-specific data directory for `app` as a freshly
-/// allocated C string the caller owns, or an empty string if it cannot be
-/// determined.
-///
-/// # Safety
-///
-/// `app` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_app_data_dir(app: TyrusString) -> TyrusString {
     if app.is_null() {
@@ -301,9 +209,6 @@ pub unsafe extern "C" fn tyrus_os_app_data_dir(app: TyrusString) -> TyrusString 
     crate::strings::alloc_string(&dir)
 }
 
-/// Returns the real name (not the login) of the process owner, boxed as
-/// `string?`, or null if the OS cannot report one, e.g. no GECOS field set,
-/// or a platform where a real name is not a distinct concept from the login.
 #[no_mangle]
 pub extern "C" fn tyrus_os_whoami() -> BoxedPayload {
     let result = {
@@ -316,19 +221,12 @@ pub extern "C" fn tyrus_os_whoami() -> BoxedPayload {
     box_optional_string(crate::strings::alloc_string(&name))
 }
 
-/// Field layout mirrors `CpuInfo` (`crates/tyrus-core/src/builtin_interfaces/builtin_interfaces.rs`)
-/// exactly: `model` (an owned C string) and `speed` (MHz).
 #[repr(C)]
 pub struct CpuInfo {
     pub model: TyrusString,
     pub speed: u32,
 }
 
-/// Fills `out_array` with one `CpuInfo` per logical CPU core.
-///
-/// # Safety
-///
-/// `out_array` must point at a writable `TyrusArray`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_cpus(out_array: *mut TyrusArray) {
     if out_array.is_null() {
@@ -362,32 +260,21 @@ fn memory_snapshot() -> sysinfo::System {
     )
 }
 
-/// Returns the total system memory, in bytes.
 #[no_mangle]
 pub extern "C" fn tyrus_os_total_mem() -> u64 {
     memory_snapshot().total_memory()
 }
 
-/// Returns the free system memory, in bytes.
 #[no_mangle]
 pub extern "C" fn tyrus_os_free_mem() -> u64 {
     memory_snapshot().free_memory()
 }
 
-/// Returns the seconds elapsed since the system itself last booted (not the
-/// current process's own uptime, see `tyrus_process_uptime` in
-/// `crates/tyrus-runtime/src/process/process.rs`).
 #[no_mangle]
 pub extern "C" fn tyrus_os_uptime() -> u64 {
     sysinfo::System::uptime()
 }
 
-/// Fills `out_array` with the 1/5/15-minute load averages. On Windows, where
-/// the OS has no such concept, all three are `0.0`.
-///
-/// # Safety
-///
-/// `out_array` must point at a writable `TyrusArray`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_load_avg(out_array: *mut TyrusArray) {
     if out_array.is_null() {
@@ -406,9 +293,6 @@ pub unsafe extern "C" fn tyrus_os_load_avg(out_array: *mut TyrusArray) {
     }
 }
 
-/// Allocates a `malloc`-backed copy of `bytes`, matching the compiler's
-/// boxed-`T?` layout for an arbitrary size, a generalization of
-/// `box_optional_pointer` for values larger than one pointer.
 fn box_bytes(bytes: &[u8]) -> BoxedPayload {
     let storage = unsafe { libc::malloc(bytes.len().max(1)) } as *mut u8;
     if storage.is_null() {
@@ -425,10 +309,6 @@ fn box_optional_u32(value: Option<u32>) -> BoxedPayload {
     }
 }
 
-/// Field layout mirrors `BatteryInfo`
-/// (`crates/tyrus-core/src/builtin_interfaces/builtin_interfaces.rs`) exactly: `level` and
-/// `charging` are plain values, `timeToFull`/`timeToEmpty` are each boxed as
-/// `u32?` the way the compiler represents a present optional.
 #[repr(C)]
 pub struct BatteryInfo {
     pub level: f32,
@@ -437,9 +317,6 @@ pub struct BatteryInfo {
     pub time_to_empty: BoxedPayload,
 }
 
-/// Returns the first battery's info, boxed as `BatteryInfo?`, or null if the
-/// system has no battery (desktops, most servers) or the platform's battery
-/// API cannot be reached.
 #[no_mangle]
 pub extern "C" fn tyrus_os_battery() -> BoxedPayload {
     let Ok(manager) = starship_battery::Manager::new() else {
@@ -484,16 +361,6 @@ fn invalid_cpu_temp_unit(unit: &str) -> ! {
     unsafe { crate::tyrus_panic(message.as_ptr()) }
 }
 
-/// Returns the highest reported sensor temperature (an approximation of the
-/// CPU package temperature, `sysinfo` does not label components reliably
-/// as "CPU" across platforms), boxed as `f32?`, or null if no sensor is
-/// available (common in VMs, containers, and on platforms without a
-/// `sysinfo` components backend). `unit` is `"celsius"` (default, absent) or
-/// `"fahrenheit"`; any other value aborts the program.
-///
-/// # Safety
-///
-/// `unit` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_cpu_temp(unit: TyrusString) -> BoxedPayload {
     let fahrenheit = if unit.is_null() {
@@ -525,10 +392,6 @@ pub unsafe extern "C" fn tyrus_os_cpu_temp(unit: TyrusString) -> BoxedPayload {
     box_bytes(&value.to_ne_bytes())
 }
 
-/// Field layout mirrors `NetworkInterface`
-/// (`crates/tyrus-core/src/builtin_interfaces/builtin_interfaces.rs`) exactly: `name`,
-/// `address`, `netmask`, and `family` (`"IPv4"` or `"IPv6"`), each an owned
-/// C string.
 #[repr(C)]
 pub struct NetworkInterface {
     pub name: TyrusString,
@@ -537,13 +400,6 @@ pub struct NetworkInterface {
     pub family: TyrusString,
 }
 
-/// Fills `out_array` with one `NetworkInterface` per local IP address found
-/// on every active network adapter, an adapter with both an IPv4 and an
-/// IPv6 address contributes two entries.
-///
-/// # Safety
-///
-/// `out_array` must point at a writable `TyrusArray`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_network_interfaces(out_array: *mut TyrusArray) {
     if out_array.is_null() {
@@ -589,10 +445,6 @@ fn set_os_error(code: &'static CStr, message: &'static CStr) {
     LAST_OS_ERROR.with(|slot| slot.set(Some((code, message))));
 }
 
-/// Sets the pending `tyrus:os` error and returns `$fallback` (or, with the
-/// unit form, returns from a `void` function), mirrors `crypto_error!` in
-/// `crypto.rs`, the established pattern for a native call that fails
-/// recoverably instead of aborting the process.
 macro_rules! os_error {
     ($code:expr, $message:expr, ()) => {{
         set_os_error($code, $message);
@@ -643,13 +495,6 @@ pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
     })
 }
 
-/// Opens `url` with the platform's default handler (browser, mail client,
-/// etc.), the same effect as double-clicking a link. Returns `false` and
-/// sets the pending error if no handler could be launched.
-///
-/// # Safety
-///
-/// `url` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_open_url(url: TyrusString) -> bool {
     if url.is_null() {
@@ -666,13 +511,6 @@ pub unsafe extern "C" fn tyrus_os_open_url(url: TyrusString) -> bool {
     }
 }
 
-/// Moves `path` to the platform trash/recycle bin (recoverable), rather than
-/// deleting it outright. Returns `false` and sets the pending error if the
-/// path does not exist or cannot be moved.
-///
-/// # Safety
-///
-/// `path` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_trash(path: TyrusString) -> bool {
     if path.is_null() {
@@ -689,11 +527,6 @@ pub unsafe extern "C" fn tyrus_os_trash(path: TyrusString) -> bool {
     }
 }
 
-/// "Requests attention" the way a terminal program can: rings the terminal
-/// bell (`BEL`, `\x07`) on stderr, Tyrus has no GUI window of its own to
-/// flash a taskbar icon on, so the bell is the closest cross-platform
-/// equivalent for a CLI/server binary. `critical` rings it three times
-/// instead of once.
 #[no_mangle]
 pub extern "C" fn tyrus_os_request_attention(critical: bool) {
     use std::io::Write;
@@ -702,17 +535,6 @@ pub extern "C" fn tyrus_os_request_attention(critical: bool) {
     let _ = std::io::stderr().flush();
 }
 
-/// Opens the platform's file manager at `path`'s containing directory (or at
-/// `path` itself, if it is already a directory). Best effort: unlike a
-/// native Explorer/Finder integration, this does not guarantee `path` itself
-/// ends up pre-selected, no cross-platform crate exposes that, and each
-/// desktop's "select in file manager" mechanism is a different,
-/// undocumented command-line flag. Silently does nothing if `path` cannot be
-/// opened; revealing a file is not something a program should abort over.
-///
-/// # Safety
-///
-/// `path` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) {
     if path.is_null() {
@@ -728,14 +550,6 @@ pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) {
     let _ = open::that(dir);
 }
 
-/// Field layout mirrors `NotifyOptions` (`crates/tyrus-core/src/builtin_interfaces/builtin_interfaces.rs`):
-/// each field is `Optional<_>`, represented the way the compiler boxes any
-/// `T?`, a `malloc`'d slot holding a copy of the present value, or a null
-/// pointer for absence (see `box_optional_pointer`/`box_optional_u32` above,
-/// the same convention in the opposite, output, direction). `icon` boxes a
-/// `*mut c_char`; `urgency` boxes an `i32` `NotifyUrgency` ordinal; `timeout`
-/// boxes a `u32` (milliseconds).
-///
 unsafe fn unbox_str(boxed: *mut c_char) -> Option<String> {
     if boxed.is_null() {
         return None;
@@ -763,13 +577,6 @@ unsafe fn unbox_u32(boxed: *mut c_char) -> Option<u32> {
     }
 }
 
-/// Shows a native desktop notification. `options` may be null (every field
-/// defaults to the platform's own default: no icon, normal urgency, the
-/// desktop environment's own timeout).
-///
-/// # Safety
-///
-/// `title`, `body` must each be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_notify(
     title: TyrusString,
@@ -801,14 +608,6 @@ pub unsafe extern "C" fn tyrus_os_notify(
     let _ = notification.show();
 }
 
-/// Writes `text` to the system clipboard, replacing whatever was there.
-/// Silently does nothing if the clipboard cannot be reached (no clipboard
-/// service, e.g. a headless machine), the same fallback `notify`/
-/// `revealInFolder` already use for a missing desktop.
-///
-/// # Safety
-///
-/// `text` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_clipboard_write(text: TyrusString) {
     if text.is_null() {
@@ -820,8 +619,6 @@ pub unsafe extern "C" fn tyrus_os_clipboard_write(text: TyrusString) {
     }
 }
 
-/// Reads the system clipboard's current text, boxed as `string?`, absent if
-/// the clipboard is empty, holds non-text content, or cannot be reached.
 #[no_mangle]
 pub extern "C" fn tyrus_os_clipboard_read() -> BoxedPayload {
     let Ok(mut clipboard) = arboard::Clipboard::new() else {
@@ -833,19 +630,11 @@ pub extern "C" fn tyrus_os_clipboard_read() -> BoxedPayload {
     box_optional_string(crate::strings::alloc_string(&text))
 }
 
-/// Returns whether the desktop is currently in dark mode. Best effort: relies
-/// on the platform having a queryable dark-mode setting (Windows registry,
-/// macOS `AppleInterfaceStyle`, or a Linux desktop portal/GNOME setting),
-/// where none is reachable (headless, unsupported desktop), this
-/// conservatively reports `false` (light) rather than aborting.
 #[no_mangle]
 pub extern "C" fn tyrus_os_is_dark_mode() -> bool {
     matches!(dark_light::detect(), Ok(dark_light::Mode::Dark))
 }
 
-/// Returns the terminal's `[columns, rows]`, boxed the way the compiler
-/// represents a present `[u16, u16]?`, or null if stdout is not attached to
-/// a terminal (piped, redirected, or a headless process).
 #[no_mangle]
 pub extern "C" fn tyrus_os_terminal_size() -> BoxedPayload {
     let Ok((columns, rows)) = crossterm::terminal::size() else {
@@ -857,14 +646,6 @@ pub extern "C" fn tyrus_os_terminal_size() -> BoxedPayload {
     box_bytes(&bytes)
 }
 
-/// Queries `systemd-logind`'s per-session `LockedHint` property via
-/// `loginctl`, the session-level lock flag tracked by every desktop that
-/// registers a session with `logind` (GNOME, KDE, and most others on
-/// Linux). Returns `None` (not `false`) when the query itself could not be
-/// answered, so callers can tell "definitely unlocked" from "unknown",
-/// distinct from the public `tyrus_os_is_session_locked`, which folds
-/// "unknown" into `false` at the FFI boundary the same way `battery()`
-/// folds "no battery" and "battery API unreachable" into one `None`.
 #[cfg(target_os = "linux")]
 fn logind_locked_hint() -> Option<bool> {
     let session_id = std::env::var("XDG_SESSION_ID").ok()?;
@@ -878,13 +659,6 @@ fn logind_locked_hint() -> Option<bool> {
     Some(String::from_utf8_lossy(&output.stdout).trim() == "yes")
 }
 
-/// Queries the freedesktop screensaver D-Bus interface
-/// (`org.freedesktop.ScreenSaver.GetActive`, implemented by GNOME, KDE, and
-/// most other Linux screensavers/lockers) via `dbus-send`. Distinct from
-/// `logind_locked_hint`: this reflects the screensaver/lock-screen state
-/// specifically, reachable even on setups that never register a `logind`
-/// session; `loginctl`'s `LockedHint` reflects the session-manager's own
-/// notion of "locked", reachable even without a running screensaver service.
 #[cfg(target_os = "linux")]
 fn screensaver_active() -> Option<bool> {
     let output = std::process::Command::new("dbus-send")
@@ -904,11 +678,6 @@ fn screensaver_active() -> Option<bool> {
     Some(String::from_utf8_lossy(&output.stdout).contains("boolean true"))
 }
 
-/// Returns whether the screensaver/lock screen is currently active. Best
-/// effort, Linux-only for now (see `screensaver_active`), `false` on any
-/// other platform, or when the D-Bus screensaver service cannot be reached
-/// (headless machine, no session bus), the same fallback `notify`/
-/// `revealInFolder` already use for a missing desktop.
 #[no_mangle]
 pub extern "C" fn tyrus_os_is_screen_locked() -> bool {
     #[cfg(target_os = "linux")]
@@ -921,9 +690,6 @@ pub extern "C" fn tyrus_os_is_screen_locked() -> bool {
     }
 }
 
-/// Returns whether the current user session is locked. Best effort,
-/// Linux-only for now (see `logind_locked_hint`), `false` on any other
-/// platform, or when `logind`'s session state cannot be reached.
 #[no_mangle]
 pub extern "C" fn tyrus_os_is_session_locked() -> bool {
     #[cfg(target_os = "linux")]
@@ -936,11 +702,6 @@ pub extern "C" fn tyrus_os_is_session_locked() -> bool {
     }
 }
 
-/// Holds the long-lived inhibitor child process (`systemd-inhibit` on Linux,
-/// `caffeinate` on macOS) started by `preventSleep`, killed by `allowSleep`.
-/// A `Mutex` rather than a thread-local: sleep prevention is a process-wide
-/// effect, so the handle must be reachable regardless of which thread calls
-/// `allowSleep`.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 static SLEEP_INHIBIT_CHILD: std::sync::Mutex<Option<std::process::Child>> =
     std::sync::Mutex::new(None);
@@ -950,15 +711,6 @@ unsafe extern "system" {
     fn SetThreadExecutionState(flags: u32) -> u32;
 }
 
-/// Inhibits automatic system/display sleep until `allowSleep` is called.
-/// Idempotent: calling this again while already inhibited is a no-op success.
-///
-/// - Linux: spawns `systemd-inhibit --mode=block sleep infinity` and holds
-///   the child alive; fails with `OsError` if `systemd-inhibit` is not on
-///   `PATH` (non-systemd distros).
-/// - macOS: spawns `caffeinate -dims`, same shape as the Linux path.
-/// - Windows: calls `SetThreadExecutionState` with `ES_SYSTEM_REQUIRED |
-///   ES_DISPLAY_REQUIRED`; no child process involved.
 #[no_mangle]
 pub extern "C" fn tyrus_os_prevent_sleep() -> bool {
     #[cfg(target_os = "linux")]
@@ -1044,8 +796,6 @@ pub extern "C" fn tyrus_os_prevent_sleep() -> bool {
     }
 }
 
-/// Reverses `preventSleep`. Idempotent: calling this with nothing inhibited
-/// is a no-op success, matching `preventSleep`'s own idempotence.
 #[no_mangle]
 pub extern "C" fn tyrus_os_allow_sleep() -> bool {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1068,12 +818,6 @@ pub extern "C" fn tyrus_os_allow_sleep() -> bool {
     }
 }
 
-/// Field layout mirrors `FontInfo` (`crates/tyrus-core/src/builtin_interfaces/builtin_interfaces.rs`)
-/// exactly: `name` (the primary family name), `style` (always `"normal"`,
-/// `"italic"`, or `"oblique"`), and `path` (the font file's path, or an
-/// empty string for a font embedded directly in memory rather than backed
-/// by a file, not expected among system fonts in practice, but `fontdb`
-/// allows it in principle). Each is an owned C string.
 #[repr(C)]
 pub struct FontInfo {
     pub name: TyrusString,
@@ -1081,13 +825,6 @@ pub struct FontInfo {
     pub path: TyrusString,
 }
 
-/// Fills `out_array` with one `FontInfo` per font face `fontdb` finds on the
-/// system, a family with regular/bold/italic/bold-italic variants
-/// contributes one entry per variant, not one per family.
-///
-/// # Safety
-///
-/// `out_array` must point at a writable `TyrusArray`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_system_fonts(out_array: *mut TyrusArray) {
     if out_array.is_null() {
@@ -1132,11 +869,6 @@ pub unsafe extern "C" fn tyrus_os_system_fonts(out_array: *mut TyrusArray) {
     }
 }
 
-/// Field layout mirrors `Color` (`crates/tyrus-core/src/builtin_interfaces/builtin_interfaces.rs`)
-/// exactly: `r`/`g`/`b`, each an `u8` (0-255) sRGB channel.
-///
-/// Converts one 0-255 sRGB channel to its linear-light value, the first step
-/// of the WCAG relative luminance formula.
 fn srgb_to_linear(channel: u8) -> f64 {
     let c = channel as f64 / 255.0;
     if c <= 0.03928 {
@@ -1146,22 +878,12 @@ fn srgb_to_linear(channel: u8) -> f64 {
     }
 }
 
-/// WCAG relative luminance: `0.2126*R + 0.7152*G + 0.0722*B` over the
-/// linearized channels.
 fn relative_luminance(color: &ColorFfi) -> f64 {
     0.2126 * srgb_to_linear(color.r)
         + 0.7152 * srgb_to_linear(color.g)
         + 0.0722 * srgb_to_linear(color.b)
 }
 
-/// Returns whether `fg`/`bg` clear the WCAG 2.x contrast ratio of `4.5:1`,
-/// the AA threshold for normal-size text. Ratio is `(L1 + 0.05) / (L2 +
-/// 0.05)`, `L1` the lighter of the two relative luminances, per the WCAG
-/// formula.
-///
-/// # Safety
-///
-/// `fg`/`bg` must each point at a readable `ColorFfi`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(
     fg: *const ColorFfi,
@@ -1179,13 +901,6 @@ pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(
     (lighter + 0.05) / (darker + 0.05) >= 4.5
 }
 
-/// Consults the user database's own shell field via `getpwuid_r`, the
-/// reentrant form. Plain `getpwuid` writes through a single static buffer
-/// shared by the whole process, so a concurrent call from another thread
-/// (e.g. another test in this same suite, or `whoami()`'s own internal
-/// lookup) can overwrite it mid-read; `getpwuid_r` avoids that by writing
-/// into a buffer this call owns. Used by `env_shell()` as a fallback when
-/// `SHELL` is unset.
 #[cfg(unix)]
 fn passwd_shell() -> Option<String> {
     let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
@@ -1214,10 +929,6 @@ fn passwd_shell() -> Option<String> {
     }
 }
 
-/// Spawns `command --version` purely to test whether `command` exists on
-/// `PATH`, the exit status is irrelevant (many tools reject `--version`),
-/// only whether the process could be spawned at all (`Ok`) versus not found
-/// (`Err`) is checked.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn command_exists(command: &str) -> bool {
     std::process::Command::new(command)
@@ -1229,13 +940,6 @@ fn command_exists(command: &str) -> bool {
         .is_ok()
 }
 
-/// Whether a desktop notification could plausibly be shown: on Linux, asks
-/// the session D-Bus itself (`org.freedesktop.DBus.NameHasOwner`) whether
-/// anything currently owns the well-known `org.freedesktop.Notifications`
-/// name, the same freedesktop convention `notify()`/`isScreenLocked()`
-/// already rely on, just a different D-Bus method. macOS/Windows have their
-/// own always-present native notification API, so this is unconditionally
-/// `true` there.
 #[cfg(target_os = "linux")]
 fn has_notification_capability() -> bool {
     let output = std::process::Command::new("dbus-send")
@@ -1262,8 +966,6 @@ fn has_notification_capability() -> bool {
     true
 }
 
-/// Whether this machine reports at least one battery, the same check
-/// `battery()` itself performs, without materializing a `BatteryInfo`.
 fn has_battery_capability() -> bool {
     let Ok(manager) = starship_battery::Manager::new() else {
         return false;
@@ -1274,10 +976,6 @@ fn has_battery_capability() -> bool {
     matches!(batteries.next(), Some(Ok(_)))
 }
 
-/// Whether the screensaver/session-lock state is queryable at all, Linux
-/// only, mirroring `isScreenLocked`/`isSessionLocked`'s own platform
-/// limitation. Distinct from those functions' own return value: this asks
-/// "can I find out?", not "is it currently locked?".
 #[cfg(target_os = "linux")]
 fn has_screen_lock_capability() -> bool {
     screensaver_active().is_some()
@@ -1298,10 +996,6 @@ fn has_session_lock_capability() -> bool {
     false
 }
 
-/// Whether `preventSleep`/`allowSleep` would actually work on this machine,
-/// Linux/macOS depend on an external binary (`systemd-inhibit`/`caffeinate`)
-/// that may not be installed; Windows' `SetThreadExecutionState` is a system
-/// call always present.
 #[cfg(target_os = "linux")]
 fn has_sleep_prevention_capability() -> bool {
     command_exists("systemd-inhibit")
@@ -1322,9 +1016,6 @@ fn has_sleep_prevention_capability() -> bool {
     false
 }
 
-/// Whether `systemFonts()` would return anything, a full enumeration, the
-/// same real cost `systemFonts()` itself pays, since there is no cheaper way
-/// to know without asking `fontdb` directly.
 fn has_fonts_capability() -> bool {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
@@ -1332,9 +1023,6 @@ fn has_fonts_capability() -> bool {
     has_faces
 }
 
-/// Returns whether `capability` (a `SystemCapability` ordinal) is available
-/// on this system. Ordinals must stay in sync with `system_capability_enum`
-/// in `crates/tyrus-core/src/os/os.rs`.
 #[no_mangle]
 pub extern "C" fn tyrus_os_has_capability(capability: i32) -> bool {
     match capability {
@@ -1360,8 +1048,6 @@ mod tests {
         assert!((0..=4).contains(&tyrus_os_arch()));
     }
 
-    /// Reads back a string the runtime produced, and releases it: the test
-    /// asked for it, so the test owns it.
     fn owned_string(value: TyrusString) -> String {
         assert!(!value.is_null());
         let text = unsafe { value.as_str() }.to_owned();
@@ -1385,22 +1071,10 @@ mod tests {
         assert!(locale.starts_with(language.as_str()));
     }
 
-    /// Unboxes a `string?` the way the compiler represents a present value:
-    /// `pointer` is a `libc::malloc`'d slot (from `box_optional_pointer`)
-    /// holding the *inner* string pointer, not the string itself, reading
-    /// `pointer` directly as a `CString` (skipping this dereference) would
-    /// decode the raw bytes of a heap address as if they were the string's
-    /// contents. Frees both allocations with the allocator each was made
-    /// with: `libc::free` for the outer box (`libc::malloc`), `CString::
-    /// from_raw` for the inner string (`CString::into_raw` in
-    /// `alloc_string`), freeing the box via `CString::from_raw` instead, as
-    /// an earlier version of this helper did, mixes allocators and is UB.
     fn optional_owned_string(pointer: BoxedPayload) -> Option<String> {
         if pointer.is_null() {
             return None;
         }
-        // Taken, not borrowed: a borrowed value never owns its buffer, so
-        // releasing one frees nothing.
         let inner =
             unsafe { std::mem::replace(&mut *pointer.cast::<TyrusString>(), TyrusString::null()) };
         let result = if inner.is_null() {
@@ -1437,9 +1111,6 @@ mod tests {
 
     #[test]
     fn env_shell_is_never_empty_even_without_the_shell_variable() {
-        // `env_shell()` always has an answer: `SHELL`/`COMSPEC`, the passwd
-        // database on Unix, or the literal `"unknown"` fallback, never an
-        // empty string.
         assert!(!env_shell().is_empty());
     }
 
@@ -1459,8 +1130,6 @@ mod tests {
 
     #[test]
     fn desktop_and_documents_dir_are_absent_or_non_empty() {
-        // Headless CI often has no desktop/documents directory, absence
-        // (null) must be a valid outcome, but a present value must be real.
         if let Some(dir) = optional_owned_string(tyrus_os_desktop_dir()) {
             assert!(!dir.is_empty());
         }
@@ -1479,8 +1148,6 @@ mod tests {
 
     #[test]
     fn whoami_is_absent_or_non_empty() {
-        // Headless CI often has no GECOS real name set, absence (null) must
-        // be a valid outcome, but a present value must be real.
         if let Some(name) = optional_owned_string(tyrus_os_whoami()) {
             assert!(!name.is_empty());
         }
@@ -1500,8 +1167,6 @@ mod tests {
         for cpu in cpus {
             assert!(!owned_string(cpu.model.borrow()).is_empty());
         }
-        // Each core owns its `model`, and dropping the `Vec` reclaims only the
-        // array of structs, a `TyrusString` is `Copy` and has no `Drop`.
         unsafe {
             let mut cores =
                 Vec::from_raw_parts(array.data as *mut CpuInfo, array.length, array.capacity);
@@ -1515,15 +1180,11 @@ mod tests {
     #[test]
     fn total_mem_is_greater_than_free_mem_is_non_negative() {
         assert!(tyrus_os_total_mem() > 0);
-        // `>= 0` is always true for `u64`; the real assertion is that this
-        // does not panic and stays sane relative to the total.
         assert!(tyrus_os_free_mem() <= tyrus_os_total_mem());
     }
 
     #[test]
     fn system_uptime_is_a_sane_number_of_seconds() {
-        // The test machine has been up at least a few seconds, and (barring
-        // a multi-century uptime) this also catches a garbage value.
         assert!(tyrus_os_uptime() < 100 * 365 * 24 * 60 * 60);
     }
 
@@ -1551,9 +1212,6 @@ mod tests {
 
     #[test]
     fn battery_is_absent_or_has_a_sane_level() {
-        // This test environment (a container/CI) commonly has no battery,
-        // absence (null) must be a valid outcome, but a present value must
-        // be a real 0.0..=1.0 fraction, not garbage.
         let pointer = tyrus_os_battery();
         if pointer.is_null() {
             return;
@@ -1570,8 +1228,6 @@ mod tests {
             return;
         }
         let celsius = unsafe { *(pointer as *const f32) };
-        // A sane range for a running machine: well above absolute zero,
-        // well below anything a running CPU could report.
         assert!((-40.0..200.0).contains(&celsius));
         unsafe { libc::free(pointer) };
     }
@@ -1586,8 +1242,6 @@ mod tests {
         }
         let celsius = unsafe { *(celsius_ptr as *const f32) };
         let fahrenheit = unsafe { *(fahrenheit_ptr as *const f32) };
-        // Two independent sensor reads, not one atomic snapshot, allow for
-        // real thermal drift between the calls, not just float precision.
         assert!((fahrenheit - (celsius * 9.0 / 5.0 + 32.0)).abs() < 2.0);
         unsafe {
             libc::free(celsius_ptr);
@@ -1597,16 +1251,11 @@ mod tests {
 
     #[test]
     fn is_dark_mode_does_not_panic() {
-        // No sane assertion on the value itself in a headless test
-        // environment, this only confirms `dark_light::detect()` never
-        // panics or hangs when no desktop is reachable.
         let _ = tyrus_os_is_dark_mode();
     }
 
     #[test]
     fn terminal_size_is_absent_or_has_two_positive_dimensions() {
-        // `cargo test` output is not a terminal, so absence (null) is the
-        // expected outcome here, a present value must still be sane.
         let pointer = tyrus_os_terminal_size();
         if pointer.is_null() {
             return;
@@ -1627,10 +1276,6 @@ mod tests {
 
     #[test]
     fn prevent_sleep_and_allow_sleep_round_trip() {
-        // Best effort: `systemd-inhibit`/`caffeinate` may be unavailable in
-        // this environment (container without systemd, non-Linux CI), which
-        // sets a pending `OsError` rather than panicking, either outcome is
-        // valid here, `allowSleep` must still be safe to call afterward.
         let prevented = tyrus_os_prevent_sleep();
         if !prevented {
             tyrus_os_clear_error();
@@ -1646,8 +1291,6 @@ mod tests {
             capacity: 0,
         };
         unsafe { tyrus_os_system_fonts(&mut array) };
-        // Headless CI can plausibly have zero fonts installed, absence of
-        // any face is not itself a bug, but a present one must be real.
         let fonts =
             unsafe { std::slice::from_raw_parts(array.data as *const FontInfo, array.length) };
         for font in fonts {
@@ -1655,15 +1298,8 @@ mod tests {
             let style = owned_string(font.style.borrow());
             assert!(!name.is_empty());
             assert!(style == "normal" || style == "italic" || style == "oblique");
-            // `path` may legitimately be empty (an embedded font), so it is
-            // not asserted non-empty here, just that reading it back does
-            // not crash.
             let _ = owned_string(font.path.borrow());
         }
-        // Each face owns three strings, and `TyrusString` is `Copy` with no
-        // `Drop`: dropping the `Vec` reclaims the array of structs and none of
-        // the text they point at. Generated code releases them one by one, so
-        // the test that stands in for it has to as well.
         unsafe {
             let mut faces =
                 Vec::from_raw_parts(array.data as *mut FontInfo, array.length, array.capacity);
@@ -1684,20 +1320,12 @@ mod tests {
             g: 255,
             b: 255,
         };
-        // Black on white is the maximum possible ratio (21:1), always AA.
         assert!(unsafe { tyrus_os_accessible_color_contrast(&black, &white) });
-        // A color against itself has a 1:1 ratio, never AA.
         assert!(!unsafe { tyrus_os_accessible_color_contrast(&white, &white) });
-        // Symmetric: which argument is foreground vs background must not
-        // change the outcome, since the formula always takes the lighter
-        // luminance over the darker one.
         assert_eq!(
             unsafe { tyrus_os_accessible_color_contrast(&black, &white) },
             unsafe { tyrus_os_accessible_color_contrast(&white, &black) }
         );
-        // A pair known to sit just under the 4.5:1 AA threshold: mid-gray
-        // (#767676, ratio ~4.54:1 on white) passes; a slightly lighter gray
-        // (#777777, ratio ~4.48:1 on white) fails.
         let passing_gray = ColorFfi {
             r: 0x76,
             g: 0x76,
@@ -1717,7 +1345,6 @@ mod tests {
         for ordinal in 0..8 {
             let _ = tyrus_os_has_capability(ordinal);
         }
-        // An ordinal outside the known range is not a known capability.
         assert!(!tyrus_os_has_capability(99));
     }
 

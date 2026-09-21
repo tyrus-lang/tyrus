@@ -5,15 +5,9 @@ use std::process;
 use tyrus_codegen as codegen;
 use tyrus_core::module_loader;
 
-/// Global mutex for JIT tests: the JIT thread-affine execution engine and the
-/// stdout pipe redirection state are not re-entrant and cannot run in parallel
-/// with each other or with REPL integration tests. All tests that drive the
-/// JIT acquire this lock before running, including `repl::tests::repl_leak_loop`.
 #[cfg(test)]
 pub(crate) static JIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Acquire the JIT lock, recovering from poisoning so that a previous test
-/// failure does not cascade.
 #[cfg(test)]
 pub(crate) fn acquire_jit_lock() -> std::sync::MutexGuard<'static, ()> {
     JIT_LOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -36,10 +30,6 @@ impl ReplCompiler {
         }
     }
 
-    /// Compile REPL source code to a binary in the given output directory.
-    /// `source` is the full content of `src/main.tyr`.
-    /// Returns the path to the produced binary on success.
-    /// On failure, returns an already-rendered error string.
     pub fn compile_to_binary(&self, source: &str, output_dir: &Path) -> Result<PathBuf, String> {
         let src_dir = output_dir.join("src");
         fs::create_dir_all(&src_dir).map_err(|e| format!("failed to create src/: {e}"))?;
@@ -90,8 +80,6 @@ impl ReplCompiler {
         Ok(binary_path)
     }
 
-    /// JIT-compile and run in-process. Requires the source to be written to
-    /// disk first (module_loader reads from filesystem).
     fn jit_run(&self, source: &str, output_dir: &Path) -> Result<String, String> {
         let src_dir = output_dir.join("src");
         fs::create_dir_all(&src_dir).map_err(|e| format!("failed to create src/: {e}"))?;
@@ -105,16 +93,11 @@ impl ReplCompiler {
         codegen::jit_run(&program, &self.project_name)
     }
 
-    /// Compile and run. Tries JIT first; falls back to binary compilation.
     pub fn compile_and_run(&self, source: &str, output_dir: &Path) -> Result<String, String> {
         if self.use_jit {
             match self.jit_run(source, output_dir) {
                 Ok(output) => return Ok(output),
                 Err(e) => {
-                    // JIT failed, fall through to binary fallback.
-                    // Only log if the error is not about the JIT engine
-                    // itself (e.g., missing `main` function is a code error
-                    // that should propagate).
                     if !e.starts_with("error[jit]") {
                         return Err(e);
                     }
@@ -122,7 +105,6 @@ impl ReplCompiler {
             }
         }
 
-        // Fallback: generate binary and run as subprocess
         let binary = self.compile_to_binary(source, output_dir)?;
 
         let run = process::Command::new(&binary)
@@ -138,11 +120,6 @@ impl ReplCompiler {
             if !stderr.is_empty() {
                 return Err(stderr.into_owned());
             }
-            // A failure that said nothing used to be reported as success with
-            // whatever the program had managed to print, usually nothing at
-            // all. An empty `Ok` is indistinguishable from a program that ran
-            // and printed nothing, so the failure surfaced far from here, as a
-            // caller comparing "" against what it expected.
             return Err(match run.status.code() {
                 Some(code) => format!("error: the compiled program exited with status {code} and wrote nothing to stderr"),
                 None => "error: the compiled program was killed by a signal and wrote nothing to stderr".to_string(),
@@ -153,40 +130,22 @@ impl ReplCompiler {
     }
 }
 
-/// Which profile-guided optimization step a build is performing.
-///
-/// PGO is two builds and a run in between: the first is instrumented and writes
-/// a profile of what the program actually did, and the second is compiled
-/// against that profile so the optimizer knows which branches are taken and
-/// which code is cold. What it buys is layout, hot blocks together, cold ones
-/// out of the way, which is the one thing `-O3` cannot guess from the source
-/// alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PgoMode {
-    /// An ordinary build, with no profile involved.
     #[default]
     Off,
-    /// Instrument the binary so that running it writes profile data.
     Generate,
-    /// Compile against a profile a previous instrumented run produced.
     Use,
 }
 
-/// Where a project keeps its profile data.
 pub(crate) fn pgo_directory(target_dir: &Path) -> PathBuf {
     target_dir.join("pgo")
 }
 
-/// The merged profile a `--pgo-use` build reads.
 pub(crate) fn pgo_profile_path(target_dir: &Path) -> PathBuf {
     pgo_directory(target_dir).join("merged.profdata")
 }
 
-/// Adds the profile-generation or profile-use flags for `mode`.
-///
-/// Returns an error message when a `Use` build has no profile to read, rather
-/// than letting clang fail with its own wording: the fix is to run the
-/// instrumented binary, which is a workflow step and not a compiler problem.
 pub(crate) fn configure_pgo(
     command: &mut process::Command,
     mode: PgoMode,
@@ -217,13 +176,6 @@ pub(crate) fn configure_pgo(
     }
 }
 
-/// Merges the raw profiles an instrumented run wrote into the single file a
-/// `--pgo-use` build reads.
-///
-/// Called after running an instrumented binary. `llvm-profdata` ships with
-/// LLVM; a missing one is reported by name rather than as a silent no-op,
-/// because the build that follows would otherwise fail for a reason that looks
-/// unrelated.
 pub(crate) fn merge_pgo_profiles(target_dir: &Path) -> Result<PathBuf, String> {
     let directory = pgo_directory(target_dir);
     let raw: Vec<PathBuf> = fs::read_dir(&directory)
@@ -256,23 +208,10 @@ pub(crate) fn merge_pgo_profiles(target_dir: &Path) -> Result<PathBuf, String> {
     Ok(merged)
 }
 
-/// The `llvm-profdata` to use.
-///
-/// Discovered the way [`find_clang`] discovers the driver, and for the same
-/// reason: a profile is written in a format tied to the LLVM that instrumented
-/// the binary, so the tool that reads it has to be from a matching toolchain.
-/// Distributions ship it versioned (`llvm-profdata-18`) and often without the
-/// unsuffixed name at all, which is why a bare `llvm-profdata` is the last
-/// candidate rather than the only one.
 fn find_llvm_profdata() -> String {
     if let Some(tool) = std::env::var_os("TYRUS_LLVM_PROFDATA") {
         return tool.to_string_lossy().into_owned();
     }
-    // The one beside the driver that instrumented the binary. This is the
-    // candidate that matters: the raw profile carries a format version tied to
-    // the profile runtime clang linked in, and a tool from another toolchain
-    // refuses it outright, "raw profile version = 10; expected version = 9",
-    // which reads like a corrupt file rather than the version skew it is.
     let driver = find_clang();
     if let Some(directory) = std::path::Path::new(&driver).parent() {
         let sibling = directory.join("llvm-profdata");
@@ -410,11 +349,6 @@ fn release_link_time_optimization_linker() -> Option<&'static str> {
 }
 
 fn find_clang() -> String {
-    // The clang beside the LLVM this compiler was built against, recorded by
-    // `build.rs`. It is preferred because the generated `.ll` is written by
-    // that same LLVM, and an older clang is not guaranteed to read a newer
-    // LLVM's textual IR. `TYRUS_CLANG` overrides it for anyone who needs a
-    // different one.
     if let Some(clang) = std::env::var_os("TYRUS_CLANG") {
         return clang.to_string_lossy().into_owned();
     }
@@ -481,14 +415,6 @@ mod tests {
 
     #[test]
     fn the_linker_is_told_to_collect_unreached_sections() {
-        // Both link paths, `tyrus build` in `main.rs` and the one the REPL and
-        // the test harness use here, go through this helper, so a binary that
-        // stops being stripped is a missing call at one of the two rather than a
-        // wrong flag. That was the shape worth guarding: the flag existed and
-        // only one site had it.
-        //
-        // The measured stakes, on `console.log(1)`: 40.0 MB and 1.21 s to link
-        // in release against 5.4 MB and 0.58 s with the sections collected.
         let mut command = process::Command::new("clang");
         configure_dead_code_stripping(&mut command);
         let args: Vec<String> = command
@@ -503,9 +429,6 @@ mod tests {
             args.iter().any(|arg| arg == "-fdata-sections"),
             "expected per-datum sections in the generated object: {args:?}"
         );
-        // The collection flag belongs to the linker, so it is spelled per
-        // platform. Windows is left alone: a different linker, and nothing
-        // measured there.
         let collects = if cfg!(target_os = "macos") {
             args.iter().any(|arg| arg == "-Wl,-dead_strip")
         } else if cfg!(target_os = "windows") {
@@ -519,28 +442,6 @@ mod tests {
         );
     }
 
-    /// The program's own output, with the test harness's progress lines taken
-    /// out.
-    ///
-    /// Capturing a JIT run redirects file descriptor 1, which belongs to the
-    /// process and not to this thread, see `capture_stdout`. While the
-    /// redirection is in place, a *different* test finishing writes its
-    /// `test some::name ... ok` line into the same pipe, and it arrives here as
-    /// if the program had printed it.
-    ///
-    /// `capture_stdout` now holds Rust's `io::stdout()` handle for the whole
-    /// redirected region, which blocks the harness, it prints through that
-    /// handle, so those lines should no longer reach the pipe at all. This
-    /// filter stays as the second line of defence, because the handle cannot
-    /// hold off a writer that goes straight to the descriptor, and because a
-    /// silent regression in the lock would otherwise turn back into a flaky
-    /// test rather than a failing one.
-    ///
-    /// The check stays exact after the filtering, which is what makes the
-    /// pairing safe: if the lock stops working, the filtered value is still
-    /// compared for equality rather than containment. Asserting `contains`
-    /// instead would have passed for a program that printed `1042` where `42`
-    /// was expected.
     fn program_output(captured: &str) -> String {
         captured
             .lines()
@@ -583,9 +484,6 @@ mod tests {
         let source = "const main = (): void => { console.log(42); };\n";
         let result = compiler.compile_and_run(source, dir.path());
         assert!(result.is_ok(), "JIT failed: {:?}", result.err());
-        // The raw capture is in the message because the two ways this fails
-        // look identical from the filtered value: a capture that picked up the
-        // harness's progress lines, and a capture that got nothing at all.
         let raw = result.unwrap();
         assert_eq!(program_output(raw.trim()), "42", "raw capture was {raw:?}");
     }
@@ -755,9 +653,6 @@ const main = (): void => {
         let dir = tempfile::TempDir::new().unwrap();
         let source = "const main = (): void => { console.log(\"hello\".includes(\"he\")); };\n";
         let result = compiler.compile_and_run(source, dir.path());
-        // JIT must resolve tyrus_string_includes via dlsym
-        // (exported by --export-dynamic). If the binary fallback is used
-        // instead (e.g. JIT engine unavailable), it must also succeed.
         if let Err(e) = &result {
             assert!(
                 e.contains("error[jit]") || e.contains("clang"),

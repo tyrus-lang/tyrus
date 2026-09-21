@@ -13,7 +13,6 @@ pub(super) fn quick_fix_code_lenses_mirror_action_titles_and_diagnostic_ranges()
         },
     };
     let actions = vec![
-        // Non-QUICKFIX actions never become lenses.
         CodeActionOrCommand::CodeAction(CodeAction {
             title: "refactor suggestion".to_string(),
             kind: Some(CodeActionKind::REFACTOR),
@@ -61,7 +60,6 @@ pub(super) fn quick_fixes_for_diagnostics_dispatches_lint_fixes_and_skips_unknow
     assert_eq!(action.kind, Some(CodeActionKind::QUICKFIX));
     assert!(action.edit.is_some());
 
-    // A diagnostic that no dispatch branch recognizes produces no action.
     let unknown = Diagnostic {
         range: Range {
             start: Position {
@@ -243,10 +241,6 @@ pub(super) fn diagnostic_to_lsp_keeps_help_out_of_message() {
     );
 }
 
-/// The quick fix acts on the range the analyzer publishes, so a new diagnostic
-/// only inherits it if it anchors on the decorator. Both diagnostics added with
-/// the integer-only targets and the `@unique` element rule claim to, and this
-/// is the proof rather than the assumption.
 #[test]
 pub(super) fn the_new_invalid_target_diagnostics_can_be_fixed_by_removing_the_decorator() {
     for (source, fixed) in [
@@ -286,7 +280,6 @@ pub(super) fn the_new_invalid_target_diagnostics_can_be_fixed_by_removing_the_de
         let end = position_to_byte_offset(source, edit.range.end);
         applied.replace_range(start..end, &edit.new_text);
         assert_eq!(applied, fixed);
-        // The fix has to actually fix it, not just delete text.
         assert!(tyrus_core::analysis::analyze(&applied)
             .diagnostics
             .iter()
@@ -714,8 +707,6 @@ pub(super) fn reference_type_mismatch_diagnostics_include_related_information() 
 
 #[test]
 pub(super) fn env_schema_diagnostic_maps_to_lsp_range_on_the_env_file() {
-    // A value that violates the declared type is reported against the value
-    // token, so the editor squiggle lands on the `.env` value, not the key.
     let env_source = "@type(u32)\nPORT=not-a-number\n";
     let (vars, parse_diagnostics) = tyrus_core::env::parse_env_source(env_source);
     assert!(parse_diagnostics.is_empty());
@@ -726,7 +717,6 @@ pub(super) fn env_schema_diagnostic_maps_to_lsp_range_on_the_env_file() {
         .expect("expected E3143");
     let env_uri = Url::parse("file:///project/.env").unwrap();
     let lsp = diagnostic_to_lsp(&env_uri, env_source, diagnostic);
-    // `not-a-number` starts on line 1 (0-based) after `PORT=`.
     assert_eq!(lsp.range.start.line, 1);
     assert_eq!(lsp.range.start.character, 5);
     assert_eq!(lsp.range.end.character, 5 + "not-a-number".len() as u32);
@@ -797,9 +787,6 @@ pub(super) fn figlet_diagnostics_point_at_the_erroring_source() {
     );
 }
 
-/// A `tyrus:test` registrar modifier error reaches the editor anchored at the
-/// member, with its `help:`, when the document resolves the import the way the
-/// module loader does.
 #[test]
 pub(super) fn test_modifier_diagnostic_publishes_the_member_range_and_help_to_lsp() {
     use std::collections::HashMap;

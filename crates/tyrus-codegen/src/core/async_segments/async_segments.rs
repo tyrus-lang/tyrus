@@ -1,13 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The suspension of a loop condition that awaits inside a larger expression,
-    /// with the payload type the condition reads back. Restricted to Copy payloads:
-    /// the value is consumed by the condition on every iteration and has no owner to
-    /// release it.
-    /// The `i1` a resumed loop condition tests. When the `await` was nested inside a
-    /// larger condition, the payload goes into a slot the re-emitted condition reads
-    /// through the `await` it replaces.
     pub(super) fn emit_async_loop_condition(
         &mut self,
         condition: Option<&AsyncConditionExpr>,
@@ -151,16 +144,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Open the block a catch body belongs in, which a cancellation skips.
-    ///
-    /// Cancellation unwinds rather than fails: it runs `finally` and leaves. A
-    /// `catch` is written for the failures the program expects from its own
-    /// work, and letting "you were told to stop" arrive as one of them means a
-    /// handler that logs and carries on, or retries, starts fresh work on a task
-    /// that is already ending. The `finally` after this join still runs, which
-    /// is what releases what the task held.
-    ///
-    /// Returns the block to continue in once the body is done.
     pub(super) fn emit_async_catch_body_entry(
         &mut self,
         poll: FunctionValue<'ctx>,
@@ -184,7 +167,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(join)
     }
 
-    /// Close the block opened by [`Self::emit_async_catch_body_entry`].
     pub(super) fn emit_async_catch_body_exit(
         &mut self,
         join: BasicBlock<'ctx>,
@@ -316,9 +298,6 @@ impl<'ctx> Codegen<'ctx> {
             AsyncAwaitKind::SwitchCaseExpression { payload_type, .. } => {
                 Some(self.resolve_type(payload_type))
             }
-            // A condition that *is* the `await` resumes with the boolean it
-            // tests; one that awaits inside a larger expression resumes with
-            // the payload that expression reads.
             AsyncAwaitKind::WhileCondition { condition, .. }
             | AsyncAwaitKind::DoWhileCondition { condition, .. }
             | AsyncAwaitKind::ForCondition { condition, .. }
@@ -386,10 +365,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_pointer_value();
         if let Some(binding_type) = binding_type {
-            // The promise box holds a `T`, which is not always the type of
-            // the binding that receives it: `const s: string? = await p;`
-            // widens `string` into an optional. Reading the box with the
-            // binding's layout would reinterpret the bytes.
             let payload_type = self
                 .expr_type_hint(&await_site.dependency)
                 .and_then(|promise| {
@@ -846,7 +821,6 @@ impl<'ctx> Codegen<'ctx> {
                         }
                     }
                 }
-                // The resumed value was already stored by the action above.
                 AsyncAwaitKind::WhileBody { .. }
                 | AsyncAwaitKind::DoWhileBody { .. }
                 | AsyncAwaitKind::ForBody { .. }
@@ -914,10 +888,6 @@ impl<'ctx> Codegen<'ctx> {
         } = &await_site.kind
         {
             if *final_in_try {
-                // The stretch after the suspension runs on this poll call, so
-                // it gets a jump target of its own, exactly like the stretch
-                // before it. Without one, a throw here walked past a `catch`
-                // written directly around it.
                 let synchronous_catch =
                     self.emit_async_synchronous_catch_entry(await_site, catch_await_groups, poll)?;
                 if !finally_body.is_empty() {
@@ -956,10 +926,6 @@ impl<'ctx> Codegen<'ctx> {
                         finally_body.clone(),
                     )
                 });
-                // The merge block exists as soon as the try has a suspension,
-                // so the success path always joins it, including when the
-                // catch ends in `return` and nothing else branches there.
-                // Skipping it would leave the block empty and unterminated.
                 if let Some(recovered) = blocks
                     .try_blocks
                     .get(&await_site.outer_index)
@@ -1381,9 +1347,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.bind_async_frame_locals();
                     self.builder.position_at_end(loop_after);
                 }
-                // A suspending `if` inside a `try` converges here from both the
-                // fulfilled branch and the recovered catch, so the finally
-                // starts once for the whole try/catch/finally.
                 if let Some(context) = try_context {
                     if !self.current_block_terminated() {
                         if let Some(finally_group) = finally_await_groups
@@ -1487,8 +1450,6 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 return Ok(AsyncSegmentFlow::SkipRest);
             }
-            // The selected path completed; converge at the shared join so code
-            // following the `if` and enclosing completion handling run once.
             let join = blocks
                 .if_branch_path_blocks
                 .get(if_id)
@@ -1497,9 +1458,6 @@ impl<'ctx> Codegen<'ctx> {
             if !self.current_block_terminated() {
                 self.builder.build_unconditional_branch(join).unwrap();
             }
-            // Sites are collected as the complete `then` chain followed by the
-            // complete `else` chain. The first completed path only contributes
-            // its edge; the last path materializes the shared continuation once.
             if *in_then {
                 return Ok(AsyncSegmentFlow::SkipRest);
             }
@@ -3100,17 +3058,6 @@ impl<'ctx> Codegen<'ctx> {
                 .try_blocks
                 .entry(await_site.outer_index)
                 .or_insert_with(|| self.context.append_basic_block(poll, "async.try.recovered"));
-            // The statements before the suspension run inside this poll call,
-            // so a jump target captured here is still valid when one of them
-            // throws. Installing it is what makes the `catch` of a suspending
-            // `try` reachable from its synchronous stretch: without it the
-            // throw walked past the handler and became an unhandled rejection,
-            // with the `catch` sitting right there in the source.
-            //
-            // The context lives only until the suspension, which is exactly as
-            // long as this stack frame does. A later poll call resumes on a
-            // different frame, and the rejection of the awaited value is what
-            // reaches the `catch` from there.
             let synchronous_catch =
                 self.emit_async_synchronous_catch_entry(await_site, catch_await_groups, poll)?;
             if !finally_body.is_empty() {
@@ -3646,8 +3593,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.position_at_end(alternative);
                 self.push_scope();
-                // The branch without the suspension is the `else` when the
-                // `await` is in the `then`, and the `then` otherwise.
                 self.apply_condition_narrowing(cond, !*await_in_then);
                 if control_context.is_some() {
                     let (_, condition, _, after) = blocks
@@ -3677,8 +3622,6 @@ impl<'ctx> Codegen<'ctx> {
             }
             if *first_in_branch {
                 self.push_scope();
-                // The branch that suspends: the `then` when the `await` is
-                // there, the `else` otherwise.
                 self.apply_condition_narrowing(cond, *await_in_then);
             }
             if control_context.is_some() {
@@ -3751,8 +3694,6 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_conditional_branch(condition, then_entry, else_entry)
                 .unwrap();
-            // Each path enters its own first state. This permits an arbitrary
-            // number of suspensions and unrelated payload types in either branch.
             for (entry, selected_then) in [(then_entry, true), (else_entry, false)] {
                 let (site_state, selected_site) = await_sites
                     .iter()
@@ -4048,9 +3989,6 @@ impl<'ctx> Codegen<'ctx> {
         let async_result = poll.get_nth_param(1).unwrap().into_pointer_value();
         self.async_results.push(async_result);
         self.async_await_values.push(HashMap::new());
-        // The scan below runs before a single statement is emitted, so no local has
-        // a slot yet: without these types an `await` on a local declared earlier in
-        // the body would go unrecognized and reach `emit_expr` as a bare `Await`.
         let previous_prescan = std::mem::take(&mut self.async_prescan_types);
         for parameter in &frame_params {
             self.async_prescan_types
@@ -4126,39 +4064,14 @@ impl<'ctx> Codegen<'ctx> {
                         && value
                             .as_ref()
                             .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
-                    // `Sender<T>`/`Receiver<T>`/`Mutex<T>`/`MutexGuard<T>`
-                    // deliberately do not join this bypass, see the doc
-                    // comment on `async_promise_handle` in `type_checker.rs`
-                    // for why only `Promise`/`JoinHandle` belong here. They
-                    // still need a working *frame slot* though (unlike the
-                    // ownership-cleanup skip `promise_handle` governs
-                    // elsewhere), so `channel_endpoint` below covers that
-                    // narrower need on its own.
                     let promise_handle = matches!(
                         transparent_codegen_type(&resolved),
                         Type::Apply { name, args }
                             if matches!(name.as_str(), "Promise" | "JoinHandle") && args.len() == 1
                     );
-                    // One pointer, whether it is written `HttpServer` or
-                    // `HttpServer?`: the frame stores the pointer and absence
-                    // is the null one.
                     let channel_endpoint = tyrus_core::native_handles::is_handle_type(
                         transparent_codegen_type(&resolved),
                     );
-                    // A borrow owns nothing, so the frame stores its bytes and
-                    // releases none of them. This arm comes first for that
-                    // reason: `transparent_codegen_type` looks straight through
-                    // the `&`, so without it a `&string` initialized from an
-                    // owned call would be classified `OwnedString` and the frame
-                    // would free a buffer belonging to the value it borrowed.
-                    //
-                    // Keeping the bytes in the frame at all is only sound
-                    // because the borrow checker refuses to let a
-                    // reference-typed local be live at an `await`
-                    // (`validate_no_borrow_across_await`, `borrow_checker.rs`):
-                    // the slot is written and read inside a single poll, never
-                    // carried across a suspension the referent might not
-                    // survive.
                     let borrowed_local = matches!(resolved, Type::Ref(_) | Type::MutRef(_));
                     let local_storage = if borrowed_local {
                         AsyncLocalStorage::None
@@ -4284,13 +4197,6 @@ impl<'ctx> Codegen<'ctx> {
                     bindings, value, ..
                 } = stmt.kind()
                 {
-                    // `let [tx, rx] = channel<T>();` needs the same real frame
-                    // slot a plain `VarDecl` gets above, otherwise the plain
-                    // stack `alloca` this destructure emits (`statements.rs`)
-                    // does not dominate a later use reached across a suspend
-                    // point, an LLVM verifier error. Only `Sender`/`Receiver`
-                    // (and any `Copy` element) are supported for now, matching
-                    // the scope of Fase 5.
                     if let Some(Type::Tuple(elements)) = self
                         .expr_type_hint(value)
                         .map(|ty| self.resolve_type(&ty))
@@ -4313,14 +4219,6 @@ impl<'ctx> Codegen<'ctx> {
                                 .iter()
                                 .any(|(local_name, _, _)| local_name == &binding.name)
                             {
-                                // `Sender`/`Receiver` own a refcounted runtime
-                                // handle that must be released exactly once
-                                // when the async task's frame is torn down,
-                                // unlike `Promise`/`JoinHandle`'s consumed-
-                                // once bypass, so this needs the same
-                                // `OwnedValue` storage (and its "initialized"
-                                // tracking bit) a plain owned `VarDecl` local
-                                // gets, not `None`.
                                 let storage = if channel_endpoint {
                                     AsyncLocalStorage::OwnedValue
                                 } else {
@@ -4441,8 +4339,6 @@ impl<'ctx> Codegen<'ctx> {
                 catch_type,
                 AsyncLocalStorage::OwnedValue,
             ));
-            // A handler that suspends reads the kept subtype on a later poll
-            // call, so it lives in the frame and the frame releases it.
             if binds_error {
                 frame_locals.push((
                     Self::kept_error_tag_local(&group.storage_name),
@@ -4576,15 +4472,6 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         self.async_prescan_types = previous_prescan;
-        // A local that owns something needs the teardown a frame provides, even
-        // in a function that never actually suspends. Without this clause an
-        // `async` function with no `await` got no frame, so no drop glue was
-        // emitted and `tyrus_async_task_new` was handed a null one, every
-        // owned local it declared leaked, with nothing anywhere to release it.
-        // `const [tx, rx] = channel<T>(1);` in an `async main` with no
-        // suspension leaked the sender, the receiver and tokio's own buffer;
-        // adding a single `await` to the same program freed all three, which is
-        // what located this.
         let owns_frame_local = frame_locals
             .iter()
             .any(|(_, _, storage)| !matches!(storage, AsyncLocalStorage::None));
@@ -5071,11 +4958,6 @@ impl<'ctx> Codegen<'ctx> {
             .fns
             .get(name)
             .ok_or_else(|| format!("internal: async function `{name}` was not forward-declared"))?;
-        // An `async main` still has the top-level declarations emitted into it
-        // before its body. Appending a fresh entry block would orphan them:
-        // they would sit in `main` with nothing to carry them into the driver
-        // below and no terminator of their own, which is invalid IR. Carry on
-        // from where they left off.
         let entry = self
             .main_continuation(function)
             .filter(|_| name == "main")
@@ -5248,10 +5130,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_async_value_ready_with_ownership(result, value, value_type, None);
     }
 
-    /// Fulfils a `Promise<T?>` with an empty optional. A bare `return;` in such a
-    /// function means "no value", which is an optional holding null, not a void
-    /// payload. Fulfilling with a null payload box instead would leave the awaiting
-    /// side dereferencing null when it reads the value out of the box.
     pub(crate) fn emit_async_empty_optional_ready(
         &mut self,
         result: PointerValue<'ctx>,

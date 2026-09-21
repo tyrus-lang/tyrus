@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:algorithm` constructors and the search and sort entry points.
     pub(super) fn emit_algorithm_constructor_call(
         &mut self,
         callee: &str,

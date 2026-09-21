@@ -1,5 +1,3 @@
-//! Native capability backing `Promise.withResolvers`.
-
 use crate::promise::{TyrusPromise, TyrusPromiseDrop};
 use crate::{
     tyrus_promise_free, tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_reject_pending,

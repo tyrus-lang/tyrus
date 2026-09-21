@@ -41,17 +41,12 @@ macro_rules! encoding_error {
         set_encoding_error($code, $message);
         return $fallback;
     }};
-    // The same, for a function that returns nothing. A separate arm rather than
-    // passing `()` as the fallback, because `return ()` is a unit expression
-    // clippy rejects and the bare `return` says the same thing.
     ($code:expr, $message:expr) => {{
         set_encoding_error($code, $message);
         return;
     }};
 }
 
-/// Aborts for a broken contract: a message that names what broke, never a
-/// catchable error.
 fn encoding_abort(message: &'static CStr) -> ! {
     // SAFETY: the message is a static C string literal.
     unsafe { crate::tyrus_panic(message.as_ptr()) }
@@ -106,7 +101,6 @@ unsafe fn write_array<T: Copy>(out: *mut TyrusArray, values: &[T]) {
         };
         return;
     }
-    // A slice of `values.len()` elements already occupies this many bytes.
     let bytes = std::mem::size_of_val(values);
     let allocation = unsafe { malloc(bytes) }.cast::<T>();
     if allocation.is_null() {
@@ -210,8 +204,6 @@ unsafe fn decode_utf16_bytes(
     lossy: bool,
 ) -> TyrusString {
     let bytes = unsafe { input_slice(data, length) };
-    // An odd byte count is malformed even for the lossy decoders: they repair
-    // unpaired surrogates, not half a code unit.
     utf16_string(
         tyrus_encoding::utf16_from_bytes(bytes, little_endian)
             .and_then(|units| tyrus_encoding::decode_utf16(&units, lossy)),
@@ -267,8 +259,6 @@ pub unsafe extern "C" fn tyrus_encoding_hex_encode(data: *const u8, length: usiz
     crate::strings::alloc_string(&tyrus_encoding::hex_encode(bytes))
 }
 
-/// Shared body of every strict text-to-bytes decoder: the codec decides, and a
-/// rejection becomes that codec's stable error.
 unsafe fn decode_text_to_bytes(
     value: TyrusString,
     out: *mut TyrusArray,
@@ -396,8 +386,6 @@ fn radix_failure_error(failure: RadixFailure) {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_encoding_radix_format(value: i64, base: i32) -> TyrusString {
-    // The checker types `base` as `2 | 8 | 10 | 16`, so any other base means
-    // the contract was broken upstream, not that the program passed bad data.
     match tyrus_encoding::radix_format_i64(value, base) {
         Ok(text) => crate::strings::alloc_string(&text),
         Err(_) => {

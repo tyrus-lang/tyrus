@@ -1,35 +1,9 @@
-//! Codegen for the `tyrus:test` framework: `describe`/`test`/hook
-//! registration, the per-closure wrapper that turns a `throw` into a
-//! status + message, and the `expect` matcher chains.
-//!
-//! Registration hands the runtime (`crates/tyrus-runtime/src/test/test.rs`) a
-//! wrapper/context/drop triple per closure, the same closure contract
-//! `Promise.then` already uses: the context heap-holds the `{ function,
-//! environment }` struct and `tyrus_drop_promise_closure_context` frees both.
-//! The wrapper is a fresh function of type `i32(ptr, ptr)` (result slot, then
-//! context) that installs the language's own catch context around a single
-//! indirect call to the closure. A synchronous `throw` therefore unwinds
-//! through `setjmp`/`longjmp` inside *generated* code and lands back in the
-//! wrapper, which stores the thrown string into `TyrusTestResult.message` and
-//! returns 1; an async closure returns its promise handle instead, which the
-//! runtime awaits and rejects. No `longjmp` ever crosses the C boundary.
-//!
-//! Matcher chains are recognized in the method-call dispatch by peeling only
-//! through `.not` until the receiver is `expect(actual)`. The actual value is
-//! evaluated exactly once, the comparison is emitted inline, and a failed
-//! assert throws a static message into the surrounding catch frame.
-
 use super::*;
 use inkwell::{FloatPredicate, IntPredicate};
 
-/// The `.not` chain modifier; kept here so the peel and the emitted messages
-/// share one spelling with the type checker.
 const NOT_MATCHER: &str = "not";
 
 impl<'ctx> Codegen<'ctx> {
-    /// Handles `describe`/`test`/`it`/hooks/`expect` from the function-call
-    /// dispatch. Returns `Ok(None)` when `callee` is not a test target so the
-    /// normal call handling proceeds.
     pub(super) fn emit_test_fn_call(
         &mut self,
         callee: &str,
@@ -48,8 +22,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `describe(name, callback)`: run the callback synchronously so the
-    /// `test`/hook registrations it performs land in the opened suite frame.
     fn emit_test_describe(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
         if args.len() != 2 {
             return Err(format!(
@@ -65,10 +37,6 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
-    /// `expect(actual)` alone: evaluate the argument for its side effects and
-    /// produce the opaque assertion value. The returned value carries the
-    /// registered empty interface layout so `const a = expect(x);` can bind it;
-    /// the matcher chain never reads it back (see `emit_test_method_call`).
     fn emit_test_expect(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
         if args.len() != 1 {
             return Err(format!(
@@ -81,9 +49,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(assertion.const_zero())
     }
 
-    /// `test`/`it`/`beforeAll`/`afterAll`/`beforeEach`/`afterEach` with `kind`
-    /// in the runtime's 0..4 convention: `test`/`it` take `(name, callback)`,
-    /// `expects` a name string, while the hooks take a bare `(callback)`.
     fn emit_test_register(
         &mut self,
         kind: Option<i32>,
@@ -115,9 +80,6 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
-    /// Emit the registration call to `runtime_name`: build the closure, heap
-    /// the `{ function, environment }` context, generate the wrapper function,
-    /// and hand all three (plus the drop callback) to the runtime.
     fn emit_test_registration(
         &mut self,
         runtime_name: &str,
@@ -129,14 +91,9 @@ impl<'ctx> Codegen<'ctx> {
         let i32_ty = self.context.i32_type();
         let name_value = match name {
             Some(name) => self.emit_expr_as(name, &Type::Str)?.into_struct_value(),
-            // Hooks carry no name: pass the absent `TyrusString`.
             None => self.llvm_type(&Type::Str).into_struct_type().const_zero(),
         };
 
-        // The wrapper needs to know whether the closure returns a promise so it
-        // can relay it to the result slot for the runtime to await. Only an
-        // `async` arrow form is async here; a named function reference is
-        // always synchronous.
         let callback_return = match callback.kind() {
             ExprKind::ArrowFn { is_async, .. } if *is_async => Type::Apply {
                 name: "Promise".to_string(),
@@ -148,9 +105,6 @@ impl<'ctx> Codegen<'ctx> {
             params: Vec::new(),
             ret: Box::new(callback_return.clone()),
         };
-        // Only ordinary tests collect assertion failures. Hooks and describe
-        // callbacks keep their normal throwing behavior, and skipped/todo
-        // tests never execute their callback.
         let capture_assertions = kind == Some(0);
         let was_capturing_assertions = self.capture_test_assertions;
         self.capture_test_assertions = capture_assertions;
@@ -173,9 +127,6 @@ impl<'ctx> Codegen<'ctx> {
             _ => self.emit_expr_as(callback, &callback_type)?,
         };
         self.capture_test_assertions = was_capturing_assertions;
-        // `emit_async_arrow_fn` records an environment destructor expecting a
-        // `mark_owned_closure` consumer; this registration owns the context
-        // itself, so consume and discard it to keep the field clean.
         let _ = self.pending_closure_drop_fn.take();
 
         let closure_ty = self.llvm_type(&callback_type).into_struct_type();
@@ -208,14 +159,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.context.i8_type().const_zero().into())
     }
 
-    /// Generate the `i32(ptr result, ptr context)` wrapper for one closure.
-    ///
-    /// The wrapper installs the same catch context contract the language's
-    /// `try`/`catch` uses: `ctx.err_ptr`/`ctx.owned_ptr` point at local slots,
-    /// and a `throw` inside the closure longjmps to the setjmp point with the
-    /// thrown string already stored. The catch path writes it into the result
-    /// slot's `message` (field 1) and returns 1. The normal path stores an
-    /// async result into `promise` (field 2) and returns 0.
     fn emit_test_wrapper(
         &mut self,
         closure_ty: StructType<'ctx>,
@@ -246,8 +189,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(self.string_type(), "test.wrapper.err")
             .unwrap();
-        // A throw that is not a `string` leaves this untouched, and the runtime
-        // reports a bare "test threw" rather than reading an uninitialized slot.
         self.builder
             .build_store(err_slot, self.string_type().const_zero())
             .unwrap();
@@ -329,7 +270,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(caught, catch_bb, body_bb)
             .map_err(|error| error.to_string())?;
 
-        // ── Normal path: call the closure and relay a returned promise ───────
         self.builder.position_at_end(body_bb);
         if capture_assertions {
             let begin = self.declare_libc_fn("tyrus_test_begin_assertions", &[], None);
@@ -381,15 +321,10 @@ impl<'ctx> Codegen<'ctx> {
             .build_return(Some(&i32_ty.const_zero()))
             .map_err(|error| error.to_string())?;
 
-        // ── Catch path: leave the thrown string in `result.message` and fail ─
         self.builder.position_at_end(catch_bb);
         self.builder
             .build_store(catch_top_ptr, prev)
             .map_err(|error| error.to_string())?;
-        // Mark the slot as carrying an exception. Leaving `status` at its
-        // caller-initialized zero while returning 1 made the two halves of the
-        // result disagree, and the runtime -- reading the field -- dropped
-        // every assertion message on the floor.
         let status_field = self
             .builder
             .build_struct_gep(
@@ -402,11 +337,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(status_field, i32_ty.const_int(1, false))
             .map_err(|error| error.to_string())?;
-        // The thrown value travels in the catch context's own cell, tagged with
-        // its type, and the catch is what takes it out (`emit_receive_thrown_cell`
-        // does the same for a `catch` written in the language). A failed
-        // assertion throws a `string`, which is the message reported for the
-        // test; any other type leaves the slot empty.
         let i64_ty = self.context.i64_type();
         let tag = self
             .builder
@@ -490,8 +420,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(wrapper)
     }
 
-    /// The `TyrusTestResult` layout both wrapper paths write into:
-    /// `{ i32 status, { ptr, i64 } message, ptr promise }`.
     fn result_slot_type(&self) -> StructType<'ctx> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         self.context.struct_type(
@@ -504,10 +432,6 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
-    /// Handles a matcher chain like `expect(actual).toBe(expected)` (with any
-    /// number of `.not` modifiers) from the method-call dispatch. Returns
-    /// `Ok(None)` when the call is not such a chain, so normal method-call
-    /// handling proceeds.
     pub(super) fn emit_test_method_call(
         &mut self,
         object: &Expr,
@@ -516,18 +440,12 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
         use tyrus_core::test::*;
 
-        // `test.skip(...)` and the other registrar modifiers: the loader has
-        // already renamed the registrar to its export target.
         if let ExprKind::Ident(target) = object.kind() {
             if let Some(modifier) = test_modifier(target, method) {
                 return self.emit_test_modifier(target, modifier, args).map(Some);
             }
         }
 
-        // Peel the `.not` chain inward until the receiver is `expect(...)`. The
-        // grammar spells `.not` without parentheses, so the parser represents
-        // it as a field access (`expect(x).not.toBe(y)`), while an explicit
-        // `.not(...)` call is a method call. Both form the inverted chain.
         let mut matchers: Vec<&str> = vec![method];
         let mut receiver = object;
         loop {
@@ -580,29 +498,23 @@ impl<'ctx> Codegen<'ctx> {
             .skip(1)
             .any(|modifier| *modifier == RESOLVES_MODIFIER);
 
-        // `expect(x).not` as an effect only: keep the side effects of `x`.
         if matcher_name == NOT_MATCHER {
             self.emit_expr(actual)?;
             return Ok(Some(self.context.i8_type().const_zero().into()));
         }
 
-        // `.rejects` awaits the promise instead of comparing a value.
         if rejects {
             return self
                 .emit_test_promise_rejects(actual, args.first(), negative)
                 .map(Some);
         }
 
-        // `toThrow` calls the function instead of comparing its value, so the
-        // function reference is never materialized as a closure value.
         if matcher_name == "toThrow" {
             return self
                 .emit_test_to_throw(actual, args.first(), negative)
                 .map(Some);
         }
 
-        // `.resolves` settles the promise first: what the matcher compares is
-        // the value it resolved to, of the promise's payload type.
         let (actual_value, actual_ty) = if resolves {
             self.emit_test_promise_value(actual)?
         } else {
@@ -614,16 +526,10 @@ impl<'ctx> Codegen<'ctx> {
             (value, ty)
         };
 
-        // Bind both operands to temporaries before comparing them, so the
-        // failure message can name the values that actually took part without
-        // re-emitting either expression. `expect(next()).toBe(3)` must advance
-        // the iterator once, whether it passes or fails.
         let shows_actual = self.bind_test_operand(ACTUAL_TEMP, actual_value, &actual_ty)?;
         let expected_ctx = expected_operand_type(matcher_name, &actual_ty);
         let expected_arg;
         let has_expected = expected_ctx.is_some();
-        // Strings are quoted in the message so a trailing space or an empty
-        // value is visible instead of vanishing into the surrounding prose.
         let actual_is_text = matches!(resolve_scalar_kind(&actual_ty), ScalarKind::Str);
         let expected_is_text = expected_ctx
             .as_ref()
@@ -691,9 +597,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(passed, cont, fail)
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(fail);
-        // Arrays cannot be interpolated into a string, so an equality failure
-        // over them names the comparison instead of promising values the
-        // message cannot show.
         let structural = matches!(matcher_name, "toBe" | "toEqual" | "toStrictEqual")
             .then(|| match transparent_codegen_type(&actual_ty) {
                 Type::Array(_) => Some("arrays"),
@@ -707,9 +610,6 @@ impl<'ctx> Codegen<'ctx> {
                 "expected the {kind} {negation}to be equal"
             )))
         } else {
-            // A value the message cannot render is named by what it is, so the
-            // sentence reads "expected the array to contain 9" rather than
-            // "expected value to contain 9".
             let subject = match transparent_codegen_type(&actual_ty) {
                 Type::Array(_) => "the array",
                 Type::Named(_) | Type::Object(_) => "the object",
@@ -728,11 +628,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(Some(self.context.i8_type().const_zero().into()))
     }
 
-    /// `test.skip`/`test.only`/`test.todo` and `describe.skip`/`describe.only`.
-    ///
-    /// Skipped and focused tests register like plain ones, with the modifier
-    /// carried in the registration kind, so a skipped test is still compiled
-    /// (and still has to type-check) but the runtime never invokes it.
     fn emit_test_modifier(
         &mut self,
         target: &str,
@@ -769,16 +664,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_test_registration(runtime_name, Some(kind), Some(&args[0]), &args[1])
     }
 
-    /// `test.each(name, cases, callback)`: one registered test per case.
-    ///
-    /// The cases are unrolled here, which is why they must be an array literal:
-    /// a length known only at run time would mean registering inside a loop,
-    /// with a heap closure context per iteration, for a list that is written
-    /// out in the test file anyway.
-    ///
-    /// No closure captures the callback either. A named callback is called
-    /// directly, and an inline one is inlined with its parameter bound to the
-    /// case, so each case is an ordinary zero-argument test body.
     fn emit_test_each(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
         use tyrus_core::ast::{Param, ParamPattern, Stmt, StmtKind};
         if args.len() != 3 {
@@ -807,7 +692,6 @@ impl<'ctx> Codegen<'ctx> {
                 TemplatePart::Text(format!(" [{index}]")),
             ]));
             let body = match args[2].kind() {
-                // `test.each(name, cases, runCase)`: call it with the case.
                 ExprKind::Ident(_) => vec![Stmt::synthetic(StmtKind::Expr(Expr::synthetic(
                     ExprKind::CallValue {
                         callee: Box::new(args[2].clone()),
@@ -815,7 +699,6 @@ impl<'ctx> Codegen<'ctx> {
                         args: vec![case.clone()],
                     },
                 )))],
-                // An inline callback is inlined, its parameter bound to the case.
                 ExprKind::ArrowFn { params, body, .. } => {
                     let [parameter] = params.as_slice() else {
                         return Err(format!(
@@ -863,17 +746,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.context.i8_type().const_zero().into())
     }
 
-    /// The value a promise resolved to, for `expect(promise).resolves.<matcher>`.
-    ///
-    /// Settling happens through the runtime, as it does for `.rejects`, so no
-    /// async state machine is needed and a synchronous test can assert on the
-    /// value too. A promise that failed instead fails the test right here,
-    /// naming what it rejected with.
-    ///
-    /// The payload is taken out of the promise, which transfers it: the box
-    /// itself is freed here, and a payload that owns memory (a `string`, an
-    /// array, an object) is recorded so the end of the statement releases it,
-    /// exactly as `await` does when it binds one.
     fn emit_test_promise_value(
         &mut self,
         actual: &Expr,
@@ -923,7 +795,6 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .ok_or_else(|| "internal: settling a promise returned no value".to_string())?
             .into_int_value();
-        // 1 is the fulfilled state, the code the runtime reports.
         let fulfilled = self
             .builder
             .build_int_compare(
@@ -934,9 +805,6 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?;
 
-        // Copied before the branch, for the same reason as in `.rejects`: the
-        // text is borrowed from the promise, and an allocation made inside the
-        // failure block would be out of reach of the statement-end cleanup.
         let borrowed = self.declare_libc_fn(
             "tyrus_test_rejection_message",
             &[ptr_ty.into()],
@@ -988,8 +856,6 @@ impl<'ctx> Codegen<'ctx> {
             function,
         )?;
 
-        // The failure path throws, so the value below dominates everything the
-        // matcher emits after this point.
         self.builder.position_at_end(take);
         let take_value = self.declare_libc_fn(
             "tyrus_promise_take_value",
@@ -1021,16 +887,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok((value, payload))
     }
 
-    /// `expect(promise).rejects.toThrow()`, with an optional message and the
-    /// `.not` form.
-    ///
-    /// The promise is settled through the runtime, the way the runner settles a
-    /// test's own promise, so the assertion needs no async state machine around
-    /// it and works in a synchronous test too.
-    ///
-    /// The rejection message is borrowed from the promise, so every path builds
-    /// whatever text it needs *before* releasing it, and every path releases it
-    /// exactly once.
     fn emit_test_promise_rejects(
         &mut self,
         actual: &Expr,
@@ -1063,7 +919,6 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .ok_or_else(|| "internal: settling a promise returned no value".to_string())?
             .into_int_value();
-        // 2 is the rejected state, the same code the runner reads.
         let rejected = self
             .builder
             .build_int_compare(
@@ -1074,10 +929,6 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?;
 
-        // The message is borrowed from the promise, so it is copied here, while
-        // the promise is still alive and in a block that dominates every path
-        // below. Copying before branching also keeps the allocation out of the
-        // failure blocks, where the statement-end cleanup could not reach it.
         let borrowed = self.declare_libc_fn(
             "tyrus_test_rejection_message",
             &[ptr_ty.into()],
@@ -1126,8 +977,6 @@ impl<'ctx> Codegen<'ctx> {
             .append_basic_block(function, "test.rejects.cont");
 
         if negative {
-            // It fails when the promise rejected, and, with a message given,
-            // when that message is the one asked about.
             let failed = match expected_matches {
                 Some(same) => self
                     .builder
@@ -1203,13 +1052,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.context.i8_type().const_zero().into())
     }
 
-    /// `expect(fn).toThrow()`, `.toThrow(message)` and their `.not` forms.
-    ///
-    /// Lowered to the language's own `try`/`catch` around a call to `fn`, the
-    /// same path `assertThrows` takes, so a thrown value travels the ordinary
-    /// error machinery. The expected message is bound once before the call,
-    /// and every failure names the function and, for a thrown `string`, what
-    /// it actually threw.
     fn emit_test_to_throw(
         &mut self,
         actual: &Expr,
@@ -1234,8 +1076,6 @@ impl<'ctx> Codegen<'ctx> {
         let display = tyrus_core::module_loader::original_global_name(name).to_string();
         let thrown_is_text = matches!(thrown, Type::Str);
 
-        // Unique per call site, shared with `assertThrows`, so two assertions
-        // in one function never share a binding.
         let id = self.next_assert_throws_id;
         self.next_assert_throws_id += 1;
         let flag = format!("__tyrus_threw_{id}");
@@ -1349,11 +1189,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.context.i8_type().const_zero().into())
     }
 
-    /// Store one already-evaluated operand in a stack slot bound to a reserved
-    /// name, and report whether the failure message can render it.
-    ///
-    /// The slot is an entry-block alloca: an `expect` inside a loop would
-    /// otherwise allocate once per iteration and grow the frame without bound.
     fn bind_test_operand(
         &mut self,
         name: &str,
@@ -1368,17 +1203,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(is_renderable(ty))
     }
 
-    /// Binds a freshly allocated `string` the assertion built for itself, and
-    /// records the binding as owning it.
-    ///
-    /// Ownership has to move from the pending-result list to the binding, or
-    /// the only thing that ever releases it is the sweep at the end of the
-    /// statement, which a failing assertion never reaches: it throws first, and
-    /// the throw releases scope bindings but leaves pending results alone. That
-    /// left one copied rejection message behind for every failing
-    /// `.rejects`/`.resolves` assertion. As a binding it is released on both
-    /// paths, and it is never the value thrown, so the handler cannot be handed
-    /// memory that was already freed.
     fn bind_owned_test_string(
         &mut self,
         name: &str,
@@ -1389,8 +1213,6 @@ impl<'ctx> Codegen<'ctx> {
         self.mark_owned_synchronous_value_with(name, ReleasePlan::Deep);
         Ok(())
     }
-
-    // ── Individual matcher comparisons ───────────────────────────────────────
 
     fn emit_test_equal(
         &mut self,
@@ -1452,9 +1274,6 @@ impl<'ctx> Codegen<'ctx> {
                         matcher_name,
                     );
                 }
-                // An object is compared field by field, through the same
-                // structural comparison the automatic `equals` uses, so the
-                // matcher and the method never disagree about two values.
                 if matches!(
                     transparent_codegen_type(actual_ty),
                     Type::Named(_) | Type::Object(_)
@@ -1475,19 +1294,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `toBe`/`toEqual`/`toStrictEqual` on arrays: the same length and the same
-    /// elements in the same order.
-    ///
-    /// The language has no `===` for arrays, so the matcher needs a definition
-    /// of its own. It calls the runtime helper that `includes`/`indexOf`
-    /// already compare elements with, so element equality means one thing
-    /// across the language instead of two that could disagree about `NaN` or
-    /// `-0.0`.
-    ///
-    /// Only scalar elements are compared. The runtime falls back to comparing
-    /// raw bytes for an element kind it does not know, which for an array of
-    /// arrays or of objects would compare pointers and call equal contents
-    /// different; refusing at compile time beats answering wrongly.
     fn emit_test_array_equals(
         &mut self,
         actual: BasicValueEnum<'ctx>,
@@ -1496,10 +1302,6 @@ impl<'ctx> Codegen<'ctx> {
         element: &Type,
         matcher_name: &str,
     ) -> Result<IntValue<'ctx>, String> {
-        // An array of objects, or of arrays, is compared structurally: the
-        // runtime helper below dispatches on an element *kind*, and for a kind
-        // it does not know it falls back to raw bytes, which would compare
-        // buffer addresses. The structural comparison recurses instead.
         if matches!(resolve_scalar_kind(element), ScalarKind::Other) {
             let expected_value = self.emit_expr_as(expected, actual_ty)?;
             return self
@@ -1716,7 +1518,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_float_sub(actual.into_float_value(), expected, "test.closeto.diff")
             .map_err(|error| error.to_string())?;
         let threshold = self.context.f64_type().const_float(0.005);
-        // `-0.005 < diff < 0.005`, avoiding an `fabs` call.
         let lower = self
             .builder
             .build_float_compare(
@@ -1784,9 +1585,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_test_substring(actual, args, actual_ty, matcher_name)
     }
 
-    /// `expect(array).toContain(value)`: the element search `includes` and
-    /// `indexOf` answer, so "contains" means one thing for arrays whether it
-    /// is asked as a method or as a matcher.
     fn emit_test_array_contains(
         &mut self,
         actual: BasicValueEnum<'ctx>,
@@ -1867,9 +1665,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_test_substring(actual, args, actual_ty, matcher_name)
     }
 
-    /// `toContain`/`toMatch` on strings lower to a substring check through
-    /// `tyrus_string_index_of`; the deferred list documents that `toContain`
-    /// on arrays and `toMatch` on expressions are not implemented yet.
     fn emit_test_substring(
         &mut self,
         actual: BasicValueEnum<'ctx>,
@@ -1926,7 +1721,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// Comparison helper for same-width integer equality.
     fn coerce_int_eq(
         &self,
         left: IntValue<'ctx>,
@@ -1946,21 +1740,10 @@ impl<'ctx> Codegen<'ctx> {
     }
 }
 
-/// Reserved names the two operands of an assertion are bound to. The `__tyrus`
-/// prefix is not writable from source, so neither can shadow a user binding.
 const ACTUAL_TEMP: &str = "__tyrus_test_actual";
 const EXPECTED_TEMP: &str = "__tyrus_test_expected";
-/// The message a rejected promise carried, copied out of it before it is
-/// released so the failure text can quote what actually happened.
 const REJECTION_TEMP: &str = "__tyrus_test_rejection";
 
-/// The type a matcher's argument is evaluated at, or `None` for a matcher that
-/// takes no argument or whose actual value has no usable type.
-///
-/// Giving the argument the actual's type is what makes `expect(1.5).toBeCloseTo(2)`
-/// work: without a contextual type the literal `2` lowers to an integer, and
-/// the float comparison that follows would be handed a value of the wrong
-/// kind.
 fn expected_operand_type(matcher_name: &str, actual_ty: &Type) -> Option<Type> {
     match matcher_name {
         "toBe"
@@ -1974,10 +1757,7 @@ fn expected_operand_type(matcher_name: &str, actual_ty: &Type) -> Option<Type> {
             ScalarKind::Other => None,
             _ => Some(actual_ty.clone()),
         },
-        // A length is compared as an integer whatever the container is.
         "toHaveLength" => Some(Type::I64),
-        // `toContain` looks for a substring of a `string` or an element of an
-        // array, so the argument takes the shape the receiver asks for.
         "toContain" => match transparent_codegen_type(actual_ty) {
             Type::Array(element) => Some(element.as_ref().clone()),
             _ => Some(Type::Str),
@@ -1987,29 +1767,15 @@ fn expected_operand_type(matcher_name: &str, actual_ty: &Type) -> Option<Type> {
     }
 }
 
-/// Whether a value of this type can be interpolated into the failure message.
-///
-/// Only the scalar shapes are rendered. An absent optional has no text to show
-/// and a container would bury the point of the message in its contents, so
-/// those assertions report the comparison without echoing the value.
 fn is_renderable(ty: &Type) -> bool {
     !matches!(ty, Type::Optional(_)) && !matches!(resolve_scalar_kind(ty), ScalarKind::Other)
 }
 
-/// Build the message a failed assertion throws, reading like a sentence:
-/// `expected 5 to be 6`, `expected "ab" not to contain "b"`.
-///
-/// The operands are interpolated from the temporaries the assertion bound, so
-/// the message shows the values that were actually compared rather than the
-/// source text of the expressions that produced them.
 fn assertion_message(
     matcher_name: &str,
     negative: bool,
-    // Both operands are `Some(is_quoted)` when the message renders them and
-    // `None` when it does not.
     shows_actual: Option<bool>,
     has_expected: Option<bool>,
-    // What to call the value under test when it is not rendered.
     subject: &str,
 ) -> Expr {
     let relation = match matcher_name {
@@ -2061,7 +1827,6 @@ fn assertion_message(
     Expr::synthetic(ExprKind::TemplateLit(parts))
 }
 
-/// Broad value categories the matchers dispatch on.
 enum ScalarKind {
     Str,
     Int,

@@ -1,54 +1,6 @@
-//! Turn a local array grown by a straight run of `push` into the array literal
-//! it is equivalent to.
-//!
-//! ```text
-//! let values: i32[] = [];      let values: i32[] = [seed, seed + 1, seed + 2];
-//! values.push(seed);       =>
-//! values.push(seed + 1);
-//! values.push(seed + 2);
-//! ```
-//!
-//! # Why this is worth a pass of its own
-//!
-//! The two forms are not equally fast, and the gap does not close in
-//! `--release`. `push` goes through `tyrus_array_push`, a runtime call the
-//! optimizer cannot see through or remove, so the allocation and the four calls
-//! survive every optimization level, verified in the release disassembly.
-//! The literal has no array call at all: it is a fixed-size local array, which
-//! [`crate::escape_analysis`] already promotes to the stack.
-//!
-//! Measured on a loop of 2 million iterations building a four-element `i32`
-//! array, two release binaries, identical output, `hyperfine` with 10 runs
-//! after 2 warm-ups: **53.5 ms by `push` against 4.2 ms by literal, 12.7×**.
-//! This pass is how the first form reaches the second.
-//!
-//! # Where it runs, and why there
-//!
-//! Inside code generation, on the program it is about to emit, after every
-//! semantic pass has had its say. Two consequences, both wanted: no diagnostic
-//! ever mentions the rewritten shape, so an error about an element still points
-//! at the `push` the developer wrote; and every analysis code generation runs
-//! for itself, escape analysis, bounds checks, confined closures, sees the
-//! rewritten program, so none of them can disagree with what is emitted.
-//!
-//! # The direction of the risk, which is not the same in both halves
-//!
-//! The *traversal* below may miss a nested block with no consequence beyond a
-//! missed optimization, so it is written for brevity rather than for exhaustive
-//! matching. The *rewrite condition* is the opposite: it moves element
-//! expressions to before the array they were pushed into exists, so an element
-//! that reads the array must disqualify the run. That question is answered by
-//! [`crate::mentions`], which does match every node explicitly.
-//!
-//! Element types are restricted to `Copy` on purpose. A `string` element would
-//! make this a question about who owns the buffer on each of the two paths,
-//! which is the most expensive surface in the compiler to be wrong about, and
-//! the measured win does not need it.
-
 use crate::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
 use crate::mentions::expr_mentions;
 
-/// Rewrite every block of `program` in place.
 pub fn fuse(program: &mut Program) {
     for item in &mut program.items {
         match item {
@@ -165,11 +117,6 @@ fn fuse_stmt(stmt: &mut Stmt) {
     }
 }
 
-/// Descend far enough to reach the statement bodies an expression can hold.
-///
-/// Only the shapes that can carry a block are listed, plus what is needed to
-/// reach them. A node this misses is a block that keeps its `push` calls, which
-/// costs the optimization and nothing else.
 fn fuse_expr(expr: &mut Expr) {
     match &mut expr.kind {
         ExprKind::ArrowFn { body, .. } => fuse_block(body),
@@ -242,7 +189,6 @@ fn fuse_expr(expr: &mut Expr) {
     }
 }
 
-/// Fuse every `[]`-then-`push` run in one statement list.
 fn fuse_push_runs(stmts: &mut Vec<Stmt>) {
     let mut index = 0;
     while index < stmts.len() {
@@ -273,17 +219,12 @@ fn fuse_push_runs(stmts: &mut Vec<Stmt>) {
     }
 }
 
-/// The name declared by `let x: T[] = [];` with a `Copy` element type.
 fn empty_array_declaration(stmt: &Stmt) -> Option<&str> {
     let StmtKind::VarDecl {
         mutable: true,
         name,
         ty,
         value: Some(value),
-        // A declaration carrying an `onfail` handler has a failure path of its
-        // own, and fusing moves the element expressions inside the initializer
-        // that path guards. Left out rather than reasoned about: an empty array
-        // literal cannot fail, so nothing is lost by refusing.
         onfail: None,
     } = stmt.kind()
     else {
@@ -301,8 +242,6 @@ fn empty_array_declaration(stmt: &Stmt) -> Option<&str> {
     }
 }
 
-/// The element of `name.push(element);` as a standalone statement, when the
-/// element cannot observe `name`.
 fn pushed_element<'a>(stmt: Option<&'a Stmt>, name: &str) -> Option<&'a Expr> {
     let StmtKind::Expr(expr) = stmt?.kind() else {
         return None;
@@ -324,8 +263,6 @@ fn pushed_element<'a>(stmt: Option<&'a Stmt>, name: &str) -> Option<&'a Expr> {
         return None;
     }
     let element = &args[0];
-    // Moving the element ahead of the array means it must not read the array,
-    // and must not be a spread, which pushes a different number of elements.
     if matches!(element.kind(), ExprKind::Spread(_)) || expr_mentions(element, name) {
         return None;
     }

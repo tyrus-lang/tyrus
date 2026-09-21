@@ -1,14 +1,3 @@
-//! Native suffix-array runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! `data` must point to `length` readable bytes (a NUL-terminated tyrus
-//! string) and `output` must point to writable `TyrusArray` storage. The
-//! runtime allocates the result with libc `malloc`, so generated code releases
-//! the buffer with `free` when the tyrus array goes out of scope. The result
-//! array holds the starting indices of every suffix sorted lexicographically
-//! over the raw UTF-8 bytes.
-
 use std::cmp::Ordering;
 use std::ffi::{c_char, c_void};
 use std::ptr;
@@ -125,11 +114,6 @@ unsafe fn write_suffix_array(output: &mut TyrusArray, suffixes: &[usize]) -> boo
     true
 }
 
-/// Fills `output` with the suffix array of the byte string `data[0..length]`.
-///
-/// This is the direct `O(n^2 log n)` sorting construction: every starting
-/// index is ranked by comparing its tail of the string. An empty string yields
-/// an empty array.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_suffix_array(
     data: *const c_char,
@@ -180,8 +164,6 @@ pub unsafe extern "C" fn tyrus_suffix_array_info(
         return;
     }
     *output = TyrusSuffixArrayInfo {
-        // An owned copy: the caller keeps this past the borrow it was built
-        // from, and releases it through the value's own ownership bit.
         text: crate::strings::alloc_string(std::str::from_utf8(bytes).unwrap_or_default()),
         suffix_array,
         sort_round_count,

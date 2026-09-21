@@ -154,8 +154,6 @@ pub struct ValidatorDiagnostic {
     pub code: &'static str,
     pub severity: ValidatorDiagnosticSeverity,
     pub message: String,
-    /// The decorator the diagnostic is about, so it anchors on `@min(5)` itself
-    /// rather than on a name re-found in the token stream.
     pub span: Span,
     pub subject: Option<String>,
     pub help: Option<String>,
@@ -164,10 +162,6 @@ pub struct ValidatorDiagnostic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidatorDiagnosticSeverity {
     Error,
-    // Never constructed today: no validator warns, they all reject. The arm
-    // exists because the type checker and the env checker both map this enum
-    // onto their own severity, and dropping it there would silently turn a
-    // future warning into an error.
     Warning,
 }
 
@@ -183,10 +177,6 @@ pub struct ValidatorInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ValidatorTarget {
     Numeric,
-    /// A validator whose rule is only meaningful on whole numbers: a port is
-    /// not `8080.5` and a status code is not `200.5`. Keeping these out of the
-    /// float types is what lets the compile-time check and the emitted check
-    /// reason about the same integer.
     Integer,
     String,
     Array,
@@ -547,15 +537,6 @@ pub fn validator_display(decorator: &ValidatorDecorator) -> String {
     format!("@{}({args})", decorator.name)
 }
 
-/// A canonical key for the literal a failed validation was reported on.
-///
-/// The AST carries no spans, so the analyzer re-finds the offending token in the
-/// source. Matching by name alone is ambiguous once the same field or function
-/// appears more than once, so the diagnostic carries the literal itself and the
-/// `target` is the declared type of the field, parameter or environment
-/// variable the decorator sits on. It is what tells this check which
-/// arithmetic the program will actually run, so that a literal accepted here
-/// can never fail the check emitted for it.
 pub fn validate_literal_value(
     decorator: &ValidatorDecorator,
     value: &Expr,
@@ -834,8 +815,6 @@ pub fn validate_decorator_set(decorators: &[ValidatorDecorator]) -> Vec<Validato
         if validate_args(spec, &decorator.args).is_some() {
             continue;
         }
-        // Inequality bounds (min/max/…) are handled by `validate_repeated_bounds`,
-        // which also catches repeats with different limits (e.g. `@min(1) @min(5)`).
         if is_bound_validator(&decorator.name) {
             continue;
         }
@@ -1205,8 +1184,6 @@ fn primary_args<'a>(spec: &ValidatorSpec, args: &'a [Expr]) -> &'a [Expr] {
     &args[..end]
 }
 
-/// Single-value inequality bounds: repeating one of these is always redundant
-/// because only the strictest limit takes effect.
 fn is_bound_validator(name: &str) -> bool {
     matches!(
         name,
@@ -1214,19 +1191,13 @@ fn is_bound_validator(name: &str) -> bool {
     )
 }
 
-/// Flag a repeated inequality bound (`@min(1) @min(5)`, `@maxLength(80) @maxLength(120)`):
-/// only the strictest limit applies, so the looser repeats are redundant.
 fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorDiagnostic> {
     const LOWER: &[&str] = &["min", "minLength", "minItems"];
     const UPPER: &[&str] = &["max", "maxLength", "maxItems"];
     let mut diagnostics = Vec::new();
     for name in LOWER.iter().chain(UPPER.iter()) {
         let is_upper = UPPER.contains(name);
-        // Track the per-name occurrence (matching how the analyzer counts the
-        // `@name` tokens) and collect the valid numeric limits.
         let mut occurrence = 0;
-        // Each entry keeps the decorator's span, so the redundant one is reported
-        // on itself rather than on a `@name` token counted out of the stream.
         let mut entries: Vec<(usize, f64, Span)> = Vec::new();
         for decorator in decorators.iter().filter(|d| d.name == *name) {
             occurrence += 1;
@@ -1241,7 +1212,6 @@ fn validate_repeated_bounds(decorators: &[ValidatorDecorator]) -> Vec<ValidatorD
         if entries.len() < 2 {
             continue;
         }
-        // The binding limit is the strictest value; ties keep the first.
         let binding = entries.iter().copied().reduce(|best, current| {
             let stricter = if is_upper {
                 current.1 < best.1
@@ -1427,9 +1397,6 @@ fn contradiction(
     subject: &'static str,
     message: String,
 ) -> ValidatorDiagnostic {
-    // The message names one of the two conflicting validators; the diagnostic
-    // anchors on that decorator rather than on a `@name` counted out of the token
-    // stream.
     let span = decorators
         .iter()
         .find(|decorator| decorator.name == subject)
@@ -1682,8 +1649,6 @@ mod tests {
         );
     }
 
-    /// Checks an integer literal against a decorator sitting on an `i32`,
-    /// which is the target that decides the arithmetic used.
     fn validate_literal_value_i32(decorator: &ValidatorDecorator, value: i128) -> Option<String> {
         validate_literal_value(
             decorator,
@@ -1700,12 +1665,10 @@ mod tests {
             argument_ranges: Vec::new(),
             span: Span::DUMMY,
         };
-        // Inside 100..=599 → no diagnostic message.
         assert_eq!(validate_literal_value_i32(&decorator, 200), None);
         assert_eq!(validate_literal_value_i32(&decorator, 404), None);
         assert_eq!(validate_literal_value_i32(&decorator, 599), None);
         assert_eq!(validate_literal_value_i32(&decorator, 100), None);
-        // Outside the range → the default message.
         let expected = "value must be a valid HTTP status code between 100 and 599".to_string();
         assert_eq!(
             validate_literal_value_i32(&decorator, 99),
@@ -1772,13 +1735,6 @@ fn is_integer(ty: &Type) -> bool {
     )
 }
 
-/// The arithmetic the emitted check will use for this target. The compile-time
-/// check must use the same one: reducing every value to `f64`, as this module
-/// once did, silently rounds any `i64`/`u64` past 2^53, so the compiler ends up
-/// answering about a number the program never mentions. That broke the
-/// invariant the whole feature rests on, a literal proven valid at compile
-/// time must never fail at runtime, and let `@min(9007199254740993)` accept
-/// `9007199254740992`, which is smaller than the minimum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NumericDomain {
     Int,
@@ -1793,8 +1749,6 @@ fn numeric_domain(target: &Type) -> Option<NumericDomain> {
     }
 }
 
-/// The literal as the target's integer type will hold it. A float literal is
-/// not an integer value, so it has no reading in this domain.
 fn int_literal(expr: &Expr) -> Option<i128> {
     match expr.kind() {
         ExprKind::IntLit(value) => Some(*value),
@@ -1804,8 +1758,6 @@ fn int_literal(expr: &Expr) -> Option<i128> {
     }
 }
 
-/// The literal as the target's float type will hold it. An integer literal
-/// written for a float field is stored as a float, so it reads here too.
 fn float_literal(expr: &Expr) -> Option<f64> {
     match expr.kind() {
         ExprKind::IntLit(value) => Some(*value as f64),
@@ -1816,9 +1768,6 @@ fn float_literal(expr: &Expr) -> Option<f64> {
     }
 }
 
-/// Every numeric validator, decided in the target's own arithmetic. `None`
-/// means the literal says nothing about this rule, a non-literal value, or a
-/// value that does not belong to the domain, and the caller stays silent.
 fn validate_numeric_literal(
     name: &str,
     args: &[Expr],
@@ -1841,8 +1790,6 @@ fn validate_numeric_literal(
                     let divisor = arg(0)?;
                     Some(divisor != 0 && actual % divisor == 0)
                 }
-                // An integer of the target's own type is always whole, and
-                // always exactly representable in it.
                 "integer" | "safeInteger" => Some(true),
                 "powerOfTwo" => Some(actual > 0 && (actual & (actual - 1)) == 0),
                 "port" => Some((1024..=49_151).contains(&actual)),
@@ -1861,18 +1808,12 @@ fn validate_numeric_literal(
                 "negative" => Some(actual < 0.0),
                 "nonNegative" => Some(actual >= 0.0),
                 "nonPositive" => Some(actual <= 0.0),
-                // Exactly what the emitted check computes: `frem` against zero,
-                // with no tolerance. The old `<= f64::EPSILON` slack accepted
-                // literals the runtime then rejected.
                 "multipleOf" => {
                     let divisor = arg(0)?;
                     Some(divisor != 0.0 && actual % divisor == 0.0)
                 }
                 "integer" => Some(actual.is_finite() && actual.fract() == 0.0),
                 "safeInteger" => Some(safe_integer_float(actual)),
-                // `@port`, `@powerOfTwo` and `@statusCode` target integers, so
-                // a float target is already a target error and never reaches
-                // this point.
                 _ => None,
             }
         }

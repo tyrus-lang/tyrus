@@ -22,9 +22,6 @@ fn compile_error(source: &str) -> String {
     compile(&program, "codegen_error", output.to_str().unwrap(), false).unwrap_err()
 }
 
-/// Compiles a program and hands back its LLVM IR as text. `label` only has to
-/// be unique among the tests, so two of them running at once do not write over
-/// each other's file.
 fn compile_to_ir(source: &str, label: &str) -> String {
     let program = Parser::from_source(source)
         .unwrap()
@@ -246,10 +243,6 @@ fn emits_automatic_json_for_optional_fields() {
 
 #[test]
 fn a_decimal_slot_carries_the_alignment_the_runtime_writes_through() {
-    // Without a data layout LLVM aligns `i128` to 8, while the runtime writes a
-    // 16-aligned `TyrusDecimal` through the same pointer. That is undefined
-    // behaviour: the debug runtime aborts on it, and a release build writes to
-    // an address the reader does not look at.
     let ir = compile_to_ir(
         r#"
             interface Priced { amount: decimal; }
@@ -272,11 +265,6 @@ fn a_decimal_slot_carries_the_alignment_the_runtime_writes_through() {
 
 #[test]
 fn does_not_wrap_a_decoded_result_in_a_second_result() {
-    // `Type.fromJson(...)` already produces a `Result`. Without a type hint
-    // saying so, the caller wrapped it in another one: the outer tag then read
-    // as success whatever happened, and the payload was read as the success
-    // type while it actually held the inner union. The first string field of
-    // that misread payload crashed the program.
     let ir = compile_to_ir(
         r#"
             interface UserSnapshot { name: string; count: i32; }
@@ -1030,10 +1018,6 @@ fn folds_constant_decimal_comparisons_without_a_runtime_call() {
     let _ = std::fs::remove_file(output);
 }
 
-// An extension method call carried no type of its own, so printing one
-// directly picked the integer renderer and a `boolean` result came out as `1`
-// while `const x: boolean = a.isActive()` printed `true`. Both the inline-body
-// form and the shorthand binding are covered.
 #[test]
 fn types_extension_method_calls_so_boolean_results_print_as_booleans() {
     let source = r#"
@@ -1061,25 +1045,16 @@ fn types_extension_method_calls_so_boolean_results_print_as_booleans() {
         std::env::temp_dir().join(format!("tyrus-codegen-ext-bool-{}", std::process::id()));
     compile(&program, "ext_bool", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The boolean renderer selects between the `true`/`false` texts; the
-    // integer fallback that produced `1` never emits this select.
     assert!(
         ir.contains("select i1") && ir.contains("@bool.true"),
         "boolean extension method result is not printed through the boolean renderer"
     );
-    // The string-returning shorthand binding keeps its own renderer.
     assert!(ir.contains("@ownerText") || ir.contains("ownerText"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
 }
 
-// A shorthand binding is one string doing two jobs: the symbol to call and the
-// method name written at the call site. Outside the entry file the module
-// loader renames the symbol (`__tyrus_module_<id>_ageText`), so registering it
-// as the method name too made `user.ageText()` resolve against nothing and
-// fail with "unknown method call". The entry-file test above cannot catch this
-// because entry symbols are never renamed.
 #[test]
 fn emits_shorthand_bindings_declared_in_an_imported_module() {
     let root = std::env::temp_dir().join(format!(
@@ -1116,7 +1091,6 @@ fn emits_shorthand_bindings_declared_in_an_imported_module() {
     ));
     compile(&program, "module_binding", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The call must dispatch to the renamed symbol, not to a bare `ageText`.
     assert!(
         ir.contains("__tyrus_module_") && ir.contains("ageText"),
         "module-declared shorthand binding did not reach codegen"
@@ -1724,12 +1698,6 @@ fn automatically_drops_digest_streams_and_disarms_explicit_dispose() {
 
 #[test]
 fn infers_void_return_type_for_a_concise_arrow_body_that_logs() {
-    // A concise arrow body (`() => expr`) implicitly returns `expr`'s value.
-    // When `expr` is a `console.log`/`error`/`warn` call -- a common
-    // "one-liner" shape -- that value is `void`, but nothing about the call
-    // itself carries a value type to infer from, so `resolved_fn_ret_type`
-    // used to fail with "cannot infer the return type" even though the
-    // shared type checker (and the LSP) already resolved it to `void`.
     for method in ["log", "error", "warn"] {
         let source = format!(
             r#"
@@ -1755,9 +1723,6 @@ fn infers_void_return_type_for_a_concise_arrow_body_that_logs() {
 
 #[test]
 fn chained_comparison_evaluates_a_shared_middle_term_exactly_once() {
-    // `a < obterValor() <= b` must call `obterValor` once, not once per
-    // comparison it takes part in -- the whole point of `ChainedComparison`
-    // over a naive `a < obterValor() && obterValor() <= b` desugaring.
     let source = r#"
         function obterValor(): i32 {
             return 25;
@@ -1794,9 +1759,6 @@ fn chained_comparison_evaluates_a_shared_middle_term_exactly_once() {
 
 #[test]
 fn chained_comparison_short_circuits_with_conditional_branches() {
-    // The chain must short-circuit like `&&` (a conditional branch per
-    // comparison, not every comparison unconditionally evaluated), so a
-    // later term's side effect never runs once an earlier comparison fails.
     let source = r#"
         function main() {
             const a: i32 = 10;
@@ -1834,10 +1796,6 @@ fn chained_comparison_short_circuits_with_conditional_branches() {
 
 #[test]
 fn template_format_specifiers_call_the_precision_and_padded_runtime_helpers() {
-    // `${pi:.2f}` and `${id:04d}` delegate to dedicated runtime formatters
-    // (`tyrus_format_f64_precision`, `tyrus_format_i128_padded`) instead of
-    // the plain, unformatted `tyrus_format_f64`/`tyrus_format_i128` path
-    // every other interpolated value takes.
     let source = r#"
         function main() {
             const pi: f64 = 3.141592;
@@ -1873,8 +1831,6 @@ fn template_format_specifiers_call_the_precision_and_padded_runtime_helpers() {
 
 #[test]
 fn range_in_emits_a_bounds_check_with_no_allocation() {
-    // `n in a..b` is a stack-only bounds check (`Range<T>` is Copy), the IR
-    // must not call any allocator for it.
     let source = r#"
         function main() {
             const status: i32 = 204;
@@ -1946,9 +1902,6 @@ fn not_in_negates_the_membership_check_like_a_plain_not() {
 
 #[test]
 fn structural_in_over_an_object_compares_field_names_by_length_and_bytes() {
-    // The original "does this object have a field named `key`" behaviour must
-    // survive for `Named`/`Object` receivers, now decided by comparing the
-    // lengths first and only then the bytes.
     let source = r#"
         interface Point {
             x: i32,
@@ -2160,7 +2113,6 @@ fn open_ended_range_match_patterns_emit_exactly_one_bound_check() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // `age` is `u8`, so an unsigned predicate is expected.
     assert!(
         ir.contains("icmp uge") && ir.contains("icmp ult"),
         "expected unsigned bounds checks for a `u8` subject:\n{ir}"
@@ -2171,14 +2123,6 @@ fn open_ended_range_match_patterns_emit_exactly_one_bound_check() {
 
 #[test]
 fn slice_via_index_syntax_emits_the_same_slice_call_as_calling_slice_by_hand() {
-    // `arr[a..b]` desugars entirely in the parser to `arr.slice(a, b)`, the
-    // same `tyrus_array_slice` call with the same arguments `.slice()` itself
-    // emits. The two compiles are not byte-identical modules: cleanup order
-    // for the scope's owned locals comes from a `HashMap` (`owned_native_vars`,
-    // pre-existing and unrelated to slicing), whose iteration order varies
-    // between separate `Codegen` instances, harmless (each buffer is still
-    // freed exactly once either way), but it rules out a whole-module
-    // equality assertion.
     let via_index = r#"
         function main() {
             const nums: i32[] = [10, 20, 30, 40, 50];
@@ -2273,18 +2217,6 @@ fn split_at_registers_its_tuple_result_as_owned() {
 
 #[test]
 fn binding_a_chained_allocating_method_call_frees_the_original_before_the_clone() {
-    // `VarDecl`'s "nested owned" path (taken because the inner call's own
-    // result is still separately pending) deep-clones the bound value into
-    // its slot, then must also free the pre-clone original, which requires
-    // recognizing a `MethodCall` as a provable allocation, not just a plain
-    // user function call. Before the fix, neither `splitAt` chained through
-    // a `Tuple` nor a plain `.slice().slice()` chain was recognized, so the
-    // original silently leaked. Three full `[string[], string[]]` releases
-    // are expected (two `tyrus_array_drop_string_contents` calls each, one
-    // per tuple field): the inner call's own left-over pending entry (swept
-    // by the following statement, unrelated to this fix), the freed
-    // pre-clone original (this fix), and the bound clone's own scope-exit
-    // release.
     let source = r#"
         function main() {
             const words: string[] = ["a", "b", "c"];
@@ -2319,19 +2251,6 @@ fn binding_a_chained_allocating_method_call_frees_the_original_before_the_clone(
 
 #[test]
 fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_result() {
-    // `ArrayDestructure`'s tuple branch only ever copied fields out with
-    // `build_extract_value`; it never claimed, transferred, or discarded the
-    // ownership `pair()`'s call site registered for its own return
-    // (`record_owned_native_result`). The entry stayed pending past this
-    // statement until whatever *next* called `discard_owned_native_result`,
-    // here, `helper()` as a bare expression statement in a second,
-    // separately-compiled function, froze a stale LLVM value reference
-    // from the first function's already-finished IR into a `store` emitted
-    // while compiling the second: "Instruction does not dominate all uses",
-    // a build failure, not a runtime crash. `compile` returning `Ok` is
-    // itself the regression guard; the `strdup` assertion confirms the
-    // element was additionally redistributed to its own binding correctly
-    // rather than merely not crashing.
     let source = r#"
         function pair(): [i32, string] {
             return [42, "erro"];
@@ -2371,16 +2290,6 @@ fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_re
 
 #[test]
 fn object_literal_registers_a_boxed_optional_field_as_owned() {
-    // A `T?` field coerced from a bare literal in an object literal passes
-    // through `emit_optional_box`, which never registers its own release,
-    // `emit_object_literal_fields` had no equivalent of `VarDecl`'s
-    // registration at its own call site, so the box leaked: one
-    // pointer-sized allocation per field, per construction. Closed by
-    // registering it (`ReleasePlan::Value`) right where `VarDecl` does,
-    // gated identically. This asserts the fix reaches codegen: without it,
-    // nothing ever registers the object's own `Fields` release plan at all
-    // (there is no *other* owned field here to trigger it), so no
-    // `native.cleanup.field` extraction is ever emitted.
     let source = r#"
         interface Widget {
             name: string;
@@ -2473,10 +2382,6 @@ fn an_object_field_read_from_a_binding_is_cloned_rather_than_aliased() {
 
 #[test]
 fn synchronous_owned_field_assignment_promotes_the_root_binding() {
-    // The literal starts with a static string and therefore has no allocation
-    // to release. Assigning another string clones it into owned storage. The
-    // root object must be promoted at that point so scope exit releases the new
-    // field in addition to the old field released by the assignment itself.
     let source = r#"
         interface Record {
             label: string;
@@ -2514,21 +2419,6 @@ fn synchronous_owned_field_assignment_promotes_the_root_binding() {
 
 #[test]
 fn object_update_registers_a_boxed_optional_field_as_owned() {
-    // The `emit_object_update` (`{ ...base, field: value }`) sibling of the
-    // object-literal fix above: an update never built its own `Fields`
-    // release plan at all (the base's own, un-overridden fields are
-    // aliased through it, not owned by this result, so walking all of them
-    // would double-free whatever the base itself already owns), so its own
-    // boxed field never had anywhere to register. A first attempt
-    // registered the box but left it for the caller's general "nested
-    // pending result" fallback to also pick up, which corrupted memory by
-    // freeing the same box twice, since this exact literal shape never
-    // triggered that fallback before and nothing forgot the registration
-    // once the fallback (also fixed, for the allocating-override shape
-    // below) started reaching it. Closed by making the registration
-    // self-contained: taken back immediately via `take_owned_native_result`
-    // into this update's own scoped `Fields` plan, exactly like the object
-    // literal already does.
     let source = r#"
         interface Widget {
             name: string;
@@ -3293,13 +3183,6 @@ fn emits_public_cooperative_task_cancellation() {
     let _ = std::fs::remove_file(output);
 }
 
-// `jwt.sign` is a native crypto namespace call, not a `Str`-receiver
-// instance method, so it fell through `async_owned_string_expression`'s
-// method check (which only recognizes calls like `"x".trim()`) and hit the
-// "async frame storage ... is not implemented yet" codegen error for any
-// const holding its result inside an `async function`, even unawaited,
-// since it is declared after the function's last suspension point but a
-// non-Copy type still runs the frame-storage classification.
 #[test]
 fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() {
     let source = r#"
@@ -3396,8 +3279,6 @@ fn releases_cloned_claims_source_from_native_crypto_call_in_async_fn() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_crypto_jwt_verify"));
-    // The frame copy is a clone, so the aggregate the call returned is still
-    // owned by this scope and gets its own release slot.
     assert!(ir.contains("async.payload.string.clone"));
     assert!(
         ir.contains("native.cleanup.owned"),
@@ -3584,8 +3465,6 @@ fn omits_absent_optional_fields_when_printing_a_struct() {
     compile(&program, "opt_print", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // The optional field is guarded by a null check and a runtime "printed" flag
-    // decides the separator, so absent optionals are skipped.
     assert!(ir.contains("obj.field.print"));
     assert!(ir.contains("obj.printed"));
     std::fs::remove_file(ir_path).unwrap();
@@ -3669,13 +3548,11 @@ fn console_warn_and_error_wrap_the_whole_line_in_one_color_check_each() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert_eq!(
         ir.matches("tyrus_console_stderr_color_enabled").count(),
-        // One `declare` plus one `call` per colorized line (warn + error).
         3,
         "expected exactly one color-enabled check per console.warn/console.error call"
     );
     assert_eq!(
         ir.matches("tyrus_stderr_lock_begin").count(),
-        // One `declare` plus one `call` per colorized line (warn + error).
         3,
         "expected exactly one stderr lock acquired per console.warn/console.error call, not per argument"
     );
@@ -3684,7 +3561,6 @@ fn console_warn_and_error_wrap_the_whole_line_in_one_color_check_each() {
         3,
         "expected exactly one stderr lock released per console.warn/console.error call, not per argument"
     );
-    // 33m = yellow (warn), 31m = red (error).
     assert!(
         ir.contains("\\1B[33m"),
         "expected console.warn to use yellow"
@@ -3725,9 +3601,6 @@ fn console_log_print_and_print_raw_never_check_color() {
 
 #[test]
 fn print_error_and_print_warn_write_to_stderr_like_console_error_and_warn() {
-    // `printError`/`printWarn` are ambient aliases for `console.error`/
-    // `console.warn`: same stderr destination, same whole-line ANSI color
-    // (yellow for warn, red for error), same single-lock-per-line wake.
     let source = r#"
         const main = (): void => {
             printError("boom", 1);
@@ -3758,7 +3631,6 @@ fn print_error_and_print_warn_write_to_stderr_like_console_error_and_warn() {
     );
     assert_eq!(
         ir.matches("tyrus_console_stderr_color_enabled").count(),
-        // One `declare` plus one `call` per colored line (printError + printWarn).
         3,
         "expected exactly one color-enabled check per printError/printWarn call"
     );
@@ -3772,7 +3644,6 @@ fn print_error_and_print_warn_write_to_stderr_like_console_error_and_warn() {
         3,
         "expected exactly one stderr lock released per printError/printWarn call, not per argument"
     );
-    // 31m = red (printError), 33m = yellow (printWarn).
     assert!(
         ir.contains("\\1B[31m"),
         "expected printError to use red like console.error"
@@ -3786,9 +3657,6 @@ fn print_error_and_print_warn_write_to_stderr_like_console_error_and_warn() {
 
 #[test]
 fn print_and_console_log_emit_the_same_shape_of_ir() {
-    // `print` is an ambient global alias sharing `console.log`'s emission
-    // path (`Codegen::emit_print_line`), so both should reach stdout through
-    // the same number of `printf` calls and the same argument separator.
     for (callee, source) in [
         (
             "print",
@@ -3856,7 +3724,6 @@ fn only_print_raw_and_print_cr_flush_stdout() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert_eq!(
         ir.matches("call i32 @fflush(ptr null)").count(),
-        // One for printRaw, one for printCR; print never flushes.
         2,
         "expected exactly one fflush for printRaw and one for printCR, none for print"
     );
@@ -3874,7 +3741,6 @@ fn print_cr_clears_the_line_only_when_stdout_is_a_terminal() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert_eq!(
         ir.matches("tyrus_stdout_is_terminal").count(),
-        // One `declare` plus one `call` per `printCR` call.
         3,
         "expected exactly one is-terminal check per printCR call"
     );
@@ -3891,9 +3757,6 @@ fn print_cr_clears_the_line_only_when_stdout_is_a_terminal() {
 
 #[test]
 fn a_non_literal_argument_still_flushes_the_literal_run_around_it() {
-    // `print("a", x, "b")`: the literal run before `x` and the one after it
-    // are each folded on their own, but a runtime value in between still
-    // breaks the run into two separate flushes plus its own separator.
     let source = r#"
         const main = (): void => {
             const x: i32 = 1;
@@ -3966,7 +3829,6 @@ fn print_and_console_log_each_take_the_stdout_lock_exactly_once() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert_eq!(
         ir.matches("tyrus_stdout_lock_begin").count(),
-        // One `declare` plus one `call` per line (print + console.log).
         3,
         "expected exactly one stdout lock acquired per call, not per argument"
     );
@@ -3980,9 +3842,6 @@ fn print_and_console_log_each_take_the_stdout_lock_exactly_once() {
 
 #[test]
 fn a_union_typed_argument_falls_back_to_the_unlocked_print_path() {
-    // The union runtime dispatch was never adapted to run under the
-    // single-line lock (see `Codegen::print_line_has_union_arg`), so a line
-    // containing one must skip locking entirely, not just for that argument.
     let source = r#"
         function show(value: string | i32): void {
             print("value:", value);
@@ -4011,11 +3870,6 @@ fn a_union_typed_argument_falls_back_to_the_unlocked_print_path() {
 
 #[test]
 fn a_throwing_argument_is_evaluated_before_the_stdout_lock_is_taken() {
-    // The whole point of the two-pass design: if evaluating an argument
-    // triggers a `throw` (which unwinds via `longjmp`, jumping clean out of
-    // this function), that must happen strictly *before* the lock is
-    // acquired -- otherwise the matching `tyrus_stdout_lock_end` would never
-    // run and every other thread's next print would deadlock forever.
     let source = r#"
         function risky(): i32 throws string {
             throw "boom";
@@ -4057,8 +3911,6 @@ fn a_throwing_argument_is_evaluated_before_the_stdout_lock_is_taken() {
 
 #[test]
 fn a_user_defined_print_never_reaches_codegen() {
-    // `print` is a reserved ambient builtin (E0003), so redeclaring it is
-    // rejected at parse time -- codegen never even sees the program.
     let source = r#"
         function print(label: string): void {
             console.log("shadowed:", label);
@@ -4155,8 +4007,6 @@ fn emits_narrow_integer_types_at_their_own_width() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("alloca i8"), "expected an 8-bit slot");
     assert!(ir.contains("alloca i16"), "expected a 16-bit slot");
-    // printf takes varargs, so anything narrower than `int` reaches it widened:
-    // signed values with their sign, unsigned values with zeroes.
     assert!(ir.contains("sext i8"), "expected i8 printed with its sign");
     assert!(
         ir.contains("sext i16"),
@@ -4172,9 +4022,6 @@ fn emits_narrow_integer_types_at_their_own_width() {
 
 #[test]
 fn emits_narrow_and_unsigned_maximums_without_a_bogus_range_check() {
-    // An unsigned maximum has its top bit set, so a coercion that forgot the
-    // source type read it as `-1` and aborted at runtime. The constants must
-    // survive the declaration untouched.
     let source = r#"
         const main = (): void => {
             const byte: u8 = u8.MAX;
@@ -4229,10 +4076,8 @@ fn emits_enum_members_as_native_constants() {
     compile(&program, "enum_lowering", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // No runtime object: nominal discriminant 2 (Pending) and int value 404.
     assert!(ir.contains("i32 2"));
     assert!(ir.contains("404"));
-    // String enum member lowers to a global string constant.
     assert!(ir.contains("admin"));
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -4258,7 +4103,6 @@ fn emits_tuple_print_and_index_assignment() {
     compile(&program, "tuple_ops", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // Tuple is a native anonymous struct; index assignment stores into a field.
     assert!(ir.contains("tuple_index_target"));
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -4341,8 +4185,6 @@ fn emits_lazy_map_get_or_insert_control_flow() {
 
 #[test]
 fn emits_conditional_throw_for_assertions() {
-    // `assert`/`assertEqual` compile to a conditional `throw`, reusing the
-    // try/catch machinery so a failure is catchable by the test harness.
     let source = r#"
         const main = (): void => {
             assert(1 + 1 === 2);
@@ -4413,11 +4255,6 @@ fn escaping_closure_clones_owned_captures_and_generates_a_destructor() {
 
 #[test]
 fn reference_counts_a_returned_closure_bound_to_a_name() {
-    // Every closure-typed binding owns a reference it releases at scope exit,
-    // so both programs release. What separates them is the alias: `const g = f`
-    // copies a closure that already exists, so it retains, adding an owner,
-    // while a binding straight from a call receives a reference the callee
-    // already accounted for and does not.
     let owned = r#"
         const makeCounter = (label: string): () => usize => {
             const held: string = label.toUpperCase();
@@ -4890,8 +4727,6 @@ fn emits_for_of_over_a_tuple_without_allocating() {
     compile(&program, "tuple_forof", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // The tuple is spilled to a stack slot and walked in place: no heap buffer
-    // is allocated to iterate it.
     assert!(ir.contains("forof_tuple"));
     assert!(ir.contains("forof.cond"));
     std::fs::remove_file(ir_path).unwrap();
@@ -4927,7 +4762,6 @@ fn emits_in_place_field_mutation() {
     compile(&program, "field_assign", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // A field write lowers to a GEP into the struct slot followed by a store.
     assert!(ir.contains("getelementptr"));
     assert!(ir.contains("store"));
     std::fs::remove_file(ir_path).unwrap();
@@ -5151,9 +4985,6 @@ fn emits_lazy_logical_and_nullish_expressions() {
 
 #[test]
 fn runtime_safety_aborts_route_through_runtime_panic() {
-    // Compiler-inserted safety checks (here: integer division by zero) must
-    // abort via the runtime panic helper (stderr + exit), never printing the
-    // error to stdout via `puts`.
     let source = r#"
         const getZero = (): i32 => 0;
         const main = (): void => {
@@ -5176,8 +5007,6 @@ fn runtime_safety_aborts_route_through_runtime_panic() {
 
 #[test]
 fn lowers_optional_unwrap_ast_to_runtime_guard() {
-    // User-written optional force unwrap is rejected by the type checker
-    // (E0716). Keep the backend lowering defensive for malformed or legacy ASTs.
     let source = r#"
         const show = (value?: string): void => {
             console.log(value!);
@@ -5195,8 +5024,6 @@ fn lowers_optional_unwrap_ast_to_runtime_guard() {
 
     assert!(ir.contains("unwrap.failure:"));
     assert!(ir.contains("unwrap.present:"));
-    // The failure path aborts through the runtime panic helper (stderr + exit),
-    // not stdout via `puts`/`abort`.
     assert!(ir.contains("call void @tyrus_panic"));
     assert!(ir.contains("tyrus runtime error: attempted to unwrap null"));
     std::fs::remove_file(ir_path).unwrap();
@@ -5226,9 +5053,6 @@ fn emits_lazy_optional_method_calls() {
     std::fs::remove_file(ir_path).unwrap();
 }
 
-/// An absent optional field is an answer, not a failure. The read branches
-/// three ways so the runtime's "no such field" status becomes the empty value
-/// rather than a rejected request.
 #[test]
 fn emits_a_three_way_read_for_an_optional_request_field() {
     let source = r#"
@@ -5366,10 +5190,6 @@ fn preserves_the_environment_of_a_stored_callback() {
 
 #[test]
 fn non_escaping_callback_uses_stack_environment_without_malloc() {
-    // The closure captures `factor` (i32, Copy) from the outer scope.
-    // Because it is passed directly to a synchronous `map` call it is
-    // non-escaping: the environment must be stack-allocated (`closure_env_stack`)
-    // and must not use the heap label (`closure_environment`).
     let source = r#"
         const main = (): void => {
             const factor: i32 = 2;
@@ -5400,9 +5220,6 @@ fn non_escaping_callback_uses_stack_environment_without_malloc() {
 
 #[test]
 fn a_confined_closure_captures_by_reference() {
-    // A closure that only ever gets called stays inside the frame, so its
-    // environment is a stack struct of pointers into that frame, no `malloc`,
-    // no reference count, and a write from inside reaches the binding outside.
     let source = r#"
         function main(): void {
             let counter = 0;
@@ -5417,17 +5234,12 @@ fn a_confined_closure_captures_by_reference() {
     assert!(ir.contains("closure_env_stack"));
     assert!(!ir.contains("call ptr @malloc"));
     assert!(!ir.contains("tyrus_closure_release"));
-    // The capture is a pointer into the caller's frame, not a copy of the
-    // value: one `ptr` field, stored straight from the outer slot.
     assert!(ir.contains("alloca { ptr }"));
     assert!(ir.contains("capture_ptr"));
 }
 
 #[test]
 fn a_confined_closure_environment_is_never_released() {
-    // Releasing a stack environment would decrement whatever the first captured
-    // pointer happens to be and then hand a stack address to `free`. The
-    // declaration must not claim ownership of one.
     let source = r#"
         function main(): void {
             let counter = 0;
@@ -5446,11 +5258,6 @@ fn a_confined_closure_environment_is_never_released() {
 
 #[test]
 fn escaping_closure_heap_allocates_non_copy_capture() {
-    // `f` is returned, so it outlives the frame that built it: the capture has
-    // to be cloned into a heap environment the closure owns. Merely binding a
-    // closure to a name is not what makes it escape, a closure that stays
-    // inside its function points at the slots it captured instead, which is
-    // what `a_confined_closure_captures_by_reference` covers.
     let source = r#"
         function make(): () => void {
             const label: string = "hello";
@@ -5692,17 +5499,6 @@ fn emits_normalized_runtime_validator_checks() {
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
-/// A top-level declaration is emitted into `main` before its body, and the
-/// blocks it leaves behind are where the body has to carry on from.
-///
-/// Resuming at the *last* block appended to `main` is not the same thing: a
-/// validated declaration appends its failure block, which ends in a `throw`,
-/// after the block that carries on. `main` then resumed inside code that had
-/// already left the function, and a module-level `const` of a decorated
-/// interface failed to compile at all: `` `main` was terminated before its
-/// body``. The `async main` shape was worse, because it appended a fresh entry
-/// block and orphaned the declarations, which is invalid IR for *any* top-level
-/// declaration, decorated or not.
 #[test]
 fn a_top_level_declaration_is_carried_into_main() {
     for (name, source) in [
@@ -6154,9 +5950,6 @@ fn emits_runtime_validator_check_for_membership_decorators() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The string arm compares through the representation's equality helper
-    // rather than naming `strcmp` inline. The name moved with it; what the test
-    // is pinning is that the string candidate is compared at all.
     assert!(ir.contains("validator.in_string"));
     assert!(ir.contains("validator.in_integer"));
     assert!(ir.contains("validator.in_bool"));
@@ -6265,12 +6058,6 @@ fn emits_narrowing_cast_range_check_in_debug() {
 
 #[test]
 fn keeps_overflow_and_range_checks_in_release() {
-    // These checks used to be skipped when optimizing, so `i32.MAX + 1` aborted
-    // under test and silently produced `i32.MIN` in production, and
-    // `u64.MAX as u32` aborted under test and silently produced `4294967295`.
-    // A debug run then said nothing about the program that ships. Both profiles
-    // now emit the same checks; `as T?` remains the way to recover from a value
-    // that does not fit, instead of losing it.
     let source = r#"
         const main = (): void => {
             const x: i32 = 2147483647 + 1;
@@ -6344,8 +6131,6 @@ fn emits_runtime_typeof_on_union_var() {
     let output = std::env::temp_dir().join(format!("tyrus-union-typeof-{}", std::process::id()));
     compile(&program, "union_typeof", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // Since typeof val has a known concrete type (i32), it should
-    // resolve at compile time to the global constant "i32".
     assert!(ir.contains(r#"c"i32""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6388,9 +6173,6 @@ fn emits_wide_numeric_union_payload_without_truncating_storage() {
     let output = std::env::temp_dir().join(format!("tyrus-union-u128-{}", std::process::id()));
     compile(&program, "union_u128", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // Sixteen bytes of payload, in an element wide enough to carry `u128`'s
-    // own alignment: a bag of `i64` is only 8-aligned, and storing a 16-aligned
-    // value through it reads back as garbage rather than failing.
     assert!(ir.contains("{ i8, [1 x i128] }"));
     assert!(ir.contains(r#"c"u128""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -6524,10 +6306,6 @@ fn finally_runs_for_early_return_and_rethrow_paths() {
 
 #[test]
 fn user_main_with_arithmetic_and_for_of_emits_valid_ir() {
-    // Regression: a user-defined `main` (the program entry point) containing an
-    // overflow-checked `+` and a `for...of` loop must produce valid LLVM IR.
-    // Previously trailing emission landed after a terminator, failing the
-    // module verifier.
     let source = r#"
         const main = (): void => {
             let total: i32 = 5;
@@ -6542,16 +6320,12 @@ fn user_main_with_arithmetic_and_for_of_emits_valid_ir() {
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
     let output = std::env::temp_dir().join(format!("tyrus-user-main-{}", std::process::id()));
-    // `compile` runs `module.verify()`, so a malformed function fails here.
     compile(&program, "user_main", output.to_str().unwrap(), false).unwrap();
     let _ = std::fs::remove_file(output.with_extension("ll"));
 }
 
 #[test]
 fn explicit_main_call_is_rejected_cleanly() {
-    // A program that defines `main` and also calls it has top-level code after
-    // the entry point; reject it with a clear diagnostic instead of emitting
-    // invalid IR.
     let source = r#"
         const main = (): void => {
             console.log(1);
@@ -6622,9 +6396,7 @@ fn env_startup_runs_before_user_code_in_generated_main() {
         .expect("typed getter");
     assert!(init < require);
     assert!(require < user_read);
-    // The extra `@min` decorator validates through the shared panic path.
     assert!(ir.contains("tyrus_panic_validation"));
-    // Both declared variables are required at startup.
     assert_eq!(ir.matches("call void @tyrus_env_require").count(), 2);
 }
 
@@ -6707,7 +6479,6 @@ fn pipeline_desugars_to_nested_calls() {
     let output = std::env::temp_dir().join(format!("tyrus-pipe-{}", std::process::id()));
     compile(&program, "pipe", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // `5 |> double |> double` lowers to two calls to `double`.
     assert_eq!(ir.matches("call i64 @double").count(), 2);
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6732,8 +6503,6 @@ fn topic_pipeline_lowers_to_explicit_topic_expression() {
 
 #[test]
 fn cli_prompts_lower_to_runtime_calls() {
-    // The module loader rewrites imported names to their `__tyrus_cli_*` targets;
-    // the IR test invokes the targets directly (as the fs/http tests do).
     let source = r#"
         const main = (): void => {
             const name: string = __tyrus_cli_input({ message: "Name?", default: "app" });
@@ -6782,9 +6551,7 @@ fn style_text_lowers_to_tyrus_style_with_compile_time_ansi() {
     let output = std::env::temp_dir().join(format!("tyrus-styletext-{}", std::process::id()));
     compile(&program, "styletext", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // Two styleText uses -> two tyrus_style calls.
     assert_eq!(ir.matches("call { ptr, i64 } @tyrus_style").count(), 2);
-    // The ANSI open sequences are baked in as constants (bold+red = 1m;31m).
     assert!(ir.contains("1B") || ir.contains("\\1B") || ir.contains("[1m"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -6811,8 +6578,6 @@ fn figlet_lowers_to_runtime_call_with_compile_time_font() {
 
 #[test]
 fn lowers_optional_field_access_to_a_null_guarded_read() {
-    // `?.field` used to be dropped by the parser, so `name?.length` compiled to
-    // `name` and printed the string. It must branch on the receiver instead.
     let source = r#"
         const name: string? = "abc";
         const size: usize? = name?.length;
@@ -6831,9 +6596,6 @@ fn lowers_optional_field_access_to_a_null_guarded_read() {
 
 #[test]
 fn terminates_the_outer_merge_block_of_a_top_level_else_if() {
-    // The inner `if` appends its blocks after the outer merge block, so closing
-    // the last appended block instead of the builder's block left `%merge`
-    // without a terminator and produced invalid IR.
     let source = r#"
         const value: i32 = 5;
         if (value > 10) {
@@ -6856,8 +6618,6 @@ fn terminates_the_outer_merge_block_of_a_top_level_else_if() {
 
 #[test]
 fn infers_an_omitted_return_type_from_the_function_body() {
-    // The checker accepts an omitted return annotation without rewriting the
-    // AST, so `Type::Infer` used to reach `llvm_type` and abort codegen.
     let source = r#"
         interface Point {
             x: i32;
@@ -6895,23 +6655,16 @@ fn infers_an_omitted_return_type_from_the_function_body() {
     let output = std::env::temp_dir().join(format!("tyrus-inferred-ret-{}", std::process::id()));
     compile(&program, "inferred_ret", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The value-returning functions keep their inferred width; the one that only
-    // logs stays `void`, because no `return` carries a value.
     assert!(ir.contains("define i32 @add"));
     assert!(ir.contains("define i32 @sign"));
     assert!(ir.contains("define void @announce"));
-    // `widen` is declared before the annotated function it calls, so its return
-    // type is only known once `annotated` has been forward-declared.
     assert!(ir.contains("define i64 @widen"));
-    // An annotated local carries the interface type out through the `return`.
     assert!(ir.contains("define %Point @origin") || ir.contains("@origin"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
 #[test]
 fn infers_a_return_type_that_depends_on_a_later_inferred_function() {
-    // `outer` cannot be resolved until `inner` is, and `inner` is declared after
-    // it, so the forward-declaration pass has to iterate to a fixed point.
     let source = r#"
         function outer(value: i32) {
             return inner(value);
@@ -6949,11 +6702,6 @@ fn lowers_a_never_returning_function_to_a_void_signature() {
 
 #[test]
 fn switch_coerces_case_literals_to_the_subject_width() {
-    // A wider subject with narrow integer-literal cases used to emit
-    // `icmp eq i64 ..., i32 ...`, which is invalid IR. The labels must be
-    // widened to the subject type first. Constant labels now reach the jump
-    // table instead of the comparison chain, so the widening shows up on the
-    // `switch` operands, the same requirement, checked where it now lives.
     let source = r#"
         const value: i64 = 2;
         switch (value) {
@@ -6977,9 +6725,6 @@ fn switch_coerces_case_literals_to_the_subject_width() {
 
 #[test]
 fn a_switch_over_constant_labels_becomes_a_jump_table() {
-    // The comparison chain costs one `icmp` per case that misses, so the last
-    // case of an N-case switch pays N comparisons. A `switch` instruction costs
-    // the same no matter which label matches.
     let source = r#"
         function classify(n: i32): i32 {
             switch (n) {
@@ -7001,8 +6746,6 @@ fn a_switch_over_constant_labels_becomes_a_jump_table() {
 
 #[test]
 fn a_switch_over_enum_members_becomes_a_jump_table() {
-    // An enum member is an ordinal fixed at compile time, so it is a label the
-    // jump table can take even though it is not written as a literal.
     let source = r#"
         enum Color { Red, Green, Blue }
         function name(c: Color): i32 {
@@ -7022,9 +6765,6 @@ fn a_switch_over_enum_members_becomes_a_jump_table() {
 
 #[test]
 fn a_switch_with_a_duplicate_label_stays_on_the_comparison_chain() {
-    // LLVM rejects a `switch` carrying the same label twice. The chain gives a
-    // duplicate the reachable meaning (the first arm wins) so it is the
-    // correct fallback rather than an error.
     let source = r#"
         function classify(n: i32): i32 {
             switch (n) {
@@ -7042,8 +6782,6 @@ fn a_switch_with_a_duplicate_label_stays_on_the_comparison_chain() {
 
 #[test]
 fn a_ternary_over_scalar_operands_becomes_a_select() {
-    // Three basic blocks and a phi collapse into one instruction, which the
-    // backend lowers to a conditional move: nothing left to mispredict.
     let source = r#"
         function pick(a: i32, b: i32): i32 {
             return a > b ? a : b;
@@ -7058,10 +6796,6 @@ fn a_ternary_over_scalar_operands_becomes_a_select() {
 
 #[test]
 fn a_ternary_widens_a_bare_literal_arm_to_the_other_arms_width() {
-    // An integer literal with nothing to pin it down is emitted as `i32`, so
-    // this used to build a `phi i32` fed by an `i64`, invalid IR, and a
-    // compile error on a program that is perfectly well typed. The literal is
-    // the arm with no width of its own, so it is the one that moves.
     let source = r#"
         function clamp(n: i64): i64 {
             return n > 3 ? 0 : n;
@@ -7071,16 +6805,11 @@ fn a_ternary_widens_a_bare_literal_arm_to_the_other_arms_width() {
     let ir = compile_to_ir(source, "ternary-literal-width");
     assert!(ir.contains("i64"));
     assert!(!ir.contains("phi i32"));
-    // Both arms qualify as branchless once they agree on a width.
     assert!(ir.contains("tern.select"));
 }
 
 #[test]
 fn a_ternary_whose_arm_can_abort_keeps_its_branches() {
-    // `select` evaluates both arms. The codegen guards `*` with an overflow
-    // check that aborts the program, so speculating the multiply would abort on
-    // an overflow the branching form never reaches, the arm has to stay behind
-    // its branch.
     let source = r#"
         function guarded(a: i32, b: i32): i32 {
             return b === 0 ? 0 : a * b;
@@ -7128,9 +6857,6 @@ fn lowers_multiple_direct_awaits_inside_switch_to_resumable_cases() {
 
 #[test]
 fn produces_empty_optionals_as_null_pointers() {
-    // A bare `return;` in an optional function and an uninitialized optional
-    // binding both lower to a null pointer (the runtime shape of absence),
-    // guarded on read by the null check that `??` compiles to.
     let source = r#"
         function findValue(found: boolean): i32? {
             if (found) {
@@ -7147,7 +6873,6 @@ fn produces_empty_optionals_as_null_pointers() {
     let output = std::env::temp_dir().join(format!("tyrus-empty-opt-{}", std::process::id()));
     compile(&program, "empty_opt", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // `findValue` returns a pointer, and the absent path returns null.
     assert!(ir.contains("ret ptr null"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -7194,15 +6919,12 @@ fn materializes_a_named_function_passed_as_an_argument() {
     let output = std::env::temp_dir().join(format!("tyrus-fnvalue-{}", std::process::id()));
     compile(&program, "fn_value", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // A forwarding thunk is generated for the named function used as a value.
     assert!(ir.contains("@__tyrus_fnval_double"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
 #[test]
 fn lowers_optional_conditions_and_logical_statements() {
-    // An optional used as a condition lowers to a presence check, and a logical
-    // expression statement short-circuits for effect without producing a value.
     let source = r#"
         function effect(): void {
             console.log("ran");
@@ -7226,8 +6948,6 @@ fn lowers_optional_conditions_and_logical_statements() {
 
 #[test]
 fn lowers_for_of_with_destructuring() {
-    // The desugaring binds each element to a synthetic item, then destructures
-    // it in the loop body, so both bindings are read inside the loop.
     let source = r#"
         const pairs: [i32, i32][] = [[1, 2], [3, 4]];
         for (const [a, b] of pairs) {
@@ -7245,9 +6965,6 @@ fn lowers_for_of_with_destructuring() {
 
 #[test]
 fn parse_builtins_use_the_runtime_entry_point_for_the_annotated_width() {
-    // The annotation picks the parse width (Rust's `str::parse::<T>()` model),
-    // so each binding must call the entry point for its own type rather than
-    // parsing as `i64`/`f64` and truncating.
     let source = r#"
         const main = (): void => {
             const port: i32? = parseInt("8080");
@@ -7279,7 +6996,6 @@ fn parse_builtins_use_the_runtime_entry_point_for_the_annotated_width() {
         "tyrus_parse_i32",
         "tyrus_parse_u32",
         "tyrus_parse_usize",
-        // The unannotated binding keeps the `i64?` default.
         "tyrus_parse_i64",
         "tyrus_parse_f32_leading",
         "tyrus_parse_f32_whole",
@@ -7291,11 +7007,6 @@ fn parse_builtins_use_the_runtime_entry_point_for_the_annotated_width() {
 
 #[test]
 fn a_plain_cast_checks_the_bounds_of_both_types() {
-    // Whether an integer cast preserves the value depends on the bounds of both
-    // types, not on their widths. The check used to fire only when the cast
-    // narrowed, and it compared against signed bounds of the target width, so a
-    // negative value cast to a `u32` of the same width was reinterpreted in
-    // silence and a valid `u32` above `i32::MAX` aborted for no reason.
     let source = r#"
         const main = (): void => {
             const negative: i32 = -5;
@@ -7314,8 +7025,6 @@ fn a_plain_cast_checks_the_bounds_of_both_types() {
     );
     let _ = std::fs::remove_file(&ir_path);
 
-    // A cast whose source range is contained in the target range always
-    // preserves the value, so it carries no check at all.
     let source = r#"
         const main = (): void => {
             const small: i32 = 5;
@@ -7337,10 +7046,6 @@ fn a_plain_cast_checks_the_bounds_of_both_types() {
 
 #[test]
 fn an_optional_cast_range_checks_instead_of_truncating() {
-    // `as T?` is a fallible cast: a value that does not fit `T` becomes absence.
-    // The optional payload used to be reinterpreted in place, so an `i64?` box
-    // read as an `i32?` box handed back the low 32 bits (`9999999999` came out
-    // as `1410065407`) and an `f64?` box read as `f32?` came out as garbage.
     let source = r#"
         const main = (): void => {
             const narrowed = parseInt("9999999999") as i32?;
@@ -7365,8 +7070,6 @@ fn an_optional_cast_range_checks_instead_of_truncating() {
     compile(&program, "optional_cast", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // The payload is loaded out of the source box, range checked, converted and
-    // boxed again at the target width.
     for symbol in [
         "cast.present",
         "cast.absent",
@@ -7377,8 +7080,6 @@ fn an_optional_cast_range_checks_instead_of_truncating() {
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` in IR");
     }
-    // A fallible cast yields absence; it must not reach the abort that a plain
-    // narrowing cast inserts.
     assert!(
         !ir.contains("cast.range.error"),
         "an optional cast must not abort on an out-of-range value"
@@ -7388,11 +7089,6 @@ fn an_optional_cast_range_checks_instead_of_truncating() {
 
 #[test]
 fn validators_on_an_optional_target_guard_on_presence() {
-    // A validator on an optional applies to the value it carries, so the payload
-    // checks must sit behind a null guard. Optional fields used to emit no checks
-    // at all, and a decorated optional numeric parameter produced invalid IR
-    // because the validator function was typed as the payload while the argument
-    // arrived as a nullable pointer.
     let source = r#"
         interface Profile {
             @email()
@@ -7427,8 +7123,6 @@ fn validators_on_an_optional_target_guard_on_presence() {
 
     let output =
         std::env::temp_dir().join(format!("tyrus-optional-validator-{}", std::process::id()));
-    // `compile` verifies the module, so an optional parameter whose validator
-    // signature disagreed with the argument would fail here.
     compile(
         &program,
         "optional_validator",
@@ -7437,8 +7131,6 @@ fn validators_on_an_optional_target_guard_on_presence() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The payload checks sit behind a presence branch, and the payload is loaded
-    // from the optional before being validated.
     assert!(ir.contains("validator.present"), "missing presence guard");
     assert!(ir.contains("validator.absent"), "missing absent branch");
     assert!(ir.contains("validator.payload"), "missing payload load");
@@ -7447,9 +7139,6 @@ fn validators_on_an_optional_target_guard_on_presence() {
 
 #[test]
 fn lowers_await_of_a_promise_held_in_a_local() {
-    // The suspension scan runs before any local has a slot, so `pending` has no type
-    // to read off the codegen scope. Missing it made this a bare `Await` expression
-    // in the entry block, which no continuation had lowered.
     let source = r#"
         async function load(): Promise<i32> {
             return 21;
@@ -7466,7 +7155,6 @@ fn lowers_await_of_a_promise_held_in_a_local() {
     let output = std::env::temp_dir().join(format!("tyrus-async-deferred-{}", std::process::id()));
     compile(&program, "async_deferred", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The await became a real suspension: the frame parks the promise and resumes.
     assert!(ir.contains("tyrus_async_task_await"));
     assert!(ir.contains("async.await.binding.payload"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -7475,9 +7163,6 @@ fn lowers_await_of_a_promise_held_in_a_local() {
 
 #[test]
 fn boxes_an_awaited_payload_into_an_optional_binding() {
-    // `Promise<string>` settles with a bare string, while `string?` is a pointer to
-    // the payload. Storing the payload straight into the optional slot made `??`
-    // dereference the characters of the string as if they were a pointer.
     let source = r#"
         async function load(): Promise<string> {
             return "value";
@@ -7503,8 +7188,6 @@ fn boxes_an_awaited_payload_into_an_optional_binding() {
 
 #[test]
 fn infers_the_payload_of_promise_all_from_its_arguments() {
-    // Without a type argument the payload used to resolve to `unknown[]`, which has
-    // no frame storage, so the binding failed to compile even though it type-checks.
     let source = r#"
         async function load(value: i32): Promise<i32> {
             return value * 2;
@@ -7532,10 +7215,6 @@ fn infers_the_payload_of_promise_all_from_its_arguments() {
 
 #[test]
 fn joins_the_try_continuation_when_the_catch_returns() {
-    // The merge block of a try with a suspension is created up front. When the catch
-    // ended in `return`, nothing branched into it and nothing terminated it, so the
-    // module carried an empty block without a terminator. `compile` verifies the
-    // module, so a regression fails right here.
     let source = r#"
         async function verify(): Promise<void> {
             try {
@@ -7570,9 +7249,6 @@ fn joins_the_try_continuation_when_the_catch_returns() {
 
 #[test]
 fn lowers_an_await_binding_inside_a_try_block() {
-    // A try body lowers the same suspensions a loop body does: bare `await`, binding
-    // and assignment. Only the bare form used to be recognized, so `const value =
-    // await promise;` inside a `try` was rejected as an unsupported position.
     let source = r#"
         async function load(value: i32): Promise<i32> {
             return value * 2;
@@ -7603,7 +7279,6 @@ fn lowers_an_await_binding_inside_a_try_block() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // Both suspensions park the frame and resume into the try body.
     assert_eq!(ir.matches("call void @tyrus_async_task_await").count(), 2);
     assert!(ir.contains("async.try.recovered"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -7705,9 +7380,6 @@ fn lowers_awaits_in_catch_after_a_suspending_if_try_body() {
 
 #[test]
 fn lowers_await_inside_both_if_branches_within_a_try_body() {
-    // The try body is a single `if` whose two suspending branches share one resume
-    // state, but a rejection routes to the local `catch` instead of propagating,
-    // and the `finally` runs once where success and recovery converge.
     let source = r#"
         function step(shouldFail: boolean): Promise<void> {
             return shouldFail ? Promise.reject<void>({ message: "boom", code: "ERR_BOOM" }) : Promise.resolve();
@@ -7737,8 +7409,6 @@ fn lowers_await_inside_both_if_branches_within_a_try_body() {
     let output = std::env::temp_dir().join(format!("tyrus-async-try-if-{}", std::process::id()));
     compile(&program, "async_try_if", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The if-branch machine is used inside the try, and both the fulfilled and the
-    // failed edges of the suspension are generated (the failed one is the catch).
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.after"));
     assert!(ir.contains("async.await.fulfilled"));
@@ -7749,8 +7419,6 @@ fn lowers_await_inside_both_if_branches_within_a_try_body() {
 
 #[test]
 fn lowers_await_in_both_branches_of_an_if() {
-    // Each branch owns an independent state chain, so distinct bindings and
-    // multiple suspensions resume without sharing a payload layout.
     let source = r#"
         async function step(value: i32): Promise<i32> {
             return value;
@@ -7781,8 +7449,6 @@ fn lowers_await_in_both_branches_of_an_if() {
     let output = std::env::temp_dir().join(format!("tyrus-async-if-both-{}", std::process::id()));
     compile(&program, "async_if_both", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The condition dispatches directly to the first state of each path and each
-    // path schedules its own second suspension before the common join.
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.alternative"));
     assert!(ir.contains("async.if.after"));
@@ -7976,10 +7642,6 @@ fn lowers_suspending_finally_through_recursive_control_flow() {
     let _ = std::fs::remove_file(output);
 }
 
-/// A tyrus string carries a length, not a terminator, so the abort line has to
-/// bound what it prints. With `%s` it printed the message and then kept reading:
-/// for a literal, the bytes that followed were the format string itself, and
-/// the line came out as `uncaught exception: sync failureuncaught exception: %s`.
 #[test]
 fn an_uncaught_throw_prints_only_the_message_it_was_given() {
     let source = r#"
@@ -8010,9 +7672,6 @@ fn an_uncaught_throw_prints_only_the_message_it_was_given() {
 
 #[test]
 fn lowers_an_await_nested_in_a_loop_condition() {
-    // `while (await ready())` lowered, but `while ((await next(i)) < limit)` did not:
-    // the condition is not the suspension, it *reads* it. The whole condition is
-    // emitted again on every resumption, with the `await` replaced by its payload.
     let source = r#"
         async function next(value: i32): Promise<i32> {
             return value + 1;
@@ -8125,18 +7784,6 @@ fn returning_an_object_literal_with_an_owned_optional_field_from_one_if_arm_comp
 
 #[test]
 fn optional_chaining_into_an_already_optional_field_does_not_double_box() {
-    // `account?.nickname` where `nickname` is itself declared `string?`:
-    // `expr_type_hint` already flattens this to `Optional<Str>` (a `T??`
-    // does not exist), but `emit_optional_field_access`'s codegen did not,
-    // it unconditionally malloc'd a *second* box and stored the field's own
-    // (already-a-pointer) value inside it, so every read through the
-    // flattened `Optional<Str>` type the caller expects saw one level of
-    // indirection too many. This produced no error and no crash, just
-    // garbage output where the field's string should have been, found
-    // stress-testing the fix above with a present nickname read through
-    // `?.` rather than narrowing, which happened to avoid this path
-    // entirely. Closed by returning the field's own value directly when its
-    // declared type is already `Optional<_>`, skipping the extra box.
     let source = r#"
         interface Account {
             id: i32;
@@ -8169,8 +7816,6 @@ fn optional_chaining_into_an_already_optional_field_does_not_double_box() {
     let _ = std::fs::remove_file(output);
 }
 
-/// The body of the first function named `name` in the given IR text: the
-/// slice from its `define` header to the start of the next definition.
 fn ir_fn_body<'a>(ir: &'a str, name: &str) -> &'a str {
     let start = ir
         .find(&format!("define i32 @{name}("))
@@ -8212,9 +7857,6 @@ fn helper_functions_do_not_free_module_globals() {
     );
 }
 
-// An `f128` literal must be rounded from its decimal text straight to the
-// target format. Parsing into `f64` first and widening filled the extra ~60
-// mantissa bits with zeros, so `f128` silently delivered `f64` precision.
 #[test]
 fn materializes_f128_literals_from_their_source_text() {
     let source = r#"
@@ -8228,8 +7870,6 @@ fn materializes_f128_literals_from_their_source_text() {
     let output = std::env::temp_dir().join(format!("tyrus-f128-literal-{}", std::process::id()));
     compile(&program, "f128_literal", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The f64-widened constant ends in zeros (`0xLA000000000000000...`); the
-    // correctly rounded f128 carries the repeating mantissa through.
     assert!(
         ir.contains("0xL999999999999999A3FFB999999999999"),
         "f128 literal was not rounded from its text; IR: {}",
@@ -8241,8 +7881,6 @@ fn materializes_f128_literals_from_their_source_text() {
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
-
-// ── The string representation ─────────────────────────────────────────────────
 
 /// A literal's lengths are computed at compile time and land in the constant, so
 /// `"héllo".length` has nothing left to count at run time. Both are checked on
@@ -8266,13 +7904,6 @@ fn a_string_literal_carries_both_lengths_as_a_constant() {
     );
 }
 
-/// A chain of concatenations is one allocation, not one per operator.
-///
-/// `a + b + c + d` parses left-nested, so the natural emission allocates an
-/// intermediate for every `+` and copies the whole growing prefix into each.
-/// Counting the allocations is what pins the flattening: the shape is invisible
-/// in the program's output, which is identical either way, and only the IR says
-/// whether the work was done once or four times.
 #[test]
 fn a_concatenation_chain_allocates_once() {
     let source = r#"
@@ -8298,7 +7929,6 @@ fn a_concatenation_chain_allocates_once() {
         allocations, 1,
         "a six-operator chain must allocate once, found {allocations} allocations:\n{main}"
     );
-    // One copy per operand, and none for an intermediate that no longer exists.
     let copies = main.matches("@llvm.memcpy").count();
     assert!(
         copies <= 7,
@@ -8309,7 +7939,6 @@ fn a_concatenation_chain_allocates_once() {
     let _ = std::fs::remove_file(output);
 }
 
-/// Two operands keep the pairwise path, which already allocates once.
 #[test]
 fn a_two_operand_concatenation_is_unchanged() {
     let source = r#"
@@ -8336,17 +7965,6 @@ fn a_two_operand_concatenation_is_unchanged() {
     let _ = std::fs::remove_file(output);
 }
 
-/// No `alloca` is emitted inside a loop body.
-///
-/// An `alloca` is a stack allocation *when it runs*, and the stack it takes is
-/// not given back until the function returns, so one inside a loop allocates
-/// on every iteration. Two million iterations of a shape that spent thirty-two
-/// bytes each overflowed the eight megabytes a thread gets, and crashed inside
-/// the allocator with a backtrace that named neither the loop nor the cause.
-///
-/// The check is on the emitted IR rather than on a program that runs, because
-/// a program only fails at a scale no test suite wants to run: the shapes that
-/// crashed needed hundreds of thousands of iterations to do it.
 #[test]
 fn no_stack_slot_is_allocated_inside_a_loop() {
     let source = r#"
@@ -8388,8 +8006,6 @@ fn no_stack_slot_is_allocated_inside_a_loop() {
         .nth(1)
         .expect("the entry function");
     let main = main.split("\n}\n").next().expect("the function body");
-    // The entry block is everything before the first label; every stack slot
-    // belongs there.
     let mut offenders = Vec::new();
     let mut label = "entry";
     for line in main.lines() {
@@ -8414,28 +8030,17 @@ fn no_stack_slot_is_allocated_inside_a_loop() {
 
 #[test]
 fn concurrent_stdout_captures_do_not_steal_each_others_output() {
-    // File descriptor 1 belongs to the process, not to the caller. Without
-    // serialization inside `capture_stdout`, one thread's `dup2` restores the
-    // descriptor while another is still capturing, and that other thread reads
-    // a pipe nothing ever wrote to, the REPL and JIT tests saw this as a step
-    // that produced no output at all.
     let threads = (0..8)
         .map(|id| {
             std::thread::spawn(move || {
                 let marker = format!("capture-{id}\n");
                 let captured = crate::core::capture_stdout(|| {
-                    // Hold the redirection long enough for the other threads to
-                    // reach their own `dup2`. Without the sleep the window is
-                    // too narrow to collide reliably, and the test would pass
-                    // against the very bug it exists to catch.
                     std::thread::sleep(std::time::Duration::from_millis(20));
                     unsafe {
                         libc::write(1, marker.as_ptr().cast(), marker.len());
                     }
                 })
                 .expect("capture must succeed");
-                // What must never happen is a marker crossing over: each
-                // capture keeps its own write and sees no other thread's.
                 assert!(
                     captured.contains(&marker),
                     "thread {id} lost its own output, got {captured:?}"
@@ -8460,19 +8065,6 @@ fn concurrent_stdout_captures_do_not_steal_each_others_output() {
 
 #[test]
 fn capture_excludes_what_another_thread_prints_through_rust_stdout() {
-    // Serializing captures against each other is not enough: a thread that is
-    // only *printing* also writes to file descriptor 1, and lands inside
-    // whichever capture owns it at that instant. The concrete offender is the
-    // test harness, which writes `test <name> ... ok` from its own thread as
-    // each test finishes, `jit_basic_expression` failed under `cargo test`
-    // with `test repl::tests::completer_skips_internal_symbols ... ok` glued to
-    // the front of the `42` it expected, and passed when run alone.
-    //
-    // The harness prints through Rust's `io::stdout()` handle, so the defence
-    // is to hold that handle for the redirected region. This reproduces the
-    // offender exactly: a thread writing through the same handle, not through
-    // `print!` (which the harness would capture into its own buffer and never
-    // send to the descriptor at all).
     use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -8499,9 +8091,6 @@ fn capture_excludes_what_another_thread_prints_through_rust_stdout() {
     }
 
     let captured = crate::core::capture_stdout(|| {
-        // Written past Rust's handle, the way generated code writes: this is
-        // the output the capture exists to collect, and the only one it may
-        // return. The pause gives the printing thread many chances to cut in.
         unsafe {
             libc::write(1, c"payload\n".as_ptr().cast(), 8);
         }
@@ -8518,7 +8107,6 @@ fn capture_excludes_what_another_thread_prints_through_rust_stdout() {
     );
 }
 
-/// Compiles `source` and returns the LLVM IR, cleaning the artifact up.
 fn emitted_ir(name: &str, source: &str) -> String {
     let output = std::env::temp_dir().join(format!("tyrus-codegen-{name}-{}", std::process::id()));
     let program = Parser::from_source(source)
@@ -8531,9 +8119,6 @@ fn emitted_ir(name: &str, source: &str) -> String {
     ir
 }
 
-/// The counting loop is the shape `tyrus_core::bounds_check` exists for: the
-/// body is only reached when `i < values.length`, so the identical comparison
-/// the element access would emit cannot fail.
 #[test]
 fn a_counting_loop_emits_no_bounds_check_for_its_own_indexing() {
     let ir = emitted_ir(
@@ -8559,9 +8144,6 @@ fn a_counting_loop_emits_no_bounds_check_for_its_own_indexing() {
     );
 }
 
-/// A `readonly const` table has its element count written in the source, so a
-/// literal index below that count is settled before code generation starts,
-/// the type checker already rejects the ones above it with `E0606`.
 #[test]
 fn a_constant_index_into_a_readonly_const_table_emits_no_bounds_check() {
     let ir = emitted_ir(
@@ -8580,9 +8162,6 @@ fn a_constant_index_into_a_readonly_const_table_emits_no_bounds_check() {
     );
 }
 
-/// A `const` global nobody can grow is fixed-length for the whole run, which is
-/// what the loop rule needed. A loop over one qualifies even though the array
-/// is not a binding of the function around the loop.
 #[test]
 fn a_counting_loop_over_a_const_global_emits_no_bounds_check() {
     let ir = emitted_ir(
@@ -8605,8 +8184,6 @@ fn a_counting_loop_over_a_const_global_emits_no_bounds_check() {
     );
 }
 
-/// Only the proved access loses its check. An index the loop says nothing about
-/// keeps one, in the same program.
 #[test]
 fn an_unproved_index_keeps_its_bounds_check() {
     let ir = emitted_ir(
@@ -8634,7 +8211,6 @@ fn an_unproved_index_keeps_its_bounds_check() {
         ir.contains("array.bounds.error"),
         "an index nothing proves must keep its check:\n{ir}"
     );
-    // The proved one is still gone: one check remains, not two.
     assert_eq!(
         ir.matches("array.bounds.valid:").count(),
         1,
@@ -8642,8 +8218,6 @@ fn an_unproved_index_keeps_its_bounds_check() {
     );
 }
 
-/// Writing an element goes through a different emission path than reading one,
-/// and both consult the same proof.
 #[test]
 fn a_counting_loop_emits_no_bounds_check_when_it_writes_elements() {
     let ir = emitted_ir(
@@ -8842,9 +8416,6 @@ fn no_scratch_slot_is_reserved_inside_a_loop() {
     );
 }
 
-/// A runtime helper cannot be both pure-and-total and pure-but-aborting, and a
-/// name in neither table silently gets no attributes at all, so the tables
-/// overlapping would mean one of the two claims is wrong about the same body.
 #[test]
 fn the_described_runtime_tables_do_not_overlap() {
     let tables: [(&str, &[&str]); 3] = [
@@ -8877,8 +8448,6 @@ fn every_described_runtime_helper_is_defined_in_the_runtime_crate() {
         .join("../tyrus-runtime/src")
         .canonicalize()
         .expect("runtime sources");
-    // Walks the tree rather than one directory: every module of the runtime
-    // lives in a folder of its own, so a flat listing sees only the folders.
     fn collect(directory: &std::path::Path, sources: &mut String) {
         for entry in std::fs::read_dir(directory).expect("read runtime src") {
             let path = entry.expect("dir entry").path();
@@ -8991,10 +8560,6 @@ fn an_array_literal_takes_its_own_reference_to_a_named_string_element() {
     );
 }
 
-/// A union whose every variant is a literal type needs no payload: the tag does
-/// not merely say which variant is live, it says what the value is. Sized by
-/// the largest variant, the payload of a string-literal union was 16 bytes,
-/// which the tag rounded up to 24; the union is now one byte.
 #[test]
 fn a_union_of_literal_types_carries_no_payload() {
     let ir = emitted_ir(
@@ -9023,8 +8588,6 @@ fn a_union_of_literal_types_carries_no_payload() {
     );
 }
 
-/// One non-literal variant puts the payload back: the tag no longer says what
-/// the value is, only where to read it from.
 #[test]
 fn a_union_with_a_non_literal_variant_keeps_its_payload() {
     let ir = emitted_ir(
@@ -9044,9 +8607,6 @@ fn a_union_with_a_non_literal_variant_keeps_its_payload() {
     );
 }
 
-/// Matching a literal against a union subject compares the tag. It used to
-/// reach for `into_int_value()` on the union struct and panic the compiler,
-/// which is what `match` and `switch` over any union did.
 #[test]
 fn matching_a_union_compares_its_tag() {
     let ir = emitted_ir(
@@ -9082,16 +8642,6 @@ fn matching_a_union_compares_its_tag() {
         "matching a literal union must not compare text:\n{ir}"
     );
 }
-/// A capture must not deadlock on the size of what it captures.
-///
-/// A pipe holds about 64 KB. Draining it only after the program returned meant
-/// a program printing more than that filled the buffer and blocked forever on
-/// its next write, with nobody left to read: the REPL hung permanently on any
-/// evaluation with enough output, and no amount of waiting recovered it. The
-/// fix reads the pipe on a thread of its own while the program runs.
-///
-/// The size is deliberately twice the buffer, so the test fails by hanging
-/// rather than by an assertion if the reader ever goes away again.
 #[test]
 fn a_capture_larger_than_the_pipe_buffer_completes() {
     let chunk = "x".repeat(1024) + "\n";
@@ -9108,11 +8658,6 @@ fn a_capture_larger_than_the_pipe_buffer_completes() {
     );
 }
 
-/// A panic inside the captured program must not leave stdout redirected.
-///
-/// Without the restore guard, descriptor 1 kept pointing at a pipe nobody was
-/// reading for the rest of the process, every later `println!` vanished, and
-/// the cause was nowhere near where the output stopped appearing.
 #[test]
 fn a_panic_inside_a_capture_still_restores_stdout() {
     let panicked = std::panic::catch_unwind(|| {
@@ -9156,9 +8701,6 @@ fn a_declared_interface_is_stored_widest_field_first() {
         }
     "#;
     let ir = compile_to_ir(source, "struct-storage-order");
-    // Written flag/id/small/amount/ok/count, which pads out to forty bytes.
-    // Stored widest-alignment-first it is twenty-four, and the fields that
-    // share an alignment keep the order they were written in.
     assert!(
         ir.contains("{ i64, double, i32, i1, i8, i1 }"),
         "expected the packed storage order, got:\n{ir}"
@@ -9221,8 +8763,6 @@ fn a_native_interface_keeps_the_field_order_the_runtime_agrees_on() {
         .collect();
     assert_eq!(native, ["level", "charging", "timeToFull", "timeToEmpty"]);
 
-    // The same fields under a name the runtime does not know are permuted, so
-    // this is the gate doing the work rather than the sort finding nothing.
     let fields = codegen.interfaces["BatteryInfo"].clone();
     codegen.register_interface("UserBattery".to_string(), fields);
     let permuted: Vec<String> = codegen.interfaces["UserBattery"]
@@ -9231,8 +8771,6 @@ fn a_native_interface_keeps_the_field_order_the_runtime_agrees_on() {
         .collect();
     assert_eq!(permuted, ["timeToFull", "timeToEmpty", "level", "charging"]);
 
-    // And the declared order is still recoverable, for the paths that show the
-    // fields to a reader.
     let declared: Vec<String> = codegen
         .declared_fields(&Type::Named("UserBattery".to_string()))
         .unwrap()
@@ -9378,8 +8916,6 @@ fn encoding_guards_only_throwing_targets_and_bounds_uncaught_messages() {
 
 #[test]
 fn uncaught_native_errors_print_their_code_or_message() {
-    // Native functions such as `trash` resolve through the module loader, so
-    // this goes through `load_program` rather than parsing the file alone.
     let source = r#"
         import { OsError, trash } from "tyrus:os";
         import { rand } from "tyrus:crypto";

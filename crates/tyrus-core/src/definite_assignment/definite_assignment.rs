@@ -1,28 +1,11 @@
-//! Definite-assignment analysis for deferred `let` declarations (`let x: T;`).
-//!
-//! A variable declared without an initializer must be assigned on every path
-//! before it is read. This forward, branch-aware data-flow pass flags any read
-//! that could observe an unassigned variable. It is intentionally conservative:
-//! when it cannot prove a variable is unassigned at a read (e.g. the variable is
-//! touched by a closure, whose execution time is unknown), it stays silent
-//! rather than risk a false positive.
-//!
-//! Diagnostics are emitted with severity `Warning` (shown yellow in the editor)
-//! and code `E0381`; the build promotes that code to a hard error.
-
 use crate::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
 use crate::type_checker::{CheckDiagnostic, CheckSeverity};
 use std::collections::HashSet;
 
-/// The diagnostic code for "use of a possibly-uninitialized variable".
 pub const USE_BEFORE_ASSIGN: &str = "E0381";
 
-/// The diagnostic code for "declared but never assigned a value", a deferred
-/// `let` that never receives a value anywhere. Editor-only (a warning); it is
-/// not a hard error because an unread, unassigned variable is merely dead code.
 pub const NEVER_ASSIGNED: &str = "E0382";
 
-/// Whether `ty` is an optional type (`T?`), looking through a `readonly` view.
 fn is_optional(ty: &Type) -> bool {
     match ty {
         Type::Optional(_) => true,
@@ -31,13 +14,6 @@ fn is_optional(ty: &Type) -> bool {
     }
 }
 
-/// A collection whose declared type already says how to build an empty one.
-///
-/// `let scores: Map<string, i32>;` is a complete declaration: the type names
-/// the key and value, so there is exactly one thing an empty map of it can be,
-/// and writing `= Map<string, i32>()` after it only repeats what the annotation
-/// just said. The binding starts empty and readable, the same way an optional
-/// one starts absent.
 fn is_empty_constructible_collection(ty: &Type) -> bool {
     match ty {
         Type::Map(_, _) | Type::Set(_) => true,
@@ -46,11 +22,8 @@ fn is_empty_constructible_collection(ty: &Type) -> bool {
     }
 }
 
-/// Check every function body (and the top level) and return one diagnostic per
-/// deferred variable that may be read before assignment.
 pub fn check(program: &Program) -> Vec<CheckDiagnostic> {
     let mut out = Vec::new();
-    // The top-level statement sequence is its own body.
     let top_level: Vec<&Stmt> = program
         .items
         .iter()
@@ -69,8 +42,6 @@ pub fn check(program: &Program) -> Vec<CheckDiagnostic> {
     out
 }
 
-/// Analyze one body, then recurse into every closure body nested anywhere in it
-/// (each closure is analyzed as its own independent body).
 fn analyze_body_and_nested(body: &[&Stmt], out: &mut Vec<CheckDiagnostic>) {
     Analyzer::new().run(body, out);
     for statement in body {
@@ -81,15 +52,10 @@ fn analyze_body_and_nested(body: &[&Stmt], out: &mut Vec<CheckDiagnostic>) {
 }
 
 struct Analyzer {
-    /// Names declared in this body without an initializer, in declaration order.
     deferred: Vec<String>,
     deferred_set: HashSet<String>,
-    /// Deferred names assigned inside a nested closure, excluded from flagging,
-    /// since a closure's run time is unknown.
     excluded: HashSet<String>,
-    /// Names assigned anywhere in this body (across all branches).
     ever_assigned: HashSet<String>,
-    /// Already-reported names, so each is flagged at most once.
     reported: HashSet<String>,
 }
 
@@ -105,7 +71,6 @@ impl Analyzer {
     }
 
     fn run(&mut self, body: &[&Stmt], out: &mut Vec<CheckDiagnostic>) {
-        // Pre-scan: any variable assigned inside a closure cannot be tracked.
         for statement in body {
             for_each_closure_body(statement, &mut |closure_body| {
                 collect_assigned_names(closure_body, &mut self.excluded);
@@ -114,8 +79,6 @@ impl Analyzer {
         let mut assigned = HashSet::new();
         self.block(body, &mut assigned, out);
 
-        // A deferred variable that is never assigned anywhere (and was not
-        // already flagged for a use-before-assignment) is dead: report it once.
         for name in &self.deferred {
             if !self.ever_assigned.contains(name)
                 && !self.excluded.contains(name)
@@ -134,9 +97,6 @@ impl Analyzer {
         }
     }
 
-    /// Process a statement sequence. Returns `true` if it always diverges
-    /// (returns/throws/breaks/continues on every path), so the code after it is
-    /// unreachable and does not constrain the merge.
     fn block(
         &mut self,
         stmts: &[&Stmt],
@@ -168,17 +128,10 @@ impl Analyzer {
                         self.ever_assigned.insert(name.clone());
                     }
                     None if is_optional(ty) || is_empty_constructible_collection(ty) => {
-                        // An optional binding without an initializer is empty,
-                        // which is a valid, readable state (tyrus has no `null`
-                        // literal), so it is not a deferred use-before-assign.
-                        // A `Map`/`Set` binding is the same idea: the annotation
-                        // fully determines the empty value, which codegen builds
-                        // at the declaration.
                         assigned.insert(name.clone());
                         self.ever_assigned.insert(name.clone());
                     }
                     None => {
-                        // Deferred declaration: tracked, but not yet assigned.
                         if self.deferred_set.insert(name.clone()) {
                             self.deferred.push(name.clone());
                         }
@@ -188,7 +141,6 @@ impl Analyzer {
             }
             StmtKind::Assign { name, op, value } => {
                 self.reads(value, assigned, out);
-                // A compound assignment (`x += …`) also reads the target.
                 if !matches!(op, crate::ast::AssignOp::Assign) {
                     self.read_name(name, assigned, out);
                 }
@@ -197,14 +149,12 @@ impl Analyzer {
                 false
             }
             StmtKind::IndexAssign { name, index, value } => {
-                // `x[i] = v` reads the collection `x`, which must already exist.
                 self.read_name(name, assigned, out);
                 self.reads(index, assigned, out);
                 self.reads(value, assigned, out);
                 false
             }
             StmtKind::FieldAssign { object, value, .. } => {
-                // `obj.f = v` reads the receiver `obj`, which must already exist.
                 self.reads(object, assigned, out);
                 self.reads(value, assigned, out);
                 false
@@ -238,9 +188,6 @@ impl Analyzer {
                 kind: ExprKind::Loop { body },
                 ..
             }) => {
-                // The body may never end (or exit by `break`), so assignments made
-                // inside it are not guaranteed to persist; but an infinite loop
-                // without any break diverges, like `return`.
                 let mut body_state = assigned.clone();
                 let diverged = self.block(&refs(body), &mut body_state, out);
                 diverged && !loop_has_break(body)
@@ -251,13 +198,11 @@ impl Analyzer {
             }
             StmtKind::While { cond, body } => {
                 self.reads(cond, assigned, out);
-                // The body may run zero times, so its assignments do not persist.
                 let mut body_state = assigned.clone();
                 self.block(&refs(body), &mut body_state, out);
                 false
             }
             StmtKind::DoWhile { body, cond } => {
-                // The body runs at least once, so its assignments persist.
                 let diverged = self.block(&refs(body), assigned, out);
                 self.reads(cond, assigned, out);
                 diverged
@@ -268,7 +213,6 @@ impl Analyzer {
                 update,
                 body,
             } => {
-                // The initializer runs once; the rest may run zero times.
                 self.stmt(init, assigned, out);
                 self.reads(cond, assigned, out);
                 let mut body_state = assigned.clone();
@@ -284,7 +228,7 @@ impl Analyzer {
             } => {
                 self.reads(iterable, assigned, out);
                 let mut body_state = assigned.clone();
-                body_state.insert(name.clone()); // the loop variable is bound each iteration
+                body_state.insert(name.clone());
                 self.block(&refs(body), &mut body_state, out);
                 false
             }
@@ -307,8 +251,6 @@ impl Analyzer {
                     let mut state = assigned.clone();
                     let diverged = self.block(&refs(&case.body), &mut state, out);
                     if diverged && switch_clause_exit(&case.body) == Some(true) {
-                        // `break` reaches the point after this switch rather than
-                        // diverging from the surrounding block.
                         paths.push((state, false));
                     } else {
                         paths.push((state, diverged));
@@ -324,8 +266,6 @@ impl Analyzer {
                             paths.push((state, diverged));
                         }
                     }
-                    // No `default` means a value may match nothing: that path
-                    // assigns nothing, so no new definite assignments survive.
                     None => paths.push((assigned.clone(), false)),
                 }
                 let (merged, diverged) = merge_paths(paths, assigned);
@@ -366,8 +306,6 @@ impl Analyzer {
                 finally_body,
                 ..
             } => {
-                // The `try` body can throw at any point, so the `catch` runs from
-                // the pre-try state, not from anything `try` assigned.
                 let mut try_state = assigned.clone();
                 let try_diverged = self.block(&refs(try_body), &mut try_state, out);
 
@@ -381,7 +319,6 @@ impl Analyzer {
                 );
                 *assigned = merged;
 
-                // `finally` always runs, so its assignments persist.
                 if let Some(finally_body) = finally_body {
                     let finally_diverged = self.block(&refs(finally_body), assigned, out);
                     finally_diverged || merged_diverged
@@ -415,7 +352,6 @@ impl Analyzer {
                 let diverged = self.block(&refs(else_block), &mut else_state, out);
                 (else_state, diverged)
             }
-            // No `else` means the else path assigns nothing.
             None => (assigned.clone(), false),
         };
 
@@ -425,7 +361,6 @@ impl Analyzer {
         diverged
     }
 
-    /// Record a violation if `name` is a tracked, still-unassigned variable.
     fn read_name(
         &mut self,
         name: &str,
@@ -442,8 +377,6 @@ impl Analyzer {
                 severity: CheckSeverity::Warning,
                 message: format!("`{name}` is used before being assigned a value"),
                 subject: Some(name.to_string()),
-                // The AST has no spans, so anchor on the declaration (stable)
-                // rather than an arbitrary later reference.
                 help: Vec::new(),
                 prefer_declaration: true,
                 span: None,
@@ -451,9 +384,6 @@ impl Analyzer {
         }
     }
 
-    /// Walk an expression and flag any read of a tracked, unassigned variable.
-    /// Closure bodies and `if`-expression branches are treated as opaque (their
-    /// reads run at an unknown time or path), keeping the analysis conservative.
     fn reads(&mut self, expr: &Expr, assigned: &HashSet<String>, out: &mut Vec<CheckDiagnostic>) {
         match expr.kind() {
             ExprKind::Ident(name) => self.read_name(name, assigned, out),
@@ -566,16 +496,12 @@ impl Analyzer {
     }
 }
 
-/// Merge several control-flow paths: a variable is definitely assigned after the
-/// merge only if every non-diverging path assigns it. If all paths diverge, the
-/// merge point is unreachable.
 fn merge_paths(
     paths: Vec<(HashSet<String>, bool)>,
     base: &HashSet<String>,
 ) -> (HashSet<String>, bool) {
     let mut surviving = paths.into_iter().filter(|(_, diverged)| !diverged);
     let Some((first, _)) = surviving.next() else {
-        // Every path diverges: the merge point cannot be reached.
         return (base.clone(), true);
     };
     let merged = surviving.fold(first, |acc, (set, _)| {
@@ -584,13 +510,10 @@ fn merge_paths(
     (merged, false)
 }
 
-/// Borrow a `Vec<Stmt>` as a slice of references, matching the analyzer's API.
 fn refs(body: &[Stmt]) -> Vec<&Stmt> {
     body.iter().collect()
 }
 
-/// Returns `Some(has_break)` when a clause always exits, distinguishing a path
-/// that reaches the switch merge through `break` from true divergence.
 fn switch_clause_exit(body: &[Stmt]) -> Option<bool> {
     for statement in body {
         let outcome = match statement.kind() {
@@ -639,9 +562,6 @@ fn switch_clause_exit(body: &[Stmt]) -> Option<bool> {
     None
 }
 
-/// Whether any `break` in `body` exits the enclosing `loop` rather than a
-/// nested construct. Breaks inside an inner loop, switch, match, or nested
-/// `loop` expression belong to that construct and are ignored.
 fn loop_has_break(body: &[Stmt]) -> bool {
     for statement in body {
         match statement.kind() {
@@ -678,8 +598,6 @@ fn loop_has_break(body: &[Stmt]) -> bool {
                     return true;
                 }
             }
-            // Nested loops, switches, matches, and nested `loop` expressions
-            // intercept their own breaks; the rest cannot hold one for us.
             StmtKind::While { .. }
             | StmtKind::DoWhile { .. }
             | StmtKind::For { .. }
@@ -703,8 +621,6 @@ fn loop_has_break(body: &[Stmt]) -> bool {
     false
 }
 
-/// Collect names that appear as assignment targets in a block (used to exclude
-/// closure-assigned variables from flagging).
 fn collect_assigned_names(body: &[Stmt], names: &mut HashSet<String>) {
     for statement in body {
         match statement.kind() {
@@ -720,8 +636,6 @@ fn collect_assigned_names(body: &[Stmt], names: &mut HashSet<String>) {
     }
 }
 
-/// Invoke `visit` with the body of every closure (`ArrowFn`) directly reachable
-/// from `statement` without crossing into a deeper closure first.
 fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
     fn in_expr(expr: &Expr, visit: &mut dyn FnMut(&[Stmt])) {
         match expr.kind() {
@@ -814,7 +728,6 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
     });
 }
 
-/// Apply `visit` to each top-level expression directly held by `statement`.
 fn for_each_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
     match statement.kind() {
         StmtKind::VarDecl { value: Some(v), .. }
@@ -838,7 +751,6 @@ fn for_each_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
     }
 }
 
-/// Apply `visit` to each statement block directly held by `statement`.
 fn for_each_child_block(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
     match statement.kind() {
         StmtKind::While { body, .. }

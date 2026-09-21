@@ -377,7 +377,6 @@ fn rejects_null_as_a_type() {
     );
     assert!(error.message.contains("T?"), "got: {error}");
 
-    // Inside a union too.
     let tokens = Token::lexer("type MaybeName = string | null;")
         .filter_map(Result::ok)
         .collect();
@@ -712,9 +711,6 @@ fn parses_arrow_function_as_a_typed_value() {
 
 #[test]
 fn parses_a_parenthesized_initializer_that_is_not_an_arrow_function() {
-    // `= (` opens an arrow signature or a parenthesized value. Committing to the
-    // arrow parse rejected every value that merely starts with a parenthesis, which
-    // includes `(await promise)` and any grouped arithmetic.
     let program = parse("const main = (): void => { const value = (1 + 2); console.log(value); };");
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
@@ -841,10 +837,6 @@ fn interpolation_without_a_trailing_colon_has_no_format_specifier() {
 
 #[test]
 fn a_ternarys_own_colon_is_not_mistaken_for_a_format_specifier() {
-    // `:` is not valid trailing expression syntax on its own in tyrus, but a
-    // ternary's `:` sits *inside* the interpolated expression, not at a
-    // position the specifier grammar (`.Nf` / `0Nd`) could ever match, so the
-    // whole ternary must still parse as the interpolated expression.
     let program = parse("const message = `Valor: ${flag ? 1 : 2}`;");
     let value = var_decl_value(&program);
     let ExprKind::TemplateLit(parts) = value.kind() else {
@@ -930,7 +922,6 @@ fn parses_member_and_nested_place_assignments() {
     assert!(matches!(op, AssignOp::Assign));
     assert!(matches!(object.kind, ExprKind::Ident(ref name) if name == "obj"));
 
-    // A compound assignment through a nested field keeps the receiver chain.
     let Item::Stmt(Stmt {
         kind: StmtKind::FieldAssign {
             object, field, op, ..
@@ -944,7 +935,6 @@ fn parses_member_and_nested_place_assignments() {
     assert!(matches!(op, AssignOp::AddAssign));
     assert!(matches!(object.kind, ExprKind::FieldAccess { .. }));
 
-    // Assigning to a field of an indexed element parses too.
     let Item::Stmt(Stmt {
         kind: StmtKind::FieldAssign { object, field, .. },
         ..
@@ -1254,8 +1244,6 @@ fn parses_default_namespace_and_mixed_imports() {
             import total, { minus as sub } from "./math";
         "#,
     );
-    // A default import is modelled as a named import of the reserved key, so
-    // nothing downstream needs a separate concept for it.
     assert_eq!(program.imports[0].specifiers[0].kind, ImportKind::Default);
     assert_eq!(program.imports[0].specifiers[0].imported, "default");
     assert_eq!(program.imports[0].specifiers[0].local, "sum");
@@ -1289,8 +1277,6 @@ fn parses_export_clauses_aliases_reexports_and_default() {
         .collect::<Vec<_>>();
     assert_eq!(names, vec!["local", "alias", "plus", "default"]);
 
-    // A clause is not written on the declaration, so the formatter must not
-    // reprint it as `export const local`.
     assert!(matches!(
         &program.exports[0],
         ExportDecl::Named { inline: false, .. }
@@ -1307,8 +1293,6 @@ fn parses_export_clauses_aliases_reexports_and_default() {
 
 #[test]
 fn export_default_requires_a_name_when_the_value_is_not_a_function() {
-    // An unnamed binding would publish a type nothing can observe, so the
-    // parser asks for a name instead of exporting something uninferable.
     let tokens = Token::lexer("export default 42;")
         .filter_map(Result::ok)
         .collect();
@@ -1441,9 +1425,6 @@ fn parses_interfaces_object_literals_and_field_access() {
 
 #[test]
 fn parses_a_borrow_of_a_field() {
-    // `&order.items` used to stop at the dot with a message saying a borrow
-    // takes a whole binding. It takes a place now, and the binding it reads
-    // through is still what the borrow checker guards.
     let program = parse(
         "interface Basket { items: i32[]; } const main = (): void => { const basket: Basket = { items: [1] }; const borrowed: &i32[] = &basket.items; };",
     );
@@ -1492,7 +1473,6 @@ fn pipe_operator_is_left_associative() {
     else {
         panic!("expected variable declaration");
     };
-    // (x |> a) |> b
     let ExprKind::Pipeline { left, right } = value.kind() else {
         panic!("expected pipeline, got {value:?}");
     };
@@ -1502,7 +1482,6 @@ fn pipe_operator_is_left_associative() {
 
 #[test]
 fn pipe_operator_binds_looser_than_arithmetic() {
-    // `a + b |> f` parses as `(a + b) |> f`.
     let program = parse("const r = a + b |> f;");
     let Item::Stmt(Stmt {
         kind: StmtKind::VarDecl {
@@ -1563,7 +1542,6 @@ fn pipe_operator_right_can_use_topic_token() {
 fn desugar_pipeline_injects_first_argument() {
     use crate::ast::desugar_pipeline;
     let x = Expr::synthetic(ExprKind::Ident("x".to_string()));
-    // x |> f  ->  f(x)
     let call = desugar_pipeline(&x, &Expr::synthetic(ExprKind::Ident("f".to_string()))).unwrap();
     let ExprKind::FnCall { callee, args, .. } = &call.kind() else {
         panic!("expected FnCall");
@@ -1571,7 +1549,6 @@ fn desugar_pipeline_injects_first_argument() {
     assert_eq!(callee, "f");
     assert_eq!(args.len(), 1);
     assert!(matches!(&args[0].kind(), ExprKind::Ident(name) if name == "x"));
-    // x |> a.b  ->  a.b(x)
     let member = Expr::synthetic(ExprKind::FieldAccess {
         object: Box::new(Expr::synthetic(ExprKind::Ident("a".to_string()))),
         field: "b".to_string(),
@@ -1580,7 +1557,6 @@ fn desugar_pipeline_injects_first_argument() {
     assert!(
         matches!(&method.kind(), ExprKind::MethodCall { method, args, .. } if method == "b" && args.len() == 1)
     );
-    // x |> f(y)  ->  f(x, y): x is injected at index 0
     let existing = Expr::synthetic(ExprKind::FnCall {
         callee: "f".to_string(),
         type_args: Vec::new(),
@@ -1593,14 +1569,11 @@ fn desugar_pipeline_injects_first_argument() {
     assert_eq!(args.len(), 2);
     assert!(matches!(&args[0].kind(), ExprKind::Ident(name) if name == "x"));
     assert!(matches!(&args[1].kind(), ExprKind::Ident(name) if name == "y"));
-    // Non-callable right side is not desugarable.
     assert!(desugar_pipeline(&x, &Expr::synthetic(ExprKind::IntLit(5))).is_none());
 }
 
 #[test]
 fn object_literal_allows_keyword_property_names() {
-    // Reserved words such as `default`, `type` and `for` are valid property
-    // names in TypeScript and must parse as object-literal keys.
     let program = parse("const options = { default: 1, type: 2, for: 3 };");
     let Item::Stmt(Stmt {
         kind: StmtKind::VarDecl {
@@ -1686,8 +1659,6 @@ fn object_field_without_a_name_matching_ident_has_no_shorthand_form() {
 
 #[test]
 fn function_type_parameters_may_be_named() {
-    // `(x: i32) => i32` (named) and `(i32) => i32` (unnamed) both parse to the
-    // same function type; parameter names are documentary and discarded.
     let program =
         parse("interface H { onClick: (x: i32) => i32; combine: (a: i32, b?: i32) => i32; }");
     let Item::InterfaceDecl { fields, .. } = &program.items[0] else {
@@ -1706,8 +1677,6 @@ fn function_type_parameters_may_be_named() {
 
 #[test]
 fn parses_utility_type_forms() {
-    // Generic application, nested generics (>> splitting), keyof, conditional
-    // with infer, all in type position.
     let program = parse(
         "type A = Partial<User>;\n\
          type B = Record<string, Array<i32>>;\n\
@@ -1722,15 +1691,11 @@ fn parses_utility_type_forms() {
     };
     assert!(matches!(&alias_ty(0), Type::Apply { name, args }
         if name == "Partial" && args.as_slice() == [Type::Named("User".into())]));
-    // `>>` is split so the nested `Array<i32>` (special-cased to Type::Array) and
-    // the outer `Record<...>` both close.
     assert!(matches!(&alias_ty(1), Type::Apply { name, args }
         if name == "Record"
             && args[0] == Type::Str
             && matches!(&args[1], Type::Array(el) if **el == Type::I32)));
     assert!(matches!(&alias_ty(2), Type::KeyOf(inner) if **inner == Type::Named("User".into())));
-    // `T extends (x: i32) => infer R ? R : never`: the `infer R` is the bound
-    // function's return type; the true branch references `R`.
     assert!(
         matches!(&alias_ty(3), Type::Conditional { bound, then, otherwise, .. }
         if matches!(bound.as_ref(), Type::Function { ret, .. } if matches!(ret.as_ref(), Type::InferVar(r) if r == "R"))
@@ -1746,7 +1711,6 @@ fn parses_generic_interfaces_aliases_and_extends() {
          interface Admin extends User, Timestamps { role: string; }\n\
          type Pair<A, B> = [A, B];",
     );
-    // Generic interface: type param T, and the field type is Generic(T).
     let Item::InterfaceDecl {
         type_params,
         fields,
@@ -1760,7 +1724,6 @@ fn parses_generic_interfaces_aliases_and_extends() {
     assert_eq!(type_params[0].name, "T");
     assert!(extends.is_empty());
     assert!(matches!(&fields[0].ty, Type::Generic(t) if t == "T"));
-    // Interface extends: two supertypes.
     let Item::InterfaceDecl { extends, .. } = &program.items[1] else {
         panic!("expected interface");
     };
@@ -1768,7 +1731,6 @@ fn parses_generic_interfaces_aliases_and_extends() {
         extends,
         &[Type::Named("User".into()), Type::Named("Timestamps".into())]
     );
-    // Generic type alias.
     let Item::TypeAlias {
         type_params, ty, ..
     } = &program.items[2]
@@ -1782,8 +1744,6 @@ fn parses_generic_interfaces_aliases_and_extends() {
 
 #[test]
 fn deeply_nested_input_errors_instead_of_overflowing() {
-    // Thousands of nested parentheses must fail with a clean error, never crash
-    // the parser via stack overflow (a DoS vector).
     let source = format!(
         "const x: i32 = {}1{};\n",
         "(".repeat(5000),
@@ -1798,7 +1758,6 @@ fn deeply_nested_input_errors_instead_of_overflowing() {
 
 #[test]
 fn deeply_nested_types_error_instead_of_overflowing() {
-    // Nested array types must also be bounded.
     let source = format!("const x: i32{} = 1;\n", "[]".repeat(5000));
     let tokens = crate::lexer::lex(&source).unwrap();
     let error = Parser::new(tokens)
@@ -1809,7 +1768,6 @@ fn deeply_nested_types_error_instead_of_overflowing() {
 
 #[test]
 fn moderately_nested_input_still_parses() {
-    // Nesting well within the limit is accepted.
     let source = format!("const x: i32 = {}1{};\n", "(".repeat(20), ")".repeat(20));
     let tokens = crate::lexer::lex(&source).unwrap();
     assert!(Parser::new(tokens).parse_program().is_ok());
@@ -1817,7 +1775,6 @@ fn moderately_nested_input_still_parses() {
 
 #[test]
 fn oversized_input_is_rejected() {
-    // A token stream past the limit fails cleanly instead of exhausting memory.
     let tokens = vec![crate::lexer::Token::Semicolon; crate::parser::MAX_TOKENS + 1];
     let error = Parser::new(tokens)
         .parse_program()
@@ -1842,9 +1799,6 @@ fn parses_typed_throws_clause() {
 
 #[test]
 fn every_parsed_expression_carries_the_span_it_was_written_at() {
-    // The point of the whole node/kind split: a node knows where it came from.
-    // A span must cover exactly the text the node was parsed from, so a
-    // diagnostic can be anchored on it without re-finding anything.
     let source = "const total: i32 = 1 + 22 * 333;\n";
     let program = Parser::from_source(source)
         .unwrap()
@@ -1860,13 +1814,11 @@ fn every_parsed_expression_carries_the_span_it_was_written_at() {
         panic!("expected a variable declaration");
     };
 
-    // The initializer spans the whole expression.
     assert_eq!(&source[value.span.to_range()], "1 + 22 * 333");
     let ExprKind::BinOp { left, right, .. } = value.kind() else {
         panic!("expected an addition");
     };
     assert_eq!(&source[left.span.to_range()], "1");
-    // The multiplication binds tighter, so it spans only its own operands.
     assert_eq!(&source[right.span.to_range()], "22 * 333");
     let ExprKind::BinOp { left, right, .. } = right.kind() else {
         panic!("expected a multiplication");
@@ -1877,10 +1829,6 @@ fn every_parsed_expression_carries_the_span_it_was_written_at() {
 
 #[test]
 fn a_span_distinguishes_two_uses_of_the_same_name() {
-    // This is the bug the migration exists to kill. The old ranges were found by
-    // searching the token stream for a name, so two mentions of `value` were
-    // indistinguishable and a diagnostic landed on the last one. Spans tell them
-    // apart by construction.
     let source = "const main = (): void => {\n    log(value);\n    log(value);\n};\n";
     let program = Parser::from_source(source)
         .unwrap()
@@ -1906,14 +1854,11 @@ fn a_span_distinguishes_two_uses_of_the_same_name() {
     assert_ne!(spans[0], spans[1], "each mention must carry its own span");
     assert_eq!(&source[spans[0].to_range()], "value");
     assert_eq!(&source[spans[1].to_range()], "value");
-    // The first mention is on line 2, the second on line 3.
     assert!(spans[0].end < spans[1].start);
 }
 
 #[test]
 fn every_parsed_statement_carries_the_span_it_was_written_at() {
-    // A statement knows where it came from, so a diagnostic about it anchors on
-    // the statement itself rather than on a keyword re-found in the token stream.
     let source = "const main = (): void => {\n    const total: i32 = 7;\n    return;\n};\n";
     let program = Parser::from_source(source)
         .unwrap()
@@ -1926,7 +1871,6 @@ fn every_parsed_statement_carries_the_span_it_was_written_at() {
     assert_eq!(&source[body[0].span.to_range()], "const total: i32 = 7;");
     assert_eq!(&source[body[1].span.to_range()], "return;");
 
-    // The initializer's span is its own, narrower than the statement's.
     let StmtKind::VarDecl {
         value: Some(value), ..
     } = body[0].kind()
@@ -1940,9 +1884,6 @@ fn every_parsed_statement_carries_the_span_it_was_written_at() {
 
 #[test]
 fn a_parameter_span_covers_its_decorators() {
-    // A validator that fails on a parameter anchors on the parameter, and the
-    // decorator is part of what the reader must look at, so the span opens on the
-    // first decorator rather than on the name.
     let source = "const accept = (@min(18) age: i32, name: string): void => {};\n";
     let program = Parser::from_source(source)
         .unwrap()
@@ -1958,8 +1899,6 @@ fn a_parameter_span_covers_its_decorators() {
 
 #[test]
 fn an_interface_field_span_covers_its_decorators() {
-    // A validator that fails on a field anchors on the field, decorator included,
-    // and must not swallow the `;` that ends it.
     let source = "interface Filter {\n    @min(5)\n    pageSize: i32;\n\n    name: string;\n}\n";
     let program = Parser::from_source(source)
         .unwrap()
@@ -2041,8 +1980,6 @@ fn rejects_duplicate_switch_defaults() {
 
 #[test]
 fn parses_a_call_on_the_result_of_a_call() {
-    // `FnCall` keeps a name callee for builtin dispatch, so a call whose
-    // callee is an expression is a distinct node.
     let program = parse("const main = (): void => { makeAdder(5)(3); };");
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
@@ -2062,10 +1999,6 @@ fn parses_a_call_on_the_result_of_a_call() {
 
 #[test]
 fn parses_a_braceless_switch_clause_with_several_statements() {
-    // Regression: a braceless clause parsed exactly one statement, so the
-    // `break` after an assignment was left stranded and the switch failed with
-    // "Expected RBrace, found Break". `tyrus fmt` emits this very form, so the
-    // formatter turned a compiling program into one that no longer parsed.
     let program = parse(
         "const main = (): void => {\n\
              let n: i32 = 0;\n\
@@ -2089,9 +2022,7 @@ fn parses_a_braceless_switch_clause_with_several_statements() {
         panic!("expected a switch statement");
     };
     assert_eq!(cases.len(), 3);
-    // Assignment plus `break`, not just the assignment.
     assert_eq!(cases[0].body.len(), 2);
-    // An empty clause falls through to the next one.
     assert!(cases[1].body.is_empty());
     assert_eq!(cases[2].body.len(), 2);
     assert_eq!(default.as_ref().map(|body| body.len()), Some(1));
@@ -2357,8 +2288,6 @@ fn var_decl_value(program: &Program) -> &Expr {
 
 #[test]
 fn two_term_relational_comparison_stays_a_plain_binop() {
-    // Chained-comparison sugar only kicks in at 3+ terms; two terms must
-    // produce the exact same node a bare `a < b` always did.
     let program = parse("const value = 1 < 2;");
     assert!(matches!(
         var_decl_value(&program).kind(),
@@ -2390,8 +2319,6 @@ fn chained_comparison_mixes_relational_and_strict_equality_operators() {
 
 #[test]
 fn loose_inequality_never_chains() {
-    // `!=` has no algebraic reading for a chain (`a != b != c`), so it stays
-    // a plain two-term operator even next to a relational comparison.
     let program = parse("const value = (1 < 2) !== (2 < 3);");
     assert!(matches!(
         var_decl_value(&program).kind(),
@@ -2467,8 +2394,6 @@ fn not_in_desugars_to_negated_in_expr() {
 
 #[test]
 fn postfix_unwrap_still_parses_when_not_followed_by_in() {
-    // `x!` (unwrap) must still work when it is not immediately followed by
-    // `in`, only `bang` directly before `in` is claimed by `not in`.
     let program = parse("const value = maybe!;");
     assert!(matches!(
         var_decl_value(&program).kind(),
@@ -2504,9 +2429,6 @@ fn exclusive_slice_desugars_to_slice_call_with_both_bounds() {
 
 #[test]
 fn inclusive_slice_folds_a_literal_end_instead_of_adding_at_runtime() {
-    // `numeric_result` commits two untyped integer literals added together to
-    // `i32`, which would reject `.slice`'s `usize` parameter, folding `3 + 1`
-    // into the literal `4` at parse time keeps it untyped, like a bare `4`.
     let program = parse("const value = xs[1..=3];");
     let (method, args) = slice_call(var_decl_value(&program));
     assert_eq!(method, "slice");
@@ -2589,8 +2511,6 @@ fn two_wildcards_in_the_same_array_destructure_get_distinct_synthesized_names() 
 
 #[test]
 fn object_destructure_never_discards_even_a_field_bound_to_underscore() {
-    // Wildcard discard is array/tuple-only; `_` as an object destructure
-    // binding name is an ordinary (if unusually named) variable.
     let program = parse("const { _ } = pair();");
     let Item::Stmt(Stmt {
         kind: StmtKind::ObjectDestructure { bindings, .. },
@@ -2604,9 +2524,6 @@ fn object_destructure_never_discards_even_a_field_bound_to_underscore() {
     assert!(!bindings[0].discarded);
 }
 
-/// A plain parse error is anchored on the token it tripped on, for the paths
-/// that go through `fail`, `expect` and the expression parser, which between
-/// them produce the great majority of real parse errors.
 #[test]
 fn a_plain_parse_error_is_anchored_on_the_token_that_failed() {
     let cases = [
@@ -2631,12 +2548,6 @@ fn a_plain_parse_error_is_anchored_on_the_token_that_failed() {
     }
 }
 
-/// The property that matters more than coverage: a caret must never contradict
-/// the message above it. Anchoring centrally on wherever the parser stopped was
-/// tried and broke exactly this, `found Colon` with the caret under the `2`,
-/// because a speculative branch had moved past the colon. A helper not yet
-/// moved onto `fail` must therefore report *no* span rather than a wrong one,
-/// and this case is here to keep that failure mode from coming back.
 #[test]
 fn a_span_that_would_contradict_its_message_is_not_published() {
     let source = "const p = { a: 1, : 2 };\n";
@@ -2657,9 +2568,6 @@ fn a_span_that_would_contradict_its_message_is_not_published() {
     }
 }
 
-/// A message names the token the reader can see, not the parser's `Option`
-/// wrapper around it. `Some(Semicolon)` told the reader about this file's
-/// internals; `end of file` at least says what `None` meant.
 #[test]
 fn an_unexpected_token_reads_without_the_option_wrapper() {
     let error = Parser::from_source("const x: i32 = ;\n")
@@ -2679,9 +2587,6 @@ fn an_unexpected_token_reads_without_the_option_wrapper() {
     );
 }
 
-/// A parser built without source text has no ranges to anchor on, and must
-/// report no span rather than a caret at byte zero, a confident pointer at
-/// the wrong place is worse than none.
 #[test]
 fn a_parser_without_source_ranges_reports_no_span() {
     let tokens = crate::lexer::lex("const x: i32 = ;\n").expect("lexes");
@@ -2695,12 +2600,6 @@ fn a_parser_without_source_ranges_reports_no_span() {
     );
 }
 
-/// Whether the input merely ran out is a fact about the parser's cursor, not
-/// about how a diagnostic is worded. The REPL reads this to tell a line it
-/// should keep prompting on from one it should report, and it used to read it
-/// out of the message text, so rewording `found EOF` silently turned every
-/// continuation prompt into an error. This test is the guard that makes the
-/// wording free to change again.
 #[test]
 fn running_out_of_input_is_reported_as_a_flag_not_as_wording() {
     let incomplete = [
@@ -2721,9 +2620,6 @@ fn running_out_of_input_is_reported_as_a_flag_not_as_wording() {
         );
     }
 
-    // A wrong token before the end is a real error, however unfinished the rest
-    // of the line looks. This is the half the REPL gets wrong if the flag is
-    // merely "did the parse fail near the end".
     let genuine = ["console.log(numbers[1];", ")", "const z: = 2;"];
     for source in genuine {
         let error = Parser::from_source(source)
@@ -2748,9 +2644,6 @@ fn parse_error(source: &str) -> String {
 
 #[test]
 fn readonly_const_wraps_the_annotation_in_readonly() {
-    // `readonly const` is the keyword spelling of a deeply immutable binding; it
-    // reaches the rest of the compiler as `const` with a `readonly` type, so no
-    // pass past the parser needs to know the spelling exists.
     let program = parse("readonly const DAYS: i32[] = [1, 2, 3];");
     let Item::Stmt(Stmt {
         kind: StmtKind::VarDecl { mutable, ty, .. },
@@ -2790,8 +2683,6 @@ fn readonly_const_is_recognized_inside_a_function_body() {
 
 #[test]
 fn rejects_const_readonly_with_the_order_as_the_fix() {
-    // Without a dedicated check this reaches the binding-name parser and is
-    // reported as a reserved identifier, which says nothing about the order.
     let message = parse_error("const readonly DAYS: i32[] = [1, 2, 3];");
     assert!(
         message.contains("`readonly` goes before `const`"),
@@ -2831,19 +2722,10 @@ fn rejects_readonly_const_destructuring() {
 
 #[test]
 fn readonly_in_type_position_is_not_a_binding_qualifier() {
-    // The qualifier is only a `readonly` immediately before `const`/`let`; the
-    // keyword still means the type everywhere else.
     let program = parse("const f = (xs: readonly i32[]): void => {};");
     assert!(matches!(&program.items[0], Item::FnDecl { .. }));
 }
 
-/// Parentheses group a type, not only a parameter list.
-///
-/// `((n: i32) => i32)[]` used to fail with `Expected Arrow, found LBracket`:
-/// the grammar saw `)` followed by `[` and demanded the arrow of a function
-/// type, so an array of function type could only be written through an alias.
-/// The arrow's absence is what tells the two apart, and it is only readable
-/// after `)`.
 #[test]
 fn parentheses_group_a_type() {
     for source in [
@@ -2851,7 +2733,6 @@ fn parentheses_group_a_type() {
         "const grouped: (i32)[] = [];",
         "const nested: (i32)[][] = [];",
         "let maybe: (i32)?;",
-        // The function type itself still parses, with and without names.
         "const fn: (n: i32) => i32 = double;",
         "const bare: (i32) => i32 = double;",
         "const many: (i32, string) => i32 = pair;",
@@ -3071,7 +2952,6 @@ fn parses_toggle_all() {
 #[test]
 fn a_catch_without_an_annotation_binds_error_with_an_empty_type_span() {
     let source = "try { risky(); } catch (error) { report(error); }";
-    // Spans come from the source, which the token-only `parse` helper does not have.
     let program = Parser::from_source(source)
         .unwrap()
         .parse_program()
@@ -3091,8 +2971,6 @@ fn a_catch_without_an_annotation_binds_error_with_an_empty_type_span() {
     };
     assert_eq!(catch_binding, "error");
     assert!(matches!(catch_type, Type::Named(name) if name == "Error"));
-    // Empty, and right after the binding: nothing about the type points at
-    // the start of the file, and the formatter can tell it was not written.
     let binding_end = source.find("error)").unwrap() + "error".len();
     assert_eq!(catch_type_span.start, binding_end);
     assert_eq!(catch_type_span.end, binding_end);
@@ -3101,7 +2979,6 @@ fn a_catch_without_an_annotation_binds_error_with_an_empty_type_span() {
 #[test]
 fn a_catch_annotation_keeps_the_span_of_the_written_type() {
     let source = "try { risky(); } catch (error: Error) { report(error); }";
-    // Spans come from the source, which the token-only `parse` helper does not have.
     let program = Parser::from_source(source)
         .unwrap()
         .parse_program()

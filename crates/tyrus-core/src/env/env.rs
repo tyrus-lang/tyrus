@@ -1,12 +1,3 @@
-//! Typed environment variable schema loaded from the `.env` file configured
-//! in `tyrus.json` under `security.envFile`.
-//!
-//! The `.env` file keeps the standard `KEY=VALUE` format (key/value split at
-//! the first `=`) and may annotate variables with validator decorators either
-//! as raw lines (`@min(1024)`) or inside comments (`# @min(1024)`). The
-//! `.env`-only `@type(T, message?)` decorator declares the static type of the
-//! variable; variables without `@type` are `string`.
-
 use crate::analysis::{AnalysisDiagnostic, AnalysisRelatedInformation, DiagnosticSeverity};
 use crate::ast::{Expr, ExprKind, Field, FloatLiteral, Type, ValidatorDecorator};
 use crate::parser::Parser;
@@ -36,24 +27,18 @@ pub const ENV_TYPE_NAMES: &[(&str, Type)] = &[
 pub struct EnvVarDecl {
     pub name: String,
     pub name_range: Range<usize>,
-    /// The logical value: quotes stripped and `${VAR}` references expanded.
     pub raw_value: String,
     pub value_range: Range<usize>,
     pub declared_type: Type,
     pub type_message: Option<String>,
-    /// Range of the `@type(...)` decorator, when present.
     pub type_range: Option<Range<usize>>,
     pub decorators: Vec<ValidatorDecorator>,
-    /// Ranges of `decorators`, index-aligned.
     pub decorator_ranges: Vec<Range<usize>>,
-    /// Whether `${VAR}` interpolation applies (false for single-quoted values).
     pub interpolatable: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct EnvSchema {
-    /// The `security.envFile` value as configured in tyrus.json. Generated
-    /// binaries resolve it relative to their working directory at startup.
     pub env_file: String,
     pub file_path: PathBuf,
     pub source: String,
@@ -65,8 +50,6 @@ impl EnvSchema {
         self.vars.iter().find(|var| var.name == name)
     }
 
-    /// The object type of `process.env`: every declared variable becomes a
-    /// readonly, non-optional field (startup validation guarantees presence).
     pub fn object_type(&self) -> Vec<Field> {
         self.vars
             .iter()
@@ -82,9 +65,6 @@ impl EnvSchema {
     }
 }
 
-/// Loads the schema referenced by `security.envFile`, if configured. Returns
-/// the parsed schema together with the diagnostics found in the `.env` file.
-/// A configured but missing file is an error.
 pub fn load_env_schema(
     project_dir: &Path,
     config: &ProjectConfig,
@@ -118,8 +98,6 @@ pub fn load_env_schema(
     )))
 }
 
-/// The mirror of the `.env` source with every `KEY=VALUE` value cleared.
-/// Comments, decorators, blank lines, order, and line endings are preserved.
 pub fn render_env_example(source: &str) -> String {
     let mut output = String::with_capacity(source.len());
     for line in source.split_inclusive('\n') {
@@ -135,7 +113,6 @@ pub fn render_env_example(source: &str) -> String {
     output
 }
 
-/// The path of the `.env.example` mirror next to the env file.
 pub fn example_path(env_path: &Path) -> PathBuf {
     let mut name = env_path
         .file_name()
@@ -145,9 +122,6 @@ pub fn example_path(env_path: &Path) -> PathBuf {
     env_path.with_file_name(name)
 }
 
-/// Writes the `.env.example` mirror of the schema's env file. The file is
-/// only touched when its content differs, so file watchers do not loop.
-/// Returns whether the mirror was (re)written.
 pub fn sync_env_example(schema: &EnvSchema) -> std::io::Result<bool> {
     let example = render_env_example(&schema.source);
     let path = example_path(&schema.file_path);
@@ -161,8 +135,6 @@ pub fn sync_env_example(schema: &EnvSchema) -> std::io::Result<bool> {
 enum LineKind {
     Blank,
     Comment,
-    /// A decorator line; `content_start` is the offset of the first `@`.
-    /// `commented` is true when the line is a `# @...` (shell-safe) form.
     Decorators {
         content_start: usize,
         commented: bool,
@@ -170,8 +142,6 @@ enum LineKind {
     Assignment {
         eq_index: usize,
     },
-    /// A bare `KEY` line with no `=`, equivalent to `KEY=` (empty value; the
-    /// value is expected from the real environment at startup).
     BareKey,
     Invalid,
 }
@@ -206,7 +176,6 @@ fn classify_line(body: &str) -> LineKind {
     }
 }
 
-/// Whether any assignment line carries an `export` prefix.
 fn source_uses_export(source: &str) -> bool {
     source.lines().any(|line| {
         let trimmed = line.trim_start();
@@ -234,8 +203,6 @@ pub fn parse_env_source(source: &str) -> (Vec<EnvVarDecl>, Vec<AnalysisDiagnosti
     let mut diagnostics = Vec::new();
     let mut pending = PendingDecorators::default();
     let mut offset = 0;
-    // If any variable uses `export`, the whole file is meant to be sourced by a
-    // shell, so every raw (non-commented) decorator anywhere would break it.
     let uses_export = source_uses_export(source);
 
     for line in source.split_inclusive('\n') {
@@ -317,8 +284,6 @@ pub fn parse_env_source(source: &str) -> (Vec<EnvVarDecl>, Vec<AnalysisDiagnosti
     (vars, diagnostics)
 }
 
-/// Expands `${VAR}` references in every variable's value (in place) and reports
-/// undefined or cyclic references.
 fn resolve_interpolation(vars: &mut [EnvVarDecl], diagnostics: &mut Vec<AnalysisDiagnostic>) {
     let entries: Vec<(String, String, bool)> = vars
         .iter()
@@ -375,8 +340,6 @@ impl PendingDecorators {
     }
 }
 
-/// Parses a `KEY=VALUE` line (`eq_index = Some`) or a bare `KEY` line
-/// (`eq_index = None`, equivalent to `KEY=`).
 fn parse_assignment_line(
     body: &str,
     eq_index: Option<usize>,
@@ -390,8 +353,6 @@ fn parse_assignment_line(
         Some(eq_index) => &body[..eq_index],
         None => body,
     };
-    // Accept an optional `export` prefix (shell convention); the key is a
-    // subslice of `body`, so its byte offset recovers the range.
     let key = tyrus_validators::env_strip_export(key_part).trim();
     let key_start = line_offset + (key.as_ptr() as usize - body.as_ptr() as usize);
     let name_range = key_start..key_start + key.len();
@@ -417,10 +378,7 @@ fn parse_assignment_line(
                 line_offset + eq_index + 1 + (value_part.len() - value_part.trim_start().len());
             (raw_value, value_start..value_start + raw_value.len())
         }
-        None => {
-            // A bare key has an empty value anchored at the end of the name.
-            ("", name_range.end..name_range.end)
-        }
+        None => ("", name_range.end..name_range.end),
     };
 
     if let Some(previous) = vars.iter().find(|var| var.name == key) {
@@ -442,8 +400,6 @@ fn parse_assignment_line(
         Some((ty, range)) => (ty, Some(range)),
         None => (Type::Str, None),
     };
-    // Strip surrounding quotes; `${VAR}` interpolation is resolved once every
-    // variable is known (see `resolve_interpolation`).
     let (value, interpolatable) = tyrus_validators::env_unquote(raw_value);
     vars.push(EnvVarDecl {
         name: key.to_string(),
@@ -459,9 +415,6 @@ fn parse_assignment_line(
     });
 }
 
-/// Parses one decorator line (already stripped of the optional `# ` prefix).
-/// `content` starts at the first `@`; `content_offset` is its byte offset in
-/// the full source.
 fn parse_decorator_line(
     content: &str,
     content_offset: usize,
@@ -483,8 +436,6 @@ fn parse_decorator_line(
     }
 }
 
-/// Splits a decorator line into per-decorator chunks at every top-level `@`
-/// (outside strings and parentheses), so each decorator carries its own range.
 fn split_decorator_chunks(content: &str) -> Vec<Range<usize>> {
     let mut chunks = Vec::new();
     let mut start = None;
@@ -660,15 +611,9 @@ fn is_valid_env_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Compile-time validation of the schema: every variable needs a `@type` and a
-/// value, decorators must be compatible with the type, and each literal value
-/// must satisfy `@type` and its validators. The real environment can still
-/// override the file value at runtime.
 pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
     let mut diagnostics = Vec::new();
     for var in vars {
-        // `@type` is required so the compiler can give every variable a static
-        // type; it is anchored on the variable name.
         if var.type_range.is_none() {
             diagnostics.push(env_error(
                 "E3147",
@@ -693,8 +638,6 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
             diagnostics.push(from_validator_diagnostic(diagnostic, range));
         }
 
-        // Every variable must carry a value in the `.env` file; a bare `KEY`
-        // or `KEY=` is flagged (anchored on the variable name).
         if var.raw_value.is_empty() {
             diagnostics.push(env_error(
                 "E3148",
@@ -705,10 +648,6 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
             continue;
         }
         let Some(value) = parse_env_value(&var.raw_value, &var.declared_type) else {
-            // The value never enters the message. A `.env` holds secrets, and a
-            // failing build prints its diagnostics straight into a CI log, so
-            // echoing the value to explain why it is invalid would publish it.
-            // Naming the variable and the rule it broke is enough to fix it.
             let message = var
                 .type_message
                 .clone()
@@ -763,29 +702,16 @@ pub fn check_env_schema(vars: &[EnvVarDecl]) -> Vec<AnalysisDiagnostic> {
     diagnostics
 }
 
-/// What a `.env` value is replaced by before a diagnostic is ever printed.
-/// It carries no information about the value, not even its length: a mask of
-/// the same width would still publish how many characters the secret has.
 const REDACTED_VALUE: &str = "<redacted>";
 
 type RedactedSpanMap = Vec<(Range<usize>, Range<usize>)>;
 
-/// The `.env` source with every value replaced by [`REDACTED_VALUE`], plus the
-/// map from each original value span to the placeholder that took its place.
-///
-/// A code frame prints the source line it points at, so rendering a `.env`
-/// diagnostic against the real file publishes the secret on the line below the
-/// message, however careful the message itself is. Redacting the source is what
-/// makes that impossible for every `.env` diagnostic, including the ones nobody
-/// has written yet.
 fn redact_env_source(source: &str, vars: &[EnvVarDecl]) -> (String, RedactedSpanMap) {
     let mut redacted = String::with_capacity(source.len());
     let mut spans: Vec<(Range<usize>, Range<usize>)> = Vec::new();
     let mut cursor = 0;
     for var in vars {
         let value = var.value_range.clone();
-        // A variable with no value has nothing to hide, and replacing its empty
-        // span would invent a value that is not in the file.
         if value.is_empty() || value.start < cursor || value.end > source.len() {
             continue;
         }
@@ -799,9 +725,6 @@ fn redact_env_source(source: &str, vars: &[EnvVarDecl]) -> (String, RedactedSpan
     (redacted, spans)
 }
 
-/// Moves a range from the real `.env` onto the redacted one. A range that
-/// pointed at a value now points at the placeholder that replaced it; every
-/// other range shifts by however much the redaction before it grew or shrank.
 fn remap_redacted_range(
     range: &Range<usize>,
     spans: &[(Range<usize>, Range<usize>)],
@@ -821,7 +744,6 @@ fn remap_redacted_range(
     shift(range.start)..shift(range.end)
 }
 
-/// Renders a `.env` diagnostic without ever printing a value from the file.
 pub fn render_env_diagnostic(
     path: &Path,
     source: &str,
@@ -837,9 +759,6 @@ pub fn render_env_diagnostic(
     crate::analysis::render_diagnostic(path, &redacted, &diagnostic)
 }
 
-/// Parses a raw `.env` value into the literal expression used by
-/// compile-time validator checks. `None` means the value does not fit the
-/// declared type.
 pub fn parse_env_value(raw_value: &str, declared_type: &Type) -> Option<Expr> {
     match declared_type {
         Type::Str => Some(Expr::synthetic(ExprKind::StrLit(raw_value.to_string()))),
@@ -856,8 +775,6 @@ pub fn parse_env_value(raw_value: &str, declared_type: &Type) -> Option<Expr> {
             .parse::<i64>()
             .ok()
             .map(|value| Expr::synthetic(ExprKind::IntLit(value as i128))),
-        // Unsigned values fit in `IntLit(i128)`, which is the literal form the
-        // validator helpers understand for numeric checks.
         Type::U32 => raw_value
             .parse::<u32>()
             .ok()
@@ -877,8 +794,6 @@ pub fn parse_env_value(raw_value: &str, declared_type: &Type) -> Option<Expr> {
     }
 }
 
-/// Resolves the range of the decorator named by a `ValidatorDiagnostic`
-/// subject (`@name` or `@name#ordinal`) within a variable declaration.
 fn decorator_subject_range(var: &EnvVarDecl, subject: Option<&str>) -> Range<usize> {
     let fallback = var.name_range.clone();
     let Some(subject) = subject else {

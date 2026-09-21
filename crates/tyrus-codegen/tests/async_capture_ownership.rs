@@ -1,13 +1,3 @@
-//! A reference-counted value captured by an async closure has one reference in
-//! the closure environment and another in the async frame.
-//!
-//! An async closure is lowered as an async function whose parameter list is
-//! `captures ++ declared`, so the captures arrive as leading frame parameters.
-//! The closure environment is released immediately after a fresh spawned arrow
-//! is invoked, while its async frame can outlive that call. The wrapper must
-//! therefore retain a frame-owned reference before the environment releases
-//! its own. A callee receiving that handle then adopts it by move.
-
 use std::fs;
 
 use tyrus_codegen as codegen;
@@ -26,7 +16,6 @@ fn emitted_ir(name: &str, source: &str) -> String {
     ir
 }
 
-/// The bodies of every function whose name contains `needle`.
 fn functions_containing(ir: &str, needle: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut current: Option<String> = None;

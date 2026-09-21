@@ -12,24 +12,16 @@
 use crate::abi::TyrusStringArray;
 use std::ffi::c_char;
 
-// The handles below are opaque: generated code only ever holds a pointer, never
-// a value, so the sandbox needs the *name* rather than the layout. The native
-// definitions carry a `Mutex`, an `AtomicU8` and an axum `Router`, none of which
-// belong in a single-threaded WASM instance, these stand in for them there.
-
-/// Opaque promise handle. See `promise::TyrusPromise` for the real one.
 #[repr(C)]
 pub struct TyrusPromise {
     _opaque: [u8; 0],
 }
 
-/// Opaque async task handle. See `executor::TyrusAsyncTask` for the real one.
 #[repr(C)]
 pub struct TyrusAsyncTask {
     _opaque: [u8; 0],
 }
 
-/// Opaque aggregate-error handle. See `async_payload` for the real one.
 #[repr(C)]
 pub struct TyrusAsyncAggregateError {
     _opaque: [u8; 0],
@@ -51,7 +43,6 @@ pub struct TyrusTransformStream {
     _opaque: [u8; 0],
 }
 
-/// Opaque subprocess handle. Subprocesses are unavailable in the sandbox.
 pub struct TyrusChildProcess {
     _opaque: [u8; 0],
 }
@@ -62,12 +53,10 @@ pub struct TyrusStreamPair {
     pub writable: *const TyrusWritableStream,
 }
 
-/// Opaque router handle. See `types::HttpRouter` for the real one.
 pub struct HttpRouter {
     _opaque: [u8; 0],
 }
 
-/// A request as generated handlers receive it.
 #[repr(C)]
 pub struct HttpRequest {
     pub method: *const c_char,
@@ -79,7 +68,6 @@ pub struct HttpRequest {
     pub cookies: *const c_char,
 }
 
-/// The response slot a handler fills.
 #[repr(C)]
 pub struct HttpResponse {
     pub status: i32,
@@ -87,7 +75,6 @@ pub struct HttpResponse {
     pub cookies: *const c_char,
 }
 
-/// CORS configuration passed to `tyrus_http_router_cors`.
 #[repr(C)]
 pub struct CorsOptions {
     pub origin: TyrusStringArray,
@@ -112,18 +99,14 @@ pub struct HttpServerOptions {
     pub max_concurrent_requests: i64,
 }
 
-/// A generated route wrapper.
 pub type HttpHandler =
     unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse) -> *mut TyrusPromise;
 
-/// A route `preHandler`.
 pub type HttpPreHandler = unsafe extern "C" fn(*const HttpRequest, *mut HttpResponse) -> i32;
 
-/// Opaque WebSocket handle. See `http_websocket::WebSocketHandle` for the real one.
 #[repr(C)]
 pub struct WebSocketHandle {
     _private: [u8; 0],
 }
 
-/// A WebSocket route handler, with the native signature.
 pub type WebSocketHandler = unsafe extern "C" fn(*const WebSocketHandle) -> *mut TyrusPromise;

@@ -1,13 +1,3 @@
-//! Native Bloom filter runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! `tyrus_bloom_filter_new(k, m)` builds a filter with `k` hash functions over
-//! `m` bits (both must be greater than zero); `insert` sets the `k` bit
-//! positions of a key, `contains` checks them all and never reports a false
-//! negative. Keys are `string` values. The handle is heap-allocated and
-//! owned by the caller, which releases it through `tyrus_bloom_filter_free`.
-
 use std::ffi::CString;
 
 use crate::tyrus_panic;
@@ -18,7 +8,6 @@ fn panic_invalid(what: &str) -> ! {
     unsafe { tyrus_panic(message.as_ptr()) }
 }
 
-/// FNV-1a 64-bit hash of `bytes` starting from `offset`.
 fn fnv1a(bytes: &[u8], offset: u64) -> u64 {
     let mut hash = offset;
     for &byte in bytes {
@@ -28,13 +17,6 @@ fn fnv1a(bytes: &[u8], offset: u64) -> u64 {
     hash
 }
 
-/// Opaque bloom-filter handle shared with generated code through a raw
-/// pointer.
-///
-/// `words` stores the `num_bits`-wide bit array (ceil(num_bits / 64) 64-bit
-/// words); a key's `k` positions are derived by double hashing two FNV-1a
-/// hashes (`g_i = h1 + i*h2`), so all `k` probes are cheap and independent of
-/// the key length.
 pub struct TyrusBloomFilter {
     k: usize,
     num_bits: usize,
@@ -46,8 +28,6 @@ impl TyrusBloomFilter {
         let k = self.k;
         let num_bits = self.num_bits;
         let h1 = fnv1a(key, 0xcbf2_9ce4_8422_2325);
-        // The second hash is forced odd so the double-hashing stride never
-        // degenerates to zero regardless of the key.
         let h2 = fnv1a(key, 0x9e37_79b9_7f4a_7c15) | 1;
         (0..k).map(move |i| ((h1 as u128 + i as u128 * h2 as u128) % num_bits as u128) as usize)
     }
@@ -64,8 +44,6 @@ impl TyrusBloomFilter {
     }
 }
 
-/// Builds a bloom filter with `k` hash functions over `m` bits. Returns a
-/// heap-allocated handle the caller owns.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_bloom_filter_new(k: usize, m: usize) -> *mut TyrusBloomFilter {
     if k == 0 {
@@ -82,7 +60,6 @@ pub unsafe extern "C" fn tyrus_bloom_filter_new(k: usize, m: usize) -> *mut Tyru
     }))
 }
 
-/// Inserts `key` into the filter by setting its `k` bit positions.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_bloom_filter_insert(bf: *mut TyrusBloomFilter, key: TyrusString) {
     let bf = &mut *bf;
@@ -93,8 +70,6 @@ pub unsafe extern "C" fn tyrus_bloom_filter_insert(bf: *mut TyrusBloomFilter, ke
     bf.insert_bytes(key);
 }
 
-/// Returns whether `key` may have been inserted. Never yields a false
-/// negative, but may yield a false positive.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_bloom_filter_contains(
     bf: *const TyrusBloomFilter,
@@ -108,7 +83,6 @@ pub unsafe extern "C" fn tyrus_bloom_filter_contains(
     bf.contains_bytes(key)
 }
 
-/// Frees the bloom-filter handle and all of its allocations.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_bloom_filter_free(bf: *mut TyrusBloomFilter) {
     if !bf.is_null() {
@@ -147,9 +121,6 @@ mod tests {
 
     #[test]
     fn absent_keys_hit_all_zero_bits() {
-        // A large filter with a handful of keys leaves most positions clear,
-        // so a small unrelated key must report false (hashing is
-        // deterministic, so this is not probabilistic).
         let bf = unsafe { tyrus_bloom_filter_new(3, 1 << 20) };
         unsafe {
             for key in ["alpha", "beta", "gamma", "delta"] {

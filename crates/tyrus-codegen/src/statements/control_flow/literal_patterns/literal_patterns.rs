@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The conditions that need no destructuring: a literal, the wildcard, and a binding.
     pub(super) fn emit_literal_pattern_condition(
         &mut self,
         pattern: &MatchPattern,
@@ -21,15 +20,6 @@ impl<'ctx> Codegen<'ctx> {
                         && subject_ty.as_ref().is_some_and(|ty| {
                             matches!(transparent_codegen_type(ty), Type::Optional(_))
                         });
-                // A union subject is neither an integer nor a string: it is a
-                // tag plus whatever the tag selects. Matching a literal against
-                // it is asking whether the tag is that variant's index, one
-                // integer compare, and for a union of literals it replaces a
-                // string comparison outright, because the tag *is* the value.
-                //
-                // Without this the emitter reached for `into_int_value()` on
-                // the union struct and panicked the compiler, which is what
-                // `match` and `switch` over any union did.
                 let union_variants =
                     subject_ty
                         .as_ref()

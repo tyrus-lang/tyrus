@@ -1,15 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Aborts when an integer cast would not preserve the value, in every
-    /// profile: `as T` is defined as value-preserving, and a check that only
-    /// runs in debug would make that promise hold under test and not in
-    /// production. Use `as T?` to recover from a value that does not fit.
-    /// Whether a value survives depends on the bounds of both types, not on
-    /// their widths: a negative number does not fit a `u32` of the same width,
-    /// and a `u64` above `i64::MAX` does not fit an `i64`. The predicate is the
-    /// one the fallible cast uses, so `as T` and `as T?` agree on what fits and
-    /// only differ in what they do about it.
     pub(super) fn emit_integer_cast_range_check(
         &self,
         value: IntValue<'ctx>,
@@ -18,8 +9,6 @@ impl<'ctx> Codegen<'ctx> {
     ) {
         let source = match source {
             Some(source) if is_integer_type(source) => transparent_codegen_type(source).clone(),
-            // With no type hint the width of the value is all there is to go on,
-            // so it is read as a signed integer of that width.
             _ => match value.get_type().get_bit_width() {
                 8 => Type::I8,
                 16 => Type::I16,
@@ -51,29 +40,24 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(ok_block);
     }
 
-    /// Emit code to create an algebraic enum variant value (tagged union).
     pub(super) fn emit_enum_variant(
         &mut self,
         type_name: &str,
         variant_name: &str,
         enum_info: &tyrus_core::ast::ResolvedEnum,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        // Find the variant index.
         let variant_index = enum_info
             .members
             .iter()
             .position(|(name, _)| name == variant_name)
             .ok_or_else(|| format!("enum variant `{}` not found", variant_name))?;
 
-        // Get the LLVM type for this enum.
         let enum_ty = self.llvm_type(&Type::Named(type_name.to_string()));
         let struct_ty = enum_ty.into_struct_type();
 
-        // Create the tag value.
         let tag_ty = self.context.i8_type();
         let tag_value = tag_ty.const_int(variant_index as u64, false);
 
-        // Create the payload (zero-initialized for unit variants).
         let payload_ty = struct_ty
             .get_field_type_at_index(1)
             .unwrap()
@@ -85,7 +69,6 @@ impl<'ctx> Codegen<'ctx> {
             .into())
     }
 
-    /// Emit code to construct an algebraic enum variant with payload data.
     pub(super) fn emit_enum_variant_constructor(
         &mut self,
         type_name: &str,
@@ -94,22 +77,18 @@ impl<'ctx> Codegen<'ctx> {
         enum_info: &tyrus_core::ast::ResolvedEnum,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        // Get the LLVM type for this enum.
         let enum_ty = self.llvm_type(&Type::Named(type_name.to_string()));
         let struct_ty = enum_ty.into_struct_type();
 
-        // Create the tag value.
         let tag_ty = self.context.i8_type();
         let tag_value = tag_ty.const_int(variant_index as u64, false);
 
-        // Create and fill the payload.
         let payload_ty = struct_ty
             .get_field_type_at_index(1)
             .unwrap()
             .into_array_type();
         let byte_ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
 
-        // Allocate payload space on stack.
         let alloca = self
             .builder
             .build_alloca(payload_ty, "enum.payload")
@@ -119,7 +98,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_pointer_cast(alloca, byte_ptr_ty, "enum.payload.byteptr")
             .map_err(|e| format!("pointer cast failed: {e}"))?;
 
-        // Emit each argument and store it into the payload.
         match &enum_info.member_kinds[variant_index] {
             EnumPayload::Tuple(types) => {
                 let mut offset: u64 = 0;
@@ -197,14 +175,11 @@ impl<'ctx> Codegen<'ctx> {
             EnumPayload::Unit => {}
         }
 
-        // Load the completed payload.
         let payload_value = self
             .builder
             .build_load(payload_ty, alloca, "enum.payload.loaded")
             .unwrap();
 
-        // The payload was assembled at runtime, so this cannot use
-        // `const_named_struct`: LLVM constants cannot contain a load result.
         let with_tag = self
             .builder
             .build_insert_value(struct_ty.get_undef(), tag_value, 0, "enum.tag")
@@ -226,10 +201,6 @@ impl<'ctx> Codegen<'ctx> {
         if &resolved_expected != expected {
             return self.emit_expr_as(expr, &resolved_expected);
         }
-        // `Set()`/`Map()` written without type arguments take them from the
-        // annotation, which is the only place they exist. The type checker has
-        // already accepted the pairing; without this the constructor would
-        // reach `emit_expr` with nothing to build from.
         match (transparent_codegen_type(expected), expr.kind()) {
             (Type::Set(element), ExprKind::NewSet { ty: None, initial }) => {
                 let element = element.as_ref().clone();
@@ -280,8 +251,6 @@ impl<'ctx> Codegen<'ctx> {
                 return self.materialize_tuple_as_array(expr, &element);
             }
         }
-        // A `char` written as a one-character string literal lowers to its code
-        // point. The type checker has already rejected any other length.
         if matches!(transparent_codegen_type(expected), Type::Char) {
             if let ExprKind::StrLit(text) = expr.kind() {
                 if let Some(character) = text.chars().next() {
@@ -338,9 +307,6 @@ impl<'ctx> Codegen<'ctx> {
                 .map(|(value, _)| value);
         }
         if let Type::Union(variants) = transparent_codegen_type(expected) {
-            // A value that is already a union keeps its payload but not its tag:
-            // tags are positions in the variant list, so a different list needs
-            // the value re-tagged rather than copied.
             if let Some(Type::Union(source)) = self
                 .expr_type_hint(expr)
                 .map(|ty| transparent_codegen_type(&self.resolve_type(&ty)).clone())
@@ -372,9 +338,6 @@ impl<'ctx> Codegen<'ctx> {
                 },
                 expected,
             ) => self.emit_expr_as(inner, expected),
-            // `parseInt`/`parseFloat`/`Number` parse at the annotated width, so
-            // `const port: i32? = parseInt(s)` calls the `i32` entry point and
-            // yields absence when the text does not fit, instead of truncating.
             (
                 Expr {
                     kind: ExprKind::FnCall { callee, args, .. },
@@ -387,9 +350,6 @@ impl<'ctx> Codegen<'ctx> {
                 let text = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                 let parse_fn =
                     self.declare_libc_fn(function, &[self.string_abi_type()], Some(ptr.into()));
-                // The runtime returns a boxed value of the target width, or
-                // null, a fresh allocation nothing here ever claimed, so
-                // every `parseInt`/`parseFloat`/`Number` call leaked its box.
                 let result = self
                     .builder
                     .build_call(parse_fn, &[text.into()], callee)
@@ -421,9 +381,6 @@ impl<'ctx> Codegen<'ctx> {
                     ret: expected_return,
                 },
             ) => {
-                // Taken, not read, for the same reason as the untyped arm: the
-                // flag belongs to the declaration that set it, and a closure
-                // nested inside this one must not inherit its answer.
                 let confined = std::mem::take(&mut self.confined_closure_pending);
                 self.emit_contextual_arrow_fn(
                     params,
@@ -448,11 +405,6 @@ impl<'ctx> Codegen<'ctx> {
                 },
                 expected,
             ) if is_functional_array_method(method)
-                // Every other name here is array-only, but `count` also
-                // exists on `string` (a different codegen path entirely),
-                // without this, `const len: usize = text.count();` forced
-                // the array-only handling below onto a `string` receiver
-                // and failed with "functional method requires an array".
                 && matches!(
                     self.expr_type_hint(object)
                         .as_ref()
@@ -462,14 +414,6 @@ impl<'ctx> Codegen<'ctx> {
             {
                 let result =
                     self.emit_functional_array_method(object, method, args, Some(expected))?;
-                // A call with an expected type comes through here instead of
-                // `emit_method_call`, so the ownership recorded there never ran
-                // for it: `const doubled: i32[] = xs.map(...)` leaked its buffer
-                // while the same call used as a temporary did not. `find`/
-                // `findLast` share this gap for their boxed `T?` result,
-                // same reasoning as `emit_method_call`'s own registration:
-                // the array is untouched, so a `string` inside the box still
-                // aliases the array's own copy and only the box may be freed.
                 if tyrus_core::async_types::array_method_allocates(method) {
                     let ty = self.resolve_type(expected);
                     match transparent_codegen_type(&ty) {
@@ -560,9 +504,6 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Array(element) => self.emit_array_repeat_literal(value, count, element),
                 _ => self.emit_expr_as(expr, inner),
             },
-            // Propagate the expected numeric type into a negated literal so a
-            // value like `-9000000000` is emitted at the target width (i64) and
-            // not truncated to the default i32.
             (
                 Expr {
                     kind: ExprKind::Neg(inner),
@@ -570,9 +511,6 @@ impl<'ctx> Codegen<'ctx> {
                 },
                 expected,
             ) if is_integer_type(expected) || is_float_type(expected) => {
-                // Narrow the signed value, not its positive magnitude: 128
-                // does not fit in i8, but the literal -128 does. Leave floating
-                // negation on its own path so negative zero keeps its sign.
                 if is_integer_type(expected) {
                     if let ExprKind::IntLit(magnitude) = inner.kind() {
                         if let Some(value) = magnitude.checked_neg() {
@@ -750,15 +688,6 @@ impl<'ctx> Codegen<'ctx> {
                 if !matches!(expr.kind(), ExprKind::Null | ExprKind::None) =>
             {
                 let value = self.emit_expr_as(expr, inner)?;
-                // The value being boxed may already carry its own pending
-                // registration (an object literal with an owned optional
-                // field, most commonly), taking it here and re-registering
-                // it against the box itself (`ReleasePlan::Box`) keeps the
-                // existing identity-based forget/transfer machinery able to
-                // find it afterward. Left on the pre-box value instead, it
-                // became an orphaned entry nothing downstream could ever
-                // match by identity again, see `ReleasePlan::Box`'s own
-                // doc comment for the corruption this closes.
                 let inner_plan = self.take_owned_native_result(value);
                 let storage = self.emit_optional_box(value, inner)?;
                 if let Some(plan) = inner_plan {
@@ -771,10 +700,6 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(storage.into())
             }
             _ => {
-                // The source type has to travel with the value: without it the
-                // range check reads the bits as a signed integer of their width,
-                // and an unsigned value with its top bit set, `u32.MAX`, looks
-                // like `-1` and trips a bogus out-of-range abort.
                 let source = self.expr_type_hint(expr);
                 let value = self.emit_expr(expr)?;
                 self.coerce_value_with_source(expr, value, source.as_ref(), expected)
@@ -790,11 +715,6 @@ impl<'ctx> Codegen<'ctx> {
         self.coerce_value_with_source(&Expr::synthetic(ExprKind::Null), value, None, expected)
     }
 
-    /// Lowers `value as T?` when both sides are numeric. A fallible cast never
-    /// wraps around or truncates: a number outside the range of `T` becomes
-    /// absence, and an absent source stays absent. Returns `None` when the cast
-    /// is not numeric or is an identity cast between optionals, leaving those to
-    /// plain coercion.
     pub(super) fn emit_fallible_numeric_cast(
         &mut self,
         expr: &Expr,
@@ -806,9 +726,6 @@ impl<'ctx> Codegen<'ctx> {
             Type::Optional(inner) => (true, transparent_codegen_type(inner).clone()),
             other => (false, other.clone()),
         };
-        // `as char?` is fallible for the same reason `as u8?` is: the value may
-        // not be one the target can hold. A `char` source is a code point, so it
-        // converts out like an integer.
         let castable = |ty: &Type| is_numeric_type(ty) || matches!(ty, Type::Char);
         if !castable(&payload) || !castable(target) {
             return None;
@@ -835,12 +752,6 @@ impl<'ctx> Codegen<'ctx> {
 
         let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let optional = self.emit_expr(expr)?.into_pointer_value();
-        // `expr` may itself be a freshly boxed, still-pending temporary, a
-        // direct `parseInt(...) as i32?`, most commonly, in which case this
-        // is the only place left to free that box once the value inside it
-        // has been read out. A bound variable's own box is never pending
-        // here (already transferred to its own binding), so this correctly
-        // leaves it alone.
         let source_plan = self.take_owned_native_result(optional.into());
         let source_ty = Type::Optional(Box::new(payload.clone()));
         let function = self
@@ -865,7 +776,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(self.llvm_type(payload), optional, "cast.payload")
             .unwrap();
-        // Free only after the value has been read out of it.
         if let Some(plan) = &source_plan {
             self.emit_owned_native_release(optional.into(), &source_ty, plan);
         }
@@ -874,8 +784,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(done_block).unwrap();
 
         self.builder.position_at_end(absent_block);
-        // `optional` is null here, freeing it is a safe no-op, and this is
-        // the only path that ever reaches this block, so it is exactly once.
         if let Some(plan) = &source_plan {
             self.emit_owned_native_release(optional.into(), &source_ty, plan);
         }
@@ -890,10 +798,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result.as_basic_value())
     }
 
-    /// Converts a present payload to `target` and boxes it, or produces a null
-    /// pointer when the value does not fit. The conversion itself is emitted
-    /// behind the range check, so an out-of-range value never reaches an
-    /// `fptosi`/`fptoui` that would make it poison.
     pub(super) fn emit_checked_payload_cast(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -946,12 +850,8 @@ impl<'ctx> Codegen<'ctx> {
         source: &Type,
         target: &Type,
     ) -> Option<IntValue<'ctx>> {
-        // A `char` carries a code point, so as a *source* it behaves like the
-        // 32-bit unsigned integer it is.
         let char_source = matches!(transparent_codegen_type(source), Type::Char);
         let source = if char_source { &Type::U32 } else { source };
-        // As a *target* it accepts only Unicode scalar values: within
-        // `0..=0x10FFFF`, and never a surrogate.
         if matches!(transparent_codegen_type(target), Type::Char) && is_integer_type(source) {
             return Some(self.emit_char_fits(value.into_int_value(), source));
         }
@@ -978,8 +878,6 @@ impl<'ctx> Codegen<'ctx> {
                     .build_int_s_extend(value, self.context.i128_type(), "cast.widened")
                     .unwrap()
             };
-            // An unsigned source is never below a target minimum, which is at
-            // most zero, so `below` already implies a signed source.
             let at_least = below.then(|| {
                 self.builder
                     .build_int_compare(
@@ -1015,10 +913,6 @@ impl<'ctx> Codegen<'ctx> {
             let bits = int_type_bits(target)?;
             let value = value.into_float_value();
             let float_type = value.get_type();
-            // The bounds are exclusive powers of two, exactly representable in
-            // binary floating point, so the check never rounds a value into or
-            // out of range. A `NaN` fails both ordered comparisons and becomes
-            // absence.
             let (low, high) = if is_unsigned_int_type(target) {
                 (0.0, 2.0_f64.powi(bits as i32))
             } else {
@@ -1053,16 +947,12 @@ impl<'ctx> Codegen<'ctx> {
         None
     }
 
-    /// The conversion itself, without the overflow trap that a plain narrowing
-    /// cast inserts: the fallible cast has already branched on the range.
     pub(super) fn numeric_cast_convert(
         &mut self,
         value: BasicValueEnum<'ctx>,
         source: &Type,
         target: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        // A code point converts like the 32-bit unsigned integer it is, in both
-        // directions; the range check above is what makes the inbound one safe.
         let char_source = matches!(transparent_codegen_type(source), Type::Char);
         let source = if char_source { &Type::U32 } else { source };
         let char_target = matches!(transparent_codegen_type(target), Type::Char);
@@ -1127,9 +1017,6 @@ impl<'ctx> Codegen<'ctx> {
         source: Option<&Type>,
         expected: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        // `char` conversions. Out of a `char` they are infallible: the code point
-        // is already valid, and it renders as text or widens as an integer. Into
-        // a `char` they are checked, because not every integer is a code point.
         if let Some(source_ty) = source {
             if matches!(transparent_codegen_type(expected), Type::Decimal)
                 && value.is_int_value()
@@ -1170,8 +1057,6 @@ impl<'ctx> Codegen<'ctx> {
                 let target = self.llvm_type(ty).into_int_type();
                 let source_bits = value.get_type().get_bit_width();
                 let target_bits = target.get_bit_width();
-                // A cast that keeps the width can still lose the value when the
-                // signedness changes, so the check does not depend on narrowing.
                 self.emit_integer_cast_range_check(value, source, ty);
                 if source_bits < target_bits {
                     if source_unsigned {
@@ -1266,7 +1151,6 @@ impl<'ctx> Codegen<'ctx> {
         let bool_type = self.context.bool_type();
         let i32_type = self.context.i32_type();
 
-        // Compile-time extraction when accessing direct regex literal.
         if let ExprKind::RegexLit { pattern, flags } = object.kind() {
             return match field {
                 "source" => Ok(self
@@ -1295,8 +1179,6 @@ impl<'ctx> Codegen<'ctx> {
             };
         }
 
-        // Runtime access for regex variables. A pattern is text, so it is a
-        // string value like any other.
         let regex_ptr = self.emit_expr(object)?.into_struct_value();
         match field {
             "source" => {
@@ -1427,10 +1309,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// The address of a place expression, walking field and index accesses down
-    /// to the storage slot so a field can be mutated in place. Structs store
-    /// their fields inline (nested objects GEP directly); arrays hold a heap
-    /// buffer that is loaded before indexing.
     pub(super) fn emit_place_ptr_object_field(
         &mut self,
         object: &Expr,
@@ -1487,14 +1365,6 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self.expr_type_hint(object).map(|ty| self.resolve_type(&ty));
                 if let Some(Type::Apply { name, args }) = object_type {
                     if name == "MutexGuard" && args.len() == 1 {
-                        // `guard.value` has no backing struct: it reads and
-                        // writes straight through to the storage the guard's
-                        // `Mutex<T>` owns, via a runtime accessor rather than
-                        // a GEP into a real field. Handling it here, instead
-                        // of only in `emit_expr`'s read path, is what lets
-                        // both reads and writes (including compound
-                        // assignment, which re-evaluates the field as a
-                        // place) reach the same storage pointer.
                         let payload_ty = self.resolve_type(&args[0]);
                         let guard = self.emit_expr(object)?.into_pointer_value();
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -1513,10 +1383,6 @@ impl<'ctx> Codegen<'ctx> {
                             .into_pointer_value();
                         return Ok((storage, payload_ty));
                     }
-                    // Only `RwWriteGuard<T>.value` reaches here as a place,
-                    // `RwReadGuard<T>.value` is read-only and the type
-                    // checker's `field_is_readonly` already rejects any
-                    // assignment through it before codegen sees this.
                     if name == "RwWriteGuard" && args.len() == 1 {
                         let payload_ty = self.resolve_type(&args[0]);
                         let guard = self.emit_expr(object)?.into_pointer_value();

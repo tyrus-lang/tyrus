@@ -1,46 +1,23 @@
-//! Shared definitions for the `tyrus:test` builtins.
-//!
-//! This module is the single source of truth for the test engine surface: the
-//! runtime symbol every `tyrus:test` export lowers to, the type the analyzer
-//! and code generator must agree on for `expect(...)`'s assertion object, and
-//! the catalog of matchers the type checker validates method chains against.
-//!
-//! The engine follows the Jest/Vitest shape: `describe`, `test`/`it`,
-//! `beforeAll`/`afterAll`/`beforeEach`/`afterEach` register suites, tests and
-//! hooks at program startup, and `expect(value).matcher(expected)` asserts a
-//! condition, failing the current test with a message when it does not hold.
-
 use crate::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, TemplatePart, Type};
 use crate::module_loader::ExportInfo;
 use std::collections::HashMap;
 
 pub const MODULE: &str = "tyrus:test";
 
-/// Whether `path` names a test file: any file whose name ends in `.test.tyr`.
-///
-/// The name is the whole contract. It decides what `tyrus test` runs and who
-/// may import [`MODULE`], so the compiler, the CLI and the editor all answer
-/// the question here rather than each spelling the suffix out again.
 pub fn is_test_file(path: &std::path::Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.ends_with(".test.tyr"))
 }
 
-/// Chain modifiers written without parentheses between `expect(...)` and the
-/// matcher: `.not` inverts, `.rejects` settles a promise and asserts that it
-/// failed, and `.resolves` settles one and asserts on the value it produced.
 pub const NOT_MODIFIER: &str = "not";
 pub const REJECTS_MODIFIER: &str = "rejects";
 pub const RESOLVES_MODIFIER: &str = "resolves";
 
-/// Whether `field` is one of the chain modifiers above.
 pub fn is_chain_modifier(field: &str) -> bool {
     matches!(field, NOT_MODIFIER | REJECTS_MODIFIER | RESOLVES_MODIFIER)
 }
 
-/// The declared return type of `expect(...)`. Methods on it are the matchers;
-/// the type is compiler-controlled and is not a constructable interface.
 pub const ASSERTION_TYPE: &str = "TyrusTestAssertion";
 
 pub const DESCRIBE_TARGET: &str = "__tyrus_test_describe";
@@ -59,11 +36,6 @@ fn fn_void(params: Vec<Type>) -> Type {
     }
 }
 
-/// The declared type of `describe(name, callback)`.
-///
-/// The callback parameter is `unknown` so both `() => void` and
-/// `async () => Promise<void>` closures are accepted; the body of the closure
-/// is still fully analyzed on its own.
 pub fn describe_type() -> Type {
     fn_void(vec![Type::Str, Type::Unknown])
 }
@@ -72,8 +44,6 @@ pub fn test_type() -> Type {
     fn_void(vec![Type::Str, Type::Unknown])
 }
 
-/// The declared type of `beforeAll(fn)`, `afterAll(fn)`, `beforeEach(fn)` and
-/// `afterEach(fn)`. Same `unknown` callback rationale as `describe`.
 pub fn hook_type() -> Type {
     fn_void(vec![Type::Unknown])
 }
@@ -85,29 +55,14 @@ pub fn expect_type() -> Type {
     }
 }
 
-/// What the argument of a matcher must be, as far as the type checker can say
-/// cheaply from its own side alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatcherArg {
-    /// No argument: `toBeNull()`, `toBeDefined()`, `toBeUndefined()`,
-    /// `toBeTruthy()`, `toBeFalsy()`.
     None,
-    /// Any value: `toBe`, `toEqual`, `toStrictEqual`.
     Any,
-    /// A numeric value: the ordering comparisons and `toBeCloseTo`.
     Numeric,
-    /// An integer length: `toHaveLength`.
     Length,
-    /// A string needle: `toMatch`.
     Text,
-    /// A value looked for inside the actual one: `toContain`, whose argument
-    /// is a substring of a `string` or an element of an array. Which one it is
-    /// depends on the type of the value under test, which this phase does not
-    /// know, so the argument is checked on its own and the code generator
-    /// reports a mismatch against the receiver it can see.
     Contained,
-    /// An optional expected message: `toThrow`. The actual value must name a
-    /// function that declares `throws`, which the matcher calls.
     Throws,
 }
 
@@ -188,7 +143,6 @@ pub const MATCHERS: &[MatcherDef] = &[
     },
 ];
 
-/// How a matcher reads in an editor: `toBe(expected)`, `toThrow(message?)`.
 pub fn matcher_signature(def: &MatcherDef) -> String {
     let params = match def.arg {
         MatcherArg::None => "",
@@ -201,7 +155,6 @@ pub fn matcher_signature(def: &MatcherDef) -> String {
     format!("{}({params})", def.name)
 }
 
-/// One sentence on when a matcher passes, for completion and hover.
 pub fn matcher_summary(name: &str) -> &'static str {
     match name {
         "toBe" => "Passes when the scalar value equals `expected`.",
@@ -225,7 +178,6 @@ pub fn matcher_summary(name: &str) -> &'static str {
     }
 }
 
-/// Signature and summary of a registrar modifier, for completion and hover.
 pub fn modifier_help(owner: &str, modifier: TestModifier) -> (String, &'static str) {
     match modifier {
         TestModifier::Skip => (
@@ -251,17 +203,6 @@ pub fn matcher_def(name: &str) -> Option<&'static MatcherDef> {
     MATCHERS.iter().find(|candidate| candidate.name == name)
 }
 
-/// Matchers other test frameworks have that tyrus deliberately does not, with
-/// the help text that names what to write instead. Kept here so documents and
-/// diagnostics share one list rather than drifting into prose.
-///
-/// Both ask a question that only a dynamically typed language can ask. Whether
-/// a value has a field is settled by the type checker, so the assertion is
-/// either always true or a type error before it ever runs; and there are no
-/// class instances to test for, `class` and `instanceof` being reserved for
-/// future use and not features of the language. Implementing them would mean
-/// adding runtime type and field lookup to a language that has neither, for
-/// name parity alone.
 pub const INAPPLICABLE_MATCHERS: &[(&str, &str, &str)] = &[
     (
         "toHaveProperty",
@@ -275,8 +216,6 @@ pub const INAPPLICABLE_MATCHERS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// The reason and the suggestion for a matcher tyrus will not have, if `name`
-/// is one of them.
 pub fn inapplicable_matcher(name: &str) -> Option<(&'static str, &'static str)> {
     INAPPLICABLE_MATCHERS
         .iter()
@@ -284,8 +223,6 @@ pub fn inapplicable_matcher(name: &str) -> Option<(&'static str, &'static str)> 
         .map(|(_, reason, help)| (*reason, *help))
 }
 
-/// Whether `target` is the runtime symbol of a `tyrus:test` registration or
-/// assertion entry, which the code generator handles specially.
 pub fn is_test_target(target: &str) -> bool {
     matches!(
         target,
@@ -300,17 +237,10 @@ pub fn is_test_target(target: &str) -> bool {
     )
 }
 
-/// Whether `name` is the runtime symbol of `describe`, `test` or `it`, the
-/// registrars that accept a modifier such as `test.skip(...)`.
-///
-/// The loader renames every imported reference to its export target, aliases
-/// included, so `import { test as check }` still reaches the checker and the
-/// code generator as this symbol.
 pub fn is_registrar_target(name: &str) -> bool {
     matches!(name, DESCRIBE_TARGET | TEST_TARGET | IT_TARGET)
 }
 
-/// The name a diagnostic uses for a registrar target.
 pub fn registrar_display(target: &str) -> &'static str {
     match target {
         DESCRIBE_TARGET => "describe",
@@ -319,22 +249,14 @@ pub fn registrar_display(target: &str) -> &'static str {
     }
 }
 
-/// A modifier on a registrar: `test.skip`, `it.only`, `test.todo`,
-/// `describe.skip` and `describe.only`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TestModifier {
-    /// Registered and listed, never run.
     Skip,
-    /// Focused: when any test in a file is focused, only focused tests run.
     Only,
-    /// A placeholder with a name and no body.
     Todo,
-    /// One test per case: `test.each(name, cases, callback)`.
     Each,
 }
 
-/// The modifier `target.method` names, or `None` when there is no such one.
-/// `describe.todo` does not exist: a suite with no tests is already empty.
 pub fn test_modifier(target: &str, method: &str) -> Option<TestModifier> {
     let modifier = match method {
         "skip" => TestModifier::Skip,
@@ -352,18 +274,9 @@ pub fn test_modifier(target: &str, method: &str) -> Option<TestModifier> {
     }
 }
 
-/// Modifiers of the documented surface the engine does not implement yet, so
-/// the diagnostic can say "not implemented" instead of "no such modifier".
 pub const UNIMPLEMENTED_MODIFIERS: &[&str] =
     &["concurrent", "fails", "sequential", "skipIf", "runIf"];
 
-/// The expression passed to `expect(...)` at the root of a matcher chain,
-/// looking through any number of `.not` modifiers.
-///
-/// `is_expect` decides whether a callee is `expect`. The type checker runs on
-/// the names the source wrote, where the callee is still `expect` (or the
-/// alias it was imported under), while later passes see the renamed target,
-/// so each caller supplies the resolution it can make.
 pub fn expectation_actual(
     expr: &Expr,
     is_expect: impl Fn(&str) -> bool,
@@ -399,7 +312,6 @@ pub fn expectation_actual(
     }
 }
 
-/// What each chain modifier does, for hover and completion.
 pub fn chain_modifier_summary(modifier: &str) -> Option<&'static str> {
     match modifier {
         NOT_MODIFIER => Some("Inverts the matcher that follows."),
@@ -413,22 +325,12 @@ pub fn chain_modifier_summary(modifier: &str) -> Option<&'static str> {
     }
 }
 
-/// What the chain modifiers before a matcher asked for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Expectation {
-    /// `.rejects`: the value is a promise, and it must have failed.
     pub rejects: bool,
-    /// `.resolves`: the value is a promise, and the matcher applies to what it
-    /// resolved to rather than to the promise.
     pub resolves: bool,
 }
 
-/// Whether any expression in `program` calls into the `tyrus:test` framework.
-///
-/// The semantic loader returns a bundle without a dedicated list of framework
-/// call sites, so the CLI walks the AST to answer two questions: whether a
-/// test file registered anything, and whether a program that is not a test
-/// file reaches for the framework, which it may not.
 pub fn program_uses_test_framework(program: &Program) -> bool {
     program.items.iter().any(item_uses_framework)
 }
@@ -538,8 +440,6 @@ fn expr_uses_framework(expr: &Expr) -> bool {
         | ExprKind::None
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => false,
-        // `test.skip(...)` reaches here as a method call on the registrar's
-        // symbol, so a bare reference to one counts as using the framework.
         ExprKind::Ident(name) => is_test_target(name),
         ExprKind::FnCall { callee, args, .. } => {
             is_test_target(callee) || args.iter().any(expr_uses_framework)
@@ -637,9 +537,6 @@ fn export(target: &str, ty: Type) -> ExportInfo {
     }
 }
 
-/// The `tyrus:test` module exports: suite/test/hook registrars, the assertion
-/// factory. Matchers are not exports here; they only exist as methods on the
-/// `TyrusTestAssertion` value `expect` returns (see `matcher_def`).
 pub(crate) fn test_builtins() -> HashMap<String, ExportInfo> {
     let mut builtins = HashMap::new();
     builtins.insert(

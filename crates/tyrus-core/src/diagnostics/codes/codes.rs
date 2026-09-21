@@ -1,5 +1,3 @@
-//! Canonical metadata for public `E####` compiler diagnostics.
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticCategory {
     Parse,
@@ -50,7 +48,6 @@ macro_rules! diagnostic {
     };
 }
 
-/// Every public language diagnostic code, sorted lexicographically by code.
 pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E0001", "Unexpected token", Parse),
     diagnostic!("E0002", "Invalid syntax", Parse),

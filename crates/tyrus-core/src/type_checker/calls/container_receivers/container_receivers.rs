@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// Method dispatch on the collection receivers, from `Map` and `Set` through the algorithm containers to arrays and tuples.
     pub(super) fn check_container_receiver_method(
         &mut self,
         object: &Expr,
@@ -153,10 +152,6 @@ impl TypeChecker {
             _ => None,
         } {
             let element = &element;
-            // A tuple's length is fixed by its type, so no method may grow or
-            // shrink it. This is checked before the functional dispatch below,
-            // because some mutating methods (`sort`) take the functional path and
-            // would otherwise slip through.
             if fixed_length && is_array_mutating_method(method) {
                 self.error_at(
                     "E2543",
@@ -171,10 +166,6 @@ impl TypeChecker {
                 return Some(ValueType::Error);
             }
             if is_functional_array_method(method) {
-                // `sort` mutates its receiver in place, and this path returns
-                // before the mutation gate below ever runs, so a readonly array
-                // could be sorted through a `let` binding, which `E0384` does not
-                // catch either.
                 if readonly_receiver && is_array_mutating_method(method) {
                     self.error_at(
                         "E2540",
@@ -261,12 +252,6 @@ impl TypeChecker {
                     false,
                 ),
                 "includes" => (1, 1, Type::Bool, false),
-                // `equals` compares two arrays by their elements, with the
-                // element equality `includes` and `indexOf` already use. It is
-                // restricted to scalar elements because the runtime compares
-                // an element kind it does not know byte by byte, which for an
-                // array of arrays or of objects would compare addresses and
-                // call equal contents different.
                 "equals" => {
                     let scalar = is_numeric_type(element)
                         || matches!(
@@ -285,9 +270,6 @@ impl TypeChecker {
                     (1, 1, Type::Bool, false)
                 }
                 "indexOf" | "lastIndexOf" => (1, 1, Type::I64, false),
-                // An independent duplicate. A decoration lives on the field a
-                // value was read from, not on the value, so the copy carries
-                // none: it is a plain array from here on.
                 "copy" => (0, 0, Type::Array(Box::new(element.clone())), false),
                 "slice" => (0, 2, Type::Array(Box::new(element.clone())), false),
                 "concat" => (1, 1, Type::Array(Box::new(element.clone())), false),
@@ -335,9 +317,6 @@ impl TypeChecker {
                 );
             }
             if mutates {
-                // The receiver is what cannot be mutated, so the caret belongs on
-                // it rather than on the whole call.
-                //
                 if readonly_receiver {
                     self.error_at(
                         "E2540",
@@ -366,7 +345,6 @@ impl TypeChecker {
                     "includes" | "indexOf" | "lastIndexOf" | "fill" => {
                         (index == 0).then(|| element.clone())
                     }
-                    // `equals` takes the other array, not an element.
                     "equals" => (index == 0).then(|| Type::Array(Box::new(element.clone()))),
                     "at" | "copyWithin" | "rotate" => Some(Type::I64),
                     "concat" => None,

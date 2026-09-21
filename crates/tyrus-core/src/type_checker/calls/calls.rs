@@ -6,8 +6,6 @@ mod container_receivers;
 mod native_receivers;
 #[path = "text_receivers/text_receivers.rs"]
 mod text_receivers;
-/// What `check_method_call` has already worked out about the receiver when it
-/// reaches one of the dispatch helpers below.
 pub(super) struct MethodReceiver<'a> {
     pub(super) ty: &'a ValueType,
     pub(super) optional: bool,
@@ -16,14 +14,6 @@ pub(super) struct MethodReceiver<'a> {
 #[path = "algorithm_constructors/algorithm_constructors.rs"]
 mod algorithm_constructors;
 impl TypeChecker {
-    /// Whether `callee` is a native import whose declared parameters are not a
-    /// source annotation.
-    ///
-    /// Native signatures use `unknown` for "any value" (`expect(value)`,
-    /// `describe(name, callback)`): the runtime receives each argument in its
-    /// own representation, so the storage rule for an `unknown` binding does
-    /// not apply to them. A function imported from a source module is lowered
-    /// like any other and keeps the rule; so does anything declared locally.
     pub(super) fn callee_has_native_signature(&self, callee: &str) -> bool {
         self.lookup(callee)
             .is_some_and(|symbol| matches!(symbol.kind, SymbolKind::Import))
@@ -33,8 +23,6 @@ impl TypeChecker {
                 .is_some_and(|target| target.starts_with("__tyrus_module_"))
     }
 
-    /// Rejects a composite argument passed where an `unknown` is declared,
-    /// anchored on the argument itself.
     pub(super) fn require_unknown_representable_argument(
         &mut self,
         expected: &Type,
@@ -65,10 +53,6 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> ValueType {
-        // Namespace imports rewrite `alg.SkipList<string>()` into a call on the
-        // synthesized binding `__tyrus_ns$alg$SkipList`, so the builtin
-        // algorithm constructors below must also match the bare member name
-        // while diagnostics keep the author's `alg.SkipList` spelling.
         let callee_short = crate::module_loader::namespace_member_display(callee)
             .and_then(|display| {
                 display
@@ -78,7 +62,6 @@ impl TypeChecker {
             .unwrap_or_else(|| callee.to_owned());
         self.check_call_effects(callee, args, span);
         self.check_file_encoding_argument(callee, args);
-        // Built-in conversion and assertion functions, unless shadowed.
         if type_args.is_empty() && !self.has_symbol(callee) {
             if let Some(result) = self.check_conversion_builtin(callee, args) {
                 return result;
@@ -94,8 +77,6 @@ impl TypeChecker {
             }
         }
         let callee_ty = match self.read_symbol(callee) {
-            // Its effects were checked above; the call itself only needs the
-            // function's shape.
             ValueType::Known(Type::Throws { function, .. }) => ValueType::Known(*function),
             other => other,
         };
@@ -158,12 +139,6 @@ impl TypeChecker {
                     }
                 }
             }
-            // `check_expr` refuses arrow-fn literals outright (they are
-            // checked contextually); a native generic function whose
-            // parameter is itself a function type, like `spawn<T>(task: ()
-            // => Promise<T>)`, has to route such an argument through
-            // `check_expr_with_expected` instead, the same way a fixed
-            // (non-generic) function parameter would.
             let actuals = args
                 .iter()
                 .enumerate()
@@ -292,8 +267,6 @@ impl TypeChecker {
                                 )
                         });
                         if !supported {
-                            // Both targets ask for the same thing, so the
-                            // message does not branch on which one it was.
                             let expected = "a mutable binding of a `Copy` type or `string`";
                             self.error_at_with_help(
                                 "E3245",
@@ -419,11 +392,6 @@ impl TypeChecker {
             };
         };
 
-        // `Semaphore` is not generic, so it never reaches the shaped checks
-        // above. Its signature is what identifies it, for the same reason
-        // `is_channel_shaped` reads a shape instead of a name: an import can
-        // rename it, and no symbol-table provenance ties the call back to the
-        // module it came from.
         if matches!(sig_params.as_slice(), [Type::Usize])
             && matches!(ret.as_ref(), Type::Named(name) if name == "Semaphore")
         {
@@ -451,11 +419,6 @@ impl TypeChecker {
             })
             .unwrap_or_else(|| {
                 sig_params.len().saturating_sub(
-                    // The signature says it too: a trailing `T?` is a parameter
-                    // that may be left out. Reading it from there is what keeps
-                    // an aliased import (`import { readdir as ls }`) working,
-                    // since the table below knows functions by the name the
-                    // module exports and an alias is a name it never sees.
                     native_optional_trailing_param_count(callee).max(
                         sig_params
                             .iter()
@@ -490,9 +453,6 @@ impl TypeChecker {
                 Some(callee),
             );
         }
-        // Fixed (non-rest) parameters are checked positionally. When the last
-        // parameter is a rest `T[]`, it is excluded here and every argument from
-        // that position on is checked against the rest element type below.
         let fixed_count = if has_rest {
             sig_params.len().saturating_sub(1)
         } else {
@@ -500,11 +460,6 @@ impl TypeChecker {
         };
         for (index, arg) in args.iter().enumerate().take(fixed_count) {
             let expected = sig_params.get(index);
-            // Counted around the argument's own check so a specific complaint
-            // about it suppresses the generic one: an options literal carrying
-            // a field the interface removed is reported by name and by fix, and
-            // repeating "expected X, found object" after that says nothing the
-            // reader can act on.
             let before = self.diagnostics.len();
             let actual = expected
                 .map(|expected| self.check_expr_as(arg, expected))
@@ -530,8 +485,6 @@ impl TypeChecker {
             }
         }
         self.validate_decorated_call_arguments(callee, args);
-        // Rest arguments: an individual value must match the element type, while
-        // a `...spread` argument provides a whole array of that element type.
         if has_rest {
             let rest_array_type = sig_params.last().cloned();
             let rest_element = rest_array_type.as_ref().and_then(|ty| match ty {
@@ -577,8 +530,6 @@ impl TypeChecker {
                 }
             }
         }
-        // BinaryHeap<T> / BinomialHeap<T> are generic: thread the type argument
-        // through the return type.
         if let Some(result) =
             self.check_algorithm_constructor_call(callee, &callee_short, type_args, args)
         {
@@ -588,15 +539,7 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
-    /// The `encoding` argument of `tyrus:fs` reads and writes.
-    ///
-    /// The backend resolves it at compile time, so it has to be a literal and
-    /// one the runtime supports. That validation lived only in code generation,
-    /// which meant `readFileSync(path, "latin1")` passed `tyrus check` and then
-    /// failed the build, the front end has to answer for it instead.
     pub(super) fn check_file_encoding_argument(&mut self, callee: &str, args: &[Expr]) {
-        // The author may have aliased the import, so the target is what
-        // identifies the function.
         let target = self
             .import_targets
             .get(callee)
@@ -639,8 +582,6 @@ impl TypeChecker {
 
     pub(super) fn check_call_effects(&mut self, callee: &str, args: &[Expr], span: Span) {
         let mut effects = self.fn_throws.get(callee).cloned().unwrap_or_default();
-        // A value of a function type that declares `throws` (a parameter, a
-        // local holding a function) has no declaration of its own to read.
         if effects.is_empty() {
             if let Some(ValueType::Known(Type::Throws {
                 effects: declared, ..
@@ -660,14 +601,6 @@ impl TypeChecker {
         }
     }
 
-    /// Whether a call's declared effect reaches its caller as a jump.
-    ///
-    /// An `async` callee does not throw at its call site: the effect becomes a
-    /// rejection of the promise it returns, which the awaiting path delivers to
-    /// a `catch` correctly. Only a synchronous callee longjmps, and only that
-    /// is what a suspending `try` fails to catch. The return type is the test
-    /// rather than the `async` keyword so a native module function, whose
-    /// declaration this compiler never sees, is classified the same way.
     pub(super) fn effect_reaches_the_caller_as_a_jump(&self, callee: &str) -> bool {
         if self.async_fns.contains(callee) {
             return false;
@@ -711,14 +644,8 @@ impl TypeChecker {
         args: &[Expr],
         optional: bool,
     ) -> ValueType {
-        // `test.skip(...)`, `it.only(...)`, `describe.skip(...)`: a method on a
-        // `tyrus:test` registrar. The registrar is a function and has no other
-        // methods, so every member of it is decided here.
         if !optional {
             if let ExprKind::Ident(name) = object.kind() {
-                // Checking runs on the names the source wrote, before the
-                // loader renames imports to their targets, so an alias like
-                // `import { test as check }` is resolved through the imports.
                 let target = self
                     .import_targets
                     .get(name)
@@ -726,10 +653,6 @@ impl TypeChecker {
                     .unwrap_or(name);
                 if crate::test::is_registrar_target(target) {
                     let target = target.to_string();
-                    // Registrar modifiers bypass the normal function-call
-                    // path below, which is where an identifier read would
-                    // normally be recorded. Keep the unused-import analysis
-                    // accurate for `test.skip`, `it.todo`, and friends.
                     self.mark_used(name);
                     return self.check_test_modifier_call(&target, method, method_span, args);
                 }
@@ -749,17 +672,8 @@ impl TypeChecker {
                 }
             }
         }
-        // `fetch.get(url)`, `fetch.post(url, options)`. The verbs hang off
-        // `fetch` rather than being exported on their own, which would put
-        // `get` and `post` in the scope of every file that imports one.
-        //
-        // Guarded on `fetch` not being a local: a program is free to name its
-        // own value `fetch`, and if it does, its methods are its own.
         if !optional {
             if let ExprKind::Ident(name) = object.kind() {
-                // The import, not a local of the same name: a program is free
-                // to name its own value `fetch`, and if it does, its methods
-                // are its own.
                 if name == "fetch"
                     && self
                         .lookup(name)
@@ -774,13 +688,6 @@ impl TypeChecker {
                 }
             }
         }
-        // `copy()` on a value that owns a buffer, answered once for every type
-        // instead of per method table. A named interface keeps its own automatic
-        // `copy()` below, which already exists and carries its own rules.
-        //
-        // The result is a plain value of the same type: a decoration belongs to
-        // the field a value was read from, not to the value, so nothing about
-        // the source's declaration follows the copy.
         if !optional && method == "copy" && args.is_empty() {
             let receiver = self.check_expr(object);
             if let ValueType::Known(ty) = &receiver {
@@ -795,7 +702,6 @@ impl TypeChecker {
                 }
             }
         }
-        // Enum variant constructor: `EnumName.Variant(args)` or `EnumName.Variant`.
         if !optional {
             if let ExprKind::Ident(type_name) = object.kind() {
                 if let Some(enum_info) = self.enums.get(type_name).cloned() {
@@ -805,7 +711,6 @@ impl TypeChecker {
                             .iter()
                             .position(|(m, _)| m == method)
                             .unwrap();
-                        // Check payload arity.
                         match &enum_info.member_kinds[member_index] {
                             EnumPayload::Unit => {
                                 if !args.is_empty() {
@@ -902,8 +807,6 @@ impl TypeChecker {
                 }
             }
         }
-        // `process.exit(code)`, `process.cwd()`, and `process.uptime()` are
-        // the zero/one-argument process methods.
         if matches!(object.kind(), ExprKind::Ident(name) if name == "process")
             && !self.has_symbol("process")
         {
@@ -961,11 +864,6 @@ impl TypeChecker {
             return ValueType::Known(Type::Never);
         }
         if matches!(object.kind(), ExprKind::Ident(name) if name == "console") {
-            // The analyzer records an expression node for the receiver of every
-            // method call (here `console`). It is not type-checked, so emit a
-            // matching expression slot to keep the node/expression zip aligned;
-            // otherwise every expression hover after the first `console.log`
-            // would be shifted by one.
             let ordinal = self.expressions.len() as u32;
             self.expressions.push(InferredExpression {
                 ordinal,
@@ -992,10 +890,6 @@ impl TypeChecker {
         }
 
         let object_ty = self.check_expr(object);
-        // `expect(...)` returns a compiler-controlled assertion value whose
-        // methods are the `tyrus:test` matchers. Validate them against the
-        // catalog instead of resolving the type as an interface, which has no
-        // source (and no interface table entry) behind it.
         if !optional
             && matches!(
                 &object_ty,
@@ -1011,10 +905,6 @@ impl TypeChecker {
             });
             return self.check_test_assertion_method(method, method_span, args, expectation);
         }
-        // Every variant of `"active" | "inactive" | "pending"` is a `string`,
-        // so the union has every method a `string` has. Without this the
-        // receiver stayed the union and every method on it was `E0599`, which
-        // made a literal union a value you could hold but not use.
         let object_ty = match &object_ty {
             ValueType::Known(Type::Union(variants)) => common_underlying_type(variants)
                 .map(ValueType::Known)
@@ -1040,12 +930,6 @@ impl TypeChecker {
         } else {
             (object_ty, false)
         };
-        // An array literal carries its elements' value types rather than a
-        // settled `Type`, which is what lets `const xs: i64[] = [1, 2]` widen
-        // the literals. Method dispatch below matches on `Type::Array`, so a
-        // call straight on the literal (`[1, 2, 3].map(...)`) found no method
-        // and reported `integer literal[]`. Settling the element type here is
-        // the same unification the binding path already performs.
         let object_ty = match &object_ty {
             ValueType::Array(_) => match concrete_value_type(&object_ty) {
                 Some(settled) => ValueType::Known(settled),
@@ -1205,7 +1089,6 @@ impl TypeChecker {
                 return optional_value_type(result, optional_receiver);
             }
         }
-        // `x.toString()` on any primitive scalar produces a string.
         if method == "toString" && is_stringifiable_scalar(&object_ty) {
             if !args.is_empty() {
                 self.error(
@@ -1448,7 +1331,6 @@ impl TypeChecker {
             for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
                 let expected = substitute_generics(expected, &substitutions);
                 if !self.is_assignable(&expected, actual) {
-                    // Anchor the mismatch on the argument, not on the call.
                     self.span_stack.push(args[index].span);
                     self.error(
                         "E0308",
@@ -1528,13 +1410,7 @@ impl TypeChecker {
             for (index, arg) in args.iter().enumerate() {
                 match params.get(index) {
                     Some(expected) => {
-                        // Contextual typing, as a declaration gets: a literal
-                        // argument is checked against the parameter's type, so
-                        // `16` satisfies `2 | 8 | 10 | 16` instead of widening to
-                        // `integer literal` and failing the comparison.
                         let actual = self.check_expr_as(arg, expected);
-                        // Anchor a mismatch on the argument that does not fit,
-                        // not on the whole call around it.
                         self.span_stack.push(arg.span);
                         self.require_assignable(expected, &actual, method, "E0308");
                         self.span_stack.pop();
@@ -1578,11 +1454,6 @@ impl TypeChecker {
         ValueType::Error
     }
 
-    /// Validate `test.skip(name, fn)`, `test.only(name, fn)`, `test.todo(name)`,
-    /// `describe.skip(name, fn)` and `describe.only(name, fn)`, and their `it`
-    /// spellings. The name must be a `string`; the callback is analyzed like
-    /// the callback of the plain registrar, so a skipped test still has to
-    /// compile.
     pub(super) fn check_test_modifier_call(
         &mut self,
         target: &str,
@@ -1667,13 +1538,6 @@ impl TypeChecker {
             }
         }
         if modifier == TestModifier::Each {
-            // The callback takes one case, so it is checked against the element
-            // type of the cases: a parameter left unannotated is inferred from
-            // there rather than reported as needing an annotation.
-            // An array literal comes back as `ValueType::Array`, an annotated
-            // one as `Known(Type::Array)`; the conversion normalizes both, and
-            // answers `None` for a type the checker could not work out, where a
-            // second diagnostic would only repeat the first.
             let cases = args.get(1).map(|cases| self.check_expr(cases));
             let element = match cases.as_ref().and_then(value_type_to_type) {
                 Some(Type::Array(element)) => Some(element.as_ref().clone()),
@@ -1688,9 +1552,6 @@ impl TypeChecker {
                 }
                 None => None,
             };
-            // The cases are unrolled when the program is compiled, so they have
-            // to be written out. Saying so here, on the argument itself, beats
-            // the code generator saying it later without a place to point at.
             if let Some(cases) = args.get(1) {
                 if !matches!(cases.kind(), ExprKind::ArrayLit(_)) {
                     self.error_on_expr(
@@ -1734,13 +1595,6 @@ impl TypeChecker {
         ValueType::Known(Type::Void)
     }
 
-    /// Whether `expr` is a call to a `spawn`-shaped generic function (see
-    /// `is_spawn_shaped`), used to flag `await spawn(...)` and `await
-    /// spawn(...).join()` as `E3031`. A read-only
-    /// `lookup`, not `read_symbol`: this only peeks at the callee's type to
-    /// classify the call shape, and must not report an unrelated
-    /// undeclared-identifier error as a side effect if the name happens not
-    /// to resolve.
     pub(super) fn is_spawn_task_call(&self, expr: &Expr) -> bool {
         let ExprKind::FnCall { callee, .. } = expr.kind() else {
             return false;
@@ -1772,7 +1626,6 @@ impl TypeChecker {
             for decorator in &param.decorators {
                 if let Some(message) = validate_literal_value(decorator, arg, &param.ty) {
                     let validator = validator_display(decorator);
-                    // The argument's own span, for the same reason.
                     self.error_at(
                         "E3165",
                         format!("`{validator}` failed for `{param_name}`: {message}"),

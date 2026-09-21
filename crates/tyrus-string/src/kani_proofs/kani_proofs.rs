@@ -24,20 +24,8 @@
 
 use crate::{TyrusString, MAX_BYTE_LEN, OWNED};
 
-/// Longest buffer modeled, chosen to cross the counter's eight-byte word
-/// boundary while staying inside the time ceiling.
 const MAX_MODELED: usize = 9;
 
-/// A buffer built from a known number of characters reports exactly that many,
-/// whatever those characters are and whatever widths they encode to.
-///
-/// Stated by *constructing* text from symbolic characters rather than by
-/// constraining symbolic bytes to valid UTF-8 and comparing against a decoder.
-/// The two say the same thing, but the second asks the solver to search for the
-/// well-formed byte strings, and that search is what does not finish: it is the
-/// same `from_utf8` over symbolic bytes that pushed the counter proof past
-/// forty-five minutes. Built this way the property is decided in seconds, and it
-/// is the more direct statement of what the field means.
 #[kani::proof]
 #[kani::unwind(11)]
 fn a_buffer_reports_the_characters_it_was_built_from() {
@@ -58,8 +46,6 @@ fn a_buffer_reports_the_characters_it_was_built_from() {
     assert!(value.char_len() <= value.byte_len());
 }
 
-/// The counter never panics and never overreports, even on bytes that are not
-/// valid UTF-8, the constructors run before anything has validated the buffer.
 #[kani::proof]
 #[kani::unwind(11)]
 fn the_fields_are_total_on_arbitrary_bytes() {
@@ -92,9 +78,6 @@ fn ownership_and_length_do_not_collide() {
     assert!(!borrowed.is_owned());
     assert_eq!(borrowed.byte_len(), len);
 
-    // Built through the allocator rather than by flipping a bit: ownership now
-    // means "holds a reference to a counted buffer", and a value can only get
-    // one from the allocation that created the count.
     let text = std::str::from_utf8(bytes).unwrap_or("");
     let owned = TyrusString::from_str_owned(text).expect("within the limit");
     kani::assume(owned.is_owned());
@@ -105,9 +88,6 @@ fn ownership_and_length_do_not_collide() {
     );
 }
 
-/// The length limit is enforced rather than assumed. `MAX_BYTE_LEN` is one less
-/// than the ownership bit, so any length at or above it would overwrite the flag,
-/// the constructors reject those instead.
 #[kani::proof]
 fn the_length_limit_leaves_the_ownership_bit_alone() {
     let len: usize = kani::any();
@@ -180,9 +160,7 @@ fn a_borrowed_string_describes_the_same_text_and_never_owns_it() {
     assert_eq!(borrowed.byte_len(), lender.byte_len());
     assert_eq!(borrowed.char_len(), lender.char_len());
     assert_eq!(borrowed.as_raw_ptr(), lender.as_raw_ptr());
-    // Lending does not disturb the lender: it still owns what it owned.
     assert_eq!(lender.is_owned(), owned);
-    // Lending a lent string is idempotent rather than a second transfer.
     assert!(!borrowed.borrow().is_owned());
 }
 
@@ -207,21 +185,12 @@ fn converting_to_a_c_string_refuses_exactly_the_buffers_holding_a_nul() {
     let holds_a_nul = bytes.iter().any(|byte| *byte == 0);
     assert_eq!(converted.is_err(), holds_a_nul);
     if let Err(error) = converted {
-        // The reported position is the first NUL, and it is inside the buffer.
         assert!(error.position() < len);
         assert_eq!(bytes[error.position()], 0);
         assert!(bytes[..error.position()].iter().all(|byte| *byte != 0));
     }
 }
 
-/// Sharing and releasing in any interleaving frees the buffer exactly once.
-///
-/// The count is the whole safety argument of the shared representation, and it
-/// is the kind of argument examples cannot finish: a test picks an order, and
-/// the property has to hold for every order. This models a bounded number of
-/// shares followed by the releases in a nondeterministic order, and asserts
-/// what the allocator would otherwise have to catch, that the buffer goes
-/// exactly when the last holder lets go, never before and never twice.
 #[kani::proof]
 #[kani::unwind(6)]
 fn a_shared_buffer_is_freed_exactly_once() {
@@ -229,7 +198,6 @@ fn a_shared_buffer_is_freed_exactly_once() {
     kani::assume(shares <= 4);
 
     let original = TyrusString::from_str_owned("abcd").expect("within the limit");
-    // Every holder of a reference, the original included.
     let mut holders = vec![original];
     for _ in 0..shares {
         let next = holders[0].share();
@@ -237,14 +205,11 @@ fn a_shared_buffer_is_freed_exactly_once() {
     }
     assert_eq!(holders.len(), shares + 1);
 
-    // Release them in a nondeterministic order. The buffer must stay readable
-    // to whoever has not released yet, which is what the reads below assert.
     let mut remaining = holders.len();
     while remaining > 0 {
         let index: usize = kani::any();
         kani::assume(index < remaining);
         let value = holders.swap_remove(index);
-        // Everyone still holding reads the text, after the drop above.
         unsafe { value.release() };
         remaining -= 1;
         for held in &holders {
@@ -254,7 +219,6 @@ fn a_shared_buffer_is_freed_exactly_once() {
     }
 }
 
-/// A share never changes what the text says, however many hands hold it.
 #[kani::proof]
 #[kani::unwind(12)]
 fn sharing_preserves_the_text_and_both_lengths() {
@@ -272,7 +236,6 @@ fn sharing_preserves_the_text_and_both_lengths() {
     assert_eq!(shared.byte_len(), original.byte_len());
     assert_eq!(shared.char_len(), original.char_len());
     assert_eq!(unsafe { shared.as_bytes() }, bytes);
-    // One buffer, not two: the pointer is the evidence that nothing was copied.
     assert_eq!(shared.as_raw_ptr(), original.as_raw_ptr());
 
     unsafe { original.release() };

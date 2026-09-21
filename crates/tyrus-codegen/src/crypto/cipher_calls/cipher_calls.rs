@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The `cipher.aes` targets: encrypting, and decrypting to text or to bytes.
     pub(super) fn emit_crypto_cipher_call(
         &mut self,
         target: &str,
@@ -9,7 +8,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match target {
-            // cipher.aes.encrypt(data, key) -> u8[]
             tyrus_core::crypto::CIPHER_AES_ENCRYPT_TARGET => {
                 if !(2..=3).contains(&args.len()) {
                     return Err("error: AES encrypt expects 2 or 3 arguments".into());
@@ -57,7 +55,6 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 Ok(self.load_crypto_array_output(output))
             }
-            // cipher.aes.decryptText: (u8[], u8[]) -> string
             tyrus_core::crypto::CIPHER_AES_DECRYPT_STR_TARGET => {
                 if !(2..=3).contains(&args.len()) {
                     return Err("error: AES decryptText expects 2 or 3 arguments".into());

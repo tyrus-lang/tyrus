@@ -1,18 +1,3 @@
-//! Local HTTPS for development: `"development": { "https": true }` in
-//! `tyrus.json`.
-//!
-//! It applies only when the program's environment says `TYRUS_ENV=development`
-//! and `listen`/`start` was given no `tls`. The server then serves a
-//! certificate for `localhost` signed by a certificate authority kept outside
-//! the project, in the operating system's configuration directory beside the
-//! sealed-env keys. The authority is created once and reused, so trusting it
-//! once in the browser or the system is enough; the `localhost` certificate is
-//! issued again on every start, so it never expires under a running project.
-//!
-//! Installing the authority as trusted is left to the developer: it needs
-//! privileges a program should not take on its own, and a runtime that quietly
-//! added a root to the system store would be a security problem of its own.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -29,22 +14,18 @@ const CA_KEY: &str = "ca.key.pem";
 const LEAF_CERT: &str = "localhost.cert.pem";
 const LEAF_KEY: &str = "localhost.key.pem";
 
-/// Called at program start when `tyrus.json` enables development HTTPS.
 #[no_mangle]
 pub extern "C" fn tyrus_runtime_configure_development_https(enabled: i32) {
     DEVELOPMENT_HTTPS.store(enabled != 0, Ordering::Release);
 }
 
 fn certificate_directory() -> Option<PathBuf> {
-    // A test, or a developer who keeps the authority elsewhere, can point here.
     if let Some(directory) = std::env::var_os("TYRUS_DEV_HTTPS_DIR") {
         return Some(PathBuf::from(directory));
     }
     directories::BaseDirs::new().map(|dirs| dirs.config_dir().join("tyrus").join("dev-https"))
 }
 
-/// The acceptor a server without `tls` serves with, when development HTTPS
-/// applies; `None` when it does not.
 pub(crate) fn development_acceptor() -> Result<Option<Arc<tokio_rustls::TlsAcceptor>>, &'static str>
 {
     if !DEVELOPMENT_HTTPS.load(Ordering::Acquire) {
@@ -59,9 +40,6 @@ pub(crate) fn development_acceptor() -> Result<Option<Arc<tokio_rustls::TlsAccep
     acceptor_for(&directory).map(Some)
 }
 
-/// The authority's parameters. Deterministic, so the issuer rebuilt from them
-/// and the saved key signs certificates the saved authority certificate
-/// verifies.
 fn authority_params() -> CertificateParams {
     let mut params = CertificateParams::default();
     params
@@ -88,8 +66,6 @@ fn write_private(path: &Path, contents: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Creates the authority if it does not exist yet, issues a fresh `localhost`
-/// certificate from it, and returns the acceptor serving that certificate.
 pub(crate) fn acceptor_for(
     directory: &Path,
 ) -> Result<Arc<tokio_rustls::TlsAcceptor>, &'static str> {

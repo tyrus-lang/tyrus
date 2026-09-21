@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// Every literal form, from scalars to object and array literals.
     pub(super) fn check_literal_expr(&mut self, expr: &Expr, expected: Option<&Type>) -> ValueType {
         match expr.kind() {
             ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => {
@@ -166,10 +165,6 @@ impl TypeChecker {
                 ValueType::Array(element_types)
             }
             ExprKind::ArrayRepeat { value, count } => {
-                // A repeated literal has a statically materialized backing
-                // store. Bound its cardinality before code generation so a
-                // malformed source cannot make the compiler construct an
-                // impractically large IR module or allocation.
                 match integer_constant_value(count) {
                     None => {
                         self.error(
@@ -197,7 +192,6 @@ impl TypeChecker {
                     Some(Ok(_)) => {}
                 }
                 let element_type = self.check_expr(value);
-                // Return array with single element type (inference will fill the rest)
                 ValueType::Array(vec![element_type])
             }
             _ => unreachable!("internal: not a literal expression"),

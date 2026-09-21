@@ -1,5 +1,3 @@
-//! Codegen helpers for `tyrus:algorithm` native type method calls.
-
 use super::*;
 
 #[path = "compact_structures/compact_structures.rs"]
@@ -358,8 +356,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(self.string_abi_type(), code_field, "algorithm.error.code")
             .map_err(|e| e.to_string())?
             .into_struct_value();
-        // A pending error is one whose code has a buffer: the slot was zeroed
-        // before the call, so an untouched slot reads as the null string.
         let failed = self
             .builder
             .build_not(self.string_is_null(code)?, "algorithm.error.present")
@@ -731,12 +727,6 @@ impl<'ctx> Codegen<'ctx> {
             _ => return None,
         };
 
-        // `edges`, `mapEdges`, and `mapNodes` have no single runtime entry
-        // point: `edges` zips three fillers and the two `map*` methods walk the
-        // graph from codegen so the closure can be called per element. This is
-        // dispatched before the target lookup because these three names have no
-        // `algorithm_method_target` entry (only `edgesSources`/`edgesTargets`/
-        // `edgesWeights` are table entries).
         if let Type::Graph(node, weight) = &obj_ty {
             if method == "edges" {
                 return Some((|| {
@@ -785,10 +775,6 @@ impl<'ctx> Codegen<'ctx> {
                 element_ty.as_ref(),
                 map_value_ty,
             );
-            // Set operations build a fresh `BitSet`; the caller owns it. The
-            // pending entry is what lets `VarDecl` transfer it to the binding
-            // (freed at scope exit) or `discard_owned_native_result` release
-            // it as a temporary when the result is never bound.
             if matches!(
                 target,
                 tyrus_core::algorithm::BIT_SET_UNION_TARGET
@@ -800,10 +786,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.record_owned_native_result(value, Type::BitSet);
                 }
             }
-            // `min`/`max` and `SortedMap.get` hand back a freshly `malloc`ed
-            // `T?` box (null when absent). The box owns only its own allocation
-            // (the payload is a borrowed copy of the stored element bytes) so
-            // it is released with `Value`, never recursed into.
             let optional_ty = if matches!(
                 target,
                 tyrus_core::algorithm::SORTED_SET_MIN_TARGET
@@ -1142,7 +1124,6 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(result);
         }
         let result = match target {
-            // bfs/dfs(adj, start) -> usize[]
             tyrus_core::algorithm::BFS_TARGET
             | tyrus_core::algorithm::DFS_TARGET
             | tyrus_core::algorithm::BFS_INFO_TARGET
@@ -1359,7 +1340,7 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|e| e.to_string())?;
 
         let one = i32_type.const_int(1, false);
-        let neg_one = i32_type.const_int(u64::MAX, false); // -1 as signed i32
+        let neg_one = i32_type.const_int(u64::MAX, false);
         let zero = i32_type.const_zero();
 
         let cmp_result = match element_type {
@@ -1439,16 +1420,11 @@ impl<'ctx> Codegen<'ctx> {
                     .build_int_sub(a_int, b_int, "cmp")
                     .map_err(|e| e.to_string())?
             }
-            Type::Str => {
-                // `strcmp` cannot be used here: a `string` is a value with its
-                // own lengths and its buffer is not terminated, so ordering
-                // compares the common prefix and falls back to the lengths.
-                self.emit_string_compare(
-                    a_val.into_struct_value(),
-                    b_val.into_struct_value(),
-                    "cmp",
-                )?
-            }
+            Type::Str => self.emit_string_compare(
+                a_val.into_struct_value(),
+                b_val.into_struct_value(),
+                "cmp",
+            )?,
             _ => {
                 return Err(format!(
                     "error: ordered container does not support element type `{element_type}`"
@@ -1464,8 +1440,6 @@ impl<'ctx> Codegen<'ctx> {
     }
 }
 
-/// Runtime graph element tag: what the byte representation of an element is.
-/// Strings hash and compare by content, everything else by raw bytes.
 fn graph_type_tag(ty: &Type) -> u64 {
     let ty = transparent_codegen_type(ty);
     if matches!(ty, Type::Str) {

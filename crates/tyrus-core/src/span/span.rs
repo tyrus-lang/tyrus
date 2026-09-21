@@ -1,14 +1,3 @@
-//! Source spans.
-//!
-//! A `Span` is a byte range into the source text. It is the anchor every
-//! diagnostic is published with, so it must come from the tokens that produced
-//! the node and never from a heuristic that re-finds a name in the token stream.
-//!
-//! A node built by the compiler rather than by the parser has no place in the
-//! source, and says so with [`Span::DUMMY`]. That is a deliberate hole, not a
-//! silent zero: `is_dummy` lets a caller notice and fall back, instead of
-//! publishing a caret at the first byte of the file.
-
 use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -18,23 +7,16 @@ pub struct Span {
 }
 
 impl Span {
-    /// The span of a node that does not come from the source: one the compiler
-    /// synthesized, or one built before the source was available.
     pub const DUMMY: Span = Span { start: 0, end: 0 };
 
     pub const fn new(start: usize, end: usize) -> Self {
         Self { start, end }
     }
 
-    /// Whether the span points nowhere. A caller that publishes a diagnostic must
-    /// check this rather than draw a caret at the start of the file.
     pub const fn is_dummy(self) -> bool {
         self.start == 0 && self.end == 0
     }
 
-    /// The span covering both operands, used to build a parent's span from its
-    /// children. A dummy operand contributes nothing, so joining a real span with
-    /// a synthesized one keeps the real one instead of stretching back to byte 0.
     pub fn join(self, other: Span) -> Span {
         if self.is_dummy() {
             return other;
@@ -82,7 +64,6 @@ mod tests {
 
     #[test]
     fn join_ignores_a_dummy_operand() {
-        // A synthesized child must not drag the parent's span back to byte 0.
         let real = Span::new(10, 14);
         assert_eq!(real.join(Span::DUMMY), real);
         assert_eq!(Span::DUMMY.join(real), real);

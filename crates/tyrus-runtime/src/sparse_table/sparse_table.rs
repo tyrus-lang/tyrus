@@ -1,15 +1,3 @@
-//! Native Sparse Table (immutable RMQ) runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusSparseTable`
-//! allocations. `query` ranges must satisfy `from < to <= n`; anything else
-//! aborts through `tyrus_panic`.
-//!
-//! The table is built once from the input array and is immutable:
-//! `query(from, to)` returns the minimum of the half-open interval `[from, to)`
-//! in O(1) time by combining two precomputed sparse levels.
-
 use crate::tyrus_panic;
 
 fn out_of_bounds_range() -> ! {
@@ -20,11 +8,8 @@ fn allocation_failed() -> ! {
     unsafe { tyrus_panic(c"tyrus runtime error: SparseTable allocation failed".as_ptr()) }
 }
 
-/// Opaque Sparse Table handle shared with generated code through a raw pointer.
 pub struct TyrusSparseTable {
-    /// Flat buffer of `levels * n` i32 values; level `j` starts at `j * n`.
     data: Vec<i32>,
-    /// Number of elements in the source array.
     n: usize,
 }
 

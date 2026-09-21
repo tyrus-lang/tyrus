@@ -51,17 +51,6 @@ impl TypeChecker {
             .filter(|facts| !facts.is_empty())
     }
 
-    /// Applies a field's decorations to a value being assigned into it.
-    ///
-    /// The same treatment the field gets when the object is built. A decoration
-    /// that only held at construction is a rule about one moment rather than
-    /// about the field, and the object stays mutable long after that moment: a
-    /// later assignment could put a value in it that the declaration forbids.
-    ///
-    /// A literal that the decoration already rejects is a compile error here,
-    /// exactly as in a literal object. Anything the compiler cannot evaluate
-    /// carries the same `ValidationError` the construction path carries, so the
-    /// caller has to say what happens when the value does not hold.
     pub(super) fn check_assigned_field_decorators(
         &mut self,
         object_ty: &ValueType,
@@ -99,7 +88,6 @@ impl TypeChecker {
         }
     }
 
-    /// The declared fields of whatever `object_ty` names, for decoration lookup.
     pub(super) fn decorated_object_fields_from_value(
         &self,
         object_ty: &ValueType,
@@ -138,10 +126,6 @@ impl TypeChecker {
             for decorator in &field.decorators {
                 if let Some(message) = validate_literal_value(decorator, value, &field.ty) {
                     let validator = validator_display(decorator);
-                    // The value's own span is the anchor. It used to be found by
-                    // embedding the literal in the subject and re-scanning the
-                    // tokens for it, because two object literals setting the same
-                    // field were otherwise indistinguishable.
                     self.error_at(
                         "E3165",
                         format!("`{validator}` failed for `{}`: {message}", field.name),
@@ -186,10 +170,6 @@ impl TypeChecker {
         }
     }
 
-    /// Validate every decorator on a single target, scoping each diagnostic's
-    /// `subject` to the target name (and the validator's occurrence within it) so
-    /// the analyzer can anchor the squiggle to the precise decorator rather than
-    /// the first one with the same name elsewhere in the file.
     pub(super) fn validate_decorators_for_target(
         &mut self,
         target: &str,
@@ -239,8 +219,6 @@ impl TypeChecker {
                 ValidatorDiagnosticSeverity::Warning => CheckSeverity::Warning,
             },
             message: diagnostic.message,
-            // The decorator's own span. `subject` is kept alongside it because the
-            // locator still refines within the decorator when it can.
             span: (!diagnostic.span.is_dummy()).then_some(diagnostic.span),
             subject: diagnostic.subject,
             help: Vec::new(),

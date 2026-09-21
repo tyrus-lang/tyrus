@@ -1,5 +1,3 @@
-//! Shared pure validators used by semantic analysis and the native runtime.
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 #[cfg(kani)]
@@ -237,20 +235,12 @@ fn cnpj_digit_value(character: char) -> Option<u8> {
     character.to_digit(10).map(|value| value as u8)
 }
 
-// ── .env value processing (shared by semantic analysis and the runtime) ──────
-
-/// The result of resolving a `${VAR}` reference chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnvRefError {
-    /// A referenced variable is not declared in the file.
     Undefined(String),
-    /// A reference cycle was detected (names one variable involved).
     Cyclic(String),
 }
 
-/// Strips an optional leading `export ` keyword (shell convention) from a
-/// `.env` key. Returns a subslice of the input, so callers can recover byte
-/// offsets. `export` must be followed by whitespace (or be the whole token).
 pub fn env_strip_export(key: &str) -> &str {
     let trimmed = key.trim_start();
     if let Some(rest) = trimmed.strip_prefix("export") {
@@ -261,13 +251,6 @@ pub fn env_strip_export(key: &str) -> &str {
     trimmed
 }
 
-/// Strips matching surrounding quotes from a raw `.env` value and returns the
-/// logical value together with whether `${VAR}` interpolation applies to it.
-///
-/// - `"value"` → escapes (`\n`, `\t`, `\r`, `\\`, `\"`) are processed;
-///   interpolation applies.
-/// - `'value'` → kept literally; interpolation does not apply.
-/// - unquoted → kept as-is; interpolation applies.
 pub fn env_unquote(raw: &str) -> (String, bool) {
     let bytes = raw.as_bytes();
     if bytes.len() >= 2 {
@@ -306,10 +289,6 @@ fn env_unescape(value: &str) -> String {
     out
 }
 
-/// Resolves `${VAR}` references across all entries. Each entry is
-/// `(name, unquoted_value, interpolatable)` in file order. Returns, in the same
-/// order, the fully expanded value for each entry or the reference error that
-/// prevented it. References always resolve against the file's own values.
 pub fn env_resolve(entries: &[(String, String, bool)]) -> Vec<Result<String, EnvRefError>> {
     let index: std::collections::HashMap<&str, usize> = entries
         .iter()
@@ -382,56 +361,15 @@ fn env_resolve_one(
     resolved
 }
 
-// ── String rules ──────────────────────────────────────────────────────────────
-//
-// The rules behind `@minLength`, `@notBlank`, `@isLowercase` and their kin.
-// Each one used to be written twice, once in the compiler, to decide a literal,
-// and once in the runtime, to decide a dynamic value, and the two copies agreed
-// only by coincidence. These are the single source both call, so they cannot
-// drift apart.
-//
-// Only rules live here. `startsWith`, `endsWith` and `includes` are `String`
-// methods of the language that both sides take straight from the standard
-// library; there is no tyrus rule in them to diverge on, and moving them into a
-// validators crate would file them under the wrong heading.
-
-/// The length of a string as tyrus counts it: in characters, not bytes.
-///
-/// This is the definition `.length` and `@minLength` share. Counting bytes on
-/// one side would make `@maxLength(3)` accept `"ção"` for one and reject it for
-/// the other.
 pub fn char_count(value: &str) -> usize {
     char_count_bytes(value.as_bytes())
 }
 
-/// [`char_count`] over UTF-8 bytes that have not been validated into a `&str`.
-///
-/// Counting characters is counting the bytes that are *not* continuation bytes
-/// (`0b10xxxxxx`), which needs no decoding and no validation pass, so a caller
-/// holding raw bytes does not have to walk them once to validate and again to
-/// count.
-///
-/// A word at a time rather than a byte at a time. `chars().count()` is well
-/// optimized for ASCII but degrades badly on anything else: measured over a
-/// 2 KB string, it took 35 ms for pure ASCII and 399 ms for the same length of
-/// accented text, an 11x penalty for text that merely has accents in it. This
-/// costs the same for both (61 ms and 48 ms), which trades roughly a third
-/// more time on long pure-ASCII text for removing that cliff, and is 2.5x
-/// faster on the short strings that dominate real use.
-///
-/// Ill-formed input yields some number rather than an error; it is never
-/// unsound, since nothing here interprets a byte as anything but a byte.
 pub fn char_count_bytes(bytes: &[u8]) -> usize {
-    // `as_chunks` rather than `chunks_exact` because the chunk arrives as
-    // `[u8; 8]` already, which is what `from_ne_bytes` wants: the length is in
-    // the type, so there is no fallible conversion to justify at run time.
     let (chunks, remainder) = bytes.as_chunks::<8>();
     let mut total = 0usize;
     for chunk in chunks {
         let word = u64::from_ne_bytes(*chunk);
-        // A continuation byte is the one shape whose top bit is set and whose
-        // next bit is clear. Mark those, count the marks, and every other byte
-        // in the word starts a character.
         let high = word & 0x8080_8080_8080_8080;
         let next = word & 0x4040_4040_4040_4040;
         total += 8 - (high & !(next << 1)).count_ones() as usize;
@@ -443,13 +381,6 @@ pub fn char_count_bytes(bytes: &[u8]) -> usize {
             .count()
 }
 
-/// Byte offset where the character at `index` starts, or the string's byte
-/// length when `index` is at or past the end.
-///
-/// This is the bridge between the unit tyrus counts in (characters, see
-/// [`char_count`]) and the unit the bytes are actually stored in. The result is
-/// always a character boundary, which is what makes slicing with it total: a
-/// byte offset taken from the middle of a multi-byte character panics.
 pub fn byte_offset_of_char(value: &str, index: usize) -> usize {
     value
         .char_indices()
@@ -457,24 +388,10 @@ pub fn byte_offset_of_char(value: &str, index: usize) -> usize {
         .map_or(value.len(), |(offset, _)| offset)
 }
 
-/// The inverse of [`byte_offset_of_char`]: how many characters precede
-/// `offset`, so a position found by a byte-oriented search comes back in the
-/// unit callers work in.
-///
-/// `offset` must be a character boundary; every offset this crate produces and
-/// every offset a `str` search returns is one.
 pub fn char_index_of_byte(value: &str, offset: usize) -> usize {
     value[..offset].chars().count()
 }
 
-/// Byte offset where character `index` starts, or the end of the text when
-/// `index` is past the last character.
-///
-/// The bridge between the two ways of measuring a string. Everything the
-/// language exposes, `.length`, `charAt`, `slice`, `padStart`, counts
-/// characters, while `str` slicing needs byte offsets, and a slice that lands
-/// inside a multi-byte character panics rather than rounding. Converting here,
-/// once, is what keeps that from happening at each call site.
 pub fn char_byte_offset(text: &str, index: usize) -> usize {
     text.char_indices()
         .nth(index)
@@ -482,9 +399,6 @@ pub fn char_byte_offset(text: &str, index: usize) -> usize {
         .unwrap_or(text.len())
 }
 
-/// Resolve a possibly negative character index against a character count,
-/// clamped to `0..=count`, the same rule the array methods use, so `-2` is
-/// "two characters back from the end".
 pub fn normalize_char_index(index: i64, count: usize) -> usize {
     let count = count as i64;
     let resolved = if index < 0 {
@@ -495,9 +409,6 @@ pub fn normalize_char_index(index: i64, count: usize) -> usize {
     resolved as usize
 }
 
-/// Character index of the character starting at byte offset `offset`, the
-/// inverse of [`char_byte_offset`], for reporting a search result back in the
-/// units the language uses.
 pub fn char_index_at_byte(text: &str, offset: usize) -> i64 {
     char_count(&text[..offset.min(text.len())]) as i64
 }
@@ -514,11 +425,6 @@ pub fn is_trimmed(value: &str) -> bool {
     value.trim() == value
 }
 
-/// Whether lowercasing the string would leave it unchanged.
-///
-/// Stated as a round trip rather than "every character is lowercase" because
-/// case in Unicode is not a property of single characters: `ß` uppercases to
-/// `SS`, and the Turkish dotted `İ` lowercases to two code points.
 pub fn is_lowercase(value: &str) -> bool {
     value.to_lowercase() == value
 }
@@ -545,7 +451,6 @@ mod tests {
         assert!(!is_not_empty(""));
         assert!(!is_not_blank(""));
         assert!(is_not_blank("a"));
-        // Whitespace tyrus must recognize beyond the ASCII space.
         assert!(!is_not_blank("\u{00a0}\t\n"));
     }
 
@@ -563,18 +468,13 @@ mod tests {
         assert!(is_uppercase("ABC"));
         assert!(!is_uppercase("Abc"));
 
-        // `ß` is already lowercase, and uppercasing it yields `SS`, so it is
-        // not uppercase, even though it has no uppercase form of its own.
         assert!(is_lowercase("ß"));
         assert!(!is_uppercase("ß"));
         assert!(is_uppercase("SS"));
 
-        // The Turkish dotted `İ` lowercases into two code points, so it is not
-        // lowercase; it is already uppercase.
         assert!(!is_lowercase("İ"));
         assert!(is_uppercase("İ"));
 
-        // A string with no cased characters is both.
         assert!(is_lowercase("123"));
         assert!(is_uppercase("123"));
     }
@@ -650,9 +550,7 @@ mod tests {
             env_unquote("'literal ${A}'"),
             ("literal ${A}".to_string(), false)
         );
-        // Double quotes process escapes.
         assert_eq!(env_unquote("\"a\\nb\""), ("a\nb".to_string(), true));
-        // A lone quote is not a wrapper.
         assert_eq!(
             env_unquote("\"unterminated"),
             ("\"unterminated".to_string(), true)
@@ -699,7 +597,6 @@ mod tests {
             ("A".to_string(), "x".to_string(), true),
             ("B".to_string(), "${A}".to_string(), false),
         ];
-        // B is single-quoted (not interpolatable): kept literally.
         assert_eq!(env_resolve(&entries)[1], Ok("${A}".to_string()));
     }
 }

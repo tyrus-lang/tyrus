@@ -17,8 +17,6 @@ pub(crate) fn push_checker_diagnostic(
     {
         return;
     }
-    // `cannot move out of `owner`: taking ownership of field `field`` names both
-    // halves, and the access is where the two meet.
     let field_move = if message.contains("cannot move out of") {
         let mut quotes = message.split('`').skip(1).step_by(2);
         match (quotes.next(), quotes.next()) {
@@ -46,8 +44,6 @@ pub(crate) fn push_checker_diagnostic(
             }
             let reference = if message.contains("use of moved value")
                 || message.contains("use of dropped value")
-                // The offending mention is the field access in the initializer,
-                // not the field's own declaration or the literal that filled it.
                 || (message.contains("cannot move") && message.contains("out of"))
             {
                 references
@@ -67,8 +63,6 @@ pub(crate) fn push_checker_diagnostic(
                 })
         })
         .unwrap_or(0..0);
-    // `use of moved value: `order.items`` names a path, and the use is the last
-    // access to it.
     let moved_path = if message.contains("use of moved value") {
         message
             .split('`')
@@ -239,7 +233,6 @@ pub(crate) fn checker_help(
             "remove the later use of `{name}`, or move it before `drop({name})`"
         )];
     }
-    // Immutable bindings and mutable-borrow conflicts.
     if let Some(name) = name {
         if message.contains("declared `const`") || message.contains("immutable") {
             return vec![format!("declare `{name}` with `let` to allow mutation")];
@@ -253,7 +246,6 @@ pub(crate) fn checker_help(
     Vec::new()
 }
 
-/// A concrete `help:` for the most common type-checker errors.
 pub(crate) fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
     match code {
         "E3278" => Some("use `digest.sha256` for non-keyed digests or `hmac.sha256` when authenticity is required; retain `digest.md5` only for an explicitly legacy protocol".to_string()),
@@ -270,8 +262,6 @@ pub(crate) fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
                 .to_string(),
         ),
         "E0425" => Some(match subject {
-            // A namespace member: name the module and the member, never the
-            // internal binding the desugaring produced.
             Some(name)
                 if crate::module_loader::namespace_member_display(name).is_some() =>
             {
@@ -285,8 +275,6 @@ pub(crate) fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             Some(name) => format!("declare `{name}` before use, or check for a typo"),
             None => "declare the identifier before use, or check for a typo".to_string(),
         }),
-        // `subject` carries the narrowest integer type that holds the literal,
-        // and is empty when no type does.
         "E0706" => Some(match subject.filter(|name| !name.is_empty()) {
             Some(name) => {
                 format!("the narrowest type that holds this value is `{name}`; widen the type or change the value to fit")

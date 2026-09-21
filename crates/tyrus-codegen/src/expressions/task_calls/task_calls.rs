@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:task` targets: spawn, cancellation, channels, locks, and the combinators.
     pub(super) fn emit_task_fn_call(
         &mut self,
         callee: &str,
@@ -148,9 +147,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map(Some);
                 }
                 let task = &args[0];
-                // Mirrors `resolve_binding_type`'s arrow-fn special case:
-                // `expr_type_hint` never resolves a bare arrow-fn literal,
-                // so its signature has to be read off the syntax directly.
                 let task_type = match task.kind() {
                     ExprKind::ArrowFn {
                         params, ret_type, ..
@@ -172,12 +168,6 @@ impl<'ctx> Codegen<'ctx> {
                     ))
                     .map(Some);
                 };
-                // Calling an `async` function eagerly schedules it on the
-                // executor (see `tyrus_async_task_new`/`tyrus_async_task_
-                // schedule`), so invoking the task closure right here is
-                // enough to run it concurrently with the caller; `spawn`
-                // does not need its own runtime symbol, it just forwards
-                // the `Promise<T>` the closure already returns.
                 let is_fresh_arrow = matches!(task.kind(), ExprKind::ArrowFn { .. });
                 let closure = match task.kind() {
                     ExprKind::ArrowFn {
@@ -204,12 +194,6 @@ impl<'ctx> Codegen<'ctx> {
                     )?,
                 }
                 .into_struct_value();
-                // A freshly built arrow literal's environment (if it
-                // captured anything) exists only for this one call,
-                // `emit_contextual_arrow_fn` just registered its
-                // destructor as `pending_closure_drop_fn`. A `task`
-                // that instead names an existing closure value is not
-                // ours to free: it may still be referenced elsewhere.
                 let environment_drop = is_fresh_arrow
                     .then(|| self.pending_closure_drop_fn.take())
                     .flatten();

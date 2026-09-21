@@ -23,9 +23,6 @@ use zeroize::{Zeroize, Zeroizing};
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
-    /// Used only by the tests below, to release the raw byte buffers the crypto
-    /// entry points hand back. A `string` is not released this way any more:
-    /// that goes through the ownership bit.
     #[cfg_attr(not(test), allow(dead_code))]
     fn free(pointer: *mut c_void);
 }
@@ -77,8 +74,6 @@ pub extern "C" fn tyrus_crypto_clear_error() {
     LAST_CRYPTO_ERROR.with(|slot| slot.set(None));
 }
 
-/// Consumes the current thread's error and returns immutable process-lifetime storage.
-/// The generated caller may retain the pointer as an `Error.message` but must not free it.
 #[no_mangle]
 pub extern "C" fn tyrus_crypto_take_error() -> TyrusString {
     LAST_CRYPTO_ERROR.with(|slot| {
@@ -92,8 +87,6 @@ pub extern "C" fn tyrus_crypto_take_error() -> TyrusString {
 pub extern "C" fn tyrus_crypto_set_invalid_jwt_claims_error() {
     set_crypto_error(c"ERR_CRYPTO_JWT_INVALID_CLAIMS");
 }
-
-// ─── Helpers ───
 
 unsafe fn cstr_to_string(ptr: TyrusString) -> Result<String, ()> {
     if ptr.is_null() {
@@ -195,9 +188,6 @@ unsafe fn fulfill_string(promise: *mut promise::TyrusPromise, value: String) {
         );
         return;
     }
-    // The slot holds the representation, so it is sized from the type. Sizing
-    // it from a pointer left the upper eight bytes of every fulfilled string
-    // uninitialized, which the reader then took for a length.
     let slot = crypto_malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
     if slot.is_null() {
         string.release();
@@ -232,8 +222,6 @@ unsafe fn reject_promise(promise: *mut promise::TyrusPromise, message: String) {
     message.release();
 }
 
-// ─── Root exports ───
-
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_timing_safe_equal(
     a_ptr: *const u8,
@@ -250,8 +238,6 @@ pub unsafe extern "C" fn tyrus_crypto_timing_safe_equal(
     use subtle::ConstantTimeEq;
     a.ct_eq(&b).into()
 }
-
-// ─── HMAC ───
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_hmac_sha256(
@@ -325,8 +311,6 @@ pub unsafe extern "C" fn tyrus_crypto_hmac_sha512(
     write_array(output, &mac.finalize().into_bytes());
 }
 
-// ─── Digest ───
-
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_digest_sha256(
     data_ptr: *const u8,
@@ -386,8 +370,6 @@ pub unsafe extern "C" fn tyrus_crypto_digest_md5(
     h.update(data);
     write_array(output, &h.finalize());
 }
-
-// ─── Rand ───
 
 fn validate_random_bytes_length(length: usize) -> Result<(), &'static str> {
     if length > MAX_RANDOM_BYTES {
@@ -455,8 +437,6 @@ pub extern "C" fn tyrus_crypto_rand_random_int(min: i64, max: i64) -> i64 {
 pub extern "C" fn tyrus_crypto_rand_random_float() -> f64 {
     rand::random_range(0.0..1.0)
 }
-
-// ─── Cipher (AES-256-GCM) ───
 
 #[cfg(test)]
 fn encrypt_aes_gcm_raw(
@@ -683,8 +663,6 @@ pub unsafe extern "C" fn tyrus_crypto_cipher_aes_decrypt_bytes(
     };
     write_array(output, &plaintext);
 }
-
-// ─── Argon2 ───
 
 const ARGON2_PEPPER_MARKER: &[u8] = b"tyrus-pepper-v1";
 
@@ -1040,8 +1018,6 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_needs_rehash(hash_ptr: TyrusString)
         Err(()) => crypto_error!(c"ERR_CRYPTO_ARGON2_INVALID_HASH", false),
     }
 }
-
-// ─── JWT ───
 
 const MAX_JWKS_BYTES: usize = 256 * 1024;
 const MAX_JWKS_KEYS: usize = 64;
@@ -1974,8 +1950,6 @@ pub unsafe extern "C" fn tyrus_crypto_jwt_decode_unverified(token_ptr: TyrusStri
     crate::strings::alloc_string(&result)
 }
 
-// ─── DigestStream ───
-
 enum DigestStreamInner {
     Sha256(sha2::Sha256),
     Sha384(sha2::Sha384),
@@ -2088,7 +2062,6 @@ mod tests {
 
     unsafe fn take_string(value: TyrusString) -> String {
         let string = unsafe { value.as_str() }.to_owned();
-        // The test asked for it, so the test releases it.
         unsafe { value.release() };
         string
     }
@@ -2976,8 +2949,6 @@ mod tests {
                 tyrus_crypto_digest_stream_digest(stream, &mut empty);
                 assert_eq!(take_array(empty).len(), digest_length);
                 tyrus_crypto_digest_stream_free(stream);
-                // The algorithm name was allocated here, and the callee only
-                // ever borrowed it.
                 algorithm.release();
             }
 

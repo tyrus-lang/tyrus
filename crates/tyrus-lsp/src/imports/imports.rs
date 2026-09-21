@@ -1,20 +1,12 @@
-//! Auto-import source resolution and text edit construction.
-
 use super::*;
 use tyrus_core::lexer::Token;
 
-/// One `import { … } from "…";` statement found by a token scan.
 pub(super) struct ExistingImport {
     pub source: String,
-    /// `(imported, local)` pairs (equal when there is no `as` alias).
     pub specifiers: Vec<(String, String)>,
-    /// Byte range of the whole statement (including a trailing `;`).
     pub range: std::ops::Range<usize>,
 }
 
-/// Scan existing imports straight from tokens, so they are still found while the
-/// rest of the file is mid-edit and does not parse, the case where relying on
-/// the AST would miss them and produce a duplicate import.
 pub(super) fn scan_imports(source: &str) -> Vec<ExistingImport> {
     let tokens = tyrus_core::lexer::lex_spanned(source).unwrap_or_default();
     let mut imports = Vec::new();
@@ -86,7 +78,6 @@ pub(super) fn scan_imports(source: &str) -> Vec<ExistingImport> {
     imports
 }
 
-/// Local names that are already imported anywhere in the file.
 pub(super) fn imported_names(source: &str) -> std::collections::HashSet<String> {
     scan_imports(source)
         .into_iter()
@@ -107,8 +98,6 @@ pub(super) fn import_source_for_export(
 }
 
 pub(super) fn auto_import_edit(source: &str, module: &str, name: &str) -> Option<TextEdit> {
-    // Already imported (same module): nothing to add, avoids a duplicate import
-    // even when the file does not currently parse.
     let imports = scan_imports(source);
     if imports.iter().any(|import| {
         import.source == module && import.specifiers.iter().any(|(_, local)| local == name)

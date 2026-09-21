@@ -1,5 +1,3 @@
-//! Native search and selection algorithms exposed by `tyrus:algorithm`.
-
 use crate::TyrusArray;
 use std::ffi::c_void;
 use std::ptr;

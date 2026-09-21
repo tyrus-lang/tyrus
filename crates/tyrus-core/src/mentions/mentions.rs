@@ -1,26 +1,7 @@
-//! Every name an AST node mentions.
-//!
-//! Two passes need the same question answered, "does this piece of code name
-//! `x` anywhere inside it?", and both are unsound if the answer is ever a
-//! false negative. The non-lexical lifetimes in [`crate::borrow_checker`] end a
-//! borrow at its borrower's last mention, so a missed mention releases a live
-//! borrow. The push fusion in [`crate::array_literal_fusion`] moves element
-//! expressions ahead of the array they are pushed into, so a missed mention
-//! moves a read of the array to before the array exists.
-//!
-//! # Why the walk has no wildcard arm
-//!
-//! Because of the direction of that risk. Counting something that is not a use
-//! costs an opportunity; missing one is a miscompile. So every variant of
-//! `ExprKind` and `StmtKind` is matched explicitly, with no `_ =>`, and a node
-//! added to the AST breaks this file until somebody decides whether it can
-//! mention a name.
-
 use crate::ast::{
     Expr, ExprKind, MatchPattern, OnFailHandler, Param, Stmt, StmtKind, TemplatePart,
 };
 
-/// Whether `expr` names `name` anywhere inside it, closure bodies included.
 pub(crate) fn expr_mentions(expr: &Expr, name: &str) -> bool {
     let mut found = false;
     mention_expr(expr, &mut |mentioned| {
@@ -44,11 +25,6 @@ pub(crate) fn mention_stmt(stmt: &Stmt, visit: &mut dyn FnMut(&str)) {
             if let Some(value) = value {
                 mention_expr(value, visit);
             }
-            // The `onfail` handler is code that runs when the initializer
-            // fails, so it mentions whatever it names. Spelled out rather than
-            // swallowed by `..` on purpose: exhaustive *variants* say nothing
-            // about a *field* added later, and this one arrived exactly that
-            // way.
             if let Some(onfail) = onfail {
                 match &onfail.handler {
                     OnFailHandler::Expr(expr) => mention_expr(expr, visit),
@@ -86,9 +62,6 @@ pub(crate) fn mention_stmt(stmt: &Stmt, visit: &mut dyn FnMut(&str)) {
             }
         }
         StmtKind::Continue => {}
-        // A deferred block runs on the way out of the scope, so a name it uses
-        // is live all the way to the closing brace, the one shape where a
-        // mention deliberately reaches further than where it is written.
         StmtKind::Defer { body, .. } => mention_stmts(body, visit),
         StmtKind::Throw(value) | StmtKind::Expr(value) => mention_expr(value, visit),
         StmtKind::TryCatch {
@@ -191,10 +164,6 @@ pub(crate) fn mention_pattern(pattern: &MatchPattern, visit: &mut dyn FnMut(&str
                 mention_pattern(pattern, visit);
             }
         }
-        // The enum's own name is counted too. It names a type rather than a
-        // value, so this can only over-count, which is the safe direction here
-        // and cheaper than reasoning about whether a binding could ever shadow
-        // it.
         MatchPattern::EnumVariant {
             enum_name,
             binding,
@@ -248,8 +217,6 @@ pub(crate) fn mention_expr(expr: &Expr, visit: &mut dyn FnMut(&str)) {
     match expr.kind() {
         ExprKind::Ident(name) => visit(name),
         ExprKind::Borrow { name, .. } => visit(name),
-        // The callee is a name in source, so a borrowing binding holding a
-        // function value is mentioned by being called.
         ExprKind::FnCall { callee, args, .. } => {
             visit(callee);
             for arg in args {
@@ -343,9 +310,6 @@ pub(crate) fn mention_expr(expr: &Expr, visit: &mut dyn FnMut(&str)) {
                 }
             }
         }
-        // A closure body is where a borrow is most easily kept alive past the
-        // statement that created the closure, so the body counts as a mention
-        // of everything it captures.
         ExprKind::ArrowFn { params, body, .. } => {
             mention_params(params, visit);
             mention_stmts(body, visit);

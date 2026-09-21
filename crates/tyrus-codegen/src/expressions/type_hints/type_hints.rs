@@ -6,17 +6,6 @@ mod fn_call_hints;
 mod method_call_hints;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The type of the value an expression will actually produce.
-    ///
-    /// Not the same as the declared type once a narrowing has unwrapped it:
-    /// inside `if (inner.items)` the emitted value is the `string[]`, while the
-    /// declaration still says `string[]?`. Reading the declared type there asked
-    /// for a member of an optional, so neither `inner.items.length` nor
-    /// `inner.tag.toUpperCase()` compiled at all, at any nesting depth.
-    ///
-    /// Narrowing is applied here, at the single place every consumer goes
-    /// through, rather than at each of the twenty-odd sites that ask a receiver
-    /// for its type: fixing them one at a time is how half of them stay broken.
     pub(crate) fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         let declared = self.declared_expr_type_hint(expr)?;
         let Type::Optional(inner) = transparent_codegen_type(&declared) else {
@@ -29,12 +18,6 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(crate) fn declared_expr_type_hint(&self, expr: &Expr) -> Option<Type> {
-        // `fetch.get(url)` is the same call as `fetch(url)` with the method
-        // already chosen, so it answers with the same type, read from the same
-        // declaration rather than repeated here. The name matched is the import
-        // target: by the time an expression reaches code generation the module
-        // loader has rewritten `fetch`, so a program's own local of that name
-        // never becomes this.
         if let ExprKind::MethodCall { object, method, .. } = expr.kind() {
             if matches!(object.kind(), ExprKind::Ident(name) if name == "__tyrus_http_fetch")
                 && tyrus_core::http_body::fetch_verb_method(method).is_some()
@@ -70,11 +53,6 @@ impl<'ctx> Codegen<'ctx> {
                 };
             }
         }
-        // What a response answers with. Every consumer asks here: the renderer,
-        // which printed `ok()` as `1` without it because an `i1` with no type
-        // behind it is just a small integer, and the reader of a `string?`,
-        // which took the box `header()` returns and read the pointer itself as
-        // the string, printing whatever followed it in memory.
         if let ExprKind::MethodCall {
             object,
             method,
@@ -103,7 +81,6 @@ impl<'ctx> Codegen<'ctx> {
                 };
             }
         }
-        // Every `styleText` syntax produces a `string`.
         let is_style_text = |name: &str| name == "styleText" && self.load_var(name).is_none();
         if matches!(
             tyrus_core::style_text::as_style_text(expr, &is_style_text),
@@ -111,7 +88,6 @@ impl<'ctx> Codegen<'ctx> {
         ) {
             return Some(Type::Str);
         }
-        // `figlet(text, "font"?)` produces a `string`.
         let is_figlet = |name: &str| name == "figlet" && self.load_var(name).is_none();
         if matches!(
             tyrus_core::figlet::as_figlet(expr, &is_figlet),
@@ -131,12 +107,6 @@ impl<'ctx> Codegen<'ctx> {
             ..
         } = expr
         {
-            // `Type.fromJson(text)` produces a `Result`. Without this the hint
-            // says nothing, and a caller that expects a `Result` wraps the
-            // value in a second `Result` layer: the tag then reads as success
-            // whatever happened, and the payload is read as the success type
-            // while it actually holds the inner union. That is a crash on the
-            // first string field, not a wrong value.
             if method == "fromJson" {
                 if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if self.declared_interfaces.contains_key(type_name.as_str()) {
@@ -147,9 +117,6 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
-            // Enum variant constructor: `EnumName.Variant(args)` produces the
-            // enum itself. This mirrors the dispatch in `emit_expr`, so the
-            // hint stays in step with what is actually emitted.
             if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                 if let Some(enum_info) = self.enums.get(type_name) {
                     if enum_info.members.iter().any(|(member, _)| member == method) {
@@ -179,7 +146,6 @@ impl<'ctx> Codegen<'ctx> {
                             });
                     }
                     "withCapacity" => {
-                        // Element type comes from the annotation context, not here.
                         return None;
                     }
                     _ => {}
@@ -284,9 +250,6 @@ impl<'ctx> Codegen<'ctx> {
                     _ => {}
                 }
             }
-            // `console.log`/`error`/`warn` return `void`, so a concise arrow
-            // body like `() => console.log(x)` has an inferable return type
-            // even though the call itself produces no value to type-hint from.
             if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "console")
                 && self.load_var("console").is_none()
                 && matches!(method.as_str(), "log" | "error" | "warn")
@@ -304,11 +267,6 @@ impl<'ctx> Codegen<'ctx> {
                     _ => {}
                 }
             }
-            // An extension method (`interface R at T { ... }`) lowers to a
-            // plain function call, so the call's type is that function's
-            // return type. Without this the call had no type at all: printing
-            // one directly rendered a `boolean` result as `1`, while assigning
-            // it to an annotated binding first printed `true`.
             if let Some(ty) = self.extension_method_return_type(object, method) {
                 return Some(ty);
             }
@@ -329,7 +287,6 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Result { success, .. } => Some(*success),
                 _ => None,
             }),
-            // The result of calling a function value is its return type.
             ExprKind::CallValue { callee, .. } => match self.expr_type_hint(callee) {
                 Some(Type::Function { ret, .. }) => Some(*ret),
                 _ => None,
@@ -356,7 +313,6 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
                         return Some(ty);
                     }
-                    // Enum member lowers to the enum's underlying representation.
                     if let Some(enum_info) = self.enums.get(type_name) {
                         if enum_info.members.iter().any(|(member, _)| member == field) {
                             return Some(enum_info.repr.clone());
@@ -367,8 +323,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.field_type_on(&object_type, field)
             }
             ExprKind::OptionalFieldAccess { object, field } => {
-                // `receiver?.field` yields `T?` where `T` is the field's type on
-                // the present receiver.
                 let Type::Optional(inner) = self.expr_type_hint(object)? else {
                     return None;
                 };
@@ -416,20 +370,16 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 })
                 .or_else(|| self.async_prescan_types.get(name).cloned())
-                .or_else(|| {
-                    // Crypto namespace identifiers are resolved by name.
-                    match name.as_str() {
-                        "digest" => Some(Type::Named("DigestNamespace".to_string())),
-                        "hmac" => Some(Type::Named("HmacNamespace".to_string())),
-                        "cipher" => Some(Type::Named("CipherNamespace".to_string())),
-                        "rand" => Some(Type::Named("RandNamespace".to_string())),
-                        "argon2" => Some(Type::Named("Argon2Namespace".to_string())),
-                        "jwt" => Some(Type::Named("JwtNamespace".to_string())),
-                        _ => None,
-                    }
+                .or_else(|| match name.as_str() {
+                    "digest" => Some(Type::Named("DigestNamespace".to_string())),
+                    "hmac" => Some(Type::Named("HmacNamespace".to_string())),
+                    "cipher" => Some(Type::Named("CipherNamespace".to_string())),
+                    "rand" => Some(Type::Named("RandNamespace".to_string())),
+                    "argon2" => Some(Type::Named("Argon2Namespace".to_string())),
+                    "jwt" => Some(Type::Named("JwtNamespace".to_string())),
+                    _ => None,
                 })
                 .or_else(|| {
-                    // A named function used as a value has its declared type.
                     self.fn_signatures
                         .get(name)
                         .map(|(params, ret)| Type::Function {
@@ -463,27 +413,23 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::BoolLit(_) | ExprKind::Not(_) => Some(Type::Bool),
             ExprKind::Typeof(_) => Some(Type::Str),
             ExprKind::FnCall { .. } => self.declared_fn_call_type_hint(expr),
-            ExprKind::BinOp { op, left, right } => {
-                // Comparisons and `in`/`instanceof`-style operators yield a
-                // boolean; `??` yields the non-optional inner type.
-                match op {
-                    BinOp::Gt
-                    | BinOp::Lt
-                    | BinOp::Gte
-                    | BinOp::Lte
-                    | BinOp::Eq
-                    | BinOp::Neq
-                    | BinOp::And
-                    | BinOp::Or => Some(Type::Bool),
-                    BinOp::NullCoalesce => match self.expr_type_hint(left) {
-                        Some(Type::Optional(inner)) => Some(*inner),
-                        other => other.or_else(|| self.expr_type_hint(right)),
-                    },
-                    _ => self
-                        .expr_type_hint(left)
-                        .or_else(|| self.expr_type_hint(right)),
-                }
-            }
+            ExprKind::BinOp { op, left, right } => match op {
+                BinOp::Gt
+                | BinOp::Lt
+                | BinOp::Gte
+                | BinOp::Lte
+                | BinOp::Eq
+                | BinOp::Neq
+                | BinOp::And
+                | BinOp::Or => Some(Type::Bool),
+                BinOp::NullCoalesce => match self.expr_type_hint(left) {
+                    Some(Type::Optional(inner)) => Some(*inner),
+                    other => other.or_else(|| self.expr_type_hint(right)),
+                },
+                _ => self
+                    .expr_type_hint(left)
+                    .or_else(|| self.expr_type_hint(right)),
+            },
             ExprKind::Pipeline { left, right } => {
                 if tyrus_core::ast::contains_outer_topic(right) {
                     self.expr_type_hint(right)
@@ -511,10 +457,6 @@ impl<'ctx> Codegen<'ctx> {
             | ExprKind::PostfixDecr(inner) => self.expr_type_hint(inner),
             ExprKind::Ternary { then_expr, .. } => self.expr_type_hint(then_expr),
             ExprKind::TypeAssert { ty, .. } => Some(ty.clone()),
-            // `as const` gives the expression a type of its own, literal types,
-            // and a fixed-length tuple for an array literal. The hint has to come
-            // from the same rule the checker used, or codegen would lay the value
-            // out as the untouched inner expression instead.
             ExprKind::ConstAssert(inner) => {
                 Some(tyrus_core::type_checker::const_assertion_type(inner))
             }
@@ -541,11 +483,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// The type a `loop` expression produces: the first `break value`'s type at
-    /// the loop's own break level, or `None` when the loop is value-less. The
-    /// type checker has already rejected mixed value/value-less breaks, so the
-    /// first one found decides. Nested loops, switches and arrow functions own
-    /// their breaks, so they are not descended into.
     pub(super) fn loop_value_type_hint(&self, body: &[Stmt]) -> Option<Type> {
         for statement in body {
             match statement.kind() {

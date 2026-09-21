@@ -1,17 +1,3 @@
-//! Native Centroid Tree runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! `adj_data` must point to `adj_length` readable `TyrusArray` rows: row `i`
-//! holds the neighbors of vertex `i` (an undirected tree). The `CentroidTree`
-//! handle is built with an iterative decomposition (per-component subtree
-//! sizes, centroid search, chain removal); vertex `0` roots the first
-//! component. `parent_of` writes the centroid-tree parent of a vertex into
-//! `output` and returns whether it has one (the global centroid root has
-//! none); `depth` returns the depth of a vertex in the centroid tree. The
-//! handle is heap-allocated and owned by the caller, which releases it through
-//! `tyrus_centroid_free`.
-
 use std::ffi::CString;
 
 use crate::tyrus_panic;
@@ -25,19 +11,11 @@ fn panic_out_of_bounds(what: &str) -> ! {
     unsafe { tyrus_panic(message.as_ptr()) }
 }
 
-/// Opaque centroid-tree handle shared with generated code through a raw
-/// pointer.
-///
-/// `parent[v]` is the centroid-tree parent of `v` (`None` for the global
-/// centroid root); `depth[v]` is its depth in the centroid tree (root depth
-/// 0). Every vertex of the input tree is a node of the centroid tree, so the
-/// decomposition has exactly one centroid per component.
 pub struct TyrusCentroidTree {
     parent: Vec<Option<usize>>,
     depth: Vec<usize>,
 }
 
-/// Builds the centroid decomposition of `adjacency` into a centroid tree.
 fn build(adjacency: &[Vec<usize>]) -> TyrusCentroidTree {
     let n = adjacency.len();
     let mut size = vec![0usize; n];
@@ -45,16 +23,12 @@ fn build(adjacency: &[Vec<usize>]) -> TyrusCentroidTree {
     let mut parent = vec![None; n];
     let mut depth = vec![0usize; n];
 
-    // Each entry is a component (a `start` vertex) plus the centroid that
-    // spawned it; the initial component holds the whole tree.
     let mut stack = vec![(0usize, None::<usize>)];
     while let Some((start, parent_centroid)) = stack.pop() {
         if removed[start] {
             continue;
         }
 
-        // Iterative DFS sizing the component rooted at `start`, with an
-        // explicit `processed` flag to simulate post-order.
         let mut dfs_stack = vec![(start, None::<usize>, false)];
         while let Some((u, p, processed)) = dfs_stack.pop() {
             if processed {
@@ -74,8 +48,6 @@ fn build(adjacency: &[Vec<usize>]) -> TyrusCentroidTree {
             }
         }
 
-        // Centroid search: walk down from `start` into the child whose
-        // subtree is larger than half the component.
         let total = size[start];
         let mut centroid = start;
         let mut p = None;
@@ -102,8 +74,6 @@ fn build(adjacency: &[Vec<usize>]) -> TyrusCentroidTree {
             depth[centroid] = depth[pc] + 1;
         }
 
-        // Removing the centroid splits the component; every remaining
-        // neighbor starts a child component of `centroid`.
         for &v in &adjacency[centroid] {
             if !removed[v] {
                 stack.push((v, Some(centroid)));
@@ -114,8 +84,6 @@ fn build(adjacency: &[Vec<usize>]) -> TyrusCentroidTree {
     TyrusCentroidTree { parent, depth }
 }
 
-/// Builds the centroid decomposition of the tree described by `adj_data` (a
-/// row per vertex). Returns a heap-allocated handle the caller owns.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_centroid_new(
     adj_data: *const TyrusArray,
@@ -136,8 +104,6 @@ pub unsafe extern "C" fn tyrus_centroid_new(
     Box::into_raw(Box::new(build(&adjacency)))
 }
 
-/// Writes the centroid-tree parent of vertex `v` to `output` and returns
-/// whether `v` has one. The global centroid root has no parent.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_centroid_parent_of(
     ct: *const TyrusCentroidTree,
@@ -159,7 +125,6 @@ pub unsafe extern "C" fn tyrus_centroid_parent_of(
     }
 }
 
-/// Returns the depth of vertex `v` in the centroid tree (root depth 0).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_centroid_depth(ct: *const TyrusCentroidTree, v: usize) -> usize {
     let ct = &*ct;
@@ -169,7 +134,6 @@ pub unsafe extern "C" fn tyrus_centroid_depth(ct: *const TyrusCentroidTree, v: u
     ct.depth[v]
 }
 
-/// Frees the centroid-tree handle and all of its allocations.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_centroid_free(ct: *mut TyrusCentroidTree) {
     if !ct.is_null() {
@@ -190,8 +154,6 @@ mod tests {
         if ct.parent.len() != n || ct.depth.len() != n {
             return false;
         }
-        // Exactly one vertex has no parent (the global centroid), and every
-        // non-root depth is parent depth + 1.
         let mut roots = 0;
         for v in 0..n {
             match ct.parent[v] {
@@ -217,9 +179,6 @@ mod tests {
             vec![4],
         ];
         let ct = centroid_of(&tree);
-        // The centroid of the whole path, walking down from vertex 0, is
-        // vertex 2 (child 3 has subtree 3, which is not greater than 6/2).
-        // Removing it splits the path into {0,1} and {3,4,5}.
         assert_eq!(ct.parent[2], None);
         assert_eq!(ct.depth[2], 0);
         assert_eq!(ct.parent[1], Some(2));
@@ -237,7 +196,6 @@ mod tests {
     fn star_tree_decomposition() {
         let tree = vec![vec![1, 2, 3], vec![0], vec![0], vec![0]];
         let ct = centroid_of(&tree);
-        // The center is the unique centroid; every leaf is a direct child.
         assert_eq!(ct.parent[0], None);
         assert_eq!(ct.parent[1], Some(0));
         assert_eq!(ct.parent[2], Some(0));

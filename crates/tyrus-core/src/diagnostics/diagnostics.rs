@@ -1,5 +1,3 @@
-//! Stable metadata for public compiler diagnostic codes.
-
 #[path = "codes/codes.rs"]
 mod codes;
 

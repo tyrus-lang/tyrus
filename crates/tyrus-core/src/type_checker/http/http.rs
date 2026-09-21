@@ -27,14 +27,6 @@ impl TypeChecker {
         self.is_supported_http_interface(name, HttpSchemaUse::Write, &mut HashSet::new())
     }
 
-    /// Whether a schema can be used at all.
-    ///
-    /// This asks the same question `http_schema_rejection` answers, and it asks
-    /// it *through* that function on purpose. The two used to be separate walks
-    /// over the same rule, one deciding and one explaining, and they drifted:
-    /// a field type accepted by the explaining walk was still refused by the
-    /// deciding one, with a message about the interface as a whole. One rule,
-    /// one walk.
     pub(super) fn is_supported_http_interface(
         &self,
         name: &str,
@@ -45,13 +37,6 @@ impl TypeChecker {
             .is_none()
     }
 
-    /// Why a schema cannot be used, named at the field that makes it so.
-    ///
-    /// The refusal used to say only that the interface was "not supported",
-    /// pointing at its name, with a `help:` about converting numbers that had
-    /// nothing to do with the cause. For an interface of a dozen fields that
-    /// left the reader to guess which one, and reading the rule from the
-    /// compiler source was the only way to find out.
     pub(super) fn http_schema_rejection(
         &self,
         name: &str,
@@ -67,11 +52,6 @@ impl TypeChecker {
         }
         let Some(fields) = self.interfaces.get(name) else {
             visiting.remove(name);
-            // Not "is not an interface": it may well be one, declared in
-            // another file and not imported here. A schema's field types have
-            // to be visible where the route is declared, because that is where
-            // the reader and the writer for them are generated, and saying the
-            // type does not exist sends the reader looking for the wrong thing.
             return Some((
                 path.to_string(),
                 format!(
@@ -138,10 +118,6 @@ impl TypeChecker {
                     "an optional field of a request schema must hold a single scalar".to_string(),
                 )
             }),
-            // A discriminated union goes out as the object its live variant is,
-            // and comes back in by the discriminant choosing the variant. A
-            // discriminant naming no declared variant is refused rather than
-            // guessed at, which is what writing it on the wire is for.
             Type::Union(variants) => {
                 if !crate::automatic_data_methods::is_discriminated_union(variants) {
                     return Some((
@@ -174,18 +150,6 @@ impl TypeChecker {
         }
     }
 
-    /// The scalar an enum travels as on the wire, when it can travel at all.
-    ///
-    /// An enum value *is* its declared value, so that is what crosses the wire:
-    /// a member declared `"admin"` is the JSON string `"admin"`, and one
-    /// declared `0` is the number `0`. Nothing maps a number to its member name
-    /// on the way out, because then the value in the program and the value on
-    /// the wire would be two different things, and only one of them would be
-    /// what a `switch` in the program compares against.
-    ///
-    /// An enum with tuple or struct payloads has no single scalar to be, which
-    /// is why it is refused here: that is the discriminated-union case, and it
-    /// needs a shape on the wire that says which variant it carries.
     pub(crate) fn http_schema_enum_repr(&self, name: &str) -> Option<&Type> {
         let info = self.enums.get(name)?;
         if info.is_algebraic {
@@ -194,9 +158,6 @@ impl TypeChecker {
         is_supported_http_scalar_type(&info.repr).then_some(&info.repr)
     }
 
-    /// A WebSocket route's `config`. Only `rateLimit` applies: an upgrade has no
-    /// body for a `bodyLimit` to bound, and its messages are bounded by
-    /// `maxMessageBytes` instead.
     pub(super) fn check_http_websocket_config(&mut self, value: &Expr) {
         let ExprKind::ObjectLit(fields) = value.kind() else {
             self.check_expr(value);
@@ -222,11 +183,6 @@ impl TypeChecker {
         }
     }
 
-    /// `app.docs({ path?, title?, version?, description?, preHandler? })`.
-    ///
-    /// Opt-in: the OpenAPI document and its page exist only once a program calls
-    /// this, so nothing about an API is published that the program did not ask
-    /// to publish. `preHandler` guards every path it adds.
     pub(super) fn check_http_docs(&mut self, args: &[Expr]) {
         if args.len() > 1 {
             self.error(
@@ -270,11 +226,6 @@ impl TypeChecker {
         }
     }
 
-    /// `auth: { bearer?, bearerFormat?, apiKey?, oauth2? }` in `app.docs()`.
-    ///
-    /// The document is built during compilation, so every value is a literal,
-    /// like the durations of `listen` options. A scheme is what gives the page
-    /// its Authorize button, and an `auth` that names none describes nothing.
     pub(super) fn check_http_docs_auth(&mut self, value: &Expr) {
         let ExprKind::ObjectLit(fields) = value.kind() else {
             self.check_expr(value);
@@ -378,8 +329,6 @@ impl TypeChecker {
         }
     }
 
-    /// One scheme object of `auth`: literal string fields, `scopes` a literal
-    /// array of strings, the required ones present and nothing else.
     pub(super) fn check_http_docs_auth_object(
         &mut self,
         scheme: &str,
@@ -436,12 +385,6 @@ impl TypeChecker {
         }
     }
 
-    /// `app.ws(path, { handler, origins?, subprotocols?, maxMessageBytes? })`.
-    ///
-    /// A WebSocket route reads no request schema and sends no reply: it hands
-    /// the upgraded socket to its handler, and the connection is over when the
-    /// handler's Promise settles. So the handler has exactly one shape,
-    /// `(socket: WebSocket) => Promise<void>`.
     pub(super) fn check_http_websocket_route(&mut self, args: &[Expr]) {
         if !self.interfaces.contains_key("WebSocket") {
             self.error(
@@ -530,10 +473,6 @@ impl TypeChecker {
                 }
             }
         }
-        // The same named, synchronous `HttpRequest` callbacks an HTTP route
-        // takes, run against the upgrade request before it is accepted: the
-        // one place a socket route can read cookies and headers to decide who
-        // may connect.
         if let Some(pre_handlers) = pre_handlers {
             self.check_http_route_pre_handlers(pre_handlers);
         }
@@ -605,9 +544,6 @@ impl TypeChecker {
                                 contract.params_schema = Some(name.clone());
                             }
                         }
-                        // `body: TextBody` and `body: BytesBody` hand the
-                        // handler the text or the bytes themselves rather than
-                        // an object, which is the whole of what those two names are for.
                         let schema = match &schema {
                             Type::Named(name) => {
                                 crate::http_body::request_channel_type(field, name)
@@ -662,10 +598,6 @@ impl TypeChecker {
         self.check_http_route_handler(handler, &contract);
     }
 
-    /// A route pre-handler is deliberately a named, synchronous function. The
-    /// router stores a static table of native callbacks, so accepting closures,
-    /// arbitrary function values, or promises here would either lose captured
-    /// state or make the request path depend on allocation and scheduling.
     pub(super) fn check_http_route_pre_handlers(&mut self, value: &Expr) {
         let ExprKind::ArrayLit(pre_handlers) = value.kind() else {
             self.check_expr(value);
@@ -705,9 +637,6 @@ impl TypeChecker {
         }
     }
 
-    /// Type-checks the route `config` object (`bodyLimit`, `rateLimit`). This is
-    /// the contract only: the fields are validated for shape and type but do not
-    /// yet affect the runtime.
     pub(super) fn check_http_route_config(&mut self, value: &Expr) {
         let Expr {
             kind: ExprKind::ObjectLit(fields),
@@ -742,8 +671,6 @@ impl TypeChecker {
         }
     }
 
-    /// `subject` names where the limit was written, so the same check serves
-    /// a route's `config` and the `app.rateLimit(...)` that covers every route.
     pub(super) fn check_http_rate_limit(&mut self, value: &Expr, subject: &str) {
         let Expr {
             kind: ExprKind::ObjectLit(fields),
@@ -751,10 +678,6 @@ impl TypeChecker {
         } = value
         else {
             self.check_expr(value);
-            // Why a literal and not a value: `timeWindow` is written as text
-            // (`"1 minute"`) and read during compilation, so the runtime never
-            // carries a second parser that could disagree with the checker. The
-            // same rule applies to `bodyLimit` and to a route's own limit.
             self.error_at_with_help(
                 "E0308",
                 format!("{subject} `rateLimit` must be written out here, not passed as a value"),
@@ -853,9 +776,6 @@ impl TypeChecker {
         }
     }
 
-    /// Accepts any integer-typed value (literal or concrete `i32`/`u32`/`usize`/…).
-    /// The rate-limit `max` count is commonly written as a plain literal, so a
-    /// strict `u32` annotation would be too rigid.
     pub(super) fn require_http_config_integer(&mut self, field: &str, actual: &ValueType) {
         let is_integer = matches!(
             actual,
@@ -871,8 +791,6 @@ impl TypeChecker {
         }
     }
 
-    /// `bodyLimit` is a string literal like `"5mb"`, `"512kib"`, or `"off"`. The
-    /// format is validated at compile time and lowered to a byte count by codegen.
     pub(super) fn check_http_config_body_limit(&mut self, value: &Expr) {
         let Expr {
             kind: ExprKind::StrLit(text),
@@ -897,7 +815,6 @@ impl TypeChecker {
         }
     }
 
-    /// `timeWindow` is a string literal like `"1m"`, `"30s"`, or `"10 seconds"`.
     pub(super) fn check_http_config_time_window_in(&mut self, value: &Expr, subject: &str) {
         let Expr {
             kind: ExprKind::StrLit(text),
@@ -985,13 +902,6 @@ impl TypeChecker {
         }
     }
 
-    /// `response.json<T>()`.
-    ///
-    /// The type argument is required and has to name a data interface: the
-    /// decoder builds a reader from that interface's fields, so there is
-    /// nothing to read a document against without one. The result is the same
-    /// `Result<T, JsonError>` a `T.fromJson(text)` produces, because it is the
-    /// same reader; a caller that already handles one handles the other.
     pub(super) fn check_http_client_response_json(
         &mut self,
         type_args: &[Type],
@@ -1042,8 +952,6 @@ impl TypeChecker {
             );
             return ValueType::Error;
         }
-        // The same question `T.fromJson(...)` asks, asked through the same
-        // function: one reader, one rule about what it can read.
         if !crate::automatic_data_methods::supports_json(
             &Type::Named(name.to_string()),
             &self.interfaces,
@@ -1091,25 +999,14 @@ impl TypeChecker {
             params: vec![request_ty.clone()],
             ret: Box::new(response_ty),
         };
-        // Anchor handler diagnostics on the handler itself: a named handler
-        // resolves to its `handler: name` reference; an inline handler falls
-        // back to the `handler` key.
         let handler_subject: &str = match handler.kind() {
             ExprKind::Ident(name) => name,
             _ => "handler",
         };
-        // The arity is decided before the handler is checked against anything.
-        // A handler that takes only a request answers by returning, which the
-        // language no longer has a way to do, so checking it against that shape
-        // would report every way it fails to be a thing that does not exist,
-        // ahead of the one message that says so.
         if self.takes_only_a_request(handler) {
             self.refuse_direct_http_route_handler(handler, handler_subject, contract);
             return;
         }
-        // The server calls a handler with no `catch` around it, so an error
-        // that leaves one has nowhere to go. The generic refusal would say to
-        // declare the effect on a type the route owns, which no program can do.
         let effects = self.expression_function_effects(handler);
         if !effects.is_empty() {
             let thrown = effects
@@ -1152,8 +1049,6 @@ impl TypeChecker {
             ExprKind::Ident(_) => self.check_expr(handler),
             _ => self.check_expr_as(handler, &declaring(&reply_expected)),
         };
-        // The same shape recognized from the type alone, for a handler whose
-        // arity this file cannot see.
         if self.is_assignable(&direct_expected, &actual)
             || self.is_legacy_http_schema_handler(&actual)
         {
@@ -1169,12 +1064,6 @@ impl TypeChecker {
             self.check_http_reply_flow(handler);
             return;
         }
-        // A handler declared in another module names its request type there.
-        // This file resolves the route against the handler's own signature, so
-        // a type it cannot see makes the parameter unresolvable and the
-        // comparison fail for a reason that has nothing to do with the shape
-        // the message describes. Naming the type is what makes the error
-        // actionable: the fix is one import, not a rewritten handler.
         if let Some(unresolved) = self.unresolved_http_handler_type(&actual) {
             self.error(
                 "E3110",
@@ -1192,8 +1081,6 @@ impl TypeChecker {
         );
     }
 
-    /// The first type named in a handler's signature that this module cannot
-    /// resolve, if any. See the call site.
     pub(super) fn unresolved_http_handler_type(&self, actual: &ValueType) -> Option<String> {
         let ValueType::Known(Type::Function { params, ret }) = actual else {
             return None;
@@ -1236,17 +1123,6 @@ impl TypeChecker {
         request_matches && reply_matches && return_matches
     }
 
-    /// Whether a handler's declared `HttpReply<T>` describes this route's
-    /// responses.
-    ///
-    /// The route builds its expectation as a map from status to schema, which
-    /// is what an inline handler infers and therefore matches exactly. A named
-    /// handler writes its own annotation, and what it can write there is the
-    /// schema itself, or the union of the schemas when the route declares more
-    /// than one status: there is no way to spell the status map in source. So a
-    /// route with `response: { 200: User, 404: ApiError }` accepted an inline
-    /// handler and rejected the identical named one, which ruled out the whole
-    /// controller-per-module arrangement for any route with an error response.
     pub(super) fn http_reply_parameter_matches(&self, expected: &Type, actual: &Type) -> bool {
         if self.is_assignable(expected, &ValueType::Known(actual.clone())) {
             return true;
@@ -1270,29 +1146,16 @@ impl TypeChecker {
                 .collect::<Vec<_>>(),
             single => vec![single.clone()],
         };
-        // Order is not part of the contract: `A | B` and `B | A` name the same
-        // set of responses, and so does a route that lists 404 before 200.
         declared.iter().all(|ty| written.contains(ty))
             && written.iter().all(|ty| declared.contains(ty))
     }
 
-    /// Says what the handler has to become, on the handler itself.
-    ///
-    /// The range used to be the whole `app.get(...)` call, because the subject
-    /// was the word `handler` and an inline arrow has no such token to resolve
-    /// against; a caret a hundred and fifty characters wide says nothing about
-    /// where to type. The status in the `help:` is the route's own when it
-    /// declares exactly one, since that is the value the rewritten line needs
-    /// and the route already knows it.
     pub(super) fn refuse_direct_http_route_handler(
         &mut self,
         handler: &Expr,
         handler_subject: &str,
         contract: &HttpRouteContract,
     ) {
-        // Read from the registered enum rather than from a table of its own: a
-        // second copy of the status names is a second thing to keep in step
-        // with the first, and this file has been bitten by exactly that.
         let status = match contract.responses.as_slice() {
             [(status, _)] => self
                 .enums
@@ -1358,13 +1221,6 @@ impl TypeChecker {
         }
     }
 
-    /// Checks `listen(port)` and `listen(port, options)`.
-    ///
-    /// The option values that are written as human-readable strings are parsed
-    /// here rather than at run time, the same way `bodyLimit` and
-    /// `rateLimit.timeWindow` are: a malformed duration is a typo, and a typo
-    /// belongs in a compiler error rather than in a server that starts without
-    /// the limit the program asked for.
     pub(super) fn check_http_listen(&mut self, args: &[Expr]) {
         let ([port] | [port, _]) = args else {
             self.error(
@@ -1388,9 +1244,6 @@ impl TypeChecker {
                 expression_subject(port),
             );
         }
-        // A literal outside the port range can only ever fail, so it fails now
-        // rather than at run time. A port computed at run time is still checked
-        // by the runtime, which reports it as `ERR_HTTP_LISTEN`.
         if let ExprKind::IntLit(value) = port.kind() {
             if !(0..=65535).contains(value) {
                 self.error_at_with_help(
@@ -1417,16 +1270,6 @@ impl TypeChecker {
             self.check_expr(options);
             return;
         }
-        // `rateLimit` and `tls` each carry a named type of their own, so a file
-        // that writes one of those literals without importing the type would
-        // otherwise fail as a plain mismatch against `ServerOptions`, which
-        // names neither the field nor the missing import. Reporting the missing
-        // type here also gives the editor the import code action it already
-        // offers for `E0412`.
-        // `rateLimit` is deliberately absent: it is no longer a `listen` option,
-        // and telling its reader to import a type would send them further from
-        // the fix rather than toward it. The migration diagnostic below names
-        // where the limit goes instead.
         for (field, named) in [("tls", "TlsOptions")] {
             if self.http_listen_options_field(options, field).is_some()
                 && !self.interfaces.contains_key(named)
@@ -1447,11 +1290,6 @@ impl TypeChecker {
         }
         let expected = Type::Named("ServerOptions".to_string());
         let actual = self.check_expr_as(options, &expected);
-        // The per-option checks run first because they name the option and the
-        // reason: `rateLimit` written without `timeWindow` should say which
-        // field is missing, not that the whole literal is not a `ServerOptions`.
-        // The generic mismatch is only worth reporting when nothing more
-        // specific was found.
         let before = self.diagnostics.len();
         self.check_http_server_option_literals(options);
         if self.diagnostics.len() == before && !self.is_assignable(&expected, &actual) {
@@ -1466,14 +1304,6 @@ impl TypeChecker {
         }
     }
 
-    /// Reports a CORS configuration that the runtime would refuse at startup, or
-    /// that a browser would silently never match.
-    ///
-    /// The literal is visible here, which is the whole reason to check it here:
-    /// a CORS mistake that is only caught at startup is caught by whoever runs
-    /// the program, not by whoever wrote it, and the two are often not the same
-    /// person on the same day. The runtime keeps its own copy of these rules for
-    /// values this pass cannot see.
     pub(super) fn check_http_cors_literals(&mut self, fields: &[(String, Expr)]) {
         let credentials = fields
             .iter()
@@ -1485,15 +1315,7 @@ impl TypeChecker {
                 continue;
             };
             match name.as_str() {
-                // `methods` is absent on purpose: it is a union of method
-                // literals, so `"*"` is already a type error there and a second
-                // diagnostic for the same token would only be noise.
                 "origin" | "allowedHeaders" if credentials.is_some() => {
-                    // `Access-Control-Allow-Credentials: true` beside a wildcard
-                    // is not a stricter-of-the-two situation: a browser refuses
-                    // the pair outright, so the request fails rather than being
-                    // narrowed. Writing both is always a mistake about what one
-                    // of them means.
                     if let Some(wildcard) = entries
                         .iter()
                         .find(|entry| matches!(entry.kind(), ExprKind::StrLit(text) if text == "*"))
@@ -1559,7 +1381,6 @@ impl TypeChecker {
         }
     }
 
-    /// One field of a `listen` options literal, when it is written as one.
     pub(super) fn http_listen_options_field<'a>(
         &self,
         options: &'a Expr,
@@ -1574,13 +1395,6 @@ impl TypeChecker {
             .map(|(_, value)| value)
     }
 
-    /// `listen` options are read at compile time, so they are written inline.
-    ///
-    /// `requestTimeout` is a duration in words, and it is parsed during
-    /// compilation for the same reason `bodyLimit` and `rateLimit.timeWindow`
-    /// are: a malformed one should be a compiler error, not a server that
-    /// starts without the limit the program asked for. That is only possible
-    /// while the value is visible here.
     pub(super) fn require_http_listen_options_literal(&mut self, options: &Expr) -> bool {
         if matches!(options.kind(), ExprKind::ObjectLit(_)) {
             return true;
@@ -1619,10 +1433,6 @@ impl TypeChecker {
                         );
                     }
                 }
-                // The server-wide limit moved to the router, beside the other
-                // two server policies. `listen` carries the address and the
-                // connection; what the server enforces is readable from the
-                // router, in one place, instead of being split between the two.
                 "rateLimit" => {
                     self.check_http_rate_limit(value, "server");
                     self.error_at_with_help(
@@ -1634,9 +1444,6 @@ impl TypeChecker {
                         ],
                     );
                 }
-                // Both are slowloris defences, and both are on by default. The
-                // check here is only that a value written down is usable: an
-                // option whose "off" is a denial of service has no "off".
                 "headerTimeout" => {
                     let ExprKind::StrLit(window) = value.kind() else {
                         continue;
@@ -1697,10 +1504,6 @@ impl TypeChecker {
                         );
                     }
                 }
-                // A path is checked for being written at all, not for existing:
-                // the file is read when the server starts, and a check here
-                // would be answering a question about the machine that compiles
-                // rather than the machine that serves.
                 "tls" => {
                     let ExprKind::ObjectLit(tls) = value.kind() else {
                         continue;
@@ -1731,12 +1534,6 @@ impl TypeChecker {
         }
     }
 
-    /// Reports a trusted proxy written as a literal that the runtime will reject.
-    ///
-    /// The whole list is refused at run time when one entry is malformed,
-    /// because a silently dropped network would leave those clients sharing the
-    /// proxy's rate limit bucket. A literal is knowable here, so the typo is
-    /// reported at the entry that has it instead of at startup.
     pub(super) fn check_http_trusted_proxy_literals(&mut self, arg: &Expr) {
         let ExprKind::ArrayLit(values) = arg.kind() else {
             return;
@@ -1755,7 +1552,6 @@ impl TypeChecker {
         }
     }
 
-    /// Reports an invalid custom identity header before it reaches startup.
     pub(super) fn check_http_trusted_proxy_identity_header_literal(&mut self, arg: &Expr) {
         let ExprKind::StrLit(header) = arg.kind() else {
             return;
@@ -1769,13 +1565,6 @@ impl TypeChecker {
         }
     }
 
-    /// Reports a header name written as a literal that the runtime will reject.
-    ///
-    /// The native reply calls validate every name, but a generated program
-    /// discards their result, so a rejected header is a header that silently
-    /// never existed. A name written in the source is knowable here, which
-    /// turns that runtime rejection into an error at the literal that caused
-    /// it. A name computed at run time still relies on the runtime's check.
     pub(super) fn check_http_header_name_literal(&mut self, arg: &Expr, method: &str) {
         let ExprKind::StrLit(name) = arg.kind() else {
             return;
@@ -1800,10 +1589,6 @@ impl TypeChecker {
         }
     }
 
-    /// Reports a finalization chain that sends without choosing a status.
-    ///
-    /// See [`http_reply_chain_sets_status`]: without it the response goes out
-    /// with the slot's initial 500 and a success body.
     pub(super) fn check_http_reply_chain_status(&mut self, expr: &Expr, reply_name: &str) {
         if http_reply_chain_sets_status(expr, reply_name) {
             return;
@@ -2344,10 +2129,6 @@ impl TypeChecker {
                     return Some(ValueType::Known(Type::Void));
                 }
                 if let Some(arg) = args.first() {
-                    // Shapeless bodies name the value itself instead of an
-                    // object. The route still declares the response, which is
-                    // what a reader consults; only the value stops being an
-                    // object.
                     let expected = match &schema {
                         Type::Named(name) => crate::http_body::shapeless_body_type(name)
                             .unwrap_or_else(|| schema.clone()),
@@ -2355,11 +2136,6 @@ impl TypeChecker {
                     };
                     let actual = self.check_expr_as(arg, &expected);
                     if !self.is_assignable(&expected, &actual) {
-                        // Anchored on the value, which is what has to change.
-                        // `expression_subject` resolves a name, and the value
-                        // here is usually an object literal with no name to
-                        // resolve, so the diagnostic fell back to the whole
-                        // `reply.status(...).send(...)` chain.
                         self.error_at(
                             "E3105",
                             format!(
@@ -2492,11 +2268,6 @@ impl TypeChecker {
             );
             return None;
         };
-        // `TextBody` and `BytesBody` have no fields, so every walk that looks
-        // for an unsupported one accepts them everywhere. That silence is the
-        // problem: `params: TextBody` used to compile and hand the handler an
-        // object with nothing in it, which is not what anyone writing it meant.
-        // They describe a body, and only `body` and `response` have one.
         if crate::http_body::is_shapeless_body(name) && !matches!(field, "body" | "response") {
             self.error_with_help(
                 "E3293",
@@ -2508,10 +2279,6 @@ impl TypeChecker {
             );
             return None;
         }
-        // `MultipartBody` is the one shapeless body that reads only. A route
-        // answering in multipart is rare enough that guessing at the contract
-        // would be worse than not having one, and a response is where the
-        // guess would have to be made.
         if crate::http_body::is_request_only_body(name) && field == "response" {
             self.error_with_help(
                 "E3293",

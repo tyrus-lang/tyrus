@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The declared type of a plain function call, native targets included.
     pub(super) fn declared_fn_call_type_hint(&self, expr: &Expr) -> Option<Type> {
         match expr.kind() {
             ExprKind::FnCall {
@@ -47,10 +46,6 @@ impl<'ctx> Codegen<'ctx> {
                         })
                 })
                 .or_else(|| {
-                    // `channel<T>` always needs an explicit type argument,
-                    // its only parameter (`capacity?: usize`) never mentions
-                    // `T`, so there is nothing to infer it from the way
-                    // `spawn`'s task argument lets `spawn` infer its own `T`.
                     (callee == tyrus_core::task::CHANNEL_TARGET)
                         .then(|| type_args.first())
                         .flatten()
@@ -158,17 +153,10 @@ impl<'ctx> Codegen<'ctx> {
                         })
                 })
                 .or_else(|| {
-                    // `Semaphore` protects no value of its own, so unlike
-                    // `Mutex`/`RwLock` above there is no payload type to
-                    // infer from an argument or type argument.
                     (callee == tyrus_core::task::SEMAPHORE_TARGET)
                         .then_some(Type::Named("Semaphore".to_string()))
                 })
                 .or_else(|| self.algorithm_constructor_type(callee, type_args))
-                // Every other `tyrus:algorithm` builtin answers with its
-                // declared return type. This matters most where that type is
-                // already `T?`: without it the call reads as untyped and the
-                // binding boxes an optional a second time.
                 .or_else(|| tyrus_core::algorithm::algorithm_target_return_type(callee))
                 .or_else(|| {
                     (callee == "__tyrus_net_resolve").then_some(Type::Apply {
@@ -218,11 +206,6 @@ impl<'ctx> Codegen<'ctx> {
                         args: vec![Type::Array(Box::new(Type::Str))],
                     })
                 })
-                // Every remaining `tyrus:*` export answers with the return
-                // type its module declares. The entries above predate this and
-                // are the same answer written a second time; what made the
-                // difference visible is that an export nobody remembered to
-                // add here could not be bound without an annotation.
                 .or_else(|| tyrus_core::module_loader::native_target_return_type(callee))
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
                 .or_else(|| {
@@ -235,7 +218,6 @@ impl<'ctx> Codegen<'ctx> {
                         })
                 })
                 .or_else(|| {
-                    // Built-in conversions (only when not shadowed by a user fn).
                     if self.fn_signatures.contains_key(callee) || self.load_var(callee).is_some() {
                         return None;
                     }

@@ -86,7 +86,6 @@ pub enum AstNodeKind {
     ImportSpecifier,
     Item,
     Parameter,
-    /// A name bound by a destructuring pattern (`const [a, b] = …`).
     Binding,
     Statement,
     Expression,
@@ -109,23 +108,9 @@ pub struct ExpressionTypeInfo {
 pub struct CallSite {
     pub callee: String,
     pub arguments: Vec<Range<usize>>,
-    /// The parameter index the first explicit argument maps to. `0` normally;
-    /// `1` when the call is a pipeline receiver (`x |> f(y)`), because the piped
-    /// value fills parameter `0`.
     pub arg_offset: usize,
-    /// For a pipeline receiver (`x |> f(y)`), the range of the piped value `x`,
-    /// which fills parameter `0`. `None` for a plain call.
     pub piped_value: Option<Range<usize>>,
-    /// The full call span, from the callee name through the closing `)`. Used to
-    /// find the innermost call enclosing a cursor for signature help.
     pub range: Range<usize>,
-    /// For a method call whose receiver is a plain name (`handle.join()`), that
-    /// name. `None` for a free function and for a receiver that is any other
-    /// expression.
-    ///
-    /// Signature help needs it because a method name alone does not identify a
-    /// signature: `join` is `JoinHandle<T>.join()` and `Array.prototype.join`
-    /// at once, and answering by name would give one of them the other's.
     pub receiver: Option<String>,
 }
 
@@ -137,9 +122,7 @@ pub struct DocumentAnalysis {
     pub node_spans: Vec<NodeSpan>,
     pub expression_types: Vec<ExpressionTypeInfo>,
     pub call_sites: Vec<CallSite>,
-    /// Shared semantic facts used by CTFE, diagnostics and editor features.
     pub comptime_facts: crate::comptime::ComptimeFacts,
-    /// Evaluated values and failures keyed by source wrapper span.
     pub ctfe: crate::ctfe::CtfeResult,
 }
 
@@ -235,28 +218,17 @@ struct SymbolPrototype {
 #[derive(Default, Clone, Copy)]
 pub struct AnalyzeContext<'a> {
     pub import_types: Option<&'a HashMap<String, Type>>,
-    /// Local import name to the symbol it resolves to. A check on a native
-    /// function has to key on the target, because the local name is whatever
-    /// the author aliased it to.
     pub import_targets: Option<&'a HashMap<String, String>>,
-    /// Whether this is the program's entry module. Only there does the `main`
-    /// declaration rule apply.
     pub entry_point: bool,
     pub import_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
     pub import_behaviors: Option<&'a HashMap<String, BehaviorInterfaceInfo>>,
     pub import_type_aliases: Option<&'a HashMap<String, Type>>,
     pub import_enums: Option<&'a HashMap<String, crate::ast::ResolvedEnum>>,
     pub import_throws: Option<&'a HashMap<String, Vec<Type>>>,
-    /// Interfaces of imported modules that this module reaches through the
-    /// fields of an interface it imports, without importing them by name. Their
-    /// fields resolve, and writing the name still needs the import.
     pub reachable_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
     pub env_schema: Option<&'a crate::env::EnvSchema>,
 }
 
-/// Adds to `reachable` every interface reached through the fields of `roots`,
-/// transitively. `lookup` answers the fields of an interface the imported module
-/// exports by that name, and anything it does not know is left out.
 pub fn collect_reachable_interfaces(
     roots: &[Vec<Field>],
     lookup: &dyn Fn(&str) -> Option<Vec<Field>>,
@@ -382,9 +354,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut program = match parser.parse_program() {
         Ok(program) => program,
         Err(error) => {
-            // A structured parser error carries its own code, span and help
-            // (for example `E0003` for a reserved keyword); otherwise fall back
-            // to the generic parse-error diagnostic at the current token.
             let range = error.span.clone().unwrap_or_else(|| {
                 tokens
                     .get(parser.position())
@@ -406,11 +375,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         }
     };
 
-    // Resolve generic applications and `keyof` in every type annotation to a
-    // concrete type before analysis, so the rest of the pipeline never sees them.
-    // Must run before checking so `m.member` is already the flat binding the
-    // module loader registered in `import_types`. The loader applies the same
-    // rewrite to the AST it hands to codegen.
     crate::module_loader::desugar_namespace_imports(&mut program);
     let resolve_diagnostics =
         crate::type_resolve::normalize_program_with_imports(&mut program, import_type_aliases);
@@ -419,8 +383,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
     let interface_fields = collect_interface_fields(&program);
     collect_program_prototypes(&program, &mut prototypes, &interface_fields);
-    // Which local declarations are public. A reexport never binds locally and
-    // `export *` names nothing here, so both are skipped.
     let exported = program
         .exports
         .iter()
@@ -570,9 +532,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             reachable_interfaces,
         },
     );
-    // `onfail` reuses the declaration name as a contextual error binding only
-    // inside its handler. Represent it as a narrower synthetic symbol so every
-    // LSP feature continues to resolve through this shared analysis.
     for binding in &check_result.onfail_bindings {
         let range = binding.span.to_range();
         symbols.push(Symbol {
@@ -589,9 +548,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             documentation: None,
         });
     }
-    // The contextual symbols above are discovered by semantic analysis, after
-    // the first syntactic resolution pass. Resolve references again so handler
-    // references select the narrower error binding.
     for reference in &mut references {
         reference.definition = symbols
             .iter()
@@ -614,8 +570,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             symbol.semantic_type = Some(ty.clone());
         }
     }
-    // Type-resolution diagnostics share the checker's subject-based range
-    // resolution below, so anchor them to the offending type name.
     for diagnostic in resolve_diagnostics {
         check_result
             .diagnostics
@@ -629,8 +583,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 span: None,
             });
     }
-    // Apply contextually inferred types (callback parameters and destructuring
-    // bindings) to symbols left as `Infer` by the purely syntactic collection.
     let contextual_parameters = &check_result.contextual_parameters;
     for symbol in symbols.iter_mut().filter(|symbol| {
         matches!(symbol.kind, SymbolKind::Parameter | SymbolKind::Variable)
@@ -653,8 +605,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             ty: inferred.ty.clone(),
         })
         .collect::<Vec<_>>();
-    // Index-access sites already claimed by an out-of-bounds diagnostic, so two
-    // accesses with the same shape (`xs[5]` twice) land on distinct spans.
     let mut oob_sites_used: Vec<Range<usize>> = Vec::new();
     let mut validator_sites_used: Vec<Range<usize>> = Vec::new();
     let mut process_env_sites_used: Vec<Range<usize>> = Vec::new();
@@ -665,17 +615,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let mut break_sites_used: Vec<Range<usize>> = Vec::new();
     let mut continue_sites_used: Vec<Range<usize>> = Vec::new();
     for diagnostic in check_result.diagnostics {
-        // The node the diagnostic came from. Every diagnostic the checker raises
-        // carries one, `every_diagnostic_the_checker_raises_carries_a_span`
-        // pins that down, so the `None` arm below is reachable only for a node
-        // the compiler synthesized, which has no place in the source.
         let node = diagnostic.span.map(Span::to_range);
-        // The name-based search survives as a *refinement*, not as the anchor:
-        // `badHandler` in `app.get(..., { handler: badHandler })` is tighter than
-        // the whole call. It is trusted only when it lands inside the node,
-        // outside the node it is the old bug, a caret jumping to a different
-        // occurrence of the same name, which is what the containment check
-        // below enforces, on this range and on every locator's.
         let mut range = diagnostic
             .subject
             .as_deref()
@@ -691,9 +631,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             .unwrap_or_else(|| fallback_diagnostic_range(&diagnostic.message, &tokens));
         let mut message = diagnostic.message;
         let mut related = Vec::new();
-        // Seeded with what the checker already wrote: it knows which shape it
-        // refused and this layer does not, so starting empty discarded the
-        // specific line and left only the canned one below.
         let mut help = diagnostic.help.clone();
         if matches!(
             diagnostic.code,
@@ -707,8 +644,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 range = precise;
             }
         }
-        // The AST has no spans, so a constant out-of-bounds error is anchored by
-        // re-finding the exact `name[index]` access in the token stream.
         if diagnostic.code == "E0606" {
             if let Some(precise) = locate_index_access(
                 diagnostic.subject.as_deref(),
@@ -908,9 +843,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                         .to_string(),
                 });
             }
-            // Only when the checker had nothing more specific to say. It knows
-            // which shape was refused and this layer does not, so a canned line
-            // added on top would bury the one that names the way out.
             if help.is_empty() {
                 help.push(
                     "move the suspension to a standalone statement, for example `const value = await promise;`"
@@ -1081,11 +1013,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 }
             }
         }
-        // A numeric mismatch has one concrete fix, so the help names the target
-        // type instead of the generic `value as <type>`. When the mismatch sits
-        // on an assignment to a named binding (`sum += i`, `sum = i`), a related
-        // label points at the value expression itself, so the editor can offer
-        // the `value as <type>` insertion as a Quick Fix without guessing.
         if diagnostic.code == "E0308" {
             if let Some((expected, found)) = numeric_mismatch_types(&message) {
                 help.push(format!(
@@ -1102,25 +1029,14 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 }
             }
         }
-        // A help the checker computed itself wins: it names the concrete
-        // correction, which the generic per-code text cannot.
         if help.is_empty() && !diagnostic.help.is_empty() {
             help.extend(diagnostic.help.iter().cloned());
         }
-        // A concrete `help:` for the most common errors, when a more specific
-        // enrichment above has not already supplied one.
         if help.is_empty() {
             if let Some(hint) = common_help(diagnostic.code, diagnostic.subject.as_deref()) {
                 help.push(hint);
             }
         }
-        // The node the diagnostic came from bounds the anchor. A dedicated
-        // locator above may still *refine* it, pointing at the `break` keyword
-        // inside a `break` statement, or at the offending flag inside a regex
-        // literal, because those ranges lie within the node. What a locator may
-        // no longer do is land outside the node: that is the old bug, where a
-        // name was re-found in the token stream and the caret jumped to a
-        // different occurrence of the same symbol.
         if let Some(node) = node {
             let refines_the_node = range.start >= node.start && range.end <= node.end;
             if !refines_the_node {
@@ -1224,10 +1140,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     }
 }
 
-/// Whether `token` is the object-literal key named `name`, either a plain
-/// identifier or a reserved word used as a property name (`default`, `type`, …).
-/// Missing the keyword case desyncs the token cursor and misaligns every later
-/// expression range.
 fn object_key_matches(token: &Token, name: &str) -> bool {
     matches!(token, Token::Ident(field) if field == name)
         || crate::parser::keyword_as_name(token) == Some(name)
@@ -1240,11 +1152,7 @@ struct NodeSpanCollector<'a> {
     nodes: Vec<NodeSpan>,
     calls: Vec<CallSite>,
     source_len: usize,
-    /// Set while visiting the receiver of a pipeline (`x |> here`), so the call
-    /// records that its explicit arguments start at parameter 1.
     pipe_rhs: bool,
-    /// The range of the piped value (`x` in `x |> f`), attached to the call it
-    /// feeds so parameter `0` can be hinted on it.
     pending_piped: Option<Range<usize>>,
 }
 
@@ -1268,11 +1176,6 @@ impl<'a> NodeSpanCollector<'a> {
             self.seek(|token| matches!(token, Token::Import));
             for specifier in &import.specifiers {
                 let specifier_start = self.current_start();
-                // Only a named specifier writes the imported name as an
-                // identifier token. `import x from` and `import * as x` write
-                // just the local, and `{ default as x }` writes the `default`
-                // keyword, seeking an `Ident("default")` there would run past
-                // the specifier and shift every following range.
                 let writes_imported_ident = specifier.kind == crate::ast::ImportKind::Named
                     && specifier.imported != crate::ast::DEFAULT_EXPORT;
                 if writes_imported_ident {
@@ -1389,9 +1292,6 @@ impl<'a> NodeSpanCollector<'a> {
         match statement.kind() {
             StmtKind::VarDecl { name, value, .. } => {
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
-                // Skip the type annotation before the value. A tuple annotation
-                // like `[i32, string]` contains brackets that would otherwise be
-                // picked up as the start of the value's array/tuple literal.
                 if let Some(value) = value {
                     self.seek(|token| matches!(token, Token::Eq));
                     self.expression(value);
@@ -1452,12 +1352,6 @@ impl<'a> NodeSpanCollector<'a> {
             } => {
                 self.seek(|token| matches!(token, Token::LBracket));
                 for binding in bindings {
-                    // A discarded binding (`_`) carries a synthesized name the
-                    // source cannot spell (`__tyrus_discard_N`), so seeking for
-                    // it by that name never matches: the cursor stalls and
-                    // `record` below stamps the *previous* binding's stale
-                    // range on it instead. The `_` token itself is what the
-                    // source actually wrote, so that is what is sought.
                     if binding.discarded {
                         self.seek(|token| matches!(token, Token::Ident(n) if n == "_"));
                     } else {
@@ -1615,8 +1509,6 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::DecimalLit(text) if text == value));
                 start = self.last_start();
             }
-            // Unreachable: `new Regex(...)` no longer parses. The arm stays
-            // only because the AST variant does; see the note on
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 self.seek(
                     |token| matches!(token, Token::Ident(name) if name == "Set" || name == "Map"),
@@ -1672,13 +1564,6 @@ impl<'a> NodeSpanCollector<'a> {
                 for (name, value) in fields {
                     let key_start = self.current_start();
                     self.seek(|token| object_key_matches(token, name));
-                    // Shorthand (`{ name }`): the parser desugars this to a
-                    // field whose value is `Ident(name)`, but the source has
-                    // only the one `name` token, already consumed above,
-                    // seeking a *second* occurrence the way a spelled-out
-                    // `{ name: name }` value would runs the cursor to the end
-                    // of the file with no match, corrupting every span after
-                    // it. The key's own range already covers the value.
                     let value_range = if matches!(value.kind(), ExprKind::Ident(ident) if ident == name)
                     {
                         let range = key_start..self.last_end();
@@ -1687,8 +1572,6 @@ impl<'a> NodeSpanCollector<'a> {
                     } else {
                         self.expression(value)
                     };
-                    // Extend the value's expression node back to its key so hovering
-                    // the property name reports the field value type, not the object.
                     if let Some(node) = self.nodes.iter_mut().rev().find(|node| {
                         node.kind == AstNodeKind::Expression && node.range == value_range
                     }) {
@@ -1704,7 +1587,6 @@ impl<'a> NodeSpanCollector<'a> {
                 for (name, value) in fields {
                     let key_start = self.current_start();
                     self.seek(|token| object_key_matches(token, name));
-                    // Same shorthand shape as `ObjectLit` above.
                     if !matches!(value.kind(), ExprKind::Ident(ident) if ident == name) {
                         self.expression(value);
                     } else {
@@ -1767,9 +1649,6 @@ impl<'a> NodeSpanCollector<'a> {
                 let previous_pipe_rhs = self.pipe_rhs;
                 let previous_piped = self.pending_piped.take();
                 let has_topic = contains_outer_topic(right);
-                // In implicit mode, the receiver's explicit args start at
-                // parameter 1 (the piped value fills parameter 0). In topic
-                // mode, arguments keep their written positions.
                 self.pipe_rhs = !has_topic;
                 self.pending_piped = (!has_topic).then_some(piped);
                 self.expression(right);
@@ -1819,9 +1698,6 @@ impl<'a> NodeSpanCollector<'a> {
                 for arg in args {
                     arguments.push(self.expression(arg));
                 }
-                // Advance past the closing `)` so the call span covers the whole
-                // argument list, including an empty one and trailing whitespace
-                // before `)`.
                 self.seek(|token| matches!(token, Token::RParen));
                 self.calls.push(CallSite {
                     callee: callee.clone(),
@@ -1832,10 +1708,6 @@ impl<'a> NodeSpanCollector<'a> {
                     receiver: None,
                 });
             }
-            // A call on an expression has no callee identifier to seek: the
-            // callee is walked as an ordinary child so its own span is
-            // recorded, and no `CallSite` is registered because signature help
-            // resolves those by name.
             ExprKind::CallValue { callee, args, .. } => {
                 self.expression(callee);
                 for arg in args {
@@ -2307,12 +2179,6 @@ fn checker_related_information(
         .unwrap_or_default()
 }
 
-/// The `expected`/`found` pair of a type mismatch, when both sides are numeric
-/// scalars, the case where `as <type>` is the whole fix.
-/// Parses an `E0308` message into the two numeric types it names (`(expected,
-/// found)`), returning `None` when either side is not a numeric type name or
-/// when both are the same. Also shared by the LSP so the Quick Fix casts to
-/// exactly the type the help names.
 pub fn numeric_mismatch_types(message: &str) -> Option<(String, String)> {
     const NUMERIC: [&str; 16] = [
         "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
@@ -2463,9 +2329,6 @@ fn locate_async_fallthrough(
     Some(tokens[body_end].range.clone())
 }
 
-/// The `typeof` keyword a category literal is compared with: the nearest one
-/// shortly before the literal (`typeof value === "name"`) or right after its
-/// operator (`"name" === typeof value`).
 fn locate_typeof_compared_with(
     tokens: &[SpannedToken],
     literal: &Range<usize>,
@@ -2496,8 +2359,6 @@ fn locate_token(
     None
 }
 
-/// The guard operand of a loop condition shaped `guard && await ...`: the tokens
-/// between the condition's opening `(` and the `&&` that short-circuits it.
 fn locate_loop_guard_before_await(
     tokens: &[SpannedToken],
     await_start: usize,
@@ -2523,27 +2384,12 @@ fn locate_loop_guard_before_await(
     None
 }
 
-/// The first `owner.field` in the token stream.
-///
-/// A move out of a field is anchored here rather than by looking the owner's
-/// name up among its references: the owner is usually mentioned again after the
-/// offending line (that is the whole point of refusing the move), and both the
-/// first and the last mention are the wrong place to point. Matching the pair
-/// finds the access itself.
-/// Finds the source range of `<owner>.<field>`, where `owner` may itself be a
-/// dotted path such as `request.query`.
-///
-/// Matching the whole path matters for the range as much as for the message: a
-/// two-token match on the last segment would highlight `query.tag` inside
-/// `request.query.tag`, pointing at a fragment rather than at the access.
 fn locate_field_access(tokens: &[SpannedToken], owner: &str, field: &str) -> Option<Range<usize>> {
     let mut wanted: Vec<&str> = owner.split('.').collect();
     wanted.push(field);
     if wanted.iter().any(|segment| segment.is_empty()) {
         return None;
     }
-    // Each segment is a name, and every pair of them is separated by a dot, so
-    // the run is one token per segment plus the dots between them.
     let span = wanted.len() * 2 - 1;
     let mut first = None;
     for (start, window) in tokens.windows(span).enumerate() {
@@ -2564,11 +2410,6 @@ fn locate_field_access(tokens: &[SpannedToken], owner: &str, field: &str) -> Opt
             continue;
         }
         let range = window[0].range.start..window[span - 1].range.end;
-        // The rule this serves fires only on `let x = <path>.<field>`, so the
-        // access that caused it is the one an `=` introduces. Preferring that
-        // occurrence is what keeps the range off an earlier mention of the same
-        // path: a program that tests `request.query.tag` and then binds it
-        // would otherwise be pointed at the test, which is not the move.
         if start > 0 && tokens[start - 1].token == Token::Eq {
             return Some(range);
         }
@@ -2577,7 +2418,6 @@ fn locate_field_access(tokens: &[SpannedToken], owner: &str, field: &str) -> Opt
     first
 }
 
-/// The last `owner.field` access in the token stream.
 fn locate_last_field_access(
     tokens: &[SpannedToken],
     owner: &str,
@@ -2665,7 +2505,6 @@ fn enrich_duplicate_declaration(
     duplicate_range: &Range<usize>,
     symbols: &[Symbol],
 ) -> Option<EnrichedDiagnostic> {
-    // Find the FIRST (original) declaration of the same name
     let original = symbols
         .iter()
         .find(|s| s.name == subject && s.declaration != *duplicate_range)?;
@@ -2904,12 +2743,6 @@ fn token_text(token: &SpannedToken, text: &str) -> bool {
     token.range.end.saturating_sub(token.range.start) == text.len()
 }
 
-/// Find the precise span of a `process.env` diagnostic in the token stream.
-/// `E3141` anchors on the accessed variable token of
-/// `process.env.<subject>`; `E3140` anchors on `process.env`;
-/// `E3145` anchors on `process.<subject>` (or on a bare
-/// `process` when there is no subject). Sites already in `used` are skipped,
-/// so the N-th diagnostic claims the N-th matching access in source order.
 fn locate_process_env(
     code: &str,
     subject: Option<&str>,
@@ -2958,12 +2791,6 @@ fn locate_process_env(
     None
 }
 
-/// Find the precise span of a constant out-of-bounds access for an `E0606`
-/// diagnostic. `subject` is the array binding's name (`None` for an array
-/// literal indexed in place). The index value is parsed back from the message,
-/// which the type checker formats as `array index {value} is out of bounds: …`.
-/// Sites already in `used` are skipped, so the N-th diagnostic claims the N-th
-/// matching access in source order.
 fn locate_index_access(
     subject: Option<&str>,
     message: &str,
@@ -2980,19 +2807,14 @@ fn locate_index_access(
         if !matches!(token.token, Token::LBracket) {
             continue;
         }
-        // The object being indexed sits immediately before the `[`.
         let Some(object) = position.checked_sub(1).and_then(|prev| tokens.get(prev)) else {
             continue;
         };
-        // Underline from the indexed object for a named access (`numbers[5]`),
-        // but only the `[index]` for an in-place literal so the literal's own
-        // closing bracket is not swept in.
         let start = match &object.token {
             Token::Ident(name) if subject == Some(name.as_str()) => object.range.start,
             Token::RBracket if subject.is_none() => token.range.start,
             _ => continue,
         };
-        // Read the (possibly negative) integer index, then require a closing `]`.
         let mut cursor = position + 1;
         let negative = matches!(tokens.get(cursor).map(|t| &t.token), Some(Token::Minus));
         if negative {
@@ -3021,10 +2843,6 @@ fn locate_index_access(
     None
 }
 
-/// The assignment operators that can put a mismatching numeric value behind a
-/// named binding: `x = v`, `x += v`, `x <<= v`, `x ??= v`, and every other
-/// compound form. `::` and `?` are not here, so `x = foo.y()` and `x = y?`
-/// keep their plain flows.
 const ASSIGNMENT_OPERATORS: [Token; 16] = [
     Token::Eq,
     Token::PlusEq,
@@ -3044,13 +2862,6 @@ const ASSIGNMENT_OPERATORS: [Token; 16] = [
     Token::NullCoalesceEq,
 ];
 
-/// Locate the RHS value of an assignment (`sum += i;`, `sum = i;`) for the
-/// numeric-mismatch Quick Fix. Only the last `Ident(subject)` inside `node`
-/// followed by an assignment operator counts, so the fix never rewrites an
-/// object field, a spread element or a call argument whose message happens to
-/// have the same `expected`/`found` shape. The value runs from the token after
-/// the operator to the end of the statement: the `;` when it sits inside the
-/// node, otherwise the node's own edge (a span that stops before the `;`).
 fn locate_assignment_value_range(
     subject: Option<&str>,
     node: &Range<usize>,
@@ -3127,10 +2938,6 @@ fn locate_validator(
     tokens: &[SpannedToken],
     used: &mut Vec<Range<usize>>,
 ) -> Option<Range<usize>> {
-    // Subjects are scoped to their target as `field\u{1f}@name#occurrence`, so a
-    // validator is anchored inside that field's own decorator block rather than
-    // the first `@name` anywhere in the file. The `field\u{1f}` prefix is
-    // optional for backward compatibility (then the search is global).
     let subject = subject?;
     let (target, validator) = match subject.split_once('\u{1f}') {
         Some((target, validator)) => (Some(target), validator),
@@ -3146,8 +2953,6 @@ fn locate_validator(
         return find_validator_in_block(name, occurrence, tokens, used);
     };
 
-    // Each field-ident candidate (`name :`) owns the decorator block that
-    // immediately precedes it, bounded by the previous structural token.
     for (field_index, token) in tokens.iter().enumerate() {
         if !matches!(&token.token, Token::Ident(value) if value == target) {
             continue;
@@ -3176,8 +2981,6 @@ fn locate_validator(
     None
 }
 
-/// Find the `occurrence`-th `@name` decorator within a slice of tokens, skipping
-/// ranges already consumed by another diagnostic.
 fn find_validator_in_block(
     name: &str,
     occurrence: Option<usize>,
@@ -3209,9 +3012,6 @@ fn find_validator_in_block(
     None
 }
 
-/// The token-level shape of one `styleText` occurrence, reconstructed from the
-/// source (the AST has no spans). `piped` records a preceding `|>`, which the
-/// desugaring turns into an extra leading argument.
 struct StyleTextShape {
     range: Range<usize>,
     is_chain: bool,
@@ -3222,34 +3022,24 @@ struct StyleTextShape {
 }
 
 impl StyleTextShape {
-    /// Semantic argument count after pipeline desugaring injects the piped value.
     fn semantic_args(&self) -> usize {
         self.arg_count + usize::from(self.piped)
     }
 
-    /// Whether this occurrence matches the diagnostic `code` the type checker
-    /// emitted, so the right call is anchored when several are present.
     fn matches(&self, code: &str) -> bool {
         match code {
-            // Uninvoked `styleText` / chain that is not piped into either.
             "E3271" => !self.called && !self.piped,
-            // Wrong number of arguments for the recognized form.
             "E3270" => {
                 let expected = if self.is_chain { 1 } else { 2 };
                 (self.called || self.piped) && self.semantic_args() != expected
             }
-            // A Node-form call whose format argument is not a string/array literal.
             "E3272" => !self.is_chain && self.semantic_args() == 2 && !self.first_arg_is_literal,
             _ => false,
         }
     }
 }
 
-/// Reconstructs the shape of the `styleText` occurrence whose identifier is at
-/// `index`, or `None` if it is not a use (e.g. the import specifier).
 fn style_text_shape(tokens: &[SpannedToken], index: usize) -> Option<StyleTextShape> {
-    // Only a call or a chain is a use; skip the import specifier and any bare
-    // mention (e.g. inside `{ styleText }`), unless it is a piped bare target.
     let piped = index
         .checked_sub(1)
         .and_then(|prev| tokens.get(prev))
@@ -3259,7 +3049,6 @@ fn style_text_shape(tokens: &[SpannedToken], index: usize) -> Option<StyleTextSh
         return None;
     }
     let start = tokens[index].range.start;
-    // Walk past any `.a.b` chain to reach the call's `(` (if present).
     let mut cursor = index + 1;
     let mut is_chain = false;
     while matches!(
@@ -3273,9 +3062,6 @@ fn style_text_shape(tokens: &[SpannedToken], index: usize) -> Option<StyleTextSh
     }
     let (called, arg_count, first_arg_is_literal, end) =
         if matches!(tokens.get(cursor).map(|t| &t.token), Some(Token::LParen)) {
-            // `depth` counts every bracket kind so a comma inside an array/object
-            // argument is not mistaken for an argument separator.
-            // The first token of the first argument decides literal-ness.
             let first_arg_is_literal = matches!(
                 tokens.get(cursor + 1).map(|token| &token.token),
                 Some(Token::StringLit(_)) | Some(Token::LBracket)
@@ -3312,7 +3098,6 @@ fn style_text_shape(tokens: &[SpannedToken], index: usize) -> Option<StyleTextSh
                 close.unwrap_or(tokens[cursor].range.end),
             )
         } else {
-            // Bare `styleText` or an uncalled `styleText.a.b` chain.
             let end = tokens
                 .get(cursor.saturating_sub(1))
                 .map(|token| token.range.end)
@@ -3329,11 +3114,6 @@ fn style_text_shape(tokens: &[SpannedToken], index: usize) -> Option<StyleTextSh
     })
 }
 
-/// Anchors a `styleText` diagnostic on the whole call/chain expression, from the
-/// `styleText` identifier to the matching close paren of its argument list. The
-/// occurrence is chosen by matching its token-level shape to the diagnostic
-/// `code`, so with several calls the erroring one is picked; each diagnostic
-/// consumes a distinct occurrence.
 fn locate_style_text(
     code: &str,
     subject: Option<&str>,
@@ -3362,10 +3142,6 @@ fn locate_style_text(
     None
 }
 
-/// Anchors a `figlet` diagnostic. For `E3277` it points at the
-/// offending font string literal; otherwise it spans the whole `figlet(...)`
-/// call (which naturally skips the import specifier, since only calls are
-/// followed by `(`).
 fn locate_figlet(
     code: &str,
     subject: Option<&str>,
@@ -3391,7 +3167,6 @@ fn locate_figlet(
         ) {
             continue;
         }
-        // Walk the argument list once, tracking bracket depth.
         let mut depth = 0_i32;
         let mut close = None;
         let mut font = None;
@@ -3582,10 +3357,6 @@ fn collect_params(
             ParamPattern::Name(name) => {
                 push_prototype(prototypes, name, param.ty.clone(), SymbolKind::Parameter);
             }
-            // Each destructured binding gets its own field's type, not the
-            // whole parameter's type, otherwise every binding (`name` in
-            // `{name, aliases}: AsyncUser`) would show the container type
-            // (`AsyncUser`) instead of its own (`string`).
             ParamPattern::Array(names) => {
                 let element_ty = match &param.ty {
                     Type::Array(element) => (**element).clone(),
@@ -3610,11 +3381,6 @@ fn collect_params(
     }
 }
 
-/// The fields available to resolve an object-destructured parameter's binding
-/// types, from either a named interface or an inline object type. Interface
-/// fields inherited via `extends` are merged in by the type checker (a later
-/// pass this syntactic collection does not run), so an inherited field falls
-/// back to `Type::Infer` here rather than the wrong container type.
 fn destructured_param_fields<'a>(
     ty: &'a Type,
     interfaces: &'a HashMap<String, Vec<Field>>,
@@ -3626,9 +3392,6 @@ fn destructured_param_fields<'a>(
     }
 }
 
-/// Every interface's own declared fields, keyed by name (`type X = {...}`
-/// aliases parse as `Item::InterfaceDecl` too via `from_type_alias`). Used to
-/// resolve the type of each binding in an object-destructured parameter.
 fn collect_interface_fields(program: &Program) -> HashMap<String, Vec<Field>> {
     program
         .items

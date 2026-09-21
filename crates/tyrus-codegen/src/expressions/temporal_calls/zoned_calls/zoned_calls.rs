@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:temporal` zoned date-time and plain date targets.
     pub(super) fn emit_temporal_zoned_call(
         &mut self,
         callee: &str,

@@ -1,5 +1,3 @@
-//! Functional array methods and synchronous typed callback invocation.
-
 use super::*;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::ast::StmtKind;
@@ -84,11 +82,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// An array view that borrows a tuple's stack slot instead of owning a heap
-    /// buffer. Only the three-word `{ data, length, capacity }` header is built;
-    /// the elements are not copied, which is what keeps the tuple's advantage
-    /// over an array. Safe for readers only: nothing here may grow or free the
-    /// view, because the data is not heap memory.
     pub(super) fn borrowed_array_view(
         &mut self,
         slice: crate::arrays::TupleSlice<'ctx>,
@@ -98,9 +91,6 @@ impl<'ctx> Codegen<'ctx> {
         let llvm_array_type = self.llvm_type(&array_type);
         let struct_type = llvm_array_type.into_struct_type();
         let mut value = struct_type.get_undef();
-        // `{ data, length, capacity }`: capacity equals length, because a
-        // borrowed view has no spare room to grow into. The two size fields are
-        // pointer-sized, while `slice.length` is an i64 element count.
         let stored_length = self.truncate_to_usize(slice.length);
         let fields: [BasicValueEnum<'ctx>; 3] = [
             slice.data.into(),
@@ -131,10 +121,6 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         object: &Expr,
     ) -> Result<ArrayView<'ctx>, String> {
-        // A tuple has no heap buffer, so it is borrowed as an array view over its
-        // own stack slot: the functional methods only read the receiver, and the
-        // array they return is allocated fresh, so nothing frees or grows the
-        // slot behind the view.
         if let Some(slice) = self.tuple_slice(object, "functional_tuple")? {
             return self.borrowed_array_view(slice, "functional_tuple_view");
         }
@@ -175,8 +161,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(value, 1, "functional_array_length")
             .unwrap()
             .into_int_value();
-        // Stored pointer-sized in the struct; widened here so the callers can
-        // keep doing their index arithmetic in i64 on every target.
         let length = self.extend_to_i64(length);
         Ok(ArrayView {
             slot,
@@ -312,9 +296,6 @@ impl<'ctx> Codegen<'ctx> {
             params: params.clone(),
             ret: Box::new(return_type.clone()),
         };
-        // Arrow functions passed directly as synchronous callbacks are non-escaping:
-        // their environment is stack-allocated (no malloc) and captures are borrowed
-        // by pointer rather than moved.  Stored function values are emitted as-is.
         let closure = match callback.kind() {
             ExprKind::ArrowFn {
                 is_async,
@@ -379,9 +360,6 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
     ) -> (PointerValue<'ctx>, BasicTypeEnum<'ctx>) {
         let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
-        // The slot is reserved once per call; only the zeroing belongs where the
-        // caller stands, so every iteration starts from an empty array without
-        // reserving another slot for it.
         let slot = self
             .entry_alloca(array_type, name)
             .expect("a stack slot needs an enclosing function");
@@ -391,10 +369,6 @@ impl<'ctx> Codegen<'ctx> {
         (slot, array_type)
     }
 
-    /// An `alloca` in the current function's entry block, so it runs once per
-    /// call however deep inside a loop the caller is. Only for slots whose
-    /// lifetime does not span an iteration boundary: every iteration reuses the
-    /// same memory.
     fn push_array_value(
         &mut self,
         array: PointerValue<'ctx>,
@@ -449,24 +423,12 @@ impl<'ctx> Codegen<'ctx> {
         self.push_owned_array_value(array, element_type, value)
     }
 
-    /// Moves a freshly created value into an array without cloning it.
-    ///
-    /// The caller must own `value` and must not release it after this call. This
-    /// is the nested-array counterpart to a move into a local binding: the
-    /// destination becomes the sole owner of every allocation reachable from
-    /// the copied header. Borrowed input elements must continue to use
-    /// `push_array_value`, which clones non-Copy values first.
     fn push_owned_array_value(
         &mut self,
         array: PointerValue<'ctx>,
         element_type: &Type,
         value: BasicValueEnum<'ctx>,
     ) -> Result<(), String> {
-        // Every functional method calls this from inside its own loop, and an
-        // `alloca` there runs once per element: the stack grew with the input
-        // and a long enough array overflowed it. The scratch slot is only alive
-        // across the `tyrus_array_push` call below, so one slot in the entry
-        // block serves every iteration.
         let value_slot = self.entry_alloca(
             self.llvm_type(element_type),
             "functional_array_output_value",
@@ -801,9 +763,6 @@ impl<'ctx> Codegen<'ctx> {
                 .builder
                 .build_load(column_type, column_output, "transpose_column_value")
                 .map_err(|error| error.to_string())?;
-            // `column_output` was built from scratch for this iteration, so
-            // move its header into the result. Cloning it would leave the
-            // original column buffer with no owner after the slot is reused.
             this.push_owned_array_value(output, &output_element, column_value)
         })?;
         self.builder.build_unconditional_branch(done).unwrap();
@@ -1126,11 +1085,6 @@ impl<'ctx> Codegen<'ctx> {
     }
 }
 
-/// Builds `(freeName): boolean => body`, mirroring
-/// `type_checker::count::implicit_count_condition` exactly, the type
-/// checker only ever synthesizes this transiently for its own check, so
-/// codegen has to build the identical node again from the same source
-/// expression rather than reading it back from the AST.
 fn implicit_count_condition(free_name: &str, body: Expr) -> Expr {
     let param = Param {
         decorators: Vec::new(),

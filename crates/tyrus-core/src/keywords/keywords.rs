@@ -1,40 +1,10 @@
-//! Single source of truth for reserved words that may not be used as
-//! declaration identifiers.
-//!
-//! tyrus reserves every language keyword so it cannot shadow a construct of the
-//! language. Two kinds are distinguished, both reported under the stable
-//! diagnostic code `E0003`:
-//!
-//! - [`ReservedKind::Active`]: a keyword already implemented and lexed to a
-//!   dedicated token (for example `const`, `interface`, `type`).
-//! - [`ReservedKind::Future`]: a word reserved for a future language feature
-//!   that currently lexes as a plain identifier (for example `class`,
-//!   `public`).
-//! - [`ReservedKind::Builtin`]: the name of an ambient builtin function
-//!   (for example `print`, `assert`). Unlike `Active`/`Future`, these lex as
-//!   plain identifiers and are never given a dedicated token or editor
-//!   keyword coloring, they are ordinary function calls, just calls the
-//!   compiler resolves without an import and that a declaration can never
-//!   redefine.
-//!
-//! See `__roadmap__/keywords.md` for the full plan.
-
-/// Classification of a reserved word encountered in identifier position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReservedKind {
-    /// Keyword already implemented and used by the compiler.
     Active,
-    /// Reserved for a future language feature; not yet implemented.
     Future,
-    /// The name of an ambient builtin function; not a language keyword.
     Builtin,
 }
 
-/// Lexemes of keywords already active in the language. Each of these lexes to a
-/// dedicated (non-identifier) token, so using one as a declaration name is
-/// already rejected by the parser; the classification here lets the diagnostic
-/// use the correct wording. Kept in alphabetical order; the `active_keywords_lex_to_tokens`
-/// test guards against drift from the lexer.
 pub const ACTIVE_KEYWORDS: &[&str] = &[
     "Infinity",
     "NaN",
@@ -110,28 +80,13 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "while",
 ];
 
-/// The subset of [`ACTIVE_KEYWORDS`] that are primitive type names, kept so
-/// editor artifacts can color types differently from control keywords. Kept in
-/// alphabetical order; a test checks it is a subset of `ACTIVE_KEYWORDS`.
 pub const PRIMITIVE_TYPES: &[&str] = &[
     "boolean", "char", "decimal", "f128", "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize",
     "never", "string", "u128", "u16", "u32", "u64", "u8", "unknown", "usize", "void",
 ];
 
-/// The active keywords that are value literals rather than control keywords or
-/// types (`true`, `false`, `null`), so editors can color them as constants.
 pub const LITERAL_KEYWORDS: &[&str] = &["Infinity", "NaN", "None", "false", "null", "true"];
 
-/// Words reserved for future language features. They currently lex as plain
-/// identifiers, so they must be rejected explicitly in declaration positions.
-/// Kept in alphabetical order; the `future_keywords_lex_to_idents` test guards
-/// against a word here silently becoming an active token.
-///
-/// This list holds only words that are, or are planned to be, tyrus language
-/// keywords. TypeScript type names that tyrus deliberately does not have
-/// (`number`, `any`, `object`, `symbol`, `bigint`, `undefined`) are NOT
-/// reserved: tyrus uses `i32`/`f64`, `unknown`, records and `null`/`T?` instead,
-/// so those words are ordinary identifiers here.
 pub const RESERVED_FUTURE: &[&str] = &[
     "abstract",
     "asserts",
@@ -168,21 +123,6 @@ pub const RESERVED_FUTURE: &[&str] = &[
     "yield",
 ];
 
-/// Ambient builtin functions: always callable without an import (`print(1)`,
-/// `assert(x)`, `console.log(x)`), but never a language keyword, they lex as
-/// plain identifiers and get ordinary function-call editor coloring, not
-/// keyword coloring. Reserved here so a declaration (function, variable,
-/// type, parameter, catch binding, import alias, destructured name, ...) can
-/// never redefine one: they are ambient precisely so the same call always
-/// means the same thing, everywhere, in every file. Kept in alphabetical
-/// order; `ambient_builtins_lex_to_idents` guards against one of these
-/// silently becoming a dedicated token without updating this list.
-///
-/// The `print` family are ambient aliases for the `console` family sharing
-/// the same emission path: `print` is `console.log`, `printError` is
-/// `console.error`, `printWarn` is `console.warn` (both to stderr, colored
-/// in a terminal), `printRaw` is `print` without the trailing `\n`, and
-/// `printCR` is `printRaw` that first erases the current line.
 pub const AMBIENT_BUILTINS: &[&str] = &[
     "Map",
     "Set",
@@ -199,8 +139,6 @@ pub const AMBIENT_BUILTINS: &[&str] = &[
     "printWarn",
 ];
 
-/// Classifies `name` as a reserved word, if it is one. Returns `None` for names
-/// that are free to use as identifiers.
 pub fn reserved_kind(name: &str) -> Option<ReservedKind> {
     if ACTIVE_KEYWORDS.contains(&name) {
         Some(ReservedKind::Active)
@@ -213,15 +151,10 @@ pub fn reserved_kind(name: &str) -> Option<ReservedKind> {
     }
 }
 
-/// Whether `name` is reserved for a future language feature and therefore not
-/// usable as a declaration identifier even though it currently lexes as an
-/// identifier.
 pub fn is_reserved_future(name: &str) -> bool {
     RESERVED_FUTURE.contains(&name)
 }
 
-/// Whether `name` is an ambient builtin function and therefore not usable as
-/// a declaration identifier even though it currently lexes as an identifier.
 pub fn is_ambient_builtin(name: &str) -> bool {
     AMBIENT_BUILTINS.contains(&name)
 }

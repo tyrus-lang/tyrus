@@ -1,5 +1,3 @@
-//! CORS option validation and router middleware configuration.
-
 use super::*;
 
 fn string_array(value: &TyrusStringArray, name: &str) -> Result<Vec<String>, String> {

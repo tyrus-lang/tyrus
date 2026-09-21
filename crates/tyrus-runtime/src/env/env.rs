@@ -1,12 +1,3 @@
-//! Environment variable loading for generated tyrus programs.
-//!
-//! `tyrus_env_init` loads the `.env` file configured in tyrus.json at process
-//! startup; values from the real process environment take precedence over the
-//! file, which acts as a fallback. `tyrus_env_require` then validates presence
-//! and type of every declared variable exactly once, caching the parsed value,
-//! so the typed getters are cheap lookups. Failures abort through the
-//! validation panic path (stderr + non-zero exit status).
-
 use super::panic::abort_with;
 use directories::BaseDirs;
 use sha2::{Digest, Sha256};
@@ -21,8 +12,6 @@ use zeroize::Zeroize;
 const SEALED_HEADER: &str = "TYRUS_ENV_SEALED_V1";
 const FINGERPRINT_PREFIX: &str = "fingerprint:";
 
-/// Type codes shared with codegen (`tyrus-codegen` emits the matching constant
-/// for each `@type` in the env schema).
 pub const ENV_TYPE_STRING: u32 = 0;
 pub const ENV_TYPE_BOOL: u32 = 1;
 pub const ENV_TYPE_I32: u32 = 2;
@@ -43,11 +32,8 @@ enum Parsed {
 
 #[derive(Default)]
 struct EnvState {
-    /// Merged raw values: the real process environment wins over the file.
     raw: HashMap<String, String>,
-    /// Values parsed and validated by `tyrus_env_require`.
     parsed: HashMap<String, Parsed>,
-    /// Sealed env mode disables process environment overrides.
     sealed: bool,
 }
 
@@ -57,10 +43,6 @@ fn state() -> &'static Mutex<EnvState> {
     ENV.get_or_init(Mutex::default)
 }
 
-/// Parses `.env` file content into resolved values: `KEY=VALUE` lines split at
-/// the first `=`; blank lines, `#` comments, and decorator lines are ignored.
-/// Surrounding quotes are stripped and `${VAR}` references are expanded against
-/// the file's own values, matching the compiler's analysis.
 fn parse_env_file(content: &str) -> HashMap<String, String> {
     let mut entries: Vec<(String, String, bool)> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -73,7 +55,6 @@ fn parse_env_file(content: &str) -> HashMap<String, String> {
             continue;
         };
         let key = tyrus_validators::env_strip_export(&line[..eq_index]);
-        // First declaration wins for duplicate keys.
         if key.is_empty() || !seen.insert(key.to_string()) {
             continue;
         }
@@ -87,9 +68,6 @@ fn parse_env_file(content: &str) -> HashMap<String, String> {
         .collect()
 }
 
-/// Reads a variable the way the program sees it: the real process environment
-/// first, then the loaded `.env` file; a sealed env reads only its own values.
-/// Works before `tyrus_env_init` runs, when only the real environment answers.
 pub(crate) fn lookup(name: &str) -> Option<String> {
     let state = state()
         .lock()
@@ -101,14 +79,6 @@ fn resolve(name: &str, state: &EnvState) -> Option<String> {
     resolve_with(name, state, |name| std::env::var(name).ok())
 }
 
-/// `real_env` abstracts over "the real process environment" so tests can
-/// verify precedence (real environment wins over a `.env` file value,
-/// unless sealed) without calling `std::env::set_var`/`remove_var`,
-/// mutating the real process environment is not thread-safe (per
-/// `std::env::set_var`'s own documentation) and can corrupt an unrelated
-/// concurrent `std::env::var` read anywhere else in the same process, which
-/// is exactly what made this function's own test suite intermittently flaky
-/// under `cargo test`'s parallel runner before this injection existed.
 fn resolve_with(
     name: &str,
     state: &EnvState,
@@ -156,14 +126,6 @@ fn abort_runtime(message: impl AsRef<str>) -> ! {
     unsafe { abort_with(lent, "tyrus runtime error") }
 }
 
-/// Load the env file at `path` (resolved relative to the working directory)
-/// and merge it under the real process environment. A missing file is not an
-/// error: the real environment may provide every declared variable, and
-/// `tyrus_env_require` enforces presence per variable.
-///
-/// # Safety
-///
-/// `path` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_init(path: TyrusString) {
     let path = text_or_abort(path, "env file path");
@@ -178,12 +140,6 @@ pub unsafe extern "C" fn tyrus_env_init(path: TyrusString) {
     state.sealed = false;
 }
 
-/// Load and decrypt `.env.sealed` from the executable directory using the
-/// project-specific private key in the OS configuration directory.
-///
-/// # Safety
-///
-/// `project_name`, `fingerprint` must each be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_init_sealed(
     project_name: TyrusString,
@@ -200,14 +156,6 @@ pub unsafe extern "C" fn tyrus_env_init_sealed(
     state.sealed = true;
 }
 
-/// Require the presence of `name` (real environment first, env file as
-/// fallback) and validate that its value parses as `type_code`, caching the
-/// parsed value for the typed getters. Aborts with `message` through the
-/// validation panic path on failure.
-///
-/// # Safety
-///
-/// `name`, `message` must each be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_require(
     name: TyrusString,
@@ -220,7 +168,6 @@ pub unsafe extern "C" fn tyrus_env_require(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let value = resolve(&name, &state);
     if let Some(resolved) = &value {
-        // Cache the winning value so getters observe the same resolution.
         state.raw.insert(name.clone(), resolved.clone());
     }
     let parsed = value
@@ -275,22 +222,12 @@ fn parsed_value(name: TyrusString) -> Parsed {
     }
 }
 
-/// Return the string value of `name` as a heap C string owned by the caller.
-///
-/// # Safety
-///
-/// `name` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_str(name: TyrusString) -> TyrusString {
     let value = raw_value(name);
     crate::strings::alloc_string(&value)
 }
 
-/// Return the signed integer value of `name` (also used for `i32`).
-///
-/// # Safety
-///
-/// `name` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_i64(name: TyrusString) -> i64 {
     match parsed_value(name) {
@@ -300,11 +237,6 @@ pub unsafe extern "C" fn tyrus_env_get_i64(name: TyrusString) -> i64 {
     }
 }
 
-/// Return the unsigned integer value of `name` (also used for `u32`).
-///
-/// # Safety
-///
-/// `name` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_u64(name: TyrusString) -> u64 {
     match parsed_value(name) {
@@ -314,11 +246,6 @@ pub unsafe extern "C" fn tyrus_env_get_u64(name: TyrusString) -> u64 {
     }
 }
 
-/// Return the float value of `name` (also used for `f32`).
-///
-/// # Safety
-///
-/// `name` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_f64(name: TyrusString) -> f64 {
     match parsed_value(name) {
@@ -327,11 +254,6 @@ pub unsafe extern "C" fn tyrus_env_get_f64(name: TyrusString) -> f64 {
     }
 }
 
-/// Return the boolean value of `name`.
-///
-/// # Safety
-///
-/// `name` must be a valid `TyrusString`, the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_bool(name: TyrusString) -> bool {
     matches!(parsed_value(name), Parsed::Bool(true))
@@ -511,21 +433,11 @@ mod tests {
             values.get("URL").map(String::as_str),
             Some("http://localhost:3000/api")
         );
-        // Single-quoted values are literal.
         assert_eq!(values.get("LITERAL").map(String::as_str), Some("${HOST}"));
     }
 
     #[test]
     fn real_environment_wins_over_file_values() {
-        // Uses `resolve_with` with a fake "real environment" closure instead
-        // of `std::env::set_var`/`remove_var` on the actual process
-        // environment: mutating that is documented as not thread-safe and
-        // can corrupt any concurrent `std::env::var` read elsewhere in the
-        // process (this crate's own `os::tests` read plenty of them), which
-        // made this test a source of intermittent, hard-to-reproduce
-        // failures under `cargo test`'s parallel runner. A plain
-        // `HashMap`-backed closure exercises the exact same precedence
-        // logic in `resolve_with` with no shared global state at all.
         let mut file_values = HashMap::new();
         file_values.insert("TYRUS_TEST_ENV_PRECEDENCE".to_string(), "file".to_string());
         let mut state = EnvState {

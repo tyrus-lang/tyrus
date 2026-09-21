@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The general function call path, after the native targets have had their turn.
     pub(super) fn emit_fn_call_expr(
         &mut self,
         expr: &Expr,
@@ -10,8 +9,6 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         match callee {
-            // `tyrus:test` registration and `expect`: handled by the
-            // test module. The guard never fires for other callees.
             callee_str if tyrus_core::test::is_test_target(callee_str) => {
                 if let Some(result) = self.emit_test_fn_call(callee_str, args)? {
                     return Ok(result);
@@ -111,15 +108,7 @@ impl<'ctx> Codegen<'ctx> {
         let mut compiled_arg_values =
             Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
         let mut async_argument_cleanups = Vec::new();
-        // `T?` argument boxes the pending-result bookkeeping would not
-        // track (inside an async frame, or under optional chaining):
-        // released right after the call instead of never.
         let mut borrowed_optional_boxes = Vec::new();
-        // Closure values created just to be passed, an inline arrow or a
-        // call result, own a reference no binding will release. The
-        // callee borrows them, or retains its own reference if it keeps
-        // one, so releasing after the call frees them without touching a
-        // reference the callee kept.
         let mut closure_arg_temporaries: Vec<BasicValueEnum<'ctx>> = Vec::new();
         let async_callee = self.async_functions.contains(callee);
         if let Some(expected) = &expected_params {
@@ -137,7 +126,6 @@ impl<'ctx> Codegen<'ctx> {
                             if let Some(default) = &param.default_value {
                                 self.emit_expr_as(default, param_type)?
                             } else if param.optional || param.rest {
-                                // Optional param without default: pass null
                                 let ptr_ty =
                                     self.context.ptr_type(inkwell::AddressSpace::default());
                                 ptr_ty.const_null().into()
@@ -156,7 +144,6 @@ impl<'ctx> Codegen<'ctx> {
                                         ));
                             }
                         } else {
-                            // No metadata for this param, unexpected
                             self.emit_expr_as(
                                 &Expr::synthetic(ExprKind::Null),
                                 &Type::Optional(Box::new(param_type.clone())),
@@ -174,14 +161,6 @@ impl<'ctx> Codegen<'ctx> {
                         &Type::Optional(Box::new(param_type.clone())),
                     )?
                 };
-                // Coercing a bare argument into `T?` allocates the
-                // optional box in the caller. The callee only borrows
-                // that box, so it remains a caller-owned temporary on
-                // both the normal path and the pre-call validation
-                // failure path. Register the box independently from
-                // any owned payload produced while evaluating the
-                // argument: `Value` releases only the container, while
-                // the payload keeps its own precise pending plan.
                 if let Some(argument) = args.get(index) {
                     let source_is_optional = self
                         .expr_type_hint(argument)
@@ -231,10 +210,6 @@ impl<'ctx> Codegen<'ctx> {
                 compiled_arg_values.push(value);
             }
             if has_rest {
-                // The rest parameter is one array argument; collect the
-                // trailing call arguments into an array literal and emit
-                // that, reusing array codegen (individual values,
-                // `...spread` elements, and the empty case all work).
                 let rest_type = &expected[fixed_count];
                 let rest_elements: Vec<Expr> = args.iter().skip(fixed_count).cloned().collect();
                 let rest_array = Expr::synthetic(ExprKind::ArrayLit(rest_elements));
@@ -253,12 +228,6 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // A decorated parameter can reject before the callee returns.
-        // Validate direct-call arguments while their temporary
-        // ownership still belongs to this caller, so the failure path
-        // can release them before longjmp abandons the call site. The
-        // callee retains its entry validation for indirect calls,
-        // which do not carry declaration metadata at their call site.
         let validates_arguments = param_meta_clone.as_ref().is_some_and(|parameters| {
             parameters
                 .iter()
@@ -303,8 +272,6 @@ impl<'ctx> Codegen<'ctx> {
             let (slot, ty) = self
                 .load_var(callee)
                 .ok_or_else(|| format!("error: call to unknown function `{callee}`"))?;
-            // What a function value throws was checked; the call only
-            // needs its shape.
             let ty = match ty {
                 Type::Throws { function, .. } => *function,
                 other => other,
@@ -370,47 +337,20 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into());
         if is_user_defined && !async_callee {
-            // A `Map` and a `Set` are claimed only from a callee that
-            // provably allocated what it returns.
-            //
-            // A string return can be claimed unconditionally because it
-            // is copied on the way out, so the caller always holds an
-            // allocation of its own. A `Map` is a shared handle and is
-            // not copied: claiming every one of them made
-            // `(m) => m` free a map its caller still owned, 1400
-            // invalid frees in a fifty-iteration loop.
             let owned_container = self.fn_owned_returns.contains(callee);
             let conditionally_owned_container =
                 !owned_container && self.fn_conditionally_owned_returns.contains(callee);
-            // `expr_type_hint` does not resolve a generic call's
-            // concrete return type (it never annotates that AST
-            // shape), so a call like `identity(...)` silently never
-            // reached this registration at all, falling back to the
-            // same read-only substitution `owned_user_function_call`
-            // uses closes that gap for the callee's own result, the
-            // other half of what left a generic call's return value
-            // unclaimed.
             if let Some(ty) = self
                 .expr_type_hint(expr)
                 .or_else(|| self.generic_call_return_type(callee, type_args, args))
                 .map(|ty| self.resolve_type(&ty))
                 .filter(|ty| {
                     self.async_owned_value_supported(ty)
-                                // Every native collection handle, not just the
-                                // five this once listed: the rest leaked the
-                                // moment a function returned one, since nothing
-                                // here claimed what the callee had allocated.
-                                || ((owned_container || conditionally_owned_container)
-                                    && native_collection_handle(transparent_codegen_type(ty)))
+                        || ((owned_container || conditionally_owned_container)
+                            && native_collection_handle(transparent_codegen_type(ty)))
                 })
             {
                 if conditionally_owned_container {
-                    // The callee just wrote whether *this* call
-                    // allocated into `tyrus.return.owned`; loading it
-                    // here, immediately after the call, is a
-                    // straight-line read that dominates every later
-                    // use of it, the same discipline the throw/catch
-                    // ownership bit already relies on.
                     let global = self.get_or_declare_return_owned();
                     let bit = self
                         .builder

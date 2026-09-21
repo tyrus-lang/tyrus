@@ -27,7 +27,6 @@ pub(super) fn quick_fix_code_lenses_prefer_is_preferred_and_collapse_duplicate_t
         "second option"
     );
 
-    // Identical titles over the same diagnostic range collapse into one lens.
     let duplicated = vec![
         synthetic_quickfix_action("same fix", shared, false),
         synthetic_quickfix_action("same fix", shared, false),
@@ -63,8 +62,6 @@ pub(super) fn quick_fix_code_lenses_serve_the_real_dispatch_with_multiple_fixes(
         lint.fix.as_ref().expect("prefer-const is fixable").message
     );
 
-    // A diagnostic that no dispatch branch recognizes yields neither actions
-    // nor lenses.
     let unknown = Diagnostic {
         range: Range {
             start: Position {
@@ -83,9 +80,6 @@ pub(super) fn quick_fix_code_lenses_serve_the_real_dispatch_with_multiple_fixes(
     assert!(quick_fix_code_lenses(&actions).is_empty());
 }
 
-/// A native type used without its import is a name that exists, just not here,
-/// so the fix is one deterministic edit and belongs in the editor rather than
-/// only in the `help:` text.
 #[test]
 pub(super) fn an_unimported_native_type_offers_its_import_as_a_quick_fix() {
     let source = "const main = (): void => {\n    try {\n        openUrl(\"https://example.com\");\n    } catch (error: OsError) {\n        console.log(error.code);\n    }\n};\n";
@@ -140,7 +134,6 @@ pub(super) fn an_unimported_native_type_offers_its_import_as_a_quick_fix() {
         edit[0].new_text
     );
 
-    // A name no native module exports has no deterministic import to offer.
     let unknown = Diagnostic {
         message: "cannot find type `NotAnyModulesType` in this scope".to_string(),
         ..diagnostic
@@ -254,7 +247,6 @@ pub(super) fn moved_value_quick_fix_offers_borrow_and_annotated_declaration() {
         fixed
     };
 
-    // Preferred minimal fix: borrow exactly at the published move-site range.
     let CodeActionOrCommand::CodeAction(borrow) = &actions[0] else {
         panic!("expected a code action, got {:#?}", actions[0]);
     };
@@ -281,7 +273,6 @@ pub(super) fn moved_value_quick_fix_offers_borrow_and_annotated_declaration() {
         apply(borrow)
     );
 
-    // Full fix: adopt the compiler's own annotated example verbatim.
     let CodeActionOrCommand::CodeAction(annotated) = &actions[1] else {
         panic!("expected a code action, got {:#?}", actions[1]);
     };
@@ -343,7 +334,6 @@ pub(super) fn numeric_mismatch_quick_fix_inserts_the_cast_at_the_value_expressio
     );
     assert_eq!(edits[0].new_text, "i as i32");
 
-    // The Quick Fix code lens mirrors the exact same action and edit.
     let lenses = quick_fix_code_lenses(&actions);
     assert_eq!(lenses.len(), 1);
     assert_eq!(lenses[0].range, lsp.range);
@@ -743,8 +733,6 @@ pub(super) fn optional_presence_comparison_offers_a_quick_fix() {
 #[test]
 pub(super) fn env_export_quick_fix_comments_every_raw_decorator() {
     use crate::server::comment_all_raw_decorators_action;
-    // Raw decorators on two different variables; one decorator already
-    // commented. The fix comments every raw decorator in the whole file.
     let source = "@type(string)\nHOST=localhost\n\n# @type(u32)\n@port()\nexport PORT=3000\n";
     let uri = Url::parse("file:///project/.env").unwrap();
     let action =
@@ -757,8 +745,6 @@ pub(super) fn env_export_quick_fix_comments_every_raw_decorator() {
         .expect("expected edits for the .env");
     assert!(edits.iter().all(|edit| edit.new_text == "# "));
     let lines: Vec<u32> = edits.iter().map(|edit| edit.range.start.line).collect();
-    // Line 0 (`@type(string)` on HOST) and line 4 (`@port()` on PORT) are raw;
-    // line 3 (`# @type(u32)`) is already commented and is left alone.
     assert_eq!(edits.len(), 2);
     assert!(lines.contains(&0) && lines.contains(&4));
     assert!(!lines.contains(&3));
@@ -794,7 +780,6 @@ pub(super) fn out_of_range_integer_literal_quick_fix_widens_the_annotation() {
         .and_then(|changes| changes.get(&uri))
         .and_then(|edits| edits.first())
         .expect("expected edit");
-    // The caret sits on the literal, but the edit lands on the annotation.
     assert_eq!(edit.new_text, "u16");
     let annotation = source.find("u8").unwrap();
     assert_eq!(
@@ -805,8 +790,6 @@ pub(super) fn out_of_range_integer_literal_quick_fix_widens_the_annotation() {
 
 #[test]
 pub(super) fn out_of_range_integer_literal_offers_no_quick_fix_without_an_annotation() {
-    // A reassignment has no annotation to widen, so there is nothing
-    // deterministic to offer.
     let source = "const main = (): void => {\n    let byte: u8 = 1;\n    byte = 300;\n    console.log(byte);\n};\n";
     let analysis = analyze(source);
     let diagnostic = analysis
@@ -826,9 +809,6 @@ pub(super) fn out_of_range_integer_literal_offers_no_quick_fix_without_an_annota
     assert!(actions.is_empty());
 }
 
-/// The `.join()` form is the same diagnostic, but its correction is a decision
-/// about what work belongs between the spawn and the join, so it gets the
-/// `help:` text and no Quick Fix.
 #[test]
 pub(super) fn awaiting_a_spawn_join_chain_offers_no_quick_fix() {
     let source =
@@ -841,11 +821,6 @@ pub(super) fn awaiting_a_spawn_join_chain_offers_no_quick_fix() {
     .is_none());
 }
 
-/// The Quick Fixes for a promise modifier that contradicts what follows it.
-///
-/// The edits are applied here rather than only inspected: what matters is the
-/// source the user is left with, and an off-by-one in the range that keeps or
-/// eats a dot is invisible in the range alone.
 #[test]
 pub(super) fn promise_modifier_quick_fixes_repair_the_chain() {
     let uri = Url::parse("file:///suite.test.tyr").unwrap();
@@ -873,8 +848,6 @@ pub(super) fn promise_modifier_quick_fixes_repair_the_chain() {
         CodeActionOrCommand::Command(_) => panic!("expected a code action"),
     };
 
-    // `toThrow` after `.resolves` has exactly one reading: the author meant to
-    // assert a failure, so the modifier is retyped and the matcher stays.
     let source = "expect(load()).resolves.toThrow(\"boom\");\n";
     let mut actions = Vec::new();
     crate::server::push_promise_modifier_code_actions(
@@ -895,8 +868,6 @@ pub(super) fn promise_modifier_quick_fixes_repair_the_chain() {
         "expect(load()).rejects.toThrow(\"boom\");\n"
     );
 
-    // Both modifiers written: which one was meant is not in the code, so both
-    // outcomes are offered and each one drops the other, dot included.
     let source = "expect(load()).resolves.rejects.toThrow();\n";
     let mut actions = Vec::new();
     crate::server::push_promise_modifier_code_actions(
@@ -923,7 +894,6 @@ pub(super) fn promise_modifier_quick_fixes_repair_the_chain() {
         "expect(load()).rejects.toThrow();\n"
     );
 
-    // Nothing to repair when no modifier precedes the matcher.
     let source = "expect(load()).toThrow();\n";
     let mut actions = Vec::new();
     crate::server::push_promise_modifier_code_actions(
@@ -1050,9 +1020,6 @@ pub(super) fn unknown_native_interface_type_offers_an_import_quick_fix() {
     );
 }
 
-/// `Sender`, `Receiver` and `JoinHandle` are exported by `tyrus:task`, so an
-/// annotation naming one without the import gets the same one-edit fix as any
-/// other native type.
 #[test]
 pub(super) fn an_unimported_task_handle_type_offers_its_import_as_a_quick_fix() {
     let source = "import { channel } from \"tyrus:task\";\n\nasync function produce(tx: Sender<u64>): Promise<void> {\n    await tx.send(1);\n}\n";

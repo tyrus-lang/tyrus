@@ -1,45 +1,20 @@
-//! OpenAPI descriptions of `tyrus:http` routes.
-//!
-//! Each route is described during compilation, from the same contract the type
-//! checker validated: the schemas its `body`, `params`, `query`, `headers` and
-//! `cookies` name, and the type each status in `response` carries. Nothing is
-//! read back from handler code, so the description cannot drift from what the
-//! route accepts and answers.
-//!
-//! The output of [`route_fragment`] is one JSON object per route:
-//!
-//! ```json
-//! { "path": "/users/{id}", "method": "get", "operation": { ... }, "schemas": { ... } }
-//! ```
-//!
-//! The runtime assembles those fragments into the document served at
-//! `openapi.json`, which is why a route registered after `app.docs()` still
-//! appears in it.
-
 use crate::ast::{Expr, ExprKind, Field, ResolvedEnum, Type, ValidatorDecorator};
 use crate::http_body::{BYTES_BODY, MULTIPART_BODY, STREAM_BODY, TEXT_BODY};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 
-/// The type tables a description reads schema names from.
 pub struct SchemaTables<'a> {
     pub interfaces: &'a HashMap<String, Vec<Field>>,
     pub enums: &'a HashMap<String, ResolvedEnum>,
 }
 
-/// One route, as the compiler knows it.
 pub struct RouteDescription<'a> {
-    /// The lowercase HTTP method: `get`, `post`, `query`, ...
     pub method: &'a str,
-    /// The route path as written, such as `/users/:id`.
     pub path: &'a str,
-    /// `(part, schema name)` for each request channel the route declares.
     pub request: Vec<(&'a str, &'a str)>,
-    /// `(status, type)` for each response the route declares.
     pub responses: Vec<(u16, Type)>,
 }
 
-/// Converts `/users/:id` to `/users/{id}`, the form OpenAPI paths use.
 pub fn openapi_path(path: &str) -> String {
     path.split('/')
         .map(|segment| match segment.strip_prefix(':') {
@@ -81,7 +56,6 @@ impl<'a> Describer<'a> {
             Type::I128 | Type::U128 => json!({ "type": "integer" }),
             Type::F32 => json!({ "type": "number", "format": "float" }),
             Type::F64 | Type::F128 => json!({ "type": "number", "format": "double" }),
-            // A decimal travels as text so no digit is lost to a binary float.
             Type::Decimal => json!({ "type": "string", "format": "decimal" }),
             Type::Array(element) => json!({ "type": "array", "items": self.schema(element) }),
             Type::Tuple(elements) => {
@@ -92,8 +66,6 @@ impl<'a> Describer<'a> {
                 json!({ "type": "array", "prefixItems": items, "minItems": elements.len(), "maxItems": elements.len() })
             }
             Type::Readonly(inner) | Type::Ref(inner) | Type::MutRef(inner) => self.schema(inner),
-            // Absence is the field left out, which `required` describes; the
-            // value itself, when present, is the inner type.
             Type::Optional(inner) => self.schema(inner),
             Type::Map(_, value) => {
                 json!({ "type": "object", "additionalProperties": self.schema(value) })
@@ -114,24 +86,17 @@ impl<'a> Describer<'a> {
                 _ => json!({}),
             },
             Type::Named(name) => self.named(name),
-            // Anything without a wire shape the description can state is left
-            // open rather than guessed.
             _ => json!({}),
         }
     }
 
     fn named(&mut self, name: &str) -> Value {
-        // The loader prefixes every declaration with its module, and the tables
-        // are keyed by that symbol. The document shows the name the program
-        // wrote, which is the one a reader of the API recognises.
         let public = crate::module_loader::original_global_name(name).to_string();
         let reference = json!({ "$ref": format!("#/components/schemas/{public}") });
         if self.components.contains_key(&public) {
             return reference;
         }
         if let Some(fields) = self.tables.interfaces.get(name) {
-            // Registered before its fields are described, so a schema that
-            // refers to itself ends at the reference instead of recursing.
             self.components.insert(public.clone(), json!({}));
             let fields = fields.clone();
             let object = self.object(&fields);
@@ -162,8 +127,6 @@ impl<'a> Describer<'a> {
         object
     }
 
-    /// A field's schema with its validator decorations applied, so the document
-    /// states the same limits the server enforces.
     fn field_schema(&mut self, field: &Field) -> Value {
         let mut schema = self.schema(&field.ty);
         apply_validators(&mut schema, &field.decorators);
@@ -187,9 +150,6 @@ impl<'a> Describer<'a> {
             Type::Named(name) if name == BYTES_BODY || name == STREAM_BODY => Some(json!({
                 "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
             })),
-            // Every part arrives as a `MultipartPart`: its field name, an optional
-            // file name and content type, and its bytes. A form names its parts
-            // freely, so the schema says what each part is, not which exist.
             Type::Named(name) if name == MULTIPART_BODY => Some(json!({
                 "multipart/form-data": {
                     "schema": {
@@ -207,8 +167,6 @@ impl<'a> Describer<'a> {
     }
 }
 
-/// Whether a field must be present. `@required` makes an optional field
-/// required at the boundary, and `@optional` states the reverse.
 fn field_required(field: &Field) -> bool {
     let named = |name: &str| {
         field
@@ -243,8 +201,6 @@ fn literal_value(expr: &Expr) -> Option<Value> {
     }
 }
 
-/// Writes a keyword unless an earlier decoration already set it, in which case
-/// the rule is kept as an extension so it is not lost.
 fn set_keyword(
     schema: &mut Value,
     keyword: &str,
@@ -258,12 +214,6 @@ fn set_keyword(
     }
 }
 
-/// Applies validator decorations as JSON Schema keywords.
-///
-/// Every rule with a native keyword becomes that keyword: bounds, lengths,
-/// counts, formats, patterns, membership. A rule JSON Schema cannot state, such
-/// as `@cpf` or `@powerOfTwo`, is listed under `x-tyrus-validator` exactly as it
-/// was written, so a reader of the document still learns the server enforces it.
 fn apply_validators(schema: &mut Value, decorators: &[ValidatorDecorator]) {
     use crate::validators::{
         integer_arg_value, literal_array_arg, numeric_arg_value, primitive_arg_expr,
@@ -394,8 +344,6 @@ fn apply_validators(schema: &mut Value, decorators: &[ValidatorDecorator]) {
                 None => handled = false,
             },
             "regex" => match args.first().map(|arg| arg.kind()) {
-                // A pattern with flags means something JSON Schema's `pattern`
-                // cannot say, so the rule is kept as written instead.
                 Some(ExprKind::RegexLit { pattern, flags }) if flags.is_empty() => {
                     set_keyword(schema, "pattern", json!(pattern), &mut extensions, &display)
                 }
@@ -467,7 +415,6 @@ fn apply_validators(schema: &mut Value, decorators: &[ValidatorDecorator]) {
                 ),
                 None => handled = false,
             },
-            // Presence is stated by `required` on the enclosing object.
             "required" | "optional" | "notNull" => {}
             _ => handled = false,
         }
@@ -506,7 +453,6 @@ fn enum_schema(info: &ResolvedEnum) -> Value {
     schema
 }
 
-/// The standard reason phrase for a status, used as the response description.
 fn status_description(status: u16) -> &'static str {
     match status {
         200 => "OK",
@@ -531,7 +477,6 @@ fn status_description(status: u16) -> &'static str {
     }
 }
 
-/// Describes one route as a JSON fragment the runtime merges into the document.
 pub fn route_fragment(route: &RouteDescription, tables: &SchemaTables) -> String {
     let mut describer = Describer {
         tables,
@@ -610,8 +555,6 @@ pub fn route_fragment(route: &RouteDescription, tables: &SchemaTables) -> String
     .to_string()
 }
 
-/// The JSON the runtime reads for `app.docs({ auth })`, built from the literal
-/// the checker validated. `None` when there is no `auth` or it is not literal.
 pub fn docs_auth_description(value: &Expr) -> Option<String> {
     let ExprKind::ObjectLit(fields) = value.kind() else {
         return None;
@@ -661,10 +604,6 @@ pub fn docs_auth_description(value: &Expr) -> Option<String> {
     (!auth.is_empty()).then(|| Value::Object(auth).to_string())
 }
 
-/// Describes a WebSocket route: a `GET` whose success is the upgrade, answered
-/// with `101 Switching Protocols`. What travels over the socket afterwards has
-/// no OpenAPI shape, and `x-tyrus-websocket` marks the operation as the upgrade
-/// so a reader does not mistake it for a request with no body.
 pub fn websocket_fragment(path: &str) -> String {
     let parameters = path_parameter_names(path)
         .into_iter()

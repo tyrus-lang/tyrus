@@ -1,5 +1,3 @@
-//! Code generation for consuming `tyrus:memory` operations.
-
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
@@ -217,11 +215,6 @@ impl<'ctx> Codegen<'ctx> {
                 .get_insert_block()
                 .and_then(|block| block.get_parent())
                 .ok_or_else(|| "error: `drop` is not inside a function".to_string())?;
-            // Async locals are owned by the frame registries rather than
-            // `owned_native_vars`. Reuse the same storage-aware cleanup that
-            // runs before a frame slot is overwritten: it distinguishes
-            // buffer-only arrays, deeply owned arrays, strings and handles,
-            // and clears the initialization flag for generic owned values.
             self.clear_async_frame_local_before_store(function, name, slot, &ty)?;
             self.mark_async_frame_value_initialized(name, false);
             self.dispose_owned_native_binding(name);

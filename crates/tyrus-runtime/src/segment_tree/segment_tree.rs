@@ -1,15 +1,3 @@
-//! Native Segment Tree (range sum) runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusSegmentTree`
-//! allocations. `update` indices must be within `[0, n)` and `query` ranges
-//! within `[0, n]` with `from <= to`; anything else aborts through `tyrus_panic`.
-//!
-//! Indexing follows the reference implementation: `query(from, to)` returns the
-//! sum over the half-open interval `[from, to)`, and `update(index, value)`
-//! replaces the element at 0-based `index` with `value`.
-
 use crate::tyrus_panic;
 
 fn out_of_bounds_index() -> ! {
@@ -20,7 +8,6 @@ fn out_of_bounds_range() -> ! {
     unsafe { tyrus_panic(c"tyrus runtime error: SegmentTree range is out of bounds".as_ptr()) }
 }
 
-/// Opaque Segment Tree handle shared with generated code through a raw pointer.
 pub struct TyrusSegmentTree {
     size: usize,
     tree: Vec<i32>,
@@ -68,8 +55,6 @@ pub unsafe extern "C" fn tyrus_segment_tree_new(
     data: *const i32,
     length: usize,
 ) -> *mut TyrusSegmentTree {
-    // The reference builds a `4 * n` array. A one-element sentinel keeps the
-    // tree indexable when `length == 0` so `query(0, 0)` can return 0.
     let capacity = match length.checked_mul(4).map(|capacity| capacity.max(1)) {
         Some(capacity) => capacity,
         None => out_of_bounds_index(),

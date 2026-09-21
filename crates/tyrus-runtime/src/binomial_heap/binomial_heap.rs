@@ -1,18 +1,3 @@
-//! Native binomial heap (priority queue) runtime for `tyrus:algorithm`.
-//!
-//! The heap is a forest of binomial trees ordered by degree, where every tree
-//! satisfies the max-heap property: a parent's element is never smaller than
-//! any of its children's elements. `push` merges a single degree-0 tree into
-//! the forest (binary-carry style, O(log n)); `pop` extracts the tree with the
-//! largest root, drops that root, and merges its children back into the forest.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusBinomialHeap`
-//! allocations. `push` receives a pointer to `element_size` bytes describing
-//! one element; the bytes are copied into the heap, so the caller retains
-//! ownership of its buffer.
-
 use crate::TyrusArray;
 use std::ffi::c_void;
 
@@ -24,7 +9,6 @@ fn allocation_failed() -> ! {
     unsafe { crate::tyrus_panic(c"tyrus runtime error: BinomialHeap allocation failed".as_ptr()) }
 }
 
-/// Opaque binomial heap handle shared with generated code through a raw pointer.
 pub struct TyrusBinomialHeap {
     roots: Vec<Option<Box<BinomialNode>>>,
     len: usize,
@@ -38,8 +22,6 @@ struct BinomialNode {
     children: Vec<BinomialNode>,
 }
 
-/// Links two trees of equal degree into one tree of degree `degree + 1`; the
-/// tree with the larger root becomes the parent (max-heap property).
 fn link(
     a: Box<BinomialNode>,
     b: Box<BinomialNode>,
@@ -55,8 +37,6 @@ fn link(
     parent
 }
 
-/// Merges two root forests (each a degree-indexed vector of trees) into one,
-/// linking trees of equal degree with a carry, like binary addition.
 fn meld(
     a: &mut Vec<Option<Box<BinomialNode>>>,
     b: &mut Vec<Option<Box<BinomialNode>>>,
@@ -94,7 +74,6 @@ fn meld(
     out
 }
 
-/// Returns the index of the root holding the largest element, if any.
 fn max_root_index(
     roots: &[Option<Box<BinomialNode>>],
     compare: &dyn Fn(&[u8], &[u8]) -> i32,
@@ -115,10 +94,6 @@ fn max_root_index(
     best
 }
 
-/// Creates a new empty binomial heap.
-///
-/// `element_size` is the size in bytes of each element.
-/// `compare` is an optional comparison function: returns > 0 if a > b, < 0 if a < b, 0 if equal.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binomial_heap_new(
     element_size: usize,
@@ -133,7 +108,6 @@ pub unsafe extern "C" fn tyrus_binomial_heap_new(
     Box::into_raw(heap)
 }
 
-/// Inserts a copy of the element into the heap.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binomial_heap_push(
     heap: *mut TyrusBinomialHeap,
@@ -158,8 +132,6 @@ pub unsafe extern "C" fn tyrus_binomial_heap_push(
     heap.len += 1;
 }
 
-/// Pops the largest element. Returns true and writes it to `output` if the heap
-/// is non-empty, returns false otherwise.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binomial_heap_pop(
     heap: *mut TyrusBinomialHeap,
@@ -185,8 +157,6 @@ pub unsafe extern "C" fn tyrus_binomial_heap_pop(
     true
 }
 
-/// Peeks at the largest element without removing it. Returns true and writes it
-/// to `output` if the heap is non-empty, returns false otherwise.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binomial_heap_peek(
     heap: *const TyrusBinomialHeap,
@@ -209,19 +179,16 @@ pub unsafe extern "C" fn tyrus_binomial_heap_peek(
     true
 }
 
-/// Returns the number of elements in the heap.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binomial_heap_len(heap: *const TyrusBinomialHeap) -> usize {
     (*heap).len
 }
 
-/// Returns true if the heap is empty.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binomial_heap_is_empty(heap: *const TyrusBinomialHeap) -> bool {
     (*heap).len == 0
 }
 
-/// Removes all elements from the heap without freeing the handle.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binomial_heap_clear(heap: *mut TyrusBinomialHeap) {
     let heap = &mut *heap;
@@ -229,8 +196,6 @@ pub unsafe extern "C" fn tyrus_binomial_heap_clear(heap: *mut TyrusBinomialHeap)
     heap.len = 0;
 }
 
-/// Copies every element of the heap into a freshly allocated array. The caller
-/// owns the returned `TyrusArray` and must release it with `tyrus_array_free`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binomial_heap_values(
     heap: *const TyrusBinomialHeap,
@@ -283,7 +248,6 @@ pub unsafe extern "C" fn tyrus_binomial_heap_values(
     };
 }
 
-/// Frees the heap and all of its nodes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binomial_heap_free(heap: *mut TyrusBinomialHeap) {
     if !heap.is_null() {

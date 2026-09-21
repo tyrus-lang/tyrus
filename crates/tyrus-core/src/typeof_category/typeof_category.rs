@@ -1,30 +1,11 @@
-//! The categories `typeof` reports, shared by every stage that reasons about them.
-//!
-//! The type checker narrows on these names and rejects any other one, and the
-//! code generator emits them. Keeping the table in one place is what makes a
-//! narrowed branch and the value observed at run time agree: a category the
-//! checker accepts is exactly a string `typeof` can produce.
-//!
-//! It also defines what an `unknown` value is at run time. `unknown` is lowered
-//! before code generation to a tagged union of the scalar types whose category
-//! names exactly one static type ([`unknown_runtime_variants`]), so `typeof`
-//! reads the tag and a narrowed branch reads the payload with no allocation.
-
 use crate::ast::{ExprKind, Type};
 
-/// Every string `typeof` can produce.
 pub const TYPEOF_CATEGORIES: &[&str] = &[
     "string", "boolean", "char", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32",
     "u64", "u128", "usize", "f32", "f64", "f128", "decimal", "object", "function", "void", "never",
     "unknown",
 ];
 
-/// The scalar types an `unknown` value can hold, in tag order.
-///
-/// Each one is the only static type of its `typeof` category, which is what
-/// lets `typeof value === "string"` narrow an `unknown` to `string`. Composite
-/// values (`object`, `function`) are not in the set: their category names no
-/// single type, so a check could not produce a usable narrowed type.
 const UNKNOWN_RUNTIME_VARIANTS: &[Type] = &[
     Type::Str,
     Type::Bool,
@@ -47,10 +28,6 @@ const UNKNOWN_RUNTIME_VARIANTS: &[Type] = &[
     Type::Decimal,
 ];
 
-/// The `typeof` category of a value whose static type is `ty`.
-///
-/// `ty` is expected with references and `readonly` already peeled; a literal
-/// type answers with the category of the type its literal belongs to.
 pub fn typeof_category(ty: &Type) -> &'static str {
     match ty {
         Type::Str => "string",
@@ -91,15 +68,10 @@ pub fn typeof_category(ty: &Type) -> &'static str {
     }
 }
 
-/// Whether `name` is a string `typeof` can produce.
 pub fn is_typeof_category(name: &str) -> bool {
     TYPEOF_CATEGORIES.contains(&name)
 }
 
-/// The single static type a `typeof` category proves, when it names one.
-///
-/// `"object"` and `"function"` describe many types and prove none of them, and
-/// the remaining non-scalar categories are never produced by an `unknown`.
 pub fn typeof_category_type(name: &str) -> Option<Type> {
     UNKNOWN_RUNTIME_VARIANTS
         .iter()
@@ -107,20 +79,14 @@ pub fn typeof_category_type(name: &str) -> Option<Type> {
         .cloned()
 }
 
-/// The variants of the tagged union an `unknown` value lowers to.
 pub fn unknown_runtime_variants() -> Vec<Type> {
     UNKNOWN_RUNTIME_VARIANTS.to_vec()
 }
 
-/// Whether `ty` is the lowered representation of `unknown`.
 pub fn is_unknown_runtime_union(ty: &Type) -> bool {
     matches!(ty, Type::Union(variants) if variants.as_slice() == UNKNOWN_RUNTIME_VARIANTS)
 }
 
-/// Whether a value of type `ty` can be stored in an `unknown`.
-///
-/// `ty` is expected with references and `readonly` already peeled. A union is
-/// representable when every variant is, and `unknown` itself always is.
 pub fn is_unknown_representable(ty: &Type) -> bool {
     match ty {
         Type::Unknown | Type::Never => true,
@@ -133,12 +99,6 @@ pub fn is_unknown_representable(ty: &Type) -> bool {
     }
 }
 
-/// The category the author most likely meant, when exactly one is implied.
-///
-/// Only corrections that do not guess are offered: a different letter case of
-/// a real category (`"String"`) and the spellings other languages use for the
-/// same one (`"bool"`, `"str"`). `"number"` has no answer, because it could be
-/// any of the numeric categories.
 pub fn typeof_category_suggestion(name: &str) -> Option<&'static str> {
     if let Some(category) = TYPEOF_CATEGORIES
         .iter()

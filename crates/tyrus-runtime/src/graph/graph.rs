@@ -1,29 +1,3 @@
-//! Native directed weighted graph runtime for `tyrus:algorithm`.
-//!
-//! A `Graph<N, W>` is a weighted directed graph: `addEdge(u, v, w)` inserts the
-//! edge `u -> v` with weight `w`, replacing the weight when that ordered pair
-//! already exists. Nodes are identified by value, not by identity: string nodes
-//! compare by their UTF-8 content (so two equal strings at different addresses
-//! are the same node), while numeric and boolean nodes compare by their exact
-//! byte representation. `addEdge`/`addNode` create nodes on demand.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusGraph` allocations.
-//! `addNode`/`addEdge`/`removeNode`/`removeEdge`/`hasNode`/`hasEdge`/`edge`/
-//! `degree`/`neighbors` receive a pointer to `node_size` bytes describing one
-//! node (a pointer to a NUL-terminated string for string nodes) and
-//! `addEdge`/`edge` a pointer to `weight_size` bytes describing one weight;
-//! node and weight bytes are copied into the graph, so the caller retains
-//! ownership of its buffers. `edge` returns a freshly `malloc`ed copy of the
-//! weight (matching the compiler's nullable-pointer `T?` representation) or
-//! null when absent; the caller owns that allocation. The `*_nodes`/`*_targets`/
-//! `*_sources`/`*_weights` fillers hand the caller a `TyrusArray` whose data
-//! buffer the caller owns and frees with `free`; when the node type is `string`,
-//! each element is a freshly allocated C string the caller owns individually.
-//! `reverse` returns a new `TyrusGraph` the caller owns; `toDot`/`toString`
-//! return a heap C string the caller owns.
-
 use super::*;
 use std::collections::HashMap;
 use std::ptr;
@@ -33,8 +7,6 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
-/// Value-kind tags the compiler passes to `tyrus_graph_new`. Identity and
-/// rendering both branch on these.
 pub const GRAPH_TAG_SIGNED: u8 = 1;
 pub const GRAPH_TAG_UNSIGNED: u8 = 2;
 pub const GRAPH_TAG_FLOAT: u8 = 3;
@@ -45,9 +17,6 @@ fn allocation_failed() -> ! {
     unsafe { crate::tyrus_panic(c"tyrus runtime error: Graph allocation failed".as_ptr()) }
 }
 
-/// Opaque directed weighted graph handle shared with generated code through a
-/// raw pointer. Nodes are stored in insertion order in `nodes`/`adjacency`,
-/// indexed by the same ids `node_index` maps canonical keys to.
 pub struct TyrusGraph {
     node_index: HashMap<Vec<u8>, usize>,
     nodes: Vec<Vec<u8>>,
@@ -64,20 +33,14 @@ pub(crate) struct Edge {
 }
 
 impl TyrusGraph {
-    /// Number of nodes, in insertion order, the index base the path
-    /// algorithms share with `nodes()`/`edgesSources()`/`edgesTargets()`.
     pub(crate) fn node_count(&self) -> usize {
         self.nodes.len()
     }
 
-    /// Edges per node, indexed by node id in insertion order.
     pub(crate) fn adjacency(&self) -> &[Vec<Edge>] {
         &self.adjacency
     }
 
-    /// The `i32` weight of an edge. Path algorithms restrict weights to `i32`
-    /// at the type level, so the stored bytes must be exactly four and either
-    /// signed or unsigned; anything else is a compiler/runtime contract breach.
     pub(crate) fn weight_as_i32(&self, weight: &[u8]) -> i32 {
         let bytes: [u8; 4] = weight
             .try_into()
@@ -89,15 +52,11 @@ impl TyrusGraph {
         }
     }
 
-    /// Canonical byte key for a node-slot pointer: string content for string
-    /// nodes, raw node bytes otherwise.
     unsafe fn canonical_node_key(&self, node: *const u8) -> Option<Vec<u8>> {
         if node.is_null() {
             return None;
         }
         if self.node_tag == GRAPH_TAG_STRING {
-            // The node slot holds the `string` value itself: sixteen bytes
-            // stored inline, not a pointer to a buffer elsewhere.
             let stored = &*(node.cast::<TyrusString>());
             text(stored).ok().map(String::into_bytes)
         } else {
@@ -105,12 +64,10 @@ impl TyrusGraph {
         }
     }
 
-    /// The id of the node whose canonical key is `key`.
     fn node_id(&self, key: &[u8]) -> Option<usize> {
         self.node_index.get(key).copied()
     }
 
-    /// The id of the node described by a slot, inserting it when absent.
     fn ensure_node(&mut self, key: Vec<u8>) -> usize {
         if let Some(&id) = self.node_index.get(&key) {
             return id;
@@ -122,16 +79,12 @@ impl TyrusGraph {
         id
     }
 
-    /// Fills `output` with the node at each id in `ids` (in order). String nodes
-    /// are emitted as freshly allocated C strings the caller owns.
     unsafe fn collect_nodes(&self, output: *mut TyrusArray, ids: Vec<usize>) {
         let Some(output) = output.as_mut() else {
             return;
         };
         let length = ids.len();
         let stride = if self.node_tag == GRAPH_TAG_STRING {
-            // The elements are the sixteen-byte values themselves, stored
-            // inline, so the stride is the value's own size.
             std::mem::size_of::<TyrusString>()
         } else {
             self.node_size
@@ -160,7 +113,6 @@ impl TyrusGraph {
         };
     }
 
-    /// Appends a rendered node or weight value to `out`, per `tag`.
     fn append_value(&self, out: &mut String, bytes: &[u8], tag: u8) {
         match tag {
             GRAPH_TAG_STRING => {
@@ -193,7 +145,6 @@ impl TyrusGraph {
         }
     }
 
-    /// Renders `node` as a DOT-quoted label, formatting the value per `node_tag`.
     fn node_label(&self, out: &mut String, node: &[u8]) {
         let mut rendered = String::new();
         if self.node_tag == GRAPH_TAG_STRING {
@@ -212,7 +163,6 @@ impl TyrusGraph {
     }
 }
 
-/// Widens a little-endian signed integer of any supported width to `i128`.
 fn widen_signed(bytes: &[u8]) -> i128 {
     match bytes.len() {
         1 => i8::from_le_bytes(bytes.try_into().unwrap()) as i128,
@@ -224,7 +174,6 @@ fn widen_signed(bytes: &[u8]) -> i128 {
     }
 }
 
-/// Widens a little-endian unsigned integer of any supported width to `u128`.
 fn widen_unsigned(bytes: &[u8]) -> u128 {
     match bytes.len() {
         1 => u8::from_le_bytes(bytes.try_into().unwrap()) as u128,
@@ -236,8 +185,6 @@ fn widen_unsigned(bytes: &[u8]) -> u128 {
     }
 }
 
-/// Renders `value` the way `tyrus_format_f64` does: shortest round-tripping
-/// representation, but keeping a trailing `.0` for integral values.
 fn append_f64(out: &mut String, value: f64) {
     if value.is_finite() && value == value.trunc() {
         out.push_str(&format!("{value:.1}"));
@@ -246,11 +193,6 @@ fn append_f64(out: &mut String, value: f64) {
     }
 }
 
-/// Creates a new empty directed weighted graph.
-///
-/// `node_size` and `weight_size` are the sizes in bytes of each node and weight
-/// (a pointer size for string nodes). `node_tag`/`weight_tag` describe the
-/// value kind, one of the `GRAPH_TAG_*` constants.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_new(
     node_size: usize,
@@ -270,7 +212,6 @@ pub unsafe extern "C" fn tyrus_graph_new(
     Box::into_raw(graph)
 }
 
-/// Frees the graph and all of its nodes and edges.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_free(graph: *mut TyrusGraph) {
     if !graph.is_null() {
@@ -278,7 +219,6 @@ pub unsafe extern "C" fn tyrus_graph_free(graph: *mut TyrusGraph) {
     }
 }
 
-/// Inserts `node` when absent; no-op when already present.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_add_node(graph: *mut TyrusGraph, node: *const u8) {
     let graph = &mut *graph;
@@ -294,9 +234,6 @@ pub unsafe extern "C" fn tyrus_graph_add_node(graph: *mut TyrusGraph, node: *con
     graph.adjacency.push(Vec::new());
 }
 
-/// Inserts the directed edge `source -> target` with weight `weight`, replacing
-/// the previous weight when the ordered pair already exists. Creates the source
-/// and target nodes on demand.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_add_edge(
     graph: *mut TyrusGraph,
@@ -327,7 +264,6 @@ pub unsafe extern "C" fn tyrus_graph_add_edge(
     }
 }
 
-/// Removes `node` and every edge incident to it (incoming and outgoing).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_remove_node(graph: *mut TyrusGraph, node: *const u8) -> bool {
     let graph = &mut *graph;
@@ -357,7 +293,6 @@ pub unsafe extern "C" fn tyrus_graph_remove_node(graph: *mut TyrusGraph, node: *
     true
 }
 
-/// Removes the directed edge `source -> target`, returning whether it existed.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_remove_edge(
     graph: *mut TyrusGraph,
@@ -387,7 +322,6 @@ pub unsafe extern "C" fn tyrus_graph_remove_edge(
     true
 }
 
-/// Whether `node` is present.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_has_node(graph: *const TyrusGraph, node: *const u8) -> bool {
     let graph = &*graph;
@@ -396,7 +330,6 @@ pub unsafe extern "C" fn tyrus_graph_has_node(graph: *const TyrusGraph, node: *c
         .is_some_and(|key| graph.node_id(&key).is_some())
 }
 
-/// Whether the directed edge `source -> target` exists.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_has_edge(
     graph: *const TyrusGraph,
@@ -419,8 +352,6 @@ pub unsafe extern "C" fn tyrus_graph_has_edge(
         .any(|edge| edge.to == target_id)
 }
 
-/// Returns a freshly allocated copy of the weight of `source -> target`, or
-/// null when the edge is absent. The layout matches the compiler's `T?`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_edge(
     graph: *const TyrusGraph,
@@ -452,8 +383,6 @@ pub unsafe extern "C" fn tyrus_graph_edge(
     storage
 }
 
-/// Fills `output` with the targets of the outgoing edges of `node`, in edge
-/// insertion order (empty when the node is absent).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_neighbors(
     graph: *const TyrusGraph,
@@ -481,7 +410,6 @@ pub unsafe extern "C" fn tyrus_graph_neighbors(
     graph.collect_nodes(output, targets);
 }
 
-/// The out-degree of `node` (the number of outgoing edges); 0 when absent.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_degree(graph: *const TyrusGraph, node: *const u8) -> usize {
     let graph = &*graph;
@@ -491,34 +419,28 @@ pub unsafe extern "C" fn tyrus_graph_degree(graph: *const TyrusGraph, node: *con
         .map_or(0, |id| graph.adjacency[id].len())
 }
 
-/// The number of nodes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_node_count(graph: *const TyrusGraph) -> usize {
     (*graph).nodes.len()
 }
 
-/// The number of edges (distinct ordered pairs).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_edge_count(graph: *const TyrusGraph) -> usize {
     let graph = &*graph;
     graph.adjacency.iter().map(|edges| edges.len()).sum()
 }
 
-/// Whether the graph has no nodes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_is_empty(graph: *const TyrusGraph) -> bool {
     (*graph).nodes.is_empty()
 }
 
-/// Fills `output` with all nodes in insertion order.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_nodes(graph: *const TyrusGraph, output: *mut TyrusArray) {
     let graph = &*graph;
     graph.collect_nodes(output, (0..graph.nodes.len()).collect());
 }
 
-/// Fills `output` with the source endpoint of every edge, one per edge, in the
-/// same order `tyrus_graph_edges_targets`/`tyrus_graph_edges_weights` use.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_edges_sources(
     graph: *const TyrusGraph,
@@ -534,7 +456,6 @@ pub unsafe extern "C" fn tyrus_graph_edges_sources(
     graph.collect_nodes(output, sources);
 }
 
-/// Fills `output` with the target endpoint of every edge.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_edges_targets(
     graph: *const TyrusGraph,
@@ -549,7 +470,6 @@ pub unsafe extern "C" fn tyrus_graph_edges_targets(
     graph.collect_nodes(output, targets);
 }
 
-/// Fills `output` with the raw weight bytes of every edge.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_edges_weights(
     graph: *const TyrusGraph,
@@ -589,8 +509,6 @@ pub unsafe extern "C" fn tyrus_graph_edges_weights(
     };
 }
 
-/// Returns a new graph with every edge direction reversed. Node insertion order
-/// is preserved.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_reverse(graph: *const TyrusGraph) -> *mut TyrusGraph {
     let graph = &*graph;
@@ -615,8 +533,6 @@ pub unsafe extern "C" fn tyrus_graph_reverse(graph: *const TyrusGraph) -> *mut T
     Box::into_raw(reversed)
 }
 
-/// Renders the graph as Graphviz DOT (`digraph` with `->` edges and `label`).
-/// Returns a heap C string owned by the caller.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_to_dot(graph: *const TyrusGraph) -> TyrusString {
     let graph = &*graph;
@@ -636,7 +552,6 @@ pub unsafe extern "C" fn tyrus_graph_to_dot(graph: *const TyrusGraph) -> TyrusSt
     crate::strings::alloc_string(&out)
 }
 
-/// Renders the graph as a single-line `Graph { a -> b [label="1"] }` summary.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_to_string(graph: *const TyrusGraph) -> TyrusString {
     let graph = &*graph;
@@ -787,7 +702,6 @@ mod tests {
                 node_ptr(&mut c)
             ));
 
-            // Renumbering keeps later queries consistent.
             tyrus_graph_add_edge(
                 graph,
                 node_ptr(&mut c),
@@ -812,7 +726,6 @@ mod tests {
         let sp_b = TyrusString::literal("SP");
         let rio = TyrusString::literal("Rio");
         let mut w = 429i64;
-        // A string node slot holds the value itself, like `Map` keys.
         let sp_a_slot = &sp_a;
         let sp_b_slot = &sp_b;
         let rio_slot = &rio;

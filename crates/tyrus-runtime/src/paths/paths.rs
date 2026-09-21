@@ -1,29 +1,3 @@
-//! Path algorithm runtime for `tyrus:algorithm`.
-//!
-//! Implements the nine graph path algorithms: `bfs`, `dfs` and `iddfs`
-//! (traversal order), `dijkstra` and `aStar` (shortest `[path, distance]`),
-//! `bellmanFord` and `spfa` (single-source with negative weights, throwing the
-//! dedicated `AlgorithmError` on a negative cycle) and `floydWarshall` and
-//! `johnson` (all-pairs `i32?` matrices). Every algorithm accepts either the
-//! plain array form (`usize[][]`, weighted `(usize, i32)[][]` or the `(i32?)[][]`
-//! weight matrix) or a `Graph` handle, and both forms share index-based results
-//! with `i32` distances.
-//!
-//! # FFI safety contract
-//!
-//! `*const TyrusArray` inputs are an array of rows: each row describes a slice
-//! of the element representation (`usize` for unweighted rows, packed
-//! `(usize, i32)` tuple slots for weighted rows, the compiler passes the
-//! `tuple_stride`, but the field offsets are fixed at 0 and 8, and nullable
-//! `*const i32` pointers for the `(i32?)[][]` matrix form). `Graph` handles
-//! must be live `TyrusGraph` allocations. Output `TyrusArray`s are freshly
-//! allocated and owned by the caller, which frees the buffer with `free`.
-//! `dijkstra`/`aStar` return a heap `PathResult` (or null when the destination
-//! is unreachable) the caller owns, including the nested path array. On a
-//! negative-weight cycle `bellmanFord`/`spfa`/`johnson` set the thread-local
-//! `AlgorithmError` instead of panicking; the generated caller polls
-//! `tyrus_algorithm_take_error` after every such dispatch.
-
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::ffi::{c_void, CString};
@@ -139,15 +113,8 @@ fn allocation_failed() -> ! {
     unsafe { crate::tyrus_panic(c"tyrus runtime error: path algorithm allocation failed".as_ptr()) }
 }
 
-/// Marks a recoverable algorithm failure (a negative-weight cycle).
 #[derive(Debug)]
 struct NegativeCycle;
-
-// ─── Dedicated `AlgorithmError` ───
-//
-// `bellmanFord`/`spfa`/`johnson` detect a negative-weight cycle and set a
-// thread-local "last error" instead of aborting; `code` and `message` are
-// `&'static CStr` literals the caller may retain but never frees.
 
 thread_local! {
     static LAST_ALGORITHM_ERROR: Cell<Option<(&'static str, &'static str)>> = const {
@@ -159,23 +126,12 @@ fn set_algorithm_error(code: &'static str, message: &'static str) {
     LAST_ALGORITHM_ERROR.with(|slot| slot.set(Some((code, message))));
 }
 
-/// Field layout mirrors `AlgorithmError` (`crates/tyrus-core/src/algorithm/algorithm.rs`):
-/// `code` and `message`, each a `string` value over process-lifetime storage.
-/// They own nothing, so releasing them is a no-op and the caller may keep them.
 #[repr(C)]
 pub struct AlgorithmErrorTaken {
     pub code: TyrusString,
     pub message: TyrusString,
 }
 
-/// Consumes the current thread's pending algorithm error, if any, filling
-/// `out`; `out` is left untouched when nothing is pending. The caller checks
-/// `out->code` for null rather than any return value.
-///
-/// # Safety
-///
-/// `out` must point at a writable, zeroed `AlgorithmErrorTaken`, or be null
-/// (the error is still consumed either way).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_take_error(out: *mut AlgorithmErrorTaken) {
     LAST_ALGORITHM_ERROR.with(|slot| {
@@ -190,9 +146,6 @@ pub unsafe extern "C" fn tyrus_algorithm_take_error(out: *mut AlgorithmErrorTake
     })
 }
 
-// ─── Core algorithms ───
-
-/// Breadth-first traversal starting at `start`; returns the visit order.
 fn bfs(adj: &[Vec<usize>], start: usize) -> Vec<usize> {
     let n = adj.len();
     if start >= n {
@@ -241,8 +194,6 @@ fn bfs_info(adj: &[Vec<usize>], start: usize) -> (Vec<usize>, usize, usize, usiz
     (order, examined, max_frontier, max_depth)
 }
 
-/// Iterative depth-first traversal starting at `start`; returns the visit
-/// order (neighbors pushed in reverse, mirroring a recursive DFS).
 fn dfs(adj: &[Vec<usize>], start: usize) -> Vec<usize> {
     let n = adj.len();
     if start >= n {
@@ -289,9 +240,6 @@ fn dfs_info(adj: &[Vec<usize>], start: usize) -> (Vec<usize>, usize, usize, usiz
     (order, examined, max_frontier, max_depth)
 }
 
-/// Iterative-deepening search up to `max_depth`: repeats a depth-limited DFS
-/// with growing depth limits, recording the order in which vertices are first
-/// reached within the limit.
 fn iddfs(adj: &[Vec<usize>], start: usize, max_depth: usize) -> Vec<usize> {
     let n = adj.len();
     if start >= n {
@@ -368,8 +316,6 @@ fn iddfs_info(
     (order, examined, max_frontier, observed_depth, limits)
 }
 
-/// Dijkstra's shortest path from `start` to `end` over non-negative weights;
-/// `None` when `end` is unreachable.
 fn dijkstra(adj: &[Vec<(usize, i32)>], start: usize, end: usize) -> Option<(Vec<usize>, i32)> {
     let n = adj.len();
     if start >= n {
@@ -410,8 +356,6 @@ fn dijkstra(adj: &[Vec<(usize, i32)>], start: usize, end: usize) -> Option<(Vec<
     None
 }
 
-/// A* search with the admissible heuristic `h` (estimated distance from each
-/// vertex to the goal); identical to Dijkstra when `h` is all zeros.
 fn a_star(
     adj: &[Vec<(usize, i32)>],
     start: usize,
@@ -428,7 +372,6 @@ fn a_star(
     let h = if h.len() >= n {
         h
     } else {
-        // The heuristic may be shorter than the graph; missing entries are 0.
         if n == 0 {
             return None;
         }
@@ -769,8 +712,6 @@ fn spfa_info(adj: &[Vec<(usize, i32)>], start: usize) -> Result<SpfaStudy, Negat
     })
 }
 
-/// Bellman-Ford single-source distances over possibly negative weights;
-/// `Err(NegativeCycle)` when a negative-weight cycle is reachable.
 fn bellman_ford(
     adj: &[Vec<(usize, i32)>],
     start: usize,
@@ -814,8 +755,6 @@ fn bellman_ford(
     Ok((dist, prev))
 }
 
-/// SPFA: a queue-based Bellman-Ford. `Err(NegativeCycle)` when a negative
-/// cycle is reachable (a vertex is dequeued more than `n` times).
 fn spfa(
     adj: &[Vec<(usize, i32)>],
     start: usize,
@@ -854,12 +793,6 @@ fn spfa(
     Ok((dist, prev))
 }
 
-/// Floyd-Warshall all-pairs shortest paths over a weight matrix where `None`
-/// marks an absent edge. Returns the same shape with the shortest distances.
-// Floyd-Warshall relaxes `dist[i][j]` against `dist[i][k] + dist[k][j]`, so the
-// three indices are the algorithm rather than a way of walking one collection:
-// each row is read and written through a different pair of them, which no
-// iterator over `dist` can express while the borrow checker holds.
 #[allow(clippy::needless_range_loop)]
 fn floyd_warshall(adj: &[Vec<Option<i32>>]) -> Vec<Vec<Option<i32>>> {
     let n = adj.len();
@@ -884,7 +817,6 @@ fn floyd_warshall(adj: &[Vec<Option<i32>>]) -> Vec<Vec<Option<i32>>> {
     dist
 }
 
-// Same shape as `floyd_warshall` above, and the same reason for the allow.
 #[allow(clippy::needless_range_loop)]
 fn floyd_warshall_info(adj: &[Vec<Option<i32>>]) -> (Vec<Vec<Option<i32>>>, usize, usize, bool) {
     let n = adj.len();
@@ -911,8 +843,6 @@ fn floyd_warshall_info(adj: &[Vec<Option<i32>>]) -> (Vec<Vec<Option<i32>>>, usiz
     (distances, n, updates, negative_cycle)
 }
 
-/// Johnson's all-pairs shortest paths for sparse graphs: Bellman-Ford with a
-/// zero-weight super source, reweighting, then Dijkstra from every vertex.
 fn johnson(adj: &[Vec<(usize, i32)>]) -> Result<Vec<Vec<Option<i32>>>, NegativeCycle> {
     let n = adj.len();
     let mut edges = Vec::new();
@@ -957,8 +887,6 @@ fn johnson(adj: &[Vec<(usize, i32)>]) -> Result<Vec<Vec<Option<i32>>>, NegativeC
     Ok(result)
 }
 
-/// All-pairs distances, the reweighting passes, the edges relaxed, and the
-/// Dijkstra runs the second phase needed.
 type JohnsonInfo = (Vec<Vec<Option<i32>>>, usize, usize, usize);
 
 fn johnson_info(adj: &[Vec<(usize, i32)>]) -> Result<JohnsonInfo, NegativeCycle> {
@@ -1032,7 +960,6 @@ fn johnson_info(adj: &[Vec<(usize, i32)>]) -> Result<JohnsonInfo, NegativeCycle>
     Ok((result, edges.len(), bellman_ford_relaxations, n))
 }
 
-/// Bellman-Ford over an explicit edge list `(u, v, w)` with `n` vertices.
 fn bellman_ford_from_edges(
     edges: &[(usize, usize, i32)],
     n: usize,
@@ -1062,14 +989,6 @@ fn bellman_ford_from_edges(
     Ok((dist, prev))
 }
 
-// ─── Input reading ───
-
-/// Reads an unweighted adjacency list: `rows[i]` is a slice of `usize`.
-///
-/// # Safety
-///
-/// `rows` must be `adj_length` readable `TyrusArray`s whose `data` slices
-/// describe `usize` values.
 unsafe fn read_unweighted_adjacency(rows: &[TyrusArray]) -> Vec<Vec<usize>> {
     let mut adjacency = Vec::with_capacity(rows.len());
     for row in rows {
@@ -1084,13 +1003,6 @@ unsafe fn read_unweighted_adjacency(rows: &[TyrusArray]) -> Vec<Vec<usize>> {
     adjacency
 }
 
-/// Reads a weighted adjacency list: `rows[i]` is a slice of packed `(usize,
-/// i32)` tuple slots (field offsets 0 and 8).
-///
-/// # Safety
-///
-/// `rows` must be `adj_length` readable `TyrusArray`s whose `data` slices hold
-/// at least `row.length` `tuple_stride`-byte tuple slots.
 unsafe fn read_weighted_adjacency(
     rows: &[TyrusArray],
     tuple_stride: usize,
@@ -1111,12 +1023,6 @@ unsafe fn read_weighted_adjacency(
     adjacency
 }
 
-/// Reads a weight matrix: each row is a slice of nullable `*const i32`.
-///
-/// # Safety
-///
-/// `rows` must be `matrix_length` readable `TyrusArray`s whose `data` slices
-/// hold `row.length` nullable `i32` pointers.
 unsafe fn read_weight_matrix(rows: &[TyrusArray]) -> Vec<Vec<Option<i32>>> {
     let mut matrix = Vec::with_capacity(rows.len());
     for row in rows {
@@ -1137,7 +1043,6 @@ unsafe fn read_weight_matrix(rows: &[TyrusArray]) -> Vec<Vec<Option<i32>>> {
     matrix
 }
 
-/// Reads the Graph handle's adjacency for the unweighted algorithms.
 fn graph_unweighted_adjacency(graph: &TyrusGraph) -> Vec<Vec<usize>> {
     graph
         .adjacency()
@@ -1146,7 +1051,6 @@ fn graph_unweighted_adjacency(graph: &TyrusGraph) -> Vec<Vec<usize>> {
         .collect()
 }
 
-/// Reads the Graph handle's adjacency for the weighted algorithms.
 fn graph_weighted_adjacency(graph: &TyrusGraph) -> Vec<Vec<(usize, i32)>> {
     graph
         .adjacency()
@@ -1160,7 +1064,6 @@ fn graph_weighted_adjacency(graph: &TyrusGraph) -> Vec<Vec<(usize, i32)>> {
         .collect()
 }
 
-/// Reads the Graph handle as a weight matrix for `floydWarshall`.
 fn graph_weight_matrix(graph: &TyrusGraph) -> Vec<Vec<Option<i32>>> {
     let n = graph.node_count();
     let mut matrix = vec![vec![None; n]; n];
@@ -1175,13 +1078,6 @@ fn graph_weight_matrix(graph: &TyrusGraph) -> Vec<Vec<Option<i32>>> {
     matrix
 }
 
-// ─── Output writing ───
-
-/// Fills `output` with a fresh array of `usize` values the caller owns.
-///
-/// # Safety
-///
-/// `output` must point at a writable `TyrusArray`.
 unsafe fn fill_usize_array(output: *mut TyrusArray, values: &[usize]) {
     let Some(output) = (unsafe { output.as_mut() }) else {
         return;
@@ -1210,11 +1106,6 @@ unsafe fn fill_usize_array(output: *mut TyrusArray, values: &[usize]) {
     };
 }
 
-/// Fills `output` with a fresh array of `i32` values the caller owns.
-///
-/// # Safety
-///
-/// `output` must point at a writable `TyrusArray`.
 unsafe fn fill_i32_array(output: *mut TyrusArray, values: &[i32]) {
     let Some(output) = (unsafe { output.as_mut() }) else {
         return;
@@ -1243,13 +1134,6 @@ unsafe fn fill_i32_array(output: *mut TyrusArray, values: &[i32]) {
     };
 }
 
-/// Fills `output` with a fresh array of nullable `usize` values (absence is a
-/// null element slot). Absence is written as a null pointer the caller can
-/// retain but must not free; present slots are freshly allocated.
-///
-/// # Safety
-///
-/// `output` must point at a writable `TyrusArray`.
 unsafe fn fill_optional_usize_array(output: *mut TyrusArray, values: &[Option<usize>]) {
     let Some(output) = (unsafe { output.as_mut() }) else {
         return;
@@ -1288,14 +1172,6 @@ unsafe fn fill_optional_usize_array(output: *mut TyrusArray, values: &[Option<us
     };
 }
 
-/// Fills `output` with a fresh matrix: each row is a `TyrusArray` of nullable
-/// `i32` pointers. Present entries get freshly allocated slots; absent rows
-/// and entries are null. The caller owns the row array, every row buffer and
-/// every present slot.
-///
-/// # Safety
-///
-/// `output` must point at a writable `TyrusArray`.
 unsafe fn fill_optional_matrix(output: *mut TyrusArray, matrix: &[Vec<Option<i32>>]) {
     let Some(output) = (unsafe { output.as_mut() }) else {
         return;
@@ -1532,8 +1408,6 @@ unsafe fn fill_floyd_warshall_info(
     };
 }
 
-/// A `[usize[], i32]` result (the shortest path and its total weight) as a
-/// heap allocation the caller owns (null pointer stands for absence).
 #[repr(C)]
 pub struct PathResult {
     pub path: TyrusArray,
@@ -1542,12 +1416,6 @@ pub struct PathResult {
 
 // ─── Unweighted traversal ABI ───
 
-/// `bfs(adj, start) -> usize[]` over the array form.
-///
-/// # Safety
-///
-/// `adj_data` must be `adj_length` readable `TyrusArray` rows; `output` must
-/// be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_bfs(
     adj_data: *const TyrusArray,
@@ -1561,11 +1429,6 @@ pub unsafe extern "C" fn tyrus_algorithm_bfs(
     unsafe { fill_usize_array(output, &order) };
 }
 
-/// `bfs(g, start) -> usize[]` over a `Graph` handle.
-///
-/// # Safety
-///
-/// `graph` must be a live `TyrusGraph`; `output` must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_bfs_graph(
     graph: *const TyrusGraph,
@@ -1628,12 +1491,6 @@ pub unsafe extern "C" fn tyrus_algorithm_bfs_info_graph(
     fill_traversal_info(output, start, bfs_info(&adjacency, start));
 }
 
-/// `dfs(adj, start) -> usize[]` over the array form.
-///
-/// # Safety
-///
-/// `adj_data` must be `adj_length` readable `TyrusArray` rows; `output` must
-/// be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_dfs(
     adj_data: *const TyrusArray,
@@ -1647,11 +1504,6 @@ pub unsafe extern "C" fn tyrus_algorithm_dfs(
     unsafe { fill_usize_array(output, &order) };
 }
 
-/// `dfs(g, start) -> usize[]` over a `Graph` handle.
-///
-/// # Safety
-///
-/// `graph` must be a live `TyrusGraph`; `output` must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_dfs_graph(
     graph: *const TyrusGraph,
@@ -1689,12 +1541,6 @@ pub unsafe extern "C" fn tyrus_algorithm_dfs_info_graph(
     fill_traversal_info(output, start, dfs_info(&adjacency, start));
 }
 
-/// `iddfs(adj, start, maxDepth) -> usize[]` over the array form.
-///
-/// # Safety
-///
-/// `adj_data` must be `adj_length` readable `TyrusArray` rows; `output` must
-/// be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_iddfs(
     adj_data: *const TyrusArray,
@@ -1709,11 +1555,6 @@ pub unsafe extern "C" fn tyrus_algorithm_iddfs(
     unsafe { fill_usize_array(output, &order) };
 }
 
-/// `iddfs(g, start, maxDepth) -> usize[]` over a `Graph` handle.
-///
-/// # Safety
-///
-/// `graph` must be a live `TyrusGraph`; `output` must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_iddfs_graph(
     graph: *const TyrusGraph,
@@ -1791,12 +1632,6 @@ pub unsafe extern "C" fn tyrus_algorithm_iddfs_info_graph(
 
 // ─── Shortest-path ABI ───
 
-/// `dijkstra(adj, start, end) -> [usize[], i32]?` over the array form.
-///
-/// # Safety
-///
-/// `adj_data` must be `adj_length` readable `TyrusArray` rows whose elements
-/// are packed `(usize, i32)` tuple slots of `tuple_stride` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_dijkstra(
     adj_data: *const TyrusArray,
@@ -1810,11 +1645,6 @@ pub unsafe extern "C" fn tyrus_algorithm_dijkstra(
     path_result(dijkstra(&adjacency, start, end))
 }
 
-/// `dijkstra(g, start, end) -> [usize[], i32]?` over a `Graph` handle.
-///
-/// # Safety
-///
-/// `graph` must be a live `TyrusGraph`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_dijkstra_graph(
     graph: *const TyrusGraph,
@@ -1826,13 +1656,6 @@ pub unsafe extern "C" fn tyrus_algorithm_dijkstra_graph(
     path_result(dijkstra(&adjacency, start, end))
 }
 
-/// `aStar(adj, start, end, h) -> [usize[], i32]?` over the array form.
-///
-/// # Safety
-///
-/// `adj_data` must be `adj_length` readable `TyrusArray` rows whose elements
-/// are packed `(usize, i32)` tuple slots of `tuple_stride` bytes; `h_data`
-/// must be `h_length` readable `i32` values.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_a_star(
     adj_data: *const TyrusArray,
@@ -1849,12 +1672,6 @@ pub unsafe extern "C" fn tyrus_algorithm_a_star(
     path_result(a_star(&adjacency, start, end, h))
 }
 
-/// `aStar(g, start, end, h) -> [usize[], i32]?` over a `Graph` handle.
-///
-/// # Safety
-///
-/// `graph` must be a live `TyrusGraph`; `h_data` must be `h_length` readable
-/// `i32` values.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_a_star_graph(
     graph: *const TyrusGraph,
@@ -1937,8 +1754,6 @@ pub unsafe extern "C" fn tyrus_algorithm_a_star_info_graph(
     fill_a_star_info(output, a_star_info(&adjacency, start, end, heuristic));
 }
 
-/// Turns a shortest-path result into a heap `PathResult` (or null when the
-/// destination is unreachable).
 fn path_result(found: Option<(Vec<usize>, i32)>) -> *mut PathResult {
     match found {
         Some((path, distance)) => {
@@ -1961,14 +1776,6 @@ fn path_result(found: Option<(Vec<usize>, i32)>) -> *mut PathResult {
 
 // ─── Negative-weight ABI ───
 
-/// `bellmanFord(adj, start) -> [i32[], usize?[]]` over the array form; on a
-/// negative-weight cycle sets the pending `AlgorithmError` instead.
-///
-/// # Safety
-///
-/// `adj_data` must be `adj_length` readable `TyrusArray` rows whose elements
-/// are packed `(usize, i32)` tuple slots of `tuple_stride` bytes; both outputs
-/// must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_bellman_ford(
     adj_data: *const TyrusArray,
@@ -1998,11 +1805,6 @@ pub unsafe extern "C" fn tyrus_algorithm_bellman_ford(
     }
 }
 
-/// `bellmanFord(g, start) -> [i32[], usize?[]]` over a `Graph` handle.
-///
-/// # Safety
-///
-/// `graph` must be a live `TyrusGraph`; both outputs must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_bellman_ford_graph(
     graph: *const TyrusGraph,
@@ -2030,14 +1832,6 @@ pub unsafe extern "C" fn tyrus_algorithm_bellman_ford_graph(
     }
 }
 
-/// `spfa(adj, start) -> [i32[], usize?[]]` over the array form; on a
-/// negative-weight cycle sets the pending `AlgorithmError` instead.
-///
-/// # Safety
-///
-/// `adj_data` must be `adj_length` readable `TyrusArray` rows whose elements
-/// are packed `(usize, i32)` tuple slots of `tuple_stride` bytes; both outputs
-/// must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_spfa(
     adj_data: *const TyrusArray,
@@ -2067,11 +1861,6 @@ pub unsafe extern "C" fn tyrus_algorithm_spfa(
     }
 }
 
-/// `spfa(g, start) -> [i32[], usize?[]]` over a `Graph` handle.
-///
-/// # Safety
-///
-/// `graph` must be a live `TyrusGraph`; both outputs must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_spfa_graph(
     graph: *const TyrusGraph,
@@ -2171,12 +1960,6 @@ pub unsafe extern "C" fn tyrus_algorithm_spfa_info_graph(
 
 // ─── All-pairs ABI ───
 
-/// `floydWarshall(matrix) -> (i32?)[][]` over the matrix form.
-///
-/// # Safety
-///
-/// `matrix_data` must be `matrix_length` readable `TyrusArray` rows whose
-/// elements are nullable `i32` pointers; `output` must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall(
     matrix_data: *const TyrusArray,
@@ -2189,11 +1972,6 @@ pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall(
     unsafe { fill_optional_matrix(output, &result) };
 }
 
-/// `floydWarshall(g) -> (i32?)[][]` over a `Graph` handle.
-///
-/// # Safety
-///
-/// `graph` must be a live `TyrusGraph`; `output` must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall_graph(
     graph: *const TyrusGraph,
@@ -2205,14 +1983,6 @@ pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall_graph(
     unsafe { fill_optional_matrix(output, &result) };
 }
 
-/// `johnson(adj) -> (i32?)[][]` over the weighted adjacency form; on a
-/// negative-weight cycle sets the pending `AlgorithmError` instead.
-///
-/// # Safety
-///
-/// `adj_data` must be `adj_length` readable `TyrusArray` rows whose elements
-/// are packed `(usize, i32)` tuple slots of `tuple_stride` bytes; `output`
-/// must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_johnson(
     adj_data: *const TyrusArray,
@@ -2234,11 +2004,6 @@ pub unsafe extern "C" fn tyrus_algorithm_johnson(
     }
 }
 
-/// `johnson(g) -> (i32?)[][]` over a `Graph` handle.
-///
-/// # Safety
-///
-/// `graph` must be a live `TyrusGraph`; `output` must be writable.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_johnson_graph(
     graph: *const TyrusGraph,

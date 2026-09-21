@@ -1,49 +1,20 @@
-//! Synchronous errors inside a suspending `try` whose shape has no jump target
-//! of its own.
-//!
-//! A `try` lowered through a suspending `if`, a suspending `switch` or the
-//! recursive control-flow descent runs its synchronous stretches across several
-//! poll calls, and none of them installs a catch context. A `throw` there, or a
-//! call that fails synchronously, used to leave the function as a rejection and
-//! skip the `catch` written around it.
-//!
-//! Such a function gets a guarded poll: a wrapper that installs one catch
-//! context around every poll call. Before each call and `throw`, the poll
-//! writes into a marker which of these `try` regions covers that point. A jump
-//! that lands in the wrapper turns the thrown cell into a rejected Promise,
-//! stores it as the awaited dependency, and calls the poll again in the resume
-//! state of an `await` of that same `try`. From there the recovery a rejected
-//! `await` already takes does the rest: the tag filter, the `catch`, a `catch`
-//! or `finally` that awaits, and passing the error on. With no region, the
-//! wrapper fails the function's Promise the way an uncaught `throw` does.
-
 use super::*;
 
-/// One `try` whose synchronous stretches go through the guarded poll.
 #[derive(Clone)]
 pub(crate) struct AsyncThrowRegion {
-    /// The whole `try` statement.
     try_span: Span,
-    /// The `catch` and `finally` bodies, which the `try` does not cover.
     handlers: Vec<Span>,
-    /// The resume state of an `await` whose innermost `try` is this one.
     state: u32,
     catch_type: Type,
-    /// A region that does not resume an `await` but takes a route of its own.
     route: Option<AsyncThrowRoute>,
 }
 
-/// Where an error in a region with no `await` of its own to resume goes.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum AsyncThrowRoute {
-    /// The `catch` or `finally` body of a `try` nested in another `try` of the
-    /// same function, given as that inner `try` and the statement it sits in:
-    /// the error leaves the inner `try` for the next one out.
-    Outward { try_id: Span, outer_index: usize },
-    /// A `try` at `outer_index` (or the recursive `try` `try_id`) whose
-    /// `finally` awaits and whose `catch` does not: its own jump target already
-    /// ran the `catch` filter, so an error that leaves it runs that `finally`
-    /// first, holding the failure until it ends.
+    Outward {
+        try_id: Span,
+        outer_index: usize,
+    },
     Finally {
         outer_index: usize,
         try_id: Option<Span>,
@@ -70,8 +41,6 @@ fn statements_span(body: &[Stmt]) -> Option<Span> {
     Some(Span::new(first.span.start, last.span.end))
 }
 
-/// The innermost `try` a suspension sits in, for the shapes that have no jump
-/// target of their own: its span, `catch` type, `catch` body and `finally`.
 fn innermost_uncovered_try<'a>(
     body: &'a [Stmt],
     site: &'a AsyncAwaitSite,
@@ -105,8 +74,6 @@ fn innermost_uncovered_try<'a>(
             ..
         }
     ) || (matches!(site.kind, AsyncAwaitKind::Try { .. })
-        // A plain suspending `try` installs its own jump target, but only
-        // when its `catch` runs without suspending.
         && catch_await_groups.iter().any(|group| {
             group.outer_index == site.outer_index && group.recursive_try_depth.is_none()
         }));
@@ -132,13 +99,6 @@ fn innermost_uncovered_try<'a>(
 }
 
 impl<'ctx> Codegen<'ctx> {
-    /// The `try` regions of an async body that the guarded poll covers.
-    ///
-    /// A plain suspending `try` (`AsyncAwaitKind::Try`) whose `catch` runs
-    /// without suspending installs its own jump target around each stretch and
-    /// is left out, as are suspensions in a `switch` subject, a `case`
-    /// expression or a `finally`, whose recovery assumes state a throw may not
-    /// have reached.
     pub(super) fn collect_async_throw_regions(
         &self,
         body: &[Stmt],
@@ -195,9 +155,6 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
-            // A `try` whose body does not suspend is lowered as a synchronous
-            // `try` followed by its `finally` states, which keep only text, so
-            // an error that passes it on is still refused by the checker.
             if matches!(site.kind, AsyncAwaitKind::FinallyCompletion { .. }) {
                 continue;
             }
@@ -229,8 +186,6 @@ impl<'ctx> Codegen<'ctx> {
                             {
                                 regions.push(AsyncThrowRegion {
                                     try_span: statement.span,
-                                    // The `catch` body stays inside: an error it
-                                    // throws still runs the `finally`.
                                     handlers: statements_span(finally_body).into_iter().collect(),
                                     state: 0,
                                     catch_type: catch_type.clone(),
@@ -276,8 +231,6 @@ impl<'ctx> Codegen<'ctx> {
             .push(AsyncThrowRegions { poll, regions });
     }
 
-    /// Gives each route a dispatch state of its own, from `first_state` on.
-    /// Answers the states in order with the route each one takes.
     pub(super) fn assign_async_throw_outward_states(
         &mut self,
         poll: FunctionValue<'ctx>,
@@ -307,10 +260,6 @@ impl<'ctx> Codegen<'ctx> {
         routes
     }
 
-    /// Fills the dispatch state of each route with the failure the guarded poll
-    /// stored: it leaves an inner `try` for the next one out, or runs a
-    /// `finally` that awaits before going on, and fails the function when
-    /// there is nowhere left to go.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_async_throw_outward_routes(
         &mut self,
@@ -327,7 +276,6 @@ impl<'ctx> Codegen<'ctx> {
         async_result: PointerValue<'ctx>,
     ) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        // The tail of the poll still finishes the block the builder is on.
         let resume_at = self.builder.get_insert_block();
         for ((_, route), block) in routes.iter().zip(route_blocks) {
             self.builder.position_at_end(*block);
@@ -408,8 +356,6 @@ impl<'ctx> Codegen<'ctx> {
         global
     }
 
-    /// Records which region covers the code at `span`, when `function` is a
-    /// guarded poll: the resume state of that region, or 0 for none.
     pub(crate) fn emit_async_throw_region_marker(
         &mut self,
         span: Span,
@@ -449,8 +395,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
-    /// Emits the wrapper that runs `poll` under one catch context and routes
-    /// what lands in it; see the module documentation.
     pub(super) fn emit_async_guarded_poll(
         &mut self,
         name: &str,
@@ -490,8 +434,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(context_type, "guard.context")
             .unwrap();
-        // A throw writes the ownership bit of the context it reaches, so the
-        // field points at a real slot.
         let owned_slot = self
             .builder
             .build_alloca(self.context.bool_type(), "guard.owned")
@@ -713,10 +655,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(wrapper)
     }
 
-    /// Rejects the pending `promise` with what a throw left in `cell`, read as
-    /// whichever of `candidates` its `tag` names, and releases the cell. The
-    /// rejection carries the value the way a direct `throw` in an async
-    /// function does, so a `catch` that names its type reads it whole.
     fn emit_async_reject_with_thrown_cell(
         &mut self,
         function: FunctionValue<'ctx>,
@@ -773,11 +711,6 @@ impl<'ctx> Codegen<'ctx> {
             self.async_results.push(promise);
             let rejection = self.async_throw_rejection(&candidate, value, kind);
             self.async_results.pop();
-            // Before the rejection, never after. `reject_pending` releases
-            // the lock and wakes the waiters as it returns, so a tag attached
-            // afterwards can be read as 0 by an awaiting task already running
-            // on another worker. The runtime stages the cell on the pending
-            // promise and the rejection publishes both under one lock.
             self.emit_attach_thrown_cell(promise, value, &candidate)?;
             match rejection? {
                 Some((_, rejection)) => self.emit_async_reject_call(promise, rejection, value)?,
@@ -792,22 +725,7 @@ impl<'ctx> Codegen<'ctx> {
                 .build_conditional_branch(owned, release, done)
                 .unwrap();
             self.builder.position_at_end(release);
-            // Every string the thrown value owns, not only its first field.
-            // The rejection copied what it needed (`message_from_ptr` ends in
-            // `to_owned`), so the cell still owns all of them. Releasing field
-            // zero alone left an `Error`'s `code` behind on every throw that
-            // reached this wrapper, which is every `throw` out of an async
-            // function whose `catch` had suspended: the binding materialized
-            // there clones both strings, and only one of them was ever given
-            // back. The same mistake was found and fixed once at the direct
-            // rejection site in `statements.rs`; this is the second place it
-            // lived.
             match kind {
-                // `Error`, a native `{ code, message }` error and any other
-                // interface all arrive as a struct whose string fields the cell
-                // owns. Naming only `Other` here left both of an `Error`'s
-                // strings behind once `thrown_value_kind` started telling those
-                // shapes apart.
                 ThrownValue::Other | ThrownValue::ErrorMessage | ThrownValue::Coded(_)
                     if value.is_struct_value() =>
                 {

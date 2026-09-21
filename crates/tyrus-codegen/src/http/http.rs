@@ -1,31 +1,20 @@
-//! Native HTTP router and server emission.
-
 use super::*;
 use crate::core::promise_payload_type;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::span::Span;
 
-/// How one numeric `listen` option is written in the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HttpServerOptionKind {
-    /// A duration in words, such as `"30s"`.
     Duration,
-    /// A byte size in words, such as `"32kib"`.
     ByteSize,
-    /// A plain integer.
     Count,
-    /// `true` or `false`.
     Flag,
 }
 
-/// One numeric field of the `HttpServerOptions` struct the runtime reads.
 #[derive(Debug, Clone, Copy)]
 struct HttpServerNumericOption {
-    /// The field name as the program writes it in `listen` options.
     name: &'static str,
     kind: HttpServerOptionKind,
-    /// A well-formed value, quoted back at the program when the literal has the
-    /// wrong shape. Only used for the string-shaped kinds.
     example: &'static str,
 }
 
@@ -96,9 +85,6 @@ impl HttpRouteContract {
                 .iter()
                 .map(|schema| Field {
                     name: schema.part.clone(),
-                    // The same rule the checker used to give the handler its
-                    // parameter type. These two agree field for field or the
-                    // handler reads a channel through the wrong one.
                     ty: tyrus_core::http_body::request_channel_type(&schema.part, &schema.schema),
                     readonly: true,
                     optional: false,
@@ -143,8 +129,6 @@ struct HttpRouteOptions<'a> {
     contract: HttpRouteContract,
     handler: HttpRouteHandler<'a>,
     pre_handlers: Vec<&'a str>,
-    /// Per-route body limit encoding passed to the runtime: `-1` = server
-    /// default, `0` = disabled (`bodyLimit: "off"`), `> 0` = explicit byte limit.
     body_limit: i64,
     rate_limit: Option<HttpRouteRateLimit<'a>>,
 }
@@ -157,9 +141,6 @@ struct HttpRouteRateLimit<'a> {
     ban_window_millis: i64,
 }
 
-/// Lowers `config.bodyLimit` (already validated by the type checker) to the i64
-/// encoding the runtime expects: `-1` when absent, `0` for `"off"`, else the byte
-/// count. Any unexpected shape falls back to the server default (`-1`).
 fn http_route_body_limit(fields: &[(String, Expr)]) -> i64 {
     let Some((
         _,
@@ -190,9 +171,6 @@ fn http_route_body_limit(fields: &[(String, Expr)]) -> i64 {
     }
 }
 
-/// Lowers the validated `config.rateLimit` object into the expression and
-/// duration consumed by the runtime. The request count stays as an expression
-/// so route registration accepts integer constants and computed integer values.
 fn http_route_rate_limit<'a>(fields: &'a [(String, Expr)]) -> Option<HttpRouteRateLimit<'a>> {
     let (
         _,
@@ -299,17 +277,6 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
-    /// Builds the resolved server options the runtime reads.
-    ///
-    /// `requestTimeout` is written as `"30s"` and crosses as milliseconds: the
-    /// format is parsed here, beside `bodyLimit` and `rateLimit.timeWindow`, so
-    /// there is one parser rather than one on each side that could disagree.
-    /// `-1` marks a field the program left out.
-    /// Emits `close()`, `closed()` and `port()` on a running server handle.
-    ///
-    /// The handle itself is never freed, exactly as the router it came from is
-    /// never freed: both are process-lifetime objects, and `start` is not
-    /// something a program calls in a loop.
     pub(super) fn emit_http_server_method(
         &mut self,
         object: &Expr,
@@ -337,18 +304,6 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or_else(|| format!("internal: `{method}` did not return a value"))
     }
 
-    /// Lowers `listen` options into the `HttpServerOptions` the runtime reads.
-    ///
-    /// Every duration and byte size is parsed here, while the literal is still
-    /// visible, so a malformed one is a compiler error instead of a server that
-    /// starts without the limit the program asked for. The runtime never
-    /// carries a second parser that could disagree with this one.
-    ///
-    /// The numeric fields are built from one table rather than a chain of
-    /// `insert_value` calls per option. Both the "no options at all" case and
-    /// the literal case walk the same table, so a field added to one cannot be
-    /// forgotten in the other: that divergence is silent, and it shows up as a
-    /// limit the runtime reads as garbage.
     fn emit_http_server_options(
         &mut self,
         options: Option<&Expr>,
@@ -364,9 +319,6 @@ impl<'ctx> Codegen<'ctx> {
         field_types.push(string_type);
         field_types.push(string_type);
         let options_type = self.context.struct_type(&field_types, false);
-        // Allocated in the current block, like the CORS options beside it: an
-        // entry-block alloca here reorders around the handler wrappers this
-        // call site has already emitted.
         let slot = self
             .builder
             .build_alloca(options_type, "http.server.options")
@@ -384,13 +336,8 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 fields.as_slice()
             }
-            // No options at all: every numeric field absent, which each one
-            // reads as its own default.
             None => &[],
         };
-        // `-1` is the absent marker for every numeric field. It is out of range
-        // for all of them, which is what lets "not written" stay distinct from
-        // any value a program could write, including zero.
         let mut numbers = vec![-1i64; HTTP_SERVER_NUMERIC_OPTIONS.len()];
         for (index, option) in HTTP_SERVER_NUMERIC_OPTIONS.iter().enumerate() {
             if let Some((_, value)) = fields.iter().find(|(name, _)| name == option.name) {
@@ -403,10 +350,6 @@ impl<'ctx> Codegen<'ctx> {
                 .const_string_abi("", "http.server.host")
                 .into_struct_value(),
         };
-        // An absent certificate is an empty path, not a null pointer: the
-        // runtime tells "no TLS" from "TLS asked for" by the path being empty,
-        // and an empty `TyrusString` is a value it can read without a branch on
-        // the pointer.
         let (cert, key) = match fields.iter().find(|(name, _)| name == "tls") {
             Some((_, value)) => {
                 let ExprKind::ObjectLit(tls) = value.kind() else {
@@ -468,7 +411,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(slot)
     }
 
-    /// Reads one numeric `listen` option from the literal that wrote it.
     fn http_server_numeric_option(
         &mut self,
         option: &HttpServerNumericOption,
@@ -501,8 +443,6 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::http_config::BodyLimit::Bytes(bytes) => {
                         Ok(i64::try_from(bytes).unwrap_or(i64::MAX))
                     }
-                    // The checker refuses `"off"` here; this is the same refusal
-                    // for a path that reached codegen without it.
                     tyrus_core::http_config::BodyLimit::Off => Err(format!(
                         "error: `{}` cannot be `\"off\"`; an unbounded header block is what a slowloris client sends",
                         option.name
@@ -607,8 +547,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(reply.into())
     }
 
-    /// The list is borrowed by the runtime for the call: it reads every entry
-    /// before writing any, and the array stays owned by the caller.
     fn emit_http_reply_set_cookies_on(
         &mut self,
         reply: PointerValue<'ctx>,
@@ -901,8 +839,6 @@ impl<'ctx> Codegen<'ctx> {
             let (_status, schema) = self
                 .http_reply_send_contract(object)
                 .ok_or_else(|| "error: cannot infer HttpReply response schema".to_string())?;
-            // A text body is the string, with no schema to serialize against
-            // and nothing to validate: there are no fields to have rules.
             if schema == "TextBody" {
                 let text = self.emit_expr_as(value, &Type::Str)?.into_struct_value();
                 // The response outlives the handler and releases this body
@@ -925,8 +861,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_http_reply_body(reply, shared, "text/plain; charset=utf-8")?;
                 return Ok(self.context.i32_type().const_zero().into());
             }
-            // Same for bytes: there is no schema to serialize against, and the
-            // body is the array as it stands.
             if schema == "BytesBody" {
                 let bytes = self
                     .emit_expr_as(value, &Type::Array(Box::new(Type::U8)))?
@@ -976,11 +910,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.context.i32_type().const_zero().into())
     }
 
-    /// Stores the body and the content type the route's declared response
-    /// implies.
-    ///
-    /// Shared by the JSON and text paths so the two cannot drift into storing a
-    /// body one way and a content type the other.
     fn emit_http_reply_body(
         &mut self,
         reply: PointerValue<'ctx>,
@@ -1010,14 +939,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_http_reply_content_type(reply, content_type)
     }
 
-    /// Stores a binary body by handing the bytes to the runtime, which copies
-    /// them into memory the response owns.
-    ///
-    /// The text and JSON paths store the value itself because a `string` says
-    /// whether it owns its buffer, so the response can release one and leave
-    /// the other alone. A `u8[]` says nothing of the sort, and the array a
-    /// handler sends may be a local it still uses; the copy is what settles who
-    /// frees what.
     fn emit_http_reply_bytes_body(
         &mut self,
         reply: PointerValue<'ctx>,
@@ -1060,9 +981,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_http_reply_content_type(reply, "application/octet-stream")
     }
 
-    /// Transfers a retained readable stream to the HTTP runtime. The runtime
-    /// drains it while the socket accepts bytes, so stream backpressure reaches
-    /// the producer instead of accumulating the entire response in memory.
     fn emit_http_reply_stream_body(
         &mut self,
         reply: PointerValue<'ctx>,
@@ -1084,10 +1002,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_http_reply_content_type(reply, "application/octet-stream")
     }
 
-    /// Opens the response body before an async handler starts writing. The
-    /// runtime gives Hyper the paired readable side immediately, so each write
-    /// observes the socket's bounded demand instead of accumulating chunks in
-    /// the handler frame.
     fn emit_http_reply_writable_stream(
         &mut self,
         object: &Expr,
@@ -1270,20 +1184,11 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Lowers the `fetch` options into the struct the runtime reads.
-    ///
-    /// Built field by field rather than emitted as a value, because two of them
-    /// are not values by the time the runtime sees them: `timeout` and
-    /// `maxBodySize` are written as text and read here, during compilation,
-    /// which is what keeps a second parser out of the runtime. That is also why
-    /// the options are a literal at the call.
     pub(super) fn emit_fetch_options(
         &mut self,
         options: Option<&Expr>,
         verb_method: Option<&str>,
     ) -> Result<PointerValue<'ctx>, String> {
-        // `fetch.post(url)` has no options object and still has a method, so
-        // the object is optional here and the method arrives beside it.
         let empty: Vec<(String, Expr)> = Vec::new();
         let fields: &[(String, Expr)] = match options {
             None => &empty,
@@ -1343,8 +1248,6 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         let i64_type = self.context.i64_type();
-        // `-1` is the option the program did not write, which is how the
-        // runtime tells "no timeout asked for" from "a timeout of zero".
         let numbers: [(&str, i64); 3] = [
             (
                 "timeout",
@@ -1417,11 +1320,6 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
         }
-        // A streamed upload has its own field instead of overloading `body`:
-        // text bodies remain the ordinary small-request path, while a handle
-        // makes the progressive contract visible at the call site. Retain one
-        // reference for the runtime before the local source can leave scope;
-        // the runtime consumes that reference when it begins the request.
         let body_stream = match fields.iter().find(|(field, _)| field == "bodyStream") {
             Some((_, source)) => {
                 let source = self
@@ -1460,7 +1358,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(slot)
     }
 
-    /// `app.docs({ path?, title?, version?, description?, auth?, css?, preHandler? })`.
     fn emit_http_docs(
         &mut self,
         router: PointerValue<'ctx>,
@@ -1478,7 +1375,6 @@ impl<'ctx> Codegen<'ctx> {
                 .find(|(field, _)| field == name)
                 .map(|(_, value)| value)
         };
-        // A null string is an omitted option; the runtime fills in its default.
         let mut strings = Vec::with_capacity(6);
         for name in ["path", "title", "version", "description", "css"] {
             let value = match field(name) {
@@ -1505,18 +1401,12 @@ impl<'ctx> Codegen<'ctx> {
         };
         let (pre_handlers, pre_handlers_len) =
             self.emit_http_pre_handler_table(&pre_handler_names)?;
-        // The checker accepted `auth` only as a literal, so its description is
-        // known now and travels as static text.
         let auth = match field("auth").and_then(tyrus_core::openapi::docs_auth_description) {
             Some(description) => self
                 .emit_expr_as(&Expr::synthetic(ExprKind::StrLit(description)), &Type::Str)?
                 .into_struct_value(),
             None => self.llvm_type(&Type::Str).into_struct_type().const_zero(),
         };
-        // Every text option travels behind one pointer, laid out as the
-        // runtime's `DocsOptions`. By value, the fourth string started with a
-        // single argument register left, and the runtime read the ones after
-        // it from other stack slots than this call wrote them to.
         let string_type = self.string_abi_type();
         let options_type = self.context.struct_type(&[string_type; 6], false);
         let options = self
@@ -1570,7 +1460,6 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or("internal: docs did not return a status")?
             .into_int_value();
         self.emit_http_exit_if_negative(status, "http.docs")?;
-        // The runtime copied every option into the route.
         for (value, expression) in strings {
             if let Some(expression) = expression {
                 self.emit_native_string_argument_release(value, expression)?;
@@ -1629,16 +1518,8 @@ impl<'ctx> Codegen<'ctx> {
         Ok(wrapper)
     }
 
-    /// The request type the wrapper builds.
-    ///
-    /// The handler's own first parameter when it has one, because that is the
-    /// struct the call has to match. The route's contract otherwise, which is
-    /// what an inline handler with no annotation infers anyway.
     fn http_wrapper_request_type(&self, params: &[Type], contract: &HttpRouteContract) -> Type {
         match params.first() {
-            // Kept as written, not resolved: a name the program declared may
-            // carry a storage order of its own, and resolving it to the
-            // structural object underneath discards exactly that.
             Some(declared) if self.declared_fields(declared).is_some() => declared.clone(),
             _ => contract.request_type(),
         }
@@ -1679,13 +1560,6 @@ impl<'ctx> Codegen<'ctx> {
         let function_type = pointer.fn_type(&[pointer.into(), pointer.into()], false);
         let wrapper = self.module.add_function(&wrapper_name, function_type, None);
         let previous_block = self.builder.get_insert_block();
-        // The wrapper is a plain function even when the route is registered from
-        // an `async` one, so it must not see the caller's promise. Left visible,
-        // a request that failed validation answered its `400` by settling the
-        // caller's result from inside the wrapper, which LLVM refuses as a
-        // reference to another function's argument. Any route declaring a
-        // schema that can be refused, registered inside an `async` function,
-        // failed to compile this way.
         let previous_async_results = std::mem::take(&mut self.async_results);
         let entry = self.context.append_basic_block(wrapper, "entry");
         self.builder.position_at_end(entry);
@@ -1696,26 +1570,12 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(raw_request_type, request_pointer, "request")
             .unwrap();
-        // Build the request in the shape the handler declares, not the order the
-        // route happens to list its channels in. A handler that annotates its
-        // own request type resolves that annotation to a storage order chosen
-        // for compactness, and passing a struct built in route order would hand
-        // it every channel through the wrong field.
         let request_ty = self.http_wrapper_request_type(params, contract);
         let request_value = self.emit_http_declarative_request(
             &request_ty,
             raw_request.into_struct_value(),
             response_pointer,
         )?;
-        // Everything in this value was built here and belongs to nobody else:
-        // the decoded schema structs, the copied body bytes, the copied parts.
-        // What the runtime lent is the raw request above, which this one only
-        // read from. So this is where it is released, and the slot exists to
-        // give the drop a place to walk.
-        //
-        // Nothing the handler did can have taken any of it away: reading a
-        // non-Copy field out of a borrowed value is refused without `.copy()`,
-        // and a copy is a value of its own.
         let request_slot = self.entry_alloca(
             self.llvm_type(&request_ty).into_struct_type(),
             "http.request.owned",
@@ -1749,11 +1609,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(wrapper)
     }
 
-    /// A response the server could not produce as declared.
-    ///
-    /// Routed to a different runtime entry point than a rejected request: the
-    /// client gets a generic `500` with no internal detail, and the operator
-    /// gets the failing fields on stderr. See `tyrus_http_set_response_error`.
     fn emit_http_response_error_if_invalid(
         &mut self,
         valid: IntValue<'ctx>,
@@ -1884,18 +1739,11 @@ impl<'ctx> Codegen<'ctx> {
         raw_request: StructValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
     ) -> Result<StructValue<'ctx>, String> {
-        // Fields are placed by the index the struct actually stores them at,
-        // which is not their declaration order for a type whose fields were
-        // reordered for compactness. Building in declaration order handed the
-        // handler every channel through the wrong field.
         let fields = self
             .declared_fields_with_index(request_ty)
             .ok_or_else(|| "error: declarative HTTP request must be an object type".to_string())?;
         let mut result = self.llvm_type(request_ty).into_struct_type().get_undef();
         for (index, field) in fields.iter() {
-            // A shapeless body is not read against a schema: there are no
-            // fields to parse and none to validate, so it goes straight to the
-            // handler as the text or the bytes that arrived.
             let Type::Named(schema) = &field.ty else {
                 let value = self.emit_http_shapeless_body(&field.ty, raw_request)?;
                 result = self
@@ -1912,8 +1760,6 @@ impl<'ctx> Codegen<'ctx> {
                 response_pointer,
                 &field.name,
             )?;
-            // Start a fresh issue list per channel: a rejection reports what
-            // this channel failed, not what an earlier one recorded.
             self.emit_validation_issues_begin();
             let validator = self.ensure_named_object_validation_predicate_function(schema)?;
             let valid = self
@@ -1941,11 +1787,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    /// Builds the value a `TextBody` or `BytesBody` request channel carries.
-    ///
-    /// The text is the `body` field the runtime already lends. The bytes are
-    /// the buffer as it arrived, copied so the handler owns a value it can keep
-    /// past the call that borrowed it.
     fn emit_http_shapeless_body(
         &mut self,
         ty: &Type,
@@ -1981,10 +1822,6 @@ impl<'ctx> Codegen<'ctx> {
                     "internal: readable stream retain did not return a handle".to_string()
                 });
         }
-        // Bytes and parts differ only in which borrowed pair of fields the
-        // runtime filled and which copier turns it into a value the handler
-        // owns. Both are a copy for the same reason: what the request holds
-        // lives only for this call.
         let (data_index, length_index, element, copier, label) = match ty {
             Type::Array(element) if matches!(**element, Type::U8) => (
                 http_request_abi_index("rawBody")?,
@@ -2038,11 +1875,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// The scalar an enum travels as, when it can travel at all.
-    ///
-    /// Mirrors the type checker's rule of the same name; the checker is what
-    /// refuses an unsupported enum with a diagnostic, and this is what lowers
-    /// the ones it accepted.
     pub(super) fn http_schema_enum_repr(&self, name: &str) -> Option<Type> {
         let info = self.enums.get(name)?;
         if info.is_algebraic {
@@ -2119,10 +1951,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Ends the process with a failure status when a native HTTP call reports
-    /// one. The runtime writes the reason to stderr before returning, so this
-    /// adds the exit code and nothing else: no `perror`, whose errno would
-    /// describe an unrelated syscall.
     fn emit_http_exit_if_negative(
         &self,
         status: IntValue<'ctx>,
@@ -2167,10 +1995,6 @@ impl<'ctx> Codegen<'ctx> {
     }
 }
 
-/// The runtime getter that reads a scalar of `ty` out of a JSON document.
-///
-/// Shared by the required and optional paths so the two cannot drift into
-/// reading the same declared type through different getters.
 fn http_json_scalar_getter(ty: &Type) -> Option<&'static str> {
     Some(match ty {
         Type::Str => "tyrus_json_document_get_string",
@@ -2186,9 +2010,6 @@ fn http_json_scalar_getter(ty: &Type) -> Option<&'static str> {
     })
 }
 
-/// The message a rejected request channel reports. Naming the channel is what
-/// separates "the body is not valid JSON" from "the query does not fit its
-/// schema"; both used to say `Invalid request body`.
 fn http_invalid_channel_message(channel: &str) -> String {
     format!("Invalid request {channel}")
 }
@@ -2230,9 +2051,6 @@ fn http_request_abi_index(name: &str) -> Result<u32, String> {
 mod http_request_abi_tests {
     use super::http_request_abi_index;
 
-    /// Every field code generation reads from the raw request resolves, in the
-    /// runtime's order: `id` first, then the channels, then the borrowed body
-    /// forms and the stream.
     #[test]
     fn every_raw_request_field_codegen_reads_has_its_runtime_position() {
         let expected = [

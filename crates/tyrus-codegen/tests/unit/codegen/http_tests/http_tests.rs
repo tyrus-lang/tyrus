@@ -231,11 +231,6 @@ pub(super) fn emits_http_schema_wrapper_validation_and_json_calls() {
         "HTTP responses must use the same object writer as `toJson()`:\n{ir}"
     );
     assert!(ir.contains("@tyrus_http_set_validation_error"));
-    // The body needs no ownership hand-off any more: a `string` carries its own
-    // ownership bit, so `finalize_response` releases whatever it finds, a
-    // literal releases as a no-op, an allocation is reclaimed. The side table
-    // that used to answer "may I free this?" is gone with the pointer it
-    // stood in for.
     std::fs::remove_file(ir_path).unwrap();
 }
 

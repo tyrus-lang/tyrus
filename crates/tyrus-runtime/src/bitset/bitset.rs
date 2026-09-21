@@ -1,21 +1,9 @@
-//! Native bit set runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusBitSet`
-//! allocations. `set`, `flip` and `get` indices must be within `[0, size)`;
-//! anything else aborts through `tyrus_panic`. Set operations accept bit sets
-//! of any size: missing words are treated as zero and the result is sized to
-//! the larger operand.
-
 use crate::tyrus_panic;
 
 fn out_of_bounds() -> ! {
     unsafe { tyrus_panic(c"tyrus runtime error: BitSet index is out of bounds".as_ptr()) }
 }
 
-/// Opaque bit set handle shared with generated code through a raw pointer.
-/// Words are 64-bit; bit `i` lives in word `i / 64` at mask `1 << (i % 64)`.
 pub struct TyrusBitSet {
     size: usize,
     words: Vec<u64>,
@@ -46,7 +34,6 @@ pub unsafe extern "C" fn tyrus_bit_set_new(size: usize) -> *mut TyrusBitSet {
     }))
 }
 
-/// Creates a bit set from an array of `usize` indices, sized to `max + 1`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_bit_set_from_array(
     data: *const usize,

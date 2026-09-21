@@ -20,14 +20,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(cond_bb).unwrap();
         self.builder.position_at_end(cond_bb);
         let cond_val = self.emit_condition_value(cond)?;
-        // See the identical call in `emit_if_stmt` for why this has to run
-        // before the branch: otherwise a temporary the condition alone
-        // produced is only freed if some statement inside `body` happens to
-        // flush it first, landing the `free` in a block `end_bb` never
-        // reaches. Here it lands in `cond_bb` itself, which both `body_bb`
-        // and `end_bb` originate from and which every iteration re-enters, so
-        // it runs exactly once per evaluation regardless of whether the body
-        // executes.
         self.discard_owned_native_result();
         self.builder
             .build_conditional_branch(cond_val, body_bb, end_bb)
@@ -61,16 +53,8 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         self.push_scope();
-        // Mirrors the checker: a counter written without an annotation takes
-        // its type from the loop bound, so `for (let i = 0; i < xs.length; i++)`
-        // allocates a `usize` here and not the `i32` the bare literal would
-        // otherwise infer. The checker never writes that type back into the
-        // AST, so this side has to reach the same answer on its own, see
-        // `TypeChecker::for_index_hint`.
         self.for_index_hint = self.for_index_hint(init, cond);
         self.emit_stmt(init, fn_val)?;
-        // Cleared unconditionally: an initializer that is not a declaration
-        // never consumes the hint.
         self.for_index_hint = None;
 
         let cond_bb = self.context.append_basic_block(fn_val, "for.cond");
@@ -81,7 +65,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(cond_bb).unwrap();
         self.builder.position_at_end(cond_bb);
         let cond_val = self.emit_condition_value(cond)?;
-        // See `emit_while`.
         self.discard_owned_native_result();
         self.builder
             .build_conditional_branch(cond_val, body_bb, end_bb)
@@ -123,15 +106,11 @@ impl<'ctx> Codegen<'ctx> {
         let array_type = self
             .expr_type_hint(iterable)
             .ok_or_else(|| "error: cannot infer array type for for...of".to_string())?;
-        // A Range is a Copy stack value: iterating it is a plain counting
-        // loop, never an array to materialize or a pointer to walk.
         if let Type::Range(element) = transparent_codegen_type(&array_type) {
             let element = element.as_ref().clone();
             let range_value = self.emit_expr(iterable)?.into_struct_value();
             return self.emit_for_of_range(name, range_value, element, body, fn_val);
         }
-        // A tuple has no heap buffer: it is a fixed inline struct, so it is walked
-        // in place through its slice view instead of being copied into an array.
         if let Some(slice) = self.tuple_slice(iterable, "forof_tuple")? {
             return self.emit_for_of_indexed(
                 name,
@@ -193,9 +172,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(array, 1, "forof_length")
             .unwrap()
             .into_int_value();
-        // Parked for the duration of the body so a `return` inside it releases
-        // the array on its way out, the exit block below is unreachable from
-        // there. See `for_of_iterable_cleanups`.
         if let Some(plan) = release_plan.clone() {
             self.for_of_iterable_cleanups
                 .push((array.into(), release_type.clone(), plan));
@@ -212,8 +188,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// The shared indexed `for...of` loop: `data` points at contiguous elements
-    /// and `length` is how many there are.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_for_of_indexed(
         &mut self,
@@ -225,10 +199,6 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        // Must match `length`'s width, not be hardcoded to i64: on the wasm32
-        // target `length` (extracted from the array struct above) is i32, and
-        // an i64 index here would make `forof_has_next`'s ICmp compare operands
-        // of different widths, invalid LLVM IR, rejected at verification.
         let index_type = length.get_type();
         let index_slot = self
             .builder
@@ -308,11 +278,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// `for (const i of a..b)` / `for (const i of a..=b)`: a Copy counting
-    /// loop over a Range's own element type, no array, pointer or
-    /// allocation of any kind. The loop condition reuses `emit_range_contains`
-    /// (the same bounds check `.contains()`/`in` use), so `inclusive` never
-    /// needs handling here directly.
     pub(super) fn emit_for_of_range(
         &mut self,
         name: &str,
@@ -407,11 +372,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Emit `for (const key in obj) { body }`.
-    ///
-    /// Since tyrus objects are statically-typed structs, the field names are
-    /// known at compile time. We emit a static string array of the field names
-    /// and loop over it, binding `key: string` on each iteration.
     pub(super) fn emit_for_in(
         &mut self,
         name: &str,
@@ -421,7 +381,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         let i64_ty = self.context.i64_type();
 
-        // Resolve the object type to get its field names.
         let obj_ty = self
             .expr_type_hint(object)
             .ok_or_else(|| "error: cannot infer object type for for...in".to_string())?;
@@ -442,20 +401,15 @@ impl<'ctx> Codegen<'ctx> {
 
         let count = fields.len() as u64;
         if count == 0 {
-            // Empty object, emit nothing.
             return Ok(());
         }
 
-        // Build a static array of the field-name strings, one per field.
         let key_ty = self.string_abi_type();
         let keys: Vec<StructValue<'ctx>> = fields
             .iter()
             .map(|f| self.const_string_abi(f, "forin.key").into_struct_value())
             .collect();
 
-        // Alloca the array on the stack: [count x { ptr, i64 }]. A key is a
-        // whole string value now, not a pointer to one, so the element stride
-        // is the string's own size.
         let arr_ty = key_ty.array_type(count as u32);
         let arr_slot = self.builder.build_alloca(arr_ty, "forin.arr").unwrap();
         for (i, key) in keys.iter().enumerate() {
@@ -472,7 +426,6 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_store(gep, *key).unwrap();
         }
 
-        // Loop: index from 0 to count.
         let index_slot = self.builder.build_alloca(i64_ty, "forin.index").unwrap();
         self.builder
             .build_store(index_slot, i64_ty.const_zero())
@@ -551,12 +504,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Emits a `loop` expression. A value-less `loop` is `while true` with
-    /// `cond_bb` looping straight back to the body. A value-producing `loop`
-    /// allocates a slot (zeroed) that every `break value` stores into; the
-    /// break's owned-value cleanup unwinds only the body scope, so the slot's
-    /// payload (owned independently of the body) survives to be loaded here
-    /// after the loop.
     pub(crate) fn emit_loop_expr(
         &mut self,
         expr: &Expr,
@@ -620,21 +567,6 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_load(self.llvm_type(&ty), slot, "loop.value.load")
                     .map_err(|error| error.to_string())?;
-                // The loaded value is an allocation nobody owns yet, and saying
-                // so here is what keeps it from leaking. `break <value>` stores
-                // an independent *clone* into the slot and releases the source
-                // (see `StmtKind::Break`), precisely so the payload outlives the
-                // body scope, but the registration that would later free it
-                // died with that scope. Whatever binding takes this value now
-                // claims it through the ordinary pending/transfer machinery.
-                //
-                // Without this, `const text: string = loop { break
-                // "value".toUpperCase(); };` leaked its buffer every iteration,
-                // while the same call bound directly leaked nothing: the trip
-                // through the loop's slot was the whole difference.
-                //
-                // `Deep` is the plan the clone earns: it copies every allocable
-                // part, so every allocable part is this value's to release.
                 if self.async_owned_value_supported(&ty) {
                     self.record_owned_native_result_with(
                         value,
@@ -648,16 +580,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// The constant labels a `switch` needs to become a jump table, or `None`
-    /// when even one case does not qualify and the `icmp`/`br` chain has to be
-    /// emitted instead.
-    ///
-    /// The chain evaluates one label per comparison, so a label is only reached
-    /// when every earlier one missed. A jump table has no such order: all the
-    /// labels are operands of a single instruction, which means they are
-    /// materialised together, before the branch. That is only sound for labels
-    /// that do no run-time work, hence the syntactic gate below, which admits
-    /// nothing that could allocate, call, trap or observe mutable state.
     pub(super) fn switch_jump_table_labels(
         &mut self,
         subject_type: &Type,
@@ -676,9 +598,6 @@ impl<'ctx> Codegen<'ctx> {
         let mut labels = Vec::with_capacity(cases.len());
         let mut seen = Vec::with_capacity(cases.len());
         for case in cases {
-            // The same widening the chain does: an integer literal is coerced to
-            // the subject's width, or LLVM would reject a `switch` whose label
-            // and subject disagree on bit width.
             let value = if is_integer_type(subject_type) {
                 self.emit_expr_as(&case.value, subject_type)?
             } else {
@@ -687,17 +606,9 @@ impl<'ctx> Codegen<'ctx> {
             let BasicValueEnum::IntValue(value) = value else {
                 return Ok(None);
             };
-            // The syntactic gate says the label does no work; this says the
-            // emitted value really is a constant LLVM will accept as an operand.
-            // They can disagree, a constant the codegen chooses to compute,
-            // and when they do, the chain is the answer.
             let Some(bits) = value.get_zero_extended_constant() else {
                 return Ok(None);
             };
-            // LLVM rejects a `switch` carrying the same label twice, and a
-            // duplicate case reaches the codegen as ordinary input. The chain
-            // gives it the reachable meaning (the first arm wins), so fall back
-            // rather than emit invalid IR.
             if seen.contains(&bits) {
                 return Ok(None);
             }
@@ -708,8 +619,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(Some(labels))
     }
 
-    /// Whether a `case` label is fixed at compile time and free of side effects,
-    /// so that hoisting it above the branch cannot change what the program does.
     pub(super) fn switch_label_is_constant(&self, expr: &Expr) -> bool {
         match expr.kind() {
             ExprKind::IntLit(_) | ExprKind::UIntLit(_) | ExprKind::BoolLit(_) => true,
@@ -717,10 +626,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.switch_label_is_constant(inner)
             }
             ExprKind::TypeAssert { value, .. } => self.switch_label_is_constant(value),
-            // `Color.Red` is an ordinal decided at compile time, and `i32.MAX` a
-            // numeric constant. Any other `object.field` is a load from memory
-            // whose value can change between the dispatch point and the case it
-            // labels, so it stays on the chain.
             ExprKind::FieldAccess { object, field } => {
                 let ExprKind::Ident(name) = object.kind() else {
                     return false;
@@ -744,11 +649,6 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let subject = self.emit_expr(expr)?;
-        // See the numeric `switch` sibling for the rationale: temporaries the
-        // subject produced are released here, while the subject itself, a
-        // possibly-owned string compared across the whole case chain, is
-        // forgotten, not freed, so it survives every comparison and never
-        // lingers as a pending entry.
         self.forget_owned_native_result(subject);
         self.discard_owned_native_result();
         let subject_ptr = subject.into_struct_value();
@@ -861,11 +761,7 @@ impl<'ctx> Codegen<'ctx> {
             MatchPattern::Array { .. } => {
                 Err("error: match array pattern not yet supported in codegen".to_string())
             }
-            MatchPattern::Tuple(_) => {
-                // Tuple patterns inside enum variant bindings don't need a condition;
-                // the tag check from EnumVariant already matched the variant.
-                Ok(self.context.bool_type().const_all_ones())
-            }
+            MatchPattern::Tuple(_) => Ok(self.context.bool_type().const_all_ones()),
             MatchPattern::Or(_) => {
                 Err("error: match OR pattern not yet supported in codegen".to_string())
             }
@@ -945,11 +841,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Must be called immediately after the loop body's `push_scope`, which
-    /// every loop does. That scope is where a `break` or a `continue` unwinds
-    /// to: releasing from it inwards frees what the iteration owns, and
-    /// releasing past it would free the loop's own bindings, a `for` counter
-    /// among them, while the loop is still running.
     pub(crate) fn push_loop_control(
         &mut self,
         continue_block: BasicBlock<'ctx>,
@@ -962,9 +853,6 @@ impl<'ctx> Codegen<'ctx> {
         );
     }
 
-    /// Loop-control push for a `loop` expression: the break target carries the
-    /// slot `break value` stores into, outliving the body scope, so the value
-    /// survives the body's owned-value cleanup.
     pub(super) fn push_value_loop_control(
         &mut self,
         continue_block: BasicBlock<'ctx>,
@@ -1022,10 +910,6 @@ impl<'ctx> Codegen<'ctx> {
             .expect("internal: missing loop break target");
     }
 
-    /// A `switch` pushes its target before its case scopes exist, so the depth
-    /// it unwinds to is simply the current one. A loop pushes its target after
-    /// its body scope, and passes that scope's depth explicitly through
-    /// [`Self::push_break_target_at`].
     pub(crate) fn push_break_target(&mut self, block: BasicBlock<'ctx>) {
         self.push_break_target_at(block, self.owned_native_vars.len());
     }

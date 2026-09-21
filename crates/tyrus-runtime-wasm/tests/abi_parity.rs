@@ -26,12 +26,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Stubs whose signature still disagrees with the native runtime.
-///
-/// Empty, and meant to stay that way. It exists so a deliberate, documented
-/// exception has somewhere to go, not as a parking space: an entry here is a
-/// program that traps on `unreachable` instead of reaching a stub that could
-/// have told the author what happened.
 const KNOWN_DIVERGENCES: &[&str] = &[];
 
 /// One exported function, reduced to what the ABI actually cares about.
@@ -75,8 +69,6 @@ fn normalize(kind: &str) -> String {
     out
 }
 
-/// Split a parameter list on the commas that separate parameters, ignoring the
-/// ones nested inside `Option<...>` or a function type.
 fn split_parameters(list: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut depth = 0i32;
@@ -178,8 +170,6 @@ fn exports_of(files: &[PathBuf]) -> BTreeMap<String, Vec<Signature>> {
 }
 
 fn rust_sources(directory: &Path) -> Vec<PathBuf> {
-    // Recursive: every module lives in a folder of its own, so a flat listing
-    // of the directory would find the folders and none of the sources.
     let mut files: Vec<PathBuf> = Vec::new();
     for entry in fs::read_dir(directory)
         .unwrap_or_else(|error| panic!("cannot list {}: {error}", directory.display()))
@@ -196,8 +186,6 @@ fn rust_sources(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// The native modules this crate pulls in, read out of its own `lib.rs` so the
-/// test cannot fall behind the list it checks.
 fn shared_modules(root: &Path) -> Vec<PathBuf> {
     let lib = fs::read_to_string(root.join("crates/tyrus-runtime-wasm/src/lib.rs"))
         .expect("the wasm crate has a lib.rs");
@@ -280,9 +268,6 @@ fn no_symbol_is_defined_twice_in_the_wasm_runtime() {
                 .iter()
                 .map(|signature| signature.file.as_str())
                 .collect();
-            // Two definitions in one file are the `#[cfg]` split of a
-            // target-divergent helper; two files are a copy that shadows the
-            // shared original.
             (files.len() > 1).then(|| {
                 format!(
                     "  {name} is defined in {}",
@@ -315,7 +300,6 @@ fn the_divergence_allowlist_has_no_stale_entries() {
                 native_signatures[0].parameters == wasm_signatures[0].parameters
                     && native_signatures[0].result == wasm_signatures[0].result
             }
-            // A symbol one side stopped exporting cannot diverge either.
             _ => true,
         })
         .collect();

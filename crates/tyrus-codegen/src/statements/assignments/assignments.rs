@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Assignment to a name, to an index, and to a field, including the compound forms.
     pub(super) fn emit_assignment_stmt(
         &mut self,
         stmt: &Stmt,
@@ -62,11 +61,6 @@ impl<'ctx> Codegen<'ctx> {
                             )
                         })
                         .unwrap_or(false)
-                        // A ternary is typed as the union but is not one value:
-                        // each branch has its own variant, and only
-                        // `build_union_value` builds each branch and joins them.
-                        // The generic emitter produced a `phi` mixing a union
-                        // with a bare string, which LLVM rejects outright.
                         && !matches!(value.kind(), ExprKind::Ternary { .. })
                     {
                         let val = self.emit_expr_as(value, &target_ty)?;
@@ -208,12 +202,6 @@ impl<'ctx> Codegen<'ctx> {
                             "error: assignment to mutable async string local `{name}` requires a value with known ownership"
                         ));
                     };
-                    // The frame slot takes this value over: its ownership
-                    // bit (or mode) now decides the single release, at scope
-                    // exit. Dropping the pending registration is what keeps the
-                    // statement-end sweep from releasing it a second time, the
-                    // same discipline the `mutable_string_ownership` branch
-                    // below has always applied on the synchronous side.
                     self.forget_owned_native_result(val);
                     self.replace_async_string_local(
                         fn_val,
@@ -229,12 +217,6 @@ impl<'ctx> Codegen<'ctx> {
                             "error: assignment to mutable async array local `{name}` requires a fresh owned buffer"
                         ));
                     }
-                    // The frame slot takes this value over: its ownership
-                    // bit (or mode) now decides the single release, at scope
-                    // exit. Dropping the pending registration is what keeps the
-                    // statement-end sweep from releasing it a second time, the
-                    // same discipline the `mutable_string_ownership` branch
-                    // below has always applied on the synchronous side.
                     self.forget_owned_native_result(val);
                     self.replace_async_copy_array_local(fn_val, name, ptr, val.into_struct_value());
                 } else if let Some(ownership) = string_array_ownership {
@@ -243,12 +225,6 @@ impl<'ctx> Codegen<'ctx> {
                             "error: assignment to mutable async string-array local `{name}` requires known element ownership"
                         )
                     })?;
-                    // The frame slot takes this value over: its ownership
-                    // bit (or mode) now decides the single release, at scope
-                    // exit. Dropping the pending registration is what keeps the
-                    // statement-end sweep from releasing it a second time, the
-                    // same discipline the `mutable_string_ownership` branch
-                    // below has always applied on the synchronous side.
                     self.forget_owned_native_result(val);
                     self.replace_async_string_array_local(
                         fn_val,
@@ -306,8 +282,6 @@ impl<'ctx> Codegen<'ctx> {
                 let (array_slot, array_type) = self
                     .load_var(name)
                     .ok_or_else(|| format!("internal: `{name}` not found in codegen"))?;
-                // `row["name"] = v` on a struct is `row.name = v`: a store at a
-                // fixed offset, the same one the dot form uses.
                 if let ExprKind::StrLit(field) = index.kind() {
                     if let Some(field_index) = self.struct_field_index(&array_type, field) {
                         let field_ptr = self
@@ -329,7 +303,6 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(());
                     }
                 }
-                // `m[k] = v` on a dynamic map inserts into the runtime hash map.
                 if let Type::Map(key_ty, value_ty) = transparent_codegen_type(&array_type).clone() {
                     let handle = self
                         .builder
@@ -338,8 +311,6 @@ impl<'ctx> Codegen<'ctx> {
                         .into_pointer_value();
                     return self.emit_map_insert(handle, index, &key_ty, value, &value_ty);
                 }
-                // Tuple element assignment: fixed positions, literal index, so
-                // store directly into the struct field via GEP.
                 if let Type::Tuple(elements) = transparent_codegen_type(&array_type).clone() {
                     let Expr {
                         kind: ExprKind::IntLit(literal),
@@ -447,10 +418,6 @@ impl<'ctx> Codegen<'ctx> {
                             "error: assignment to owned field `{field}` requires supported clone and drop glue"
                         ));
                     }
-                    // Evaluate and clone the replacement before touching the old
-                    // field. This preserves assignment evaluation order, handles
-                    // self-derived right-hand sides, and gives the destination an
-                    // independent owned value regardless of the source provenance.
                     let replacement = self.emit_expr_as(value, &field_ty)?;
                     let temporary = self
                         .builder
@@ -472,13 +439,6 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     self.emit_assigned_field_validator_checks(object, field, replacement)?;
                     self.builder.build_store(field_ptr, replacement).unwrap();
-                    // The aggregate may have been built entirely from static
-                    // values and therefore needed no cleanup at declaration
-                    // time. Replacing one of its fields with an owned clone
-                    // changes that answer: its root binding now needs deep drop
-                    // glue when its declaring scope exits. Static strings are
-                    // still safe on that path because their ownership bit makes
-                    // release a no-op.
                     if let Some(root) = tyrus_core::ast::place_root_ident(object) {
                         self.promote_owned_synchronous_binding(root);
                     }

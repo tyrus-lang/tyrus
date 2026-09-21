@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Runtime calls of `Deque`, `FenwickTree`, the study `BubbleSort`, `SegmentTree`, and `SparseTable`.
     pub(super) fn emit_deque_tree_call(
         &mut self,
         target: &str,
@@ -220,7 +219,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // FenwickTree.new(n) -> *mut TyrusFenwickTree
             tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `FenwickTree` expects 1 argument".into());
@@ -371,7 +369,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|error| error.to_string())?;
                 self.context.i32_type().const_zero().into()
             }
-            // FenwickTree.add(index, delta) -> void
             tyrus_core::algorithm::FENWICK_TREE_ADD_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `add` expects 2 arguments".into());
@@ -393,7 +390,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // FenwickTree.sum(index) -> i32
             tyrus_core::algorithm::FENWICK_TREE_SUM_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `sum` expects 1 argument".into());
@@ -412,7 +408,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: fenwick_tree_sum did not return a value")?
             }
-            // FenwickTree.len() -> usize
             tyrus_core::algorithm::FENWICK_TREE_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -430,7 +425,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: fenwick_tree_len did not return a value")?
             }
-            // FenwickTree.isEmpty() -> bool
             tyrus_core::algorithm::FENWICK_TREE_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -448,7 +442,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: fenwick_tree_is_empty did not return a value")?
             }
-            // SegmentTree.update(index, value) -> void
             tyrus_core::algorithm::SEGMENT_TREE_UPDATE_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `update` expects 2 arguments".into());
@@ -474,7 +467,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // SegmentTree.query(from, to) -> i32
             tyrus_core::algorithm::SEGMENT_TREE_QUERY_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `query` expects 2 arguments".into());
@@ -498,7 +490,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: segment_tree_query did not return a value")?
             }
-            // SegmentTree.len() -> usize
             tyrus_core::algorithm::SEGMENT_TREE_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -516,7 +507,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: segment_tree_len did not return a value")?
             }
-            // SegmentTree.isEmpty() -> bool
             tyrus_core::algorithm::SEGMENT_TREE_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -534,7 +524,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: segment_tree_is_empty did not return a value")?
             }
-            // SparseTable.query(from, to) -> i32
             tyrus_core::algorithm::SPARSE_TABLE_QUERY_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `query` expects 2 arguments".into());
@@ -558,7 +547,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: sparse_table_query did not return a value")?
             }
-            // SparseTable.len() -> usize
             tyrus_core::algorithm::SPARSE_TABLE_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -576,7 +564,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: sparse_table_len did not return a value")?
             }
-            // SparseTable.isEmpty() -> bool
             tyrus_core::algorithm::SPARSE_TABLE_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());

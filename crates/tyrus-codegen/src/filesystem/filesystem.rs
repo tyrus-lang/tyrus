@@ -1,5 +1,3 @@
-//! Native filesystem operation emission.
-
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
@@ -291,7 +289,6 @@ impl<'ctx> Codegen<'ctx> {
         let path = path_value.into_struct_value();
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
 
-        // Handle the optional options parameter: pass it as a pointer (null if omitted)
         let options_ptr = if args.len() == 2 {
             let options_type = Type::Named("ReaddirOptions".to_string());
             let options = self.emit_expr_as(&args[1], &options_type)?;
@@ -622,7 +619,6 @@ impl<'ctx> Codegen<'ctx> {
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_mime",
             &[self.string_abi_type()],
-            // A `string?`, so a pointer to a boxed string rather than a string.
             Some(
                 self.context
                     .ptr_type(inkwell::AddressSpace::default())
@@ -636,10 +632,6 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap();
-        // Already boxed on the runtime side (`box_optional_pointer` in `fs.rs`):
-        // see the matching comment at the `os.desktopDir`/`clipboardRead` call
-        // site in `expressions.rs` for why this must never be the raw payload
-        // pointer standing in for the box.
         self.record_owned_native_result(result, Type::Optional(Box::new(Type::Str)));
         Ok(result)
     }
@@ -1093,8 +1085,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(self.string_abi_type(), code_field, "fs.error.code")
             .unwrap()
             .into_struct_value();
-        // An absent error leaves the slot zeroed, so the null string is what
-        // says "no error", read from the value's own pointer.
         let failed = self
             .builder
             .build_not(self.string_is_null(code)?, "fs.error.present")
@@ -1144,10 +1134,6 @@ impl<'ctx> Codegen<'ctx> {
                 },
             )
         });
-        // The error path jumps straight to the active catch context, so it
-        // never reaches the statement's ordinary end-of-expression cleanup.
-        // Emit cleanup for this branch without consuming the bookkeeping that
-        // the success branch still needs for its ordinary statement cleanup.
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into(),

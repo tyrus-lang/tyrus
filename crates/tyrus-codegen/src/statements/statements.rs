@@ -1,27 +1,16 @@
-//! Statement, loop, assignment, and conditional emission.
-
 use super::*;
 use tyrus_core::ast::{Expr, ExprKind, OnFail, OnFailHandler, Stmt, StmtKind};
 use tyrus_core::type_checker::TupleSequence;
 
-/// What an uncaught throw is able to say about the value leaving the program.
-/// A string prints itself, a `ValidationError` can describe the rule it broke,
-/// and a native module error names its stable code and message; anything else
-/// has no message to offer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ThrownValue {
     Str,
     Validation,
-    /// A `<Module>Error` held by value as `{ code: string, message: string }`,
-    /// named by the interface it was thrown as.
     Coded(&'static str),
-    /// The built-in `Error`, held by value with its `message` first.
     ErrorMessage,
     Other,
 }
 
-/// The native module errors held by value as `{ code: string, message: string }`,
-/// so an uncaught one can print both instead of `<error>`.
 pub(super) fn native_coded_error(name: &str) -> Option<&'static str> {
     Some(match name {
         "AlgorithmError" => "AlgorithmError",
@@ -35,12 +24,8 @@ pub(super) fn native_coded_error(name: &str) -> Option<&'static str> {
     })
 }
 
-/// A live `catch` binding whose value may be an allocation the handler owns,
-/// with what releasing it needs wherever control leaves the handler.
 #[derive(Debug, Clone)]
 pub(super) struct CatchBindingRelease<'ctx> {
-    /// The function the handler is emitted in. A closure written inside the
-    /// handler is a different function, and its exits must not release it.
     function: FunctionValue<'ctx>,
     name: String,
     owned_slot: PointerValue<'ctx>,
@@ -48,36 +33,20 @@ pub(super) struct CatchBindingRelease<'ctx> {
     catch_type: Type,
 }
 
-/// Where a `catch (error)` kept what the projection to `Error` drops: the type
-/// tag of the value that arrived and, for each `Error` subtype, a slot the
-/// whole value is written to when it is that subtype.
 #[derive(Clone)]
 pub(crate) struct ErrorSubtypeStorage<'ctx> {
     pub(crate) binding: String,
     pub(crate) tag_slot: PointerValue<'ctx>,
     pub(crate) slots: Vec<(String, PointerValue<'ctx>)>,
-    /// The scope depth the storage was made at; `pop_scope` drops it when
-    /// that scope closes, so a later `catch` never reads another's slots.
     pub(crate) scope_depth: usize,
-    /// The function whose entry block holds the slots.
     pub(crate) function: FunctionValue<'ctx>,
 }
 
-/// What a `throw` needs to know about the function it is in.
 pub(crate) struct ThrowFrame {
-    /// The types the function declares with `throws`.
     pub(crate) throws: Vec<Type>,
-    /// The `catch` type of each `try` open around the current position,
-    /// innermost last.
     pub(crate) catches: Vec<Type>,
 }
 
-/// The identity of a thrown value's type, compared by a `catch` to decide
-/// whether it handles what reached it.
-///
-/// FNV-1a over the resolved type's spelling: computed during compilation, so
-/// the error path does no allocation and no string comparison, and the throw
-/// and the catch agree because both resolve the type the same way.
 pub(crate) fn thrown_type_tag_of(spelling: &str) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in spelling.bytes() {
@@ -87,9 +56,6 @@ pub(crate) fn thrown_type_tag_of(spelling: &str) -> u64 {
     hash
 }
 
-/// The first two spellings in `spellings` whose tags are equal. Two types of one
-/// program with the same tag would be taken for each other by a `catch`, so a
-/// collision stops the build instead.
 pub(crate) fn first_thrown_tag_collision<'a>(
     spellings: impl IntoIterator<Item = &'a str>,
     tag: impl Fn(&str) -> u64,
@@ -105,13 +71,6 @@ pub(crate) fn first_thrown_tag_collision<'a>(
     None
 }
 
-/// How an uncaught throw inside an `async` function rejects its Promise.
-///
-/// `Message` carries only text, which is all a thrown `string` or `Error`
-/// has. `Structured` names where the thrown value keeps its `code` and
-/// `message`, so the rejection carries both: a caller awaiting the Promise
-/// then binds a `code`/`message` error to its `catch` as that type, instead of
-/// finding a rejection with no code and treating the throw as uncaught.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum AsyncRejection<'ctx> {
     Message(BasicValueEnum<'ctx>),
@@ -144,23 +103,6 @@ mod match_stmt;
 mod switch_stmt;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Emits one statement, marking it as a place where owned temporaries can
-    /// be tracked when it cannot suspend.
-    ///
-    /// See `async_temporaries_tracked`: inside an async function the ordinary
-    /// pending-result bookkeeping is switched off, because a value moved into
-    /// the heap frame must not also be freed at its source. That rule is only
-    /// needed for a statement whose emission is split across state-machine
-    /// blocks by an `await`. A statement with no `await` anywhere in it, its
-    /// own expressions and every nested block, becomes straight-line code in
-    /// one block, so the statement-end sweep dominates whatever the statement
-    /// allocated, and the synchronous rules are both sound and necessary: they
-    /// are the only thing that releases a temporary which never becomes a
-    /// binding.
-    ///
-    /// The counter is a depth rather than a flag because statements nest. An
-    /// outer `for` that suspends leaves it at zero for itself while each
-    /// await-free statement in its body still raises it for its own emission.
     pub(super) fn emit_stmt(
         &mut self,
         stmt: &Stmt,
@@ -602,7 +544,6 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(cond_bb);
         let cond_val = self.emit_condition_value(cond)?;
-        // See `emit_while`.
         self.discard_owned_native_result();
         self.builder
             .build_conditional_branch(cond_val, body_bb, end_bb)
@@ -612,15 +553,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// The type a `for` counter should be declared with, read off the loop
-    /// condition.
-    ///
-    /// This is the code generation half of `TypeChecker::for_index_hint`, which
-    /// carries the rationale. The two must answer identically for every loop:
-    /// the checker does not write the counter's inferred type back into the
-    /// AST, so a disagreement here is not a diagnostic but an `i32` counter
-    /// compared against a `usize` bound in the emitted IR. Keep the shapes
-    /// matched below in step with that function.
     fn for_index_hint(&self, init: &Stmt, cond: &Expr) -> Option<Type> {
         let StmtKind::VarDecl {
             name,
@@ -631,7 +563,6 @@ impl<'ctx> Codegen<'ctx> {
         else {
             return None;
         };
-        // A counter that starts negative cannot take an unsigned bound's type.
         if !matches!(value.kind(), ExprKind::IntLit(start) if *start >= 0) {
             return None;
         }
@@ -653,8 +584,6 @@ impl<'ctx> Codegen<'ctx> {
         is_integer_type(&bound_ty).then_some(bound_ty)
     }
 
-    /// The type of a `for` bound, resolved from the variables in scope alone.
-    /// The checker's `for_bound_type` recognises exactly these shapes.
     fn for_bound_type(&self, expr: &Expr) -> Option<Type> {
         match expr.kind() {
             ExprKind::Ident(name) => {
@@ -679,10 +608,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// The single element type a tuple exposes when iterated. The uniform/mixed
-    /// rule itself lives in `tyrus_core` so the checker, codegen and the LSP all
-    /// agree; here we only resolve aliases first and turn a mixed tuple into a
-    /// codegen error, because the union representation is not lowered yet.
     pub(super) fn tuple_iteration_element_type(&self, elements: &[Type]) -> Result<Type, String> {
         let resolved = elements
             .iter()
@@ -743,7 +668,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(cond_val, then_bb, else_bb)
             .unwrap();
 
-        // then
         self.builder.position_at_end(then_bb);
         self.push_scope();
         if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
@@ -764,9 +688,6 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         if let Some(path) = &optional_path_narrowing {
-            // Matches what the checker recorded for the same condition. Its
-            // guard on an immutable root is what makes this sound; here the
-            // path only has to be read back.
             if let Some(scope) = self.narrowed_paths.last_mut() {
                 scope.insert(path.clone());
             }
@@ -803,7 +724,6 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_unconditional_branch(merge_bb).unwrap();
         }
 
-        // else
         self.builder.position_at_end(else_bb);
         if let Some(else_stmts) = else_block {
             self.push_scope();
@@ -856,21 +776,8 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Emits `cond` as an `i1` truth value. Optional conditions are truthy when
-    /// present, and Result conditions are truthy for their success variant.
-    /// Shared by `if`/`while`/`for`, the ternary condition, `!`, and `&&`/`||`.
     pub(super) fn emit_condition_value(&mut self, cond: &Expr) -> Result<IntValue<'ctx>, String> {
         let value = self.emit_expr(cond)?;
-        // A condition is a boolean test: any owned native result it produced,
-        // an unbound constructor or method call inside the test, is a
-        // temporary by construction, because expression position has no
-        // bindings to hand it to. `if`/`while`/`for`/ternary/`&&`/`||`/`!` all
-        // funnel through here and none of them released such a temporary, so a
-        // `while (BloomFilter(...).contains(...))` leaked its filter handle on
-        // every iteration. Freeing here is dominated: by the time the builder
-        // is at this point the whole condition (including any short-circuit
-        // merge) has been evaluated, and `discard_owned_native_result` is a
-        // no-op when nothing is pending (the ordinary `if (x)` case).
         self.discard_owned_native_result();
         if matches!(self.expr_type_hint(cond), Some(Type::Optional(_))) {
             return Ok(self
@@ -897,14 +804,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value.into_int_value())
     }
 
-    /// Records, in the current scope, what a condition proves about the names
-    /// it tests.
-    ///
-    /// The synchronous `if` grew this inline, and the asynchronous one never
-    /// grew it at all: inside an `if` whose body awaits, `server.close()` on a
-    /// narrowed `HttpServer?` failed to resolve, because the dispatch still saw
-    /// the declared optional. Both call this now, so a condition proves the
-    /// same thing whichever lowering reads it.
     pub(super) fn apply_condition_narrowing(&mut self, cond: &Expr, in_then: bool) {
         if in_then {
             if let Some(name) = Self::detect_optional_presence_narrowing(cond) {
@@ -968,7 +867,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Whether a field path was proved present by an enclosing condition.
     pub(super) fn path_is_narrowed(&self, path: &str) -> bool {
         self.narrowed_paths.iter().any(|scope| scope.contains(path))
     }
@@ -989,8 +887,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Detect `typeof var === "typename"` / `typeof var !== "typename"` and
-    /// return `(var_name, type_name, type_is_in_then_branch)`.
     fn detect_typeof_narrowing(cond: &Expr) -> Option<(String, String, bool)> {
         let Expr {
             kind: ExprKind::BinOp {
@@ -1035,9 +931,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Detect `value.kind === "tag"` / `value.kind !== "tag"` and return the
-    /// variable, discriminant field, literal, and whether matching belongs to
-    /// the then branch.
     fn detect_discriminant_narrowing(&self, cond: &Expr) -> Option<DiscriminantNarrowing> {
         let Expr {
             kind: ExprKind::BinOp {
@@ -1191,8 +1084,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(condition)
     }
 
-    /// `x is T` / `x not is T` on a local: the name, the type checked, and
-    /// whether the check holds in the `then` branch.
     fn detect_is_narrowing(cond: &Expr) -> Option<(String, Type, bool)> {
         let (inner, holds_in_then) = match cond.kind() {
             ExprKind::Not(inner) => (inner.as_ref(), false),
@@ -1207,9 +1098,6 @@ impl<'ctx> Codegen<'ctx> {
         Some((name.clone(), ty.clone(), holds_in_then))
     }
 
-    /// The type a union local has in a branch of `x is T`: the variants `T`
-    /// matches when the check holds, the others when it does not. Uses the
-    /// same match as `emit_is`, so the branch reads the variant the tag chose.
     fn is_branch_type(&self, name: &str, target: &Type, holds_in_branch: bool) -> Option<Type> {
         let current_ty = self.current_union_flow_type(name)?;
         match transparent_codegen_type(&current_ty) {
@@ -1241,10 +1129,6 @@ impl<'ctx> Codegen<'ctx> {
                     })
                     .cloned()
                     .collect::<Vec<_>>();
-                // A branch no variant reaches (`typeof value === "object"` on an
-                // `unknown`, which holds only scalars) keeps the declared type:
-                // `never` has no representation to read the value as, and the
-                // type checker leaves such a binding at its declared type too.
                 Self::type_from_narrowed_variants(narrowed).filter(|ty| !matches!(ty, Type::Never))
             }
             ty if type_in_branch && Self::type_string_for_variant(ty) == type_name => {
@@ -1390,13 +1274,6 @@ impl<'ctx> Codegen<'ctx> {
                 return discriminated.clone();
             }
         }
-        // A literal names its variant exactly, and it has to be asked first.
-        // Every string-literal variant erases to `Type::Str`, so the search by
-        // erased type below matches the *first* one whatever the value is, it
-        // tagged `"pending"` in `"active" | "inactive" | "pending"` as variant
-        // 0. That was invisible while the payload carried the text and the tag
-        // only chose which renderer to use, all three being `string`; it stops
-        // being invisible the moment the tag is the value.
         if matches!(
             expr.kind(),
             ExprKind::StrLit(_)
@@ -1436,7 +1313,6 @@ impl<'ctx> Codegen<'ctx> {
         then_block: &[Stmt],
         else_block: Option<&[Stmt]>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        // For expression context, we just emit as a statement (no phi nodes in v1)
         let current_fn = self
             .builder
             .get_insert_block()
@@ -1447,24 +1323,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.context.i32_type().const_int(0, false).into())
     }
 
-    /// Writes whether *this* `return`, in a function whose provenance is a
-    /// genuine mix (`fn_conditionally_owned_returns`), hands back an
-    /// allocation, into the `tyrus.return.owned` TLS bit, read by the caller
-    /// right after the call returns.
-    ///
-    /// Mirrors `returns_owned_container_analysis`'s own per-return check
-    /// (`NewMap`/`NewSet` directly, or an `Ident` this scope tracks as an
-    /// owned local) rather than sharing it, since that one runs once, ahead of
-    /// codegen, over the whole function, and this one runs per `return`
-    /// site, over exactly the scope live at that point, `owned_native_vars`
-    /// and `conditionally_owned_vars`, which the earlier analysis cannot see
-    /// and does not need to, since it works from the source tree alone.
-    ///
-    /// An `Ident` already tracked in `conditionally_owned_vars` (a `Forwarded`
-    /// return, per the static analysis) re-reads *that* binding's own bit
-    /// instead of writing a fresh constant: it was itself produced by a
-    /// conditionally-owned call, so its true/false is only known at runtime,
-    /// not from the shape of this `return`.
     fn emit_conditional_return_owned_bit(&mut self, fn_val: FunctionValue<'ctx>, expr: &Expr) {
         let Ok(name) = fn_val.get_name().to_str() else {
             return;
@@ -1503,12 +1361,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
-    /// Get or create the `@tyrus.return.owned` thread-local global (type:
-    /// `i1`). A function in `fn_conditionally_owned_returns` writes this bit
-    /// at each `return` (see `emit_conditional_return_owned_bit`) and its
-    /// caller reads it immediately after the call, a straight-line load that
-    /// dominates everything after, the same discipline the catch-context TLS
-    /// above already relies on.
     pub(super) fn get_or_declare_return_owned(&self) -> GlobalValue<'ctx> {
         if let Some(g) = self.module.get_global("tyrus.return.owned") {
             return g;
@@ -1520,7 +1372,6 @@ impl<'ctx> Codegen<'ctx> {
         g
     }
 
-    /// Declare `i32 @_setjmp(ptr)` with `returns_twice`.
     pub(super) fn declare_setjmp(&self) -> FunctionValue<'ctx> {
         if let Some(f) = self.module.get_function("_setjmp") {
             return f;
@@ -1534,9 +1385,6 @@ impl<'ctx> Codegen<'ctx> {
         f
     }
 
-    /// Whether `code` names the module `prefix` stands for: it starts with
-    /// `prefix` (`ERR_NET_TIMEOUT` for `ERR_NET_`) or is the module's own
-    /// generic code (`ERR_NET`). `code` must not be absent.
     pub(super) fn emit_code_has_prefix(
         &mut self,
         code: StructValue<'ctx>,
@@ -1581,9 +1429,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
     }
 
-    /// Settles the pending `promise` as rejected with `rejection`, read from the
-    /// thrown `value`. The runtime copies the strings, so `value` keeps owning
-    /// what it held.
     pub(super) fn emit_async_reject_call(
         &mut self,
         promise: PointerValue<'ctx>,
@@ -1611,8 +1456,6 @@ impl<'ctx> Codegen<'ctx> {
                 code_index,
                 message_index,
             } => {
-                // The runtime copies both strings into the rejection, so the
-                // thrown value keeps owning what it held.
                 let error = value.into_struct_value();
                 let code = self
                     .builder
@@ -1643,13 +1486,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// `const taken = order.items;` moves the field out of `order`: the new
-    /// binding owns what the field owned, and the field is left zeroed so the
-    /// release of `order` passes over it. Every release tolerates a zeroed
-    /// value, which is what keeps a move on one branch correct when the other
-    /// branch leaves the field in place, and what makes writing the field
-    /// again release nothing twice. The borrow checker is what refuses a later
-    /// read of the moved path.
     fn take_field_moved_by_declaration(
         &mut self,
         binding: &str,
@@ -1670,16 +1506,12 @@ impl<'ctx> Codegen<'ctx> {
         if self.load_var(root).is_none() {
             return Ok(());
         }
-        // An async frame takes its own clone of the value, so the field keeps
-        // the original and the release of the whole value frees it.
         if self.async_frame_owns_value(binding) {
             return Ok(());
         }
         let Some(owner_type) = self.expr_type_hint(object).map(|ty| self.resolve_type(&ty)) else {
             return Ok(());
         };
-        // A handle's capability getter or a namespace constant has no field
-        // storage to take from.
         let Some(storage) = self
             .struct_field_type(&owner_type, field)
             .map(|ty| self.resolve_type(&ty))
@@ -1700,8 +1532,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// How the binding at the root of `place` releases what the field at the
-    /// end of it holds, or `None` when that binding does not own it.
     fn field_release_plan(&self, place: &Expr) -> Option<ReleasePlan> {
         match place.kind() {
             ExprKind::Ident(name) => {
@@ -1843,9 +1673,6 @@ fn can_codegen_assign_to_variant(expr: &Expr, source: &Type, variant: &Type) -> 
     }
 }
 
-/// The binary operator implied by a compound assignment operator, or `None`
-/// for operators whose lowering is not a plain arithmetic/bitwise combine
-/// (`=`, `&&=`, `||=`, `??=`).
 fn assign_op_binop(op: &AssignOp) -> Option<BinOp> {
     Some(match op {
         AssignOp::AddAssign => BinOp::Add,
@@ -1867,9 +1694,6 @@ fn assign_op_binop(op: &AssignOp) -> Option<BinOp> {
     })
 }
 
-/// The dotted path an expression reads, when it is a chain of field reads over
-/// a binding. Mirrors the checker's own `expression_path`, which decides which
-/// reads it narrows.
 pub(super) fn codegen_expression_path(expr: &Expr) -> Option<String> {
     match expr.kind() {
         ExprKind::Ident(name) => Some(name.clone()),
@@ -1880,8 +1704,6 @@ pub(super) fn codegen_expression_path(expr: &Expr) -> Option<String> {
     }
 }
 
-/// The binding at the root of a chain of field accesses, when the chain is
-/// only field accesses down to a name.
 fn field_move_root(expr: &Expr) -> Option<&str> {
     match expr.kind() {
         ExprKind::FieldAccess { object, .. } => match object.kind() {

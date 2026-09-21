@@ -1,5 +1,3 @@
-//! Native array representation, indexing, bounds checks, and method calls.
-
 use super::*;
 use tyrus_core::ast::ExprKind;
 
@@ -9,12 +7,6 @@ mod array_methods;
 mod array_ops;
 
 impl<'ctx> Codegen<'ctx> {
-    /// How the runtime must compare two elements of this array, which has to be
-    /// how `===` compares them. A `string` is its text and not its address, and
-    /// a float is a number and not its bytes: `-0.0` and `0.0` are the same
-    /// number with different bits, and two `NaN`s are different numbers with the
-    /// same bits. Everything else is its bytes. Keep in step with the element
-    /// kinds in `crates/tyrus-runtime/src/arrays/arrays.rs`.
     pub(super) fn array_element_kind(&self, element: &Type) -> u64 {
         match transparent_codegen_type(&self.resolve_type(element)) {
             Type::Str => 1,
@@ -29,14 +21,9 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         values: &[(String, Expr)],
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        // Declared order, not storage order: the field initializers are emitted
-        // in the order this list gives, and their side effects, and the order
-        // their validation issues come out, follow the source.
         let fields = self
             .declared_fields(&Type::Named(name.to_string()))
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
-        // The validation is emitted inside `emit_object_literal_with_fields`,
-        // within the collection that construction owns.
         self.emit_object_literal_with_fields(&Type::Named(name.to_string()), &fields, values)
     }
 
@@ -46,13 +33,6 @@ impl<'ctx> Codegen<'ctx> {
         fields: &[Field],
         values: &[(String, Expr)],
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        // The outermost validated construction owns the issue collection, and it
-        // has to open before the fields are evaluated: a nested object literal
-        // is emitted *while* they are, and its issues belong to this operation.
-        // They used to belong to an operation of their own, which threw as soon
-        // as the nested object failed, so an outer field that also failed was
-        // never even checked, and the promise that one operation reports every
-        // rule it broke held only until the first nesting.
         let owns_collection = self.validation_depth == 0 && self.type_has_validators(ty);
         if owns_collection {
             self.emit_validation_issues_begin();
@@ -75,14 +55,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let struct_type = self.llvm_type(ty).into_struct_type();
         let mut result = struct_type.get_undef();
-        // Which fields the object will have to release, and how. Built as the
-        // fields are emitted, because that is the only point where an
-        // allocation is still distinguishable from a static value.
         let mut field_plans: Vec<(usize, crate::ReleasePlan)> = Vec::new();
         for (declared_index, field) in fields.iter().enumerate() {
-            // Where the field is written to, which is not where it is read from
-            // this list: the fields are emitted in declared order and stored at
-            // whatever position the layout gave them.
             let index = self
                 .struct_field_index(ty, &field.name)
                 .unwrap_or(declared_index as u32) as usize;
@@ -97,20 +71,6 @@ impl<'ctx> Codegen<'ctx> {
                 let emitted = self.emit_expr_as(expression, &storage_type);
                 self.validation_target_path.pop();
                 let mut emitted = emitted?;
-                // A `T?` field coerced from a bare value, a literal, a
-                // numeric cast, anything whose own type is not already
-                // `Optional`, passes through `emit_optional_box`, which
-                // never registers its own release (see `VarDecl`'s identical
-                // gate for the full reasoning: some of its callers use the
-                // box inside a branch a caller later merges into a phi, so
-                // registering *inside* the boxing helper broke IR snapshot
-                // tests twice). Registering here, right after `emit_expr_as`
-                // returns, is sound regardless of what branching happened
-                // inside it, `emitted` is what it returned, and a callee's
-                // return value always dominates its own call site, and
-                // this is the one shape the object-literal path never
-                // reached: every other field claim below starts from a
-                // value some *other* call already registered.
                 boxed_here = matches!(transparent_codegen_type(&storage_type), Type::Optional(_))
                     && !matches!(expression.kind(), ExprKind::Null | ExprKind::None)
                     && !self
@@ -140,11 +100,6 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_owned_object_field_clone(emitted, &storage_type)?
                     {
                         if boxed_here {
-                            // `emit_expr_as` boxed the shallow copy on the way
-                            // in and the clone allocated a box of its own, so
-                            // this one is redundant. Freeing the pointer alone
-                            // is the whole job: what it points at was never
-                            // this object's to release.
                             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                             let free = self.declare_libc_fn("free", &[pointer.into()], None);
                             self.builder
@@ -168,33 +123,16 @@ impl<'ctx> Codegen<'ctx> {
                     value,
                     storage_type.clone(),
                     if cloned_here {
-                        // The clone owns everything its type describes, unlike
-                        // the box around a borrowed copy, which owned only
-                        // itself.
                         crate::ReleasePlan::Deep
                     } else {
                         crate::ReleasePlan::Value
                     },
                 );
             }
-            // Each field is checked as soon as it is built, so the issues come
-            // out in the order the fields are written. Checking them all at the
-            // end instead put a nested object's issues, raised while its field
-            // was being built, ahead of the fields declared before it.
             if !field.decorators.is_empty() {
                 self.emit_validator_checks(value, &storage_type, &field.decorators, &field.name)?;
             }
-            // The field now owns the value, so the enclosing scope must not
-            // release it as a loose result as well, but the object has to
-            // release it later, under the plan the value was recorded with.
-            //
-            // Taking the plan rather than discarding it is what reaches a field
-            // the old group rule never looked at: an array held by an object
-            // was consumed here and released by nobody.
             if let Some(plan) = self.take_owned_native_result(value) {
-                // A string field is freed directly. Releasing it as `Deep`
-                // instead routes it through the drop glue, which frees it a
-                // second time, the object's own release already covers it.
                 let plan = if matches!(
                     transparent_codegen_type(&self.resolve_type(&storage_type)),
                     Type::Str
@@ -236,10 +174,6 @@ impl<'ctx> Codegen<'ctx> {
             return false;
         }
         let resolved = self.resolve_type(storage);
-        // A `Copy` field stores bytes and owns no allocation, so there is
-        // nothing for two owners to disagree about. A string carries its own
-        // ownership bit and is reference counted, so the copy and the binding
-        // already release exactly what each holds.
         if resolved.is_copy() || matches!(transparent_codegen_type(&resolved), Type::Str) {
             return false;
         }
@@ -265,10 +199,6 @@ impl<'ctx> Codegen<'ctx> {
         self.async_owned_value_supported(&resolved)
     }
 
-    /// A deep copy of an object field read from a binding, so the object owns
-    /// everything its type says it does. `None` for a type the clone walker
-    /// does not cover, where the caller keeps the shallow copy rather than
-    /// inventing ownership it cannot honour.
     fn emit_owned_object_field_clone(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -290,9 +220,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(Some(cloned))
     }
 
-    /// Whether building a value of this type can raise a validation issue,
-    /// looking through the fields it holds. A decorator anywhere inside it means
-    /// the construction needs an issue collection around it.
     pub(super) fn type_has_validators(&self, ty: &Type) -> bool {
         let mut seen = HashSet::new();
         self.type_has_validators_inner(ty, &mut seen)
@@ -321,8 +248,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// The element type of `Set(initial)` inferred from an array-literal
-    /// initializer (used when no explicit `<T>` is given).
     pub(super) fn new_set_element_type(&self, initial: Option<&Expr>) -> Option<Type> {
         match initial {
             Some(Expr {
@@ -333,11 +258,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// The key and value types of `Map([[k, v], ...])`, recovered from the
-    /// initializer the same way [`Self::new_set_element_type`] recovers a set's
-    /// element type. The type checker has already agreed these types exist;
-    /// this reads them again because the constructor node carries no type once
-    /// the author omitted the arguments.
     pub(super) fn new_map_entry_types(&self, initial: Option<&Expr>) -> Option<(Type, Type)> {
         let Some(Expr {
             kind: ExprKind::ArrayLit(entries),
@@ -385,21 +305,6 @@ impl<'ctx> Codegen<'ctx> {
             .then_some(inferred)
     }
 
-    /// The heap buffer behind an array literal, or a null pointer when the
-    /// literal is empty.
-    ///
-    /// An empty literal asks for zero bytes, and `malloc(0)` is not a harmless
-    /// way to get a pointer nobody will read. What it returns is
-    /// implementation-defined, and mimalloc hands back a shared sentinel, so
-    /// `[]` inside a loop produced the *same* pointer every iteration, and the
-    /// first `push` reallocated it. The second iteration then reallocated a
-    /// block that no longer belonged to it. The program survived that for a
-    /// while and died around two hundred thousand iterations, inside the
-    /// allocator, far from the array that caused it.
-    ///
-    /// A null pointer is the honest empty buffer: `realloc(NULL, n)` is defined
-    /// to be `malloc(n)`, which is exactly what growing an empty array should
-    /// do, and `free(NULL)` is a no-op.
     pub(super) fn emit_array_buffer(
         &mut self,
         element_size: IntValue<'ctx>,
@@ -407,9 +312,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<PointerValue<'ctx>, String> {
         let usize_type = self.usize_type();
         let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        // `size_of` answers in 64 bits whatever the target, while `usize` is 32
-        // bits on wasm32, so the element size is narrowed to the target's
-        // width before it multiplies a length that already has it.
         let element_size = self.truncate_to_usize(element_size);
         let allocation_size = self
             .builder
@@ -476,8 +378,6 @@ impl<'ctx> Codegen<'ctx> {
         values: &[Expr],
         element: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        // Taken here, whatever happens next: a flag left set would be read by
-        // an unrelated literal further on.
         let contained = std::mem::take(&mut self.stack_array_pending);
         let element_type = self.llvm_type(element);
         let usize_type = self.usize_type();
@@ -485,9 +385,6 @@ impl<'ctx> Codegen<'ctx> {
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
 
-        // Each element is either a plain value or a spread of another array,
-        // whose length is only known at run time. Evaluate every element once,
-        // left to right, to preserve evaluation order before allocating.
         enum Segment<'v> {
             Value(BasicValueEnum<'v>),
             Spread {
@@ -520,7 +417,6 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // Total length = fixed elements + the length of every spread source.
         let mut length = usize_type.const_int(fixed_count, false);
         for segment in &segments {
             if let Segment::Spread {
@@ -535,20 +431,6 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // A contained array of known length needs no heap at all: the slot is
-        // reserved once at the top of the function, and the scope that ends
-        // takes it back by returning. This is the whole optimization, the
-        // analysis behind it is deliberately narrow, because a value wrongly
-        // put here outlives its frame and nothing on the heap side would ever
-        // notice.
-        //
-        // Two conditions are re-checked here rather than trusted from the
-        // analysis, because this is the last place that can see them and the
-        // cost of being wrong is a use-after-return. A spread makes the length
-        // a run-time value, and a stack slot has to be sized now. And a
-        // non-`Copy` element is an allocation of its own: releasing it is the
-        // job of a plan that also releases the buffer, so those arrays stay on
-        // the heap where that plan works.
         let all_fixed = fixed_count as usize == values.len();
         let on_stack = contained && all_fixed && element.is_copy();
 
@@ -561,26 +443,6 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_array_buffer(element_size, length)?
         };
 
-        // Ownership of each element moves into the array, so no element stays
-        // a loose result the scope would release on its own.
-        //
-        // How the array is released depends on what was allocated, which is
-        // known here and nowhere later, the declared type cannot tell a
-        // literal of allocated strings from one of static strings.
-        //
-        // Every element owned  → release buffer and elements (`Deep`).
-        // No element owned     → release the buffer alone (`Buffer`).
-        // Some elements owned  → each owned segment's buffer offset is known
-        //                        here (no spread present, so segment index is
-        //                        the final offset), `ReleasePlan::ArrayElements`
-        //                        names them, the same idea `Fields` gave a
-        //                        mixed object, applied to buffer offsets.
-        //                        A spread's runtime-only length makes offsets
-        //                        past it unknowable here, so a mix alongside
-        //                        a spread still falls back to leaking (rare:
-        //                        a spread source is itself always a whole
-        //                        array, and its own elements were already
-        //                        claimed or not by whoever built it).
         let has_spread = segments
             .iter()
             .any(|segment| matches!(segment, Segment::Spread { .. }));
@@ -595,19 +457,6 @@ impl<'ctx> Codegen<'ctx> {
                     owned_indices.push(index);
                     continue;
                 }
-                // An element named by a binding is not a temporary this literal
-                // can claim: the binding's own cleanup still releases it. Storing
-                // the value as-is gave the buffer a second owner of one
-                // allocation, and the two disagreed the moment the array
-                // outlived the binding, `return [v]` had the callee release `v`
-                // at scope end and the caller release the same element when it
-                // dropped the array it received.
-                //
-                // Taking a reference of our own is what a counted buffer is for:
-                // the binding keeps its reference, the array gets one, and each
-                // side releases exactly what it holds. A static element has no
-                // count to raise and is copied instead, which balances the same
-                // way.
                 if matches!(transparent_codegen_type(element), Type::Str)
                     && matches!(values[index].kind(), ExprKind::Ident(_))
                 {
@@ -650,8 +499,6 @@ impl<'ctx> Codegen<'ctx> {
             || (value_elements > 0 && owned_elements == 0)
             || (value_elements == 0 && !has_spread);
 
-        // Fill the buffer, advancing a running element offset: a plain value
-        // writes one slot; a spread `memcpy`s its whole source.
         let mut offset = usize_type.const_zero();
         for segment in segments {
             let slot = unsafe {
@@ -703,17 +550,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(array, length, 2, "array_capacity_field")
             .unwrap()
             .into_struct_value();
-        // A contained array's buffer lives on the stack, so nothing releases
-        // it, but only when no *element* needs releasing. An owned element
-        // still has to be freed, and the plan that frees it also frees the
-        // buffer, so those arrays stay on the heap where that plan works.
-        //
-        // This is the release path that survived the first attempt at wiring
-        // the stack allocation up, and it is the one that crashed it: a `Copy`
-        // element makes `claims_buffer` true, so an `i32[]` registered a
-        // `Buffer` plan and the scope handed the stack slot to `free`. It is in
-        // this same function, a hundred lines below the allocation, not in the
-        // binding, which was the first guess and was wrong.
         if !on_stack && (claims_elements || claims_buffer || claims_mixed_elements) {
             // A `string[]` is released deeply whatever its elements looked like
             // here, because a string says at run time whether it owns anything:
@@ -744,8 +580,6 @@ impl<'ctx> Codegen<'ctx> {
                 plan,
             );
         }
-        // Set last, so a nested literal cannot answer for the one that
-        // encloses it: the outermost `emit_array_literal` finishes last.
         self.array_literal_on_stack = on_stack;
         Ok(array.into())
     }
@@ -769,12 +603,8 @@ impl<'ctx> Codegen<'ctx> {
         let count_val = u64::try_from(count_val)
             .map_err(|_| "error: array repeat count does not fit the target size".to_string())?;
 
-        // Consume the escape-analysis result before recursively emitting the
-        // repeated value. A nested literal must not inherit the outer array's
-        // stack slot permission.
         let contained = std::mem::take(&mut self.stack_array_pending);
 
-        // Evaluate the value once.
         let element_type = self.llvm_type(element);
         let emitted_value = self.emit_expr_as(value, element)?;
 
@@ -783,10 +613,6 @@ impl<'ctx> Codegen<'ctx> {
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
 
-        // A contained fixed-size array of Copy elements has no element drop
-        // work and cannot outlive this frame, so use a fixed stack slot. Any
-        // array that may escape, or whose elements own memory, stays on the
-        // heap where the ordinary release plan remains valid.
         let length = usize_type.const_int(count_val, false);
         let on_stack = contained && element.is_copy();
         let data = if on_stack {
@@ -800,11 +626,6 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_array_buffer(element_size, length)?
         };
 
-        // Fill the buffer: byte-copy the same element value to all positions.
-        // For Copy types this is the final representation. For non-Copy types
-        // (strings, arrays, optionals, etc.) the byte copies share the original
-        // element's internal allocations; tyru_array_own_elements breaks the
-        // sharing below by deep-cloning each element in-place.
         let mut offset = usize_type.const_zero();
         for i in 0..count_val {
             let slot = unsafe {
@@ -821,7 +642,6 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        // Build the TyrusArray struct: { data, length, capacity }
         let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
         let mut array = array_type.into_struct_type().get_undef();
         array = self
@@ -840,9 +660,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
 
-        // For non-Copy, non-string types the byte copies share inner
-        // allocations. Call tyru_array_own_elements to deep-clone each
-        // element in-place, giving every slot its own independent copy.
         if !element.is_copy() && !matches!(transparent_codegen_type(element), Type::Str) {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let clone_element = self.emit_array_element_clone(element)?;
@@ -885,8 +702,6 @@ impl<'ctx> Codegen<'ctx> {
                 .into_struct_value();
         }
 
-        // Record release plan for heap-backed arrays only. Stack-backed Copy
-        // arrays have no buffer or element ownership to release.
         if on_stack {
             self.array_literal_on_stack = true;
         } else if !element.is_copy() {
@@ -931,12 +746,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(tuple.into())
     }
 
-    /// Copy a tuple into an array that owns its storage.
-    ///
-    /// The tuple's slice view borrows a stack slot, which an array must never
-    /// keep: it outlives the scope it was built in. `tyrus_array_slice` over the
-    /// whole view allocates a fresh buffer and copies into it, which is exactly
-    /// the guarantee `.slice(0)` already relies on.
     pub(super) fn materialize_tuple_as_array(
         &mut self,
         expr: &Expr,
@@ -1030,36 +839,15 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(self.llvm_type(&element), slot, "array_value")
             .map_err(|error| error.to_string())?;
 
-        // `object` is not always a bound variable, `process.argv[2]` indexes
-        // straight into a freshly computed native array with no binding to
-        // ever claim it. Left alone, its `record_owned_native_result` entry
-        // dangles in `pending_owned_native_results` past this expression: the
-        // SSA value it tracks belongs to whatever block/function is
-        // currently being emitted, and by the time something eventually
-        // drains that entry, codegen has usually moved on to unrelated code
-        // (even a different function), so releasing it there is an
-        // out-of-scope reference and invalid LLVM IR. Free the array here
-        // instead, in the block that actually defines it, immediately after
-        // pulling out the one element this expression needs.
         if let Some((array_ty, plan)) = self.take_owned_native_result_with_type(array_value) {
             let kept_value = if element.is_copy() {
                 element_value
             } else if matches!(transparent_codegen_type(&element), Type::Str) {
                 let duplicated: BasicValueEnum<'ctx> =
                     self.emit_string_clone(element_value.into_struct_value(), "array_index.owned")?;
-                // This is a fresh allocation the caller now owns, the same
-                // as any other native call result, so it needs the same
-                // registration, or nothing downstream ever claims or frees
-                // it.
                 self.record_owned_native_result(duplicated, element.clone());
                 duplicated
             } else {
-                // No general deep-clone for an arbitrary non-copy, non-`string`
-                // element (e.g. a struct with its own owned fields) yet, no
-                // native array of one exists today (`cpus(): CpuInfo[]` is the
-                // only case, always used through a binding). Put the array's
-                // pending entry back rather than release something we cannot
-                // safely detach an owned element from first.
                 self.record_owned_native_result_with(array_value, array_ty, plan);
                 return Ok(element_value);
             };
@@ -1119,9 +907,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Like [`emit_array_bounds_check`], but for `splitAt`: `index == length`
-    /// is valid there (it yields an empty second half), so only a strictly
-    /// larger index aborts.
     fn emit_split_at_bounds_check(
         &self,
         index: IntValue<'ctx>,
@@ -1172,9 +957,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Return the first or last element as `T?` without calling the runtime.
-    /// The optional representation is a nullable pointer to a boxed payload;
-    /// only the box is owned because the source array remains unchanged.
     fn emit_array_extreme(
         &mut self,
         array_slot: PointerValue<'ctx>,
@@ -1279,9 +1061,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// Emit a numeric reduction as a tight typed loop. The accumulator stays
-    /// in the native element type, so this path has no callback, boxing,
-    /// runtime dispatch or conversion overhead.
     fn emit_array_numeric_reduction(
         &mut self,
         array_slot: PointerValue<'ctx>,
@@ -1436,9 +1215,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// Compute an average in the widest floating representation required by
-    /// the element type and box only the present result. Empty arrays return a
-    /// null optional pointer without performing a division.
     fn emit_array_average(
         &mut self,
         array_slot: PointerValue<'ctx>,
@@ -1645,7 +1421,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// Builds `[usize, T][]` by pairing each index with its element.
     fn emit_array_entries(
         &mut self,
         array_slot: PointerValue<'ctx>,
@@ -1790,10 +1565,6 @@ impl<'ctx> Codegen<'ctx> {
     }
 }
 
-/// A tuple exposed as a contiguous run of elements, produced by
-/// [`Codegen::tuple_slice`]. `data` points at the tuple's stack slot, which is
-/// already the first element, so the sequence operations reuse the array
-/// lowering without allocating a buffer.
 pub(super) struct TupleSlice<'ctx> {
     pub(super) data: PointerValue<'ctx>,
     pub(super) length: IntValue<'ctx>,

@@ -1,5 +1,3 @@
-//! Runtime validation checks for Validator Decorations.
-
 use super::*;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::validators::{normalize_decorator_set, validator_display, validator_message};
@@ -30,8 +28,6 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         value: BasicValueEnum<'ctx>,
     ) -> Result<(), String> {
-        // Walked in declared order, because the issues are reported in the
-        // order they are raised and a reader expects them to follow the source.
         let fields = self
             .declared_fields_with_index(&Type::Named(name.to_string()))
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
@@ -83,8 +79,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(function)
     }
 
-    /// The decorations declared on `object.field`, when the object's type names
-    /// an interface that declares any.
     pub(super) fn field_decorators(
         &mut self,
         object: &Expr,
@@ -106,18 +100,6 @@ impl<'ctx> Codegen<'ctx> {
         Some((declared.decorators.clone(), field_storage_type(declared)))
     }
 
-    /// Re-checks a decorated field against the value being written into it.
-    ///
-    /// A decoration is checked where an object is built, which is not enough on
-    /// its own: the object stays reachable and mutable afterwards, so a later
-    /// assignment could put a value in it that the declaration forbids and
-    /// nothing would notice. Checking the written value here is what makes the
-    /// decoration a property of the field rather than of the moment it was
-    /// first filled.
-    ///
-    /// Only the value being written is checked, never the whole object. The
-    /// rest of it was already valid and did not change, so re-checking it would
-    /// turn a loop of assignments into quadratic work for no added guarantee.
     pub(super) fn emit_assigned_field_validator_checks(
         &mut self,
         object: &Expr,
@@ -143,8 +125,6 @@ impl<'ctx> Codegen<'ctx> {
         value: StructValue<'ctx>,
         fields: &[(u32, Field)],
     ) -> Result<(), String> {
-        // Inside an enclosing construction the checks join its collection; on
-        // their own, an object update, an `.env` startup, they open one.
         let owns_collection = self.validation_depth == 0;
         if owns_collection {
             self.emit_validation_issues_begin();
@@ -259,11 +239,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// An optional carries a value only when it is present. `@notNull`/`@required`
-    /// test the optional itself; every other validator applies to the payload and
-    /// must run only when there is one, the same rule compile-time validation
-    /// already applies to a literal. Without this an optional field emitted no
-    /// checks at all, and an absent optional parameter failed its own validator.
     fn emit_optional_validator_checks(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -368,9 +343,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// The predicate counterpart of [`Self::emit_optional_validator_checks`]: an
-    /// absent optional skips the payload validators instead of reporting them as
-    /// invalid.
     fn emit_optional_validator_predicate_checks(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -425,14 +397,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Records what failed, then leaves the predicate with `false`.
-    ///
-    /// A predicate answers yes or no, and that used to be everything a rejected
-    /// request could report: `issues` was an empty array in every `400`, so a
-    /// client was told the request was invalid and never which field or which
-    /// rule. The decoration already knows both, and this branch is about to
-    /// return anyway, so recording it costs one call on a path that is already
-    /// the failure path.
     fn emit_issue_and_return_false_if(
         &self,
         invalid: IntValue<'ctx>,
@@ -1170,8 +1134,6 @@ impl<'ctx> Codegen<'ctx> {
                 Some(self.invert_runtime_predicate(valid))
             }
             "port" => {
-                // Registered ports: above the privileged range (< 1024) and
-                // below the ephemeral range (> 49151).
                 let min = value.get_type().const_int(1024, signed);
                 let max = value.get_type().const_int(49_151, signed);
                 let below = self
@@ -1199,7 +1161,6 @@ impl<'ctx> Codegen<'ctx> {
                 )
             }
             "statusCode" => {
-                // Valid HTTP status codes: 100..=599.
                 let min = value.get_type().const_int(100, signed);
                 let max = value.get_type().const_int(599, signed);
                 let below = self
@@ -1381,11 +1342,6 @@ impl<'ctx> Codegen<'ctx> {
                         "validator.int.rem",
                     )
                     .unwrap();
-                // `UNE`, not `ONE`: `frem` of an infinity is NaN, and an
-                // ordered comparison against NaN is false, so `ONE` quietly
-                // called `Infinity` a whole number. Unordered-or-not-equal
-                // rejects both NaN and the infinities, which is what the
-                // compile-time check (`is_finite() && fract() == 0.0`) says.
                 let not_integer = self
                     .builder
                     .build_float_compare(
@@ -1445,10 +1401,6 @@ impl<'ctx> Codegen<'ctx> {
                     )
                 }
             }
-            // `@port`, `@powerOfTwo` and `@statusCode` are integer-only targets,
-            // so they never reach a float value. They used to be allowed here
-            // and had no arm at all, which meant no check was emitted and
-            // `99999.0` passed `@port()` in silence.
             _ => None,
         };
         Ok(invalid)
@@ -1635,11 +1587,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(error, issues, 2, "validation.error.issues")
             .unwrap()
             .into_struct_value();
-        // Validation leaves the current operation through longjmp. Release
-        // temporaries and bindings owned by the abandoned try scopes while
-        // preserving everything outside the matching catch boundary. The
-        // transferred issue array is intentionally not part of those plans:
-        // its catch binding owns it until normal catch cleanup or rethrow.
         self.emit_recoverable_runtime_error_cleanups()
             .expect("validation failure cleanup emission failed");
         self.emit_throw_value(
@@ -1665,8 +1612,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_validation_failure_if(invalid, target, &validator, &detail, &message);
     }
 
-    /// A `@minLength`/`@maxLength` check reads the count off the value, the
-    /// same field `length` reads.
     fn emit_string_length(&self, value: StructValue<'ctx>) -> IntValue<'ctx> {
         self.string_char_len(value)
             .expect("reading a string's length is always emittable")
@@ -2270,13 +2215,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result.as_basic_value().into_int_value())
     }
 
-    /// Two arrays are equal when they have the same length and every element
-    /// pair is, asked of [`Self::emit_structural_equality`] again so an array
-    /// of objects, or an array of arrays, compares all the way down.
-    ///
-    /// Emitted as a loop that stops at the first difference, rather than
-    /// comparing every element and combining the answers: a mismatch early in
-    /// a long array should cost one comparison, not all of them.
     fn emit_array_structural_equality(
         &self,
         left: BasicValueEnum<'ctx>,
@@ -2407,8 +2345,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(element_type, right_element, "structural.array.right_value")
             .map_err(|error| error.to_string())?;
         let equal = self.emit_structural_equality(left_value, right_value, element)?;
-        // The element comparison may have opened blocks of its own, so the
-        // verdict is stored and branched from wherever it ended.
         self.builder
             .build_store(verdict, equal)
             .map_err(|error| error.to_string())?;
@@ -2550,10 +2486,6 @@ pub(super) fn validators_imply_non_zero(decorators: &[ValidatorDecorator]) -> bo
     })
 }
 
-/// The type a validator must see for a parameter. An optional parameter with no
-/// default arrives as a nullable pointer, so its checks run through `T?`: the
-/// payload is validated only when present, and the validator function's LLVM
-/// signature matches the pointer that is actually passed.
 pub(super) fn validator_parameter_type(param: &Param, concrete: &Type) -> Type {
     if param.optional
         && param.default_value.is_none()

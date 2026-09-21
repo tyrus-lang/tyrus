@@ -1,11 +1,6 @@
 use tyrus_core::parser::Parser;
 use tyrus_core::type_checker::{CheckSeverity, TypeChecker};
 
-/// A generic application substitutes its argument into an inline object type,
-/// and an object literal filling it may itself hold a literal for a field whose
-/// type is an interface. Matching those two used to fall through to the check
-/// that cannot resolve interfaces, which rejected the whole literal as merely an
-/// `object`, a legitimate program refused.
 #[test]
 fn accepts_an_object_literal_nested_under_a_generic_type_argument() {
     assert_well_typed(
@@ -413,10 +408,6 @@ fn accepts_extension_methods_at_their_declared_receiver_type() {
     );
 }
 
-/// A named handler cannot spell a route's status map, so its annotation names
-/// the union of the schemas the route declares. An inline handler infers the
-/// map and matched already; the named one is what keeping controllers in their
-/// own module depends on.
 #[test]
 fn accepts_a_named_handler_whose_reply_unions_the_declared_responses() {
     assert_well_typed(
@@ -446,9 +437,6 @@ fn accepts_a_named_handler_whose_reply_unions_the_declared_responses() {
     );
 }
 
-/// A request schema can leave a scalar field out. Reading one tells three
-/// outcomes apart (present, absent, and wrong) which is what an absent field
-/// needs and what a required field has no room for.
 #[test]
 fn accepts_optional_scalar_fields_in_a_request_schema() {
     assert_well_typed(
@@ -476,9 +464,6 @@ fn accepts_optional_scalar_fields_in_a_request_schema() {
     );
 }
 
-/// A condition that tests a field proves that field present, the same way it
-/// does for a binding. Without it a schema could declare an optional field and
-/// no `if` could ever make it usable.
 #[test]
 fn accepts_narrowing_an_optional_field_through_an_immutable_root() {
     assert_well_typed(
@@ -958,9 +943,6 @@ fn accepts_generic_tuple_optional_and_range_type_annotations() {
 
 #[test]
 fn accepts_in_bounds_and_unprovable_array_indices() {
-    // In-bounds constant, dynamic index, a mutated array (length no longer
-    // statically known), a reassigned binding, and an array parameter must all
-    // pass, only a provable constant out-of-bounds is rejected.
     assert_well_typed(
         r#"
             const a: i32[] = [1, 2, 3];
@@ -985,9 +967,6 @@ fn accepts_in_bounds_and_unprovable_array_indices() {
 
 #[test]
 fn array_length_tracking_stays_sound() {
-    // A mutation that may not run (conditional, in a loop, or inside a closure)
-    // makes the length unknown, so none of these may be flagged even though a
-    // naive forward count would.
     assert_well_typed(
         r#"
             const conditional = (flag: boolean): void => {
@@ -2334,7 +2313,6 @@ fn accepts_new_array_methods() {
 
 #[test]
 fn accepts_test_assertions() {
-    // `assert`/`assertEqual` are built into the language and usable anywhere.
     let source = r#"
                 const testMath = (): void => {
             assert(1 + 1 === 2);
@@ -2369,8 +2347,6 @@ fn accepts_process_exit() {
 
 #[test]
 fn accepts_set_and_map_collections() {
-    // Type aliases are resolved by the checker; bare `Set<T>`/`Map<K, V>`
-    // annotations are only lowered by the codegen normalization pass.
     assert_well_typed(
         r#"
             type IntSet = Set<i32>;
@@ -2442,8 +2418,6 @@ fn accepts_conditional_and_function_utility_types() {
 
 #[test]
 fn coerces_literal_return_to_union_member() {
-    // `return false` must coerce to the `false` literal member of the union,
-    // just like `const x: false = false` does, instead of widening to `boolean`.
     assert_well_typed(
         r#"
             interface Payload {
@@ -2464,10 +2438,6 @@ fn coerces_literal_return_to_union_member() {
 
 #[test]
 fn coerces_numeric_literals_to_optional_annotations() {
-    // A bare literal is assignable to `T?` whenever it is assignable to `T`.
-    // String and boolean literals already were, because they reach the checker
-    // as known types; numeric literals carry their own `ValueType` and were
-    // compared against `T?` directly.
     assert_well_typed(
         r#"
             const count: i32? = 5;
@@ -2484,8 +2454,6 @@ fn coerces_numeric_literals_to_optional_annotations() {
 
 #[test]
 fn types_optional_field_access_as_an_optional_of_the_field_type() {
-    // `receiver?.field` reads the field off the present value and stays
-    // optional, so `string?` chained with `.length` is `usize?`, not `string?`.
     assert_well_typed(
         r#"
             interface Address {
@@ -2507,9 +2475,6 @@ fn types_optional_field_access_as_an_optional_of_the_field_type() {
 
 #[test]
 fn produces_absence_without_a_null_literal() {
-    // tyrus has no `null` literal; absence of a `T?` is produced by a bare
-    // `return;` in an optional-returning function, by an uninitialized optional
-    // binding, and by omitting an optional field.
     assert_well_typed(
         r#"
             interface User {
@@ -2540,8 +2505,6 @@ fn produces_absence_without_a_null_literal() {
 
 #[test]
 fn assigns_object_and_array_literals_to_optional_annotations() {
-    // A present value of `T` inhabits `T?`, so a structural literal coerces to an
-    // optional annotation in declarations, returns, and arguments.
     assert_well_typed(
         r#"
             interface Point {
@@ -2566,9 +2529,6 @@ fn assigns_object_and_array_literals_to_optional_annotations() {
 
 #[test]
 fn accepts_rest_parameter_call_forms() {
-    // A rest parameter accepts individual arguments (checked against the element
-    // type), a spread of a matching array, no arguments, and a mix of fixed and
-    // rest arguments.
     assert_well_typed(
         r#"
             const sum = (...xs: i32[]): i32 => {
@@ -2595,9 +2555,6 @@ fn accepts_rest_parameter_call_forms() {
 
 #[test]
 fn uses_named_functions_as_first_class_values() {
-    // A named function (including a top-level `const f = (…) => …`, which parses
-    // to a named function) can be passed as an argument, aliased to another
-    // binding, and used as an array callback.
     assert_well_typed(
         r#"
             const double = (x: i32): i32 => x * 2;
@@ -2620,9 +2577,6 @@ fn uses_named_functions_as_first_class_values() {
 
 #[test]
 fn accepts_optionals_as_conditions_with_narrowing() {
-    // An optional is truthy when present in every condition position, `if`,
-    // `while`, ternary, `&&`/`||`, and `!`, and narrows to the present type in
-    // the branch where it is known present, like an `if` body.
     assert_well_typed(
         r#"
             interface User {
@@ -2651,8 +2605,6 @@ fn accepts_optionals_as_conditions_with_narrowing() {
 
 #[test]
 fn accepts_logical_expression_statements() {
-    // `cond && effect();` and `cond || effect();` run the right side for its
-    // short-circuit side effect; the right side may be `void`.
     assert_well_typed(
         r#"
             const save = (): void => {
@@ -2670,9 +2622,6 @@ fn accepts_logical_expression_statements() {
 
 #[test]
 fn accepts_for_of_with_destructuring() {
-    // `for (const [a, b] of …)` and `for (const { x, y } of …)` desugar into a
-    // loop over a synthetic item that is destructured in the body, so the
-    // bindings take their types from the element type.
     assert_well_typed(
         r#"
             interface Point {
@@ -2700,8 +2649,6 @@ fn accepts_for_of_with_destructuring() {
 
 #[test]
 fn accepts_negative_integer_literals_in_arithmetic_and_bitwise() {
-    // A negative integer literal combines like any signed integer literal, so it
-    // works directly as an operand of arithmetic, shift, and bitwise operators.
     assert_well_typed(
         r#"
             const run = (): void => {
@@ -2719,8 +2666,6 @@ fn accepts_negative_integer_literals_in_arithmetic_and_bitwise() {
 
 #[test]
 fn resolves_member_access_through_a_generic_constraint() {
-    // A value typed as a generic parameter `T extends Constraint` exposes the
-    // constraint's members inside the generic body.
     assert_well_typed(
         r#"
             interface Named {
@@ -2748,8 +2693,6 @@ fn resolves_member_access_through_a_generic_constraint() {
 
 #[test]
 fn accepts_literal_types_inside_unions_and_fields() {
-    // Literal types remain valid where they carry meaning: union members,
-    // tagged-union discriminant fields, and `keyof` results.
     assert_well_typed(
         r#"
             type Status = "active" | "inactive";
@@ -2777,9 +2720,6 @@ fn accepts_literal_types_inside_unions_and_fields() {
 
 #[test]
 fn interface_extends_inherits_required_fields() {
-    // `interface Person extends Age` requires both the inherited and the own
-    // fields; an interface that extends another and adds nothing has just the
-    // inherited fields.
     assert_well_typed(
         r#"
             interface Age {
@@ -2801,8 +2741,6 @@ fn interface_extends_inherits_required_fields() {
 
 #[test]
 fn never_function_via_infinite_loop_is_accepted() {
-    // A `while (true)` with no `break` never falls through, so it satisfies a
-    // `never` return type and an inner-only return.
     assert_well_typed(
         r#"
             const spin = (): never => {
@@ -2822,7 +2760,6 @@ fn never_function_via_infinite_loop_is_accepted() {
 
 #[test]
 fn parse_builtins_adopt_the_annotated_numeric_width() {
-    // The annotation picks the parse width, mirroring `str::parse::<T>()`.
     assert_well_typed(
         r#"
             const port: i32? = parseInt("8080");
@@ -2845,10 +2782,6 @@ fn parse_builtins_adopt_the_annotated_numeric_width() {
     );
 }
 
-/// The conversions `as` is *for*: numbers to numbers, infallibly (`as T`, which
-/// aborts when the value does not fit) or falliby (`as T?`, which yields
-/// absence instead), plus an enum read back as the primitive it is represented
-/// by. Tightening `as` to reject reinterpretation must not cost these.
 #[test]
 fn accepts_the_numeric_and_enum_type_assertions() {
     assert_well_typed(
@@ -2922,10 +2855,6 @@ fn accepts_calling_the_result_of_a_call() {
 
 #[test]
 fn accepts_methods_and_fields_directly_on_an_array_literal() {
-    // An array literal carries its elements' value types rather than a settled
-    // `Type`, which is what lets `const xs: i64[] = [1, 2]` widen. Member
-    // lookup matches on `Type::Array`, so calling straight on the literal used
-    // to report `no method named 'map' for type 'integer literal[]'`.
     assert_well_typed(
         r#"
             const main = (): void => {
@@ -2941,8 +2870,6 @@ fn accepts_methods_and_fields_directly_on_an_array_literal() {
 
 #[test]
 fn an_array_literal_still_widens_to_the_annotated_element_type() {
-    // Settling the element type for member lookup must not settle it for a
-    // binding, or `[1, 2]` would stop widening to the annotation.
     assert_well_typed(
         r#"
             const takeWide = (values: i64[]): usize => values.length;
@@ -3300,10 +3227,6 @@ fn accepts_math_advanced_function_imports_and_usage() {
     );
 }
 
-/// `Map` and `Set` take their types from whatever names them: the type
-/// arguments, the type the context expects, or, for `Map`, as for `Set`
-/// already, the entries of the initializer. Writing `Map<string, i32>` beside
-/// entries that already read `string` and `i32` says the same thing twice.
 #[test]
 fn accepts_maps_and_sets_that_take_their_types_from_the_context_or_the_entries() {
     assert_well_typed(
@@ -3512,12 +3435,6 @@ fn accepts_toggle_on_boolean_array() {
     );
 }
 
-/// A `catch` that handles the rejection of an awaited call keeps working.
-///
-/// The effect of an `async` callee is a rejected promise, and the awaiting
-/// path delivers it to the handler. An earlier refusal of synchronous throws
-/// into a suspending `catch` rejected exactly this, which is the most common
-/// asynchronous error handling there is.
 #[test]
 fn accepts_catching_the_rejection_of_an_awaited_call() {
     assert_well_typed(

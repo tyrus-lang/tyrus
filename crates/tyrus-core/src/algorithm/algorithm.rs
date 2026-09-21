@@ -1,5 +1,3 @@
-//! Type definitions and target constants for the `tyrus:algorithm` native module.
-
 use crate::ast::*;
 use crate::module_loader::ExportInfo;
 use crate::span::Span;
@@ -9,8 +7,6 @@ use std::collections::HashMap;
 mod builtins;
 
 pub(crate) use builtins::algorithm_builtins;
-
-// ─── Target constants ───
 
 pub const UNION_FIND_NEW_TARGET: &str = "__tyrus_algorithm_union_find_new";
 pub const UNION_FIND_FIND_TARGET: &str = "__tyrus_algorithm_union_find_find";
@@ -363,8 +359,6 @@ pub const SKIP_LIST_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_skip_list_is_empt
 
 pub const SKIP_LIST_CLEAR_TARGET: &str = "__tyrus_algorithm_skip_list_clear";
 
-// ─── Helpers ───
-
 fn algorithm_field(name: &str, ty: Type) -> Field {
     Field {
         name: name.to_string(),
@@ -375,8 +369,6 @@ fn algorithm_field(name: &str, ty: Type) -> Field {
         span: Span::DUMMY,
     }
 }
-
-// ─── UnionFind interface fields ───
 
 pub fn union_find_interface_fields() -> Vec<Field> {
     vec![
@@ -661,11 +653,6 @@ pub fn deque_interface_fields() -> Vec<Field> {
     ]
 }
 
-// ─── FenwickTree interface fields ───
-//
-// FenwickTree is non-generic: it stores `i32` deltas and tracks a `usize` size.
-// All methods operate on the opaque handle.
-
 pub fn fenwick_tree_interface_fields() -> Vec<Field> {
     vec![
         algorithm_field(
@@ -698,12 +685,6 @@ pub fn fenwick_tree_interface_fields() -> Vec<Field> {
         ),
     ]
 }
-
-// ─── SegmentTree interface fields ───
-//
-// SegmentTree is non-generic: it stores `i32` leaves and tracks a `usize` size.
-// It is built from an array of `i32` values. All methods operate on the opaque
-// handle.
 
 pub fn segment_tree_interface_fields() -> Vec<Field> {
     vec![
@@ -738,12 +719,6 @@ pub fn segment_tree_interface_fields() -> Vec<Field> {
     ]
 }
 
-// ─── SegmentTreeLazy interface fields ───
-//
-// SegmentTreeLazy is non-generic: it stores `i32` leaves and pending `i32`
-// deltas and tracks a `usize` size. It is built from an array of `i32` values.
-// All methods operate on the opaque handle.
-
 pub fn segment_tree_lazy_interface_fields() -> Vec<Field> {
     vec![
         algorithm_field(
@@ -777,12 +752,6 @@ pub fn segment_tree_lazy_interface_fields() -> Vec<Field> {
     ]
 }
 
-// ─── SparseTable interface fields ───
-//
-// SparseTable is non-generic: it stores `i32` values precomputed into an
-// immutable RMQ table. It is built from an array of `i32` values. All methods
-// operate on the opaque handle.
-
 pub fn sparse_table_interface_fields() -> Vec<Field> {
     vec![
         algorithm_field(
@@ -808,12 +777,6 @@ pub fn sparse_table_interface_fields() -> Vec<Field> {
         ),
     ]
 }
-
-// ─── BitSet interface fields ───
-//
-// BitSet is non-generic: it stores bits and tracks a `usize` size. All methods
-// operate on the opaque handle. Set operations take another BitSet handle and
-// return a fresh, owned BitSet.
 
 pub fn bit_set_interface_fields() -> Vec<Field> {
     vec![
@@ -1461,10 +1424,6 @@ pub fn graph_interface_fields() -> Vec<Field> {
         ),
     ]
 }
-// ─── Trie interface fields ───
-//
-// `Trie` stores strings: `insert`/`search`/`startsWith` operate on the string
-// type at the type-checker level; the runtime receives NUL-terminated buffers.
 
 pub fn trie_interface_fields() -> Vec<Field> {
     vec![
@@ -1513,13 +1472,6 @@ pub fn trie_interface_fields() -> Vec<Field> {
     ]
 }
 
-// ─── Suffix tree interface fields ───
-//
-// `SuffixTree` is built by `suffixTreeUkkonen(text)` with Ukkonen's
-// linear-time algorithm and answers suffix queries over the stored string;
-// `getSuffixArray` returns the starting indices of every suffix sorted
-// lexicographically.
-
 pub fn suffix_tree_interface_fields() -> Vec<Field> {
     vec![algorithm_field(
         "getSuffixArray",
@@ -1530,12 +1482,6 @@ pub fn suffix_tree_interface_fields() -> Vec<Field> {
     )]
 }
 
-// ─── LCA interface fields ───
-//
-// `Lca` is built by `lcaBinaryLifting(adj, root)` over an undirected tree given
-// as an adjacency list (`adj[v]` holds the neighbors of vertex `v`) and answers
-// lowest common ancestor queries with binary lifting tables.
-
 pub fn lca_interface_fields() -> Vec<Field> {
     vec![algorithm_field(
         "query",
@@ -1545,14 +1491,6 @@ pub fn lca_interface_fields() -> Vec<Field> {
         },
     )]
 }
-
-// ─── HLD interface fields ───
-//
-// `Hld` is built by `heavyLightDecomposition(adj, root)` over an undirected
-// tree given as an adjacency list (`adj[v]` holds the neighbors of vertex `v`)
-// and decomposes it into heavy chains. `queryPath(u, v)` returns the chain
-// ranges (`[l, r]` in `position` order) whose union covers the tree path
-// `u -> v`; `position(v)` and `head(v)` expose the decomposition itself.
 
 pub fn hld_interface_fields() -> Vec<Field> {
     vec![
@@ -1583,14 +1521,6 @@ pub fn hld_interface_fields() -> Vec<Field> {
     ]
 }
 
-// ─── Centroid interface fields ───
-//
-// `Centroid` is built by `centroidDecomposition(adj)` over an undirected tree
-// given as an adjacency list (`adj[v]` holds the neighbors of vertex `v`) and
-// turns it into a centroid tree. `parentOf(v)` returns the centroid-tree parent
-// of `v` (`T?`, the global centroid root has none); `depth(v)` returns its
-// depth in the centroid tree (root depth 0).
-
 pub fn centroid_interface_fields() -> Vec<Field> {
     vec![
         algorithm_field(
@@ -1609,13 +1539,6 @@ pub fn centroid_interface_fields() -> Vec<Field> {
         ),
     ]
 }
-
-// ─── BloomFilter interface fields ───
-//
-// `BloomFilter` is built by `BloomFilter(k, m)` with `k` hash functions over
-// `m` bits. `insert(key)` adds a string to the filter; `contains(key)` reports
-// whether the string may have been inserted (never a false negative, possibly
-// a false positive).
 
 pub fn bloom_filter_interface_fields() -> Vec<Field> {
     vec![
@@ -1636,12 +1559,6 @@ pub fn bloom_filter_interface_fields() -> Vec<Field> {
     ]
 }
 
-// ─── AlgorithmError interface fields ───
-//
-// `AlgorithmError` is thrown by path algorithms that can fail recoverably:
-// `bellmanFord`/`spfa` reject negative-weight cycles (`ERR_ALGORITHM_NEGATIVE_CYCLE`).
-// `code` is a stable identifier compared without parsing `message`.
-
 pub fn algorithm_error_fields() -> Vec<Field> {
     vec![
         algorithm_field("code", Type::Str),
@@ -1649,19 +1566,10 @@ pub fn algorithm_error_fields() -> Vec<Field> {
     ]
 }
 
-// ─── Path algorithm input/output type helpers ───
-//
-// Every path algorithm accepts either a plain adjacency/edge structure or a
-// `Graph` handle as its first argument; the second arm makes the parameter a
-// union so both call shapes type-check. Returns stay index-based (`usize`) and
-// distances are `i32` for both forms.
-
-/// `usize[][]`, adjacency list: `adj[v]` holds the neighbors of vertex `v`.
 fn unweighted_adjacency() -> Type {
     Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))
 }
 
-/// `(usize, i32)[][]`, weighted adjacency: `adj[v]` holds `(neighbor, weight)`.
 fn weighted_adjacency() -> Type {
     Type::Array(Box::new(Type::Array(Box::new(Type::Tuple(vec![
         Type::Usize,
@@ -1669,7 +1577,6 @@ fn weighted_adjacency() -> Type {
     ])))))
 }
 
-/// `(i32?)[][]`, weight matrix: `m[u][v]` is the edge weight or absent.
 fn weight_matrix() -> Type {
     Type::Array(Box::new(Type::Array(Box::new(Type::Optional(Box::new(
         Type::I32,
@@ -1680,7 +1587,6 @@ fn capacity_matrix() -> Type {
     Type::Array(Box::new(Type::Array(Box::new(Type::I32))))
 }
 
-/// Any `Graph<N, i32>` handle, accepted alongside the plain array forms.
 fn any_weighted_graph() -> Type {
     Type::Graph(Box::new(Type::Infer), Box::new(Type::I32))
 }
@@ -1734,14 +1640,10 @@ fn optional_usize_array() -> Type {
     Type::Optional(Box::new(usize_array()))
 }
 
-/// `[path, distance]`, the shortest path and its total weight, absent when the
-/// destination is unreachable.
 fn path_with_distance() -> Type {
     Type::Optional(Box::new(Type::Tuple(vec![usize_array(), Type::I32])))
 }
 
-/// `[distances, previous]`, distance from `start` per vertex and the previous
-/// vertex on a shortest path (absent for `start` itself).
 fn distances_with_previous() -> Type {
     Type::Tuple(vec![
         i32_array(),
@@ -1749,12 +1651,10 @@ fn distances_with_previous() -> Type {
     ])
 }
 
-/// The recoverable failure a path algorithm can report.
 fn algorithm_error() -> Type {
     Type::Named("AlgorithmError".to_string())
 }
 
-/// One top-level path algorithm export shared by all nine entries.
 fn path_algorithm_export(target: &str, params: Vec<Type>, ret: Type, throws: bool) -> ExportInfo {
     ExportInfo {
         target: target.to_string(),
@@ -1774,15 +1674,6 @@ fn path_algorithm_export(target: &str, params: Vec<Type>, ret: Type, throws: boo
     }
 }
 
-// ─── Algorithm namespace exports ───
-
-/// The declared return type of the `tyrus:algorithm` builtin a target names.
-///
-/// Codegen holds the *target* (`__tyrus_algorithm_dijkstra`), not the exported
-/// name, so it cannot ask `native_export_info`. Without this, a call whose
-/// declared return is already `T?` reads as having no type at all, and the
-/// binding boxes it a second time, a pointer stored where the payload should
-/// be, which reads back as an empty array and a zero.
 pub fn algorithm_target_return_type(target: &str) -> Option<Type> {
     algorithm_builtins().into_values().find_map(|info| {
         if info.target != target {
@@ -1795,15 +1686,6 @@ pub fn algorithm_target_return_type(target: &str) -> Option<Type> {
     })
 }
 
-/// Whether `target` is the runtime symbol of a native collection constructor,
-/// a call that always hands back a freshly allocated handle the caller owns.
-///
-/// Derived from [`algorithm_builtins`] rather than listed by hand: a
-/// constructor is exactly the entry whose declared return type is the
-/// builtin's own name (`SortedSet(): SortedSet`), which is true of every
-/// collection in this module and of nothing else in it, the free functions
-/// return arrays, numbers or booleans. A collection added later is recognized
-/// the day it is registered, with nothing here to update.
 pub fn is_collection_constructor_target(target: &str) -> bool {
     algorithm_builtins().iter().any(|(name, info)| {
         info.target == target
@@ -1815,7 +1697,6 @@ pub fn is_collection_constructor_target(target: &str) -> bool {
     })
 }
 
-/// Returns all types with their interface fields for registration in `self.interfaces`.
 pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
     vec![
         ("UnionFind".to_string(), union_find_interface_fields()),
@@ -1857,7 +1738,6 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
     ]
 }
 
-/// Maps a type name and method to its runtime target constant.
 pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static str> {
     match (type_name, method) {
         ("UnionFind", "find") => Some(UNION_FIND_FIND_TARGET),
@@ -2028,12 +1908,6 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
     }
 }
 
-/// Whether `name` is a native `tyrus:algorithm` type. The loader must keep
-/// these names untouched when renaming type applications: the checker and the
-/// code generator recognize them by their literal, user-facing names (the
-/// `Type::BinaryHeap`-style variants and `resolve_apply` arms), so rewriting
-/// them to their FFI symbols would make every explicit annotation resolve to
-/// `Unknown`.
 pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
     matches!(
         name,

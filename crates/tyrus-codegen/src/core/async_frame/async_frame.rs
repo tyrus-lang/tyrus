@@ -73,7 +73,6 @@ impl<'ctx> Codegen<'ctx> {
         self.mark_async_frame_slot_initialized(slot, false);
     }
 
-    /// The name of the async frame local `slot` points at, if it is one.
     pub(super) fn async_frame_slot_name(&self, slot: PointerValue<'ctx>) -> Option<String> {
         self.async_frame_slots.last().and_then(|slots| {
             slots
@@ -366,9 +365,6 @@ impl<'ctx> Codegen<'ctx> {
         } else if matches!(transparent_codegen_type(&parameter.ty), Type::Optional(_))
             || self.async_object_fields(&parameter.ty).is_some()
         {
-            // A reference-counted native handle captured by the frame, an
-            // optional, and an object all take the same deep clone into the
-            // slot; they are listed apart only because the questions differ.
             self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
             return Ok(());
         }
@@ -472,9 +468,6 @@ impl<'ctx> Codegen<'ctx> {
         for_of_field_count: usize,
     ) -> FunctionValue<'ctx> {
         let continuation_field_count = expression_temporaries.len() + for_of_field_count;
-        // Read before any nested emission can change it: the leading parameters
-        // of a closure's async function are its captures, and the environment
-        // owns those.
         let capture_param_count = self.async_capture_param_count;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let drop = self.module.add_function(
@@ -649,9 +642,6 @@ impl<'ctx> Codegen<'ctx> {
                 .build_conditional_branch(owned, release, next)
                 .unwrap();
             self.builder.position_at_end(release);
-            // The tracked bit says whether this frame owns the string; the
-            // value says how to give it up, which is no longer "free the
-            // pointer" now that the allocation starts before the text.
             let value = self
                 .builder
                 .build_load(

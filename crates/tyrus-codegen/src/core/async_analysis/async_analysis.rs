@@ -1037,15 +1037,8 @@ impl<'ctx> Codegen<'ctx> {
                             return nested;
                         }
                     }
-                    // Each suspension in the try body carries what to do with the value
-                    // it resumes with: discard it, bind it (`const value = await p;`) or
-                    // assign it. A suspension anywhere else in the statement, nested in
-                    // an expression, say, has no lowering, and the analyzer reports it.
                     let sites = direct_awaits_in_block(try_body).filter(|sites| !sites.is_empty());
                     let Some(sites) = sites else {
-                        // A try body whose only suspension is a single `if` reuses the
-                        // if-branch lowering, but tags each site with the try's catch and
-                        // finally so a rejection routes to the local `catch`.
                         if let [only] = &try_body[..] {
                             if let StmtKind::Expr(expression) = only.kind() {
                                 if let ExprKind::If {
@@ -1091,12 +1084,6 @@ impl<'ctx> Codegen<'ctx> {
                                 }
                             }
                         }
-                        // Any other shape whose suspensions sit deeper in the try body,
-                        // most importantly a `try` nested in this one, goes through the
-                        // general control-flow descent, which stacks one `Try` context
-                        // per level. Returning no sites here left the inner `await`
-                        // unregistered, and codegen failed with "await codegen is not
-                        // implemented for continuation value".
                         if lowerable_handlers {
                             if let Some(sites) = self.async_descend_control_statement(
                                 outer_index,

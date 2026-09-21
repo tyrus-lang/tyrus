@@ -324,8 +324,6 @@ pub(super) fn detects_statement_completion_context() {
 
 #[test]
 pub(super) fn env_completion_offers_type_and_validators() {
-    // At an `@` prefix on a decorator line, `.env` completion offers the
-    // env-only `@type` plus the standard validators.
     let source = "@t\nPORT=3000\n";
     let offset = source.find("@t").unwrap() + "@t".len();
     let items = crate::completion::env_completion_items(source, offset)
@@ -352,7 +350,6 @@ pub(super) fn env_completion_suggests_type_names_inside_type_decorator() {
     assert!(labels.contains(&"string"));
     assert!(labels.contains(&"u32"));
     assert!(labels.contains(&"boolean"));
-    // Not validator/decorator entries here.
     assert!(!labels.contains(&"type"));
     assert!(!labels.contains(&"min"));
 }
@@ -368,29 +365,22 @@ pub(super) fn style_text_completion_offers_all_styles() {
             .map(|item| item.insert_text.unwrap_or(item.label))
             .collect()
     };
-    // Chalk chain: bare identifiers, and it covers every style.
     let src = "const a = styleText.";
     let items = style_text_completion_items(src, src.len()).expect("styles after styleText.");
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
     assert!(labels.contains(&"green") && labels.contains(&"bold") && labels.contains(&"bgRed"));
-    assert_eq!(inserts("const a = styleText."), ["green"]); // bare
-    assert_eq!(inserts("const a = styleText.green."), ["green"]); // deeper chain, bare
-                                                                  // Right after `(`, no quote yet: insert quoted.
+    assert_eq!(inserts("const a = styleText."), ["green"]);
+    assert_eq!(inserts("const a = styleText.green."), ["green"]);
     assert_eq!(inserts("const a = styleText("), ["\"green\""]);
-    // Inside a string/array quote: bare.
     assert_eq!(inserts("const a = styleText(\""), ["green"]);
     assert_eq!(inserts("const a = styleText([\"bold\", \""), ["green"]);
-    // Inside the array before a quote: quoted.
     assert_eq!(inserts("const a = styleText([\"bold\", "), ["\"green\""]);
-    // NOT on the text argument, nor unrelated members.
     let text_arg = "const a = styleText(\"green\", \"";
     assert!(style_text_completion_items(text_arg, text_arg.len()).is_none());
     let member = "const a = foo.";
     assert!(style_text_completion_items(member, member.len()).is_none());
 }
 
-/// Security headers are written like any other header, so the editor is where
-/// a program learns which ones exist and what they are for.
 #[test]
 pub(super) fn response_header_completion_offers_the_security_headers() {
     use crate::completion::response_header_completion_items;
@@ -406,12 +396,8 @@ pub(super) fn response_header_completion_offers_the_security_headers() {
     ] {
         assert!(labels.contains(&header), "`{header}` is not offered");
     }
-    // The security set leads: it is the part a program is most likely to get
-    // wrong by leaving out.
     assert_eq!(labels[0], "x-content-type-options");
 
-    // Inside the quotes the name goes in bare; before them it brings its own,
-    // and the value the header almost always takes comes with it.
     let inside = |source: &str, label: &str| -> String {
         response_header_completion_items(source, source.len())
             .expect("header names")
@@ -428,14 +414,11 @@ pub(super) fn response_header_completion_offers_the_security_headers() {
         inside("reply.header(", "x-frame-options"),
         "\"x-frame-options\", \"DENY\""
     );
-    // A policy this server would have invented is offered with no value: what
-    // it should say is the application's to decide.
     assert_eq!(
         inside("reply.header(", "content-security-policy"),
         "\"content-security-policy\""
     );
 
-    // `appendHeader` and `removeHeader` name headers too.
     for method in ["appendHeader", "removeHeader"] {
         let source = format!("reply.{method}(\"");
         assert!(
@@ -443,10 +426,8 @@ pub(super) fn response_header_completion_offers_the_security_headers() {
             "`{method}` offers no header names"
         );
     }
-    // The second argument is a value, not a name.
     let value = "reply.header(\"etag\", \"";
     assert!(response_header_completion_items(value, value.len()).is_none());
-    // A closed call is not a place for a header name either.
     let closed = "reply.header(\"etag\") ";
     assert!(response_header_completion_items(closed, closed.len()).is_none());
 }

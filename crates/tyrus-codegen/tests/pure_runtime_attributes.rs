@@ -1,11 +1,3 @@
-//! The attributes `describe_pure_runtime` puts on runtime declarations, checked
-//! on the three classes a declaration can fall into.
-//!
-//! This is an integration test rather than a unit one because the source has to
-//! go through the module loader: `import { sqrt } from "tyrus:math"` is what
-//! makes the declaration appear at all, and the in-crate IR helper parses a
-//! program without resolving modules.
-
 use std::fs;
 
 use tyrus_codegen as codegen;
@@ -24,8 +16,6 @@ fn emitted_ir(name: &str, source: &str) -> String {
     ir
 }
 
-/// The attribute group attached to the declaration of `symbol`, or an empty
-/// string when the declaration carries no group at all.
 fn attribute_group(ir: &str, symbol: &str) -> String {
     let line = ir
         .lines()
@@ -42,9 +32,6 @@ fn attribute_group(ir: &str, symbol: &str) -> String {
 
 #[test]
 fn a_pure_and_total_helper_is_declared_as_pure() {
-    // This is the whole point: with `memory(none)` and `willreturn`, LLVM may
-    // fold two identical calls into one and lift them out of a loop. Measured
-    // at 5,00× on a loop whose argument never changes.
     let ir = emitted_ir(
         "pure_total",
         r#"
@@ -63,9 +50,6 @@ function main(): void {
 
 #[test]
 fn a_helper_that_can_abort_gets_nounwind_and_nothing_more() {
-    // `factorial` reaches `tyrus_panic` on overflow, so it may not return and
-    // its abort path writes a message. Claiming either would let LLVM delete a
-    // call whose result is unused, and with it the abort the program owed.
     let ir = emitted_ir(
         "pure_aborting",
         r#"
@@ -84,8 +68,6 @@ function main(): void {
 
 #[test]
 fn a_helper_that_draws_randomness_is_not_described_as_pure() {
-    // Two draws are not one draw. This is the case where a wrong table entry
-    // would be a visible behaviour change rather than a missed optimization.
     let ir = emitted_ir(
         "impure_random",
         r#"
@@ -103,9 +85,6 @@ function main(): void {
 
 #[test]
 fn a_helper_that_only_reads_its_arguments_says_so() {
-    // `memory(read)` is weaker than `memory(none)` and still enough to fold two
-    // identical calls into one and lift them out of a loop that writes nothing
-    // they could read. Measured at 10,33× on a loop whose data never changes.
     let ir = emitted_ir(
         "reading_total",
         r#"
@@ -129,8 +108,6 @@ function main(): void {
 
 #[test]
 fn a_helper_that_allocates_to_sort_is_not_described_as_reading_only() {
-    // `median` copies its input with `to_vec` before sorting it. An allocation
-    // is a write, so however read-only the signature looks, the body is not.
     let ir = emitted_ir(
         "allocating_sort",
         r#"

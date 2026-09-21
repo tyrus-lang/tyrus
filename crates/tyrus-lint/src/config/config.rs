@@ -1,10 +1,3 @@
-//! Lint configuration: severities, rule registry, and `tyrus-lint.json` loading.
-//!
-//! The configuration file is a flat JSON object mapping a rule name to a
-//! severity (`off` | `info` | `warn` | `error`). There is no `extends`, no
-//! `presets`, and no `rules` key, every rule is listed directly. Rules that
-//! are omitted fall back to the default severity declared in [`RULES`].
-
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs;
@@ -30,7 +23,6 @@ impl Severity {
     }
 }
 
-/// The lint category, used only for documentation and `--explain`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
     Correctness,
@@ -52,23 +44,16 @@ impl Category {
     }
 }
 
-/// Static metadata for a lint rule. The registry below is the single source of
-/// truth shared by the engine, `--explain`, `--init`, and the JSON schema.
 #[derive(Debug, Clone, Copy)]
 pub struct RuleMeta {
     pub name: &'static str,
     pub default: Severity,
     pub category: Category,
     pub fixable: bool,
-    /// Whether a rule is wired into the engine. Rules that are not yet
-    /// implemented (or that are enforced directly by the compiler) still appear
-    /// here so the config and schema stay complete and forward-compatible.
     pub implemented: bool,
     pub description: &'static str,
 }
 
-/// The canonical list of every lint rule the configuration understands.
-/// Kept in alphabetical order by rule name.
 pub static RULES: &[RuleMeta] = &[
     RuleMeta {
         name: "api-no-verb-in-path",
@@ -396,7 +381,6 @@ pub fn rule_meta(name: &str) -> Option<&'static RuleMeta> {
     RULES.iter().find(|rule| rule.name == name)
 }
 
-/// A fully resolved configuration: every known rule mapped to a severity.
 #[derive(Debug, Clone)]
 pub struct LintConfig {
     severities: BTreeMap<&'static str, Severity>,
@@ -419,8 +403,6 @@ impl LintConfig {
         self.severity(rule) != Severity::Off
     }
 
-    /// Parse and merge a `tyrus-lint.json` document over the defaults. Unknown
-    /// rule names and invalid severities produce an error.
     pub fn from_json(source: &str) -> Result<Self, String> {
         let overrides: BTreeMap<String, Severity> = serde_json::from_str(source)
             .map_err(|error| format!("invalid tyrus-lint.json: {error}"))?;
@@ -434,8 +416,6 @@ impl LintConfig {
         Ok(config)
     }
 
-    /// Load `tyrus-lint.json` from a project directory, falling back to the
-    /// built-in defaults when the file is absent.
     pub fn load(dir: &Path) -> Result<Self, String> {
         let path = dir.join("tyrus-lint.json");
         match fs::read_to_string(&path) {
@@ -446,11 +426,6 @@ impl LintConfig {
     }
 }
 
-/// Render the default `tyrus-lint.json` document used by `tyrus lint --default` and
-/// the `tyrus new` boilerplate. Only rules the linter actually runs are listed
-/// with their default severity, rules enforced by the compiler or not yet
-/// wired in are omitted, since setting them in the file would have no effect.
-/// Indentation is four spaces, matching the language's default code style.
 pub fn default_config_json() -> String {
     let entries: Vec<(String, &'static str)> = RULES
         .iter()
@@ -460,15 +435,11 @@ pub fn default_config_json() -> String {
     render_config_json(&entries)
 }
 
-/// Merge `existing` (the current `tyrus-lint.json`) with the defaults: every
-/// already-present rule keeps its severity, and any implemented rule missing
-/// from the file is added with its default. Used by `tyrus lint --init`.
 pub fn merge_config_json(existing: &str) -> Result<String, String> {
     let current: BTreeMap<String, Severity> = serde_json::from_str(existing)
         .map_err(|error| format!("invalid tyrus-lint.json: {error}"))?;
     let mut entries: Vec<(String, &'static str)> = Vec::new();
     let mut emitted: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
-    // Implemented rules in canonical order, keeping any existing severity.
     for rule in RULES.iter().filter(|rule| rule.implemented) {
         let severity = current
             .get(rule.name)
@@ -478,8 +449,6 @@ pub fn merge_config_json(existing: &str) -> Result<String, String> {
         entries.push((rule.name.to_string(), severity));
         emitted.insert(rule.name);
     }
-    // Preserve any other entries the user already had (custom or compiler-only
-    // rules) so a merge never drops their configuration.
     for (name, severity) in &current {
         if !emitted.contains(name.as_str()) {
             entries.push((name.clone(), severity.label_config()));
@@ -488,8 +457,6 @@ pub fn merge_config_json(existing: &str) -> Result<String, String> {
     Ok(render_config_json(&entries))
 }
 
-/// Render a `tyrus-lint.json` document from `name: severity` pairs, with
-/// four-space indentation.
 fn render_config_json(entries: &[(String, &'static str)]) -> String {
     let mut body = String::new();
     for (index, (name, severity)) in entries.iter().enumerate() {
@@ -500,7 +467,6 @@ fn render_config_json(entries: &[(String, &'static str)]) -> String {
 }
 
 impl Severity {
-    /// The lowercase token used in the config file (`warning` -> `warn`).
     fn label_config(self) -> &'static str {
         match self {
             Severity::Off => "off",

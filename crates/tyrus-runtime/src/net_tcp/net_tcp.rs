@@ -1,5 +1,3 @@
-//! Async TCP stream handles for `tyrus:net`.
-
 use crate::abi::TyrusArray;
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
@@ -15,21 +13,14 @@ use tokio::sync::{watch, Mutex};
 use tyrus_string::TyrusString;
 
 pub struct TcpStreamHandle {
-    /// Empty once `stream()` has handed the socket to a `DuplexStream`: the
-    /// duplex owns both halves from then on, and the direct operations reject
-    /// with `ERR_NET_STREAMED` instead of racing its pumps for the same bytes.
     stream: Arc<Mutex<Option<TcpStream>>>,
-    /// Read when the connection is established, so both addresses stay
-    /// answerable after the socket itself has moved into a duplex.
     local_address: Option<String>,
     peer_address: Option<String>,
     closed: AtomicBool,
     close_signal: watch::Sender<()>,
 }
 
-/// Bytes read from the socket per chunk handed to the readable side.
 const TCP_STREAM_CHUNK_BYTES: usize = 64 * 1024;
-/// How many bytes each side of a TCP duplex buffers before backpressure.
 const TCP_STREAM_CAPACITY_BYTES: usize = 256 * 1024;
 
 fn streamed_error() -> std::io::Error {
@@ -45,8 +36,6 @@ pub struct TcpListenerHandle {
     close_signal: watch::Sender<()>,
 }
 
-/// The stable code and the message a rejection carries for `code`; a code
-/// without its own entry is the generic `ERR_NET`.
 fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
     match code {
         "ERR_NET_CLOSED" => ("ERR_NET_CLOSED", "the TCP resource is closed"),
@@ -481,17 +470,6 @@ unsafe extern "C" fn drop_duplex_stream_payload(value: *mut c_void) {
     crate::stream::tyrus_duplex_stream_free(stream);
 }
 
-/// Hands the connection to a `DuplexStream<u8[], u8[]>`.
-///
-/// The socket leaves the handle and is split into its two halves, each pumped
-/// by a task of its own through a bounded byte stream: reading suspends while
-/// the readable side is full, and every `write()` waits until the socket took
-/// the bytes. Closing the writable side shuts down only the write direction,
-/// so the peer sees end-of-file while this side can still read its answer.
-///
-/// The duplex owns the socket from then on. The `TcpStream` keeps answering
-/// its addresses, but its own `read`, `write` and `shutdown` reject with
-/// `ERR_NET_STREAMED`, and closing or dropping it leaves the duplex working.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_tcp_stream_duplex(handle: *mut c_void) -> *mut TyrusPromise {
     let promise = crate::tyrus_promise_pending();
@@ -559,8 +537,6 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_duplex(handle: *mut c_void) -> *mu
         }
     });
     let duplex = crate::stream::tyrus_duplex_stream_new(readable, writable);
-    // The duplex retained both sides; these were the references the adapters
-    // handed out.
     crate::stream::tyrus_readable_stream_free(readable);
     crate::stream::tyrus_writable_stream_free(writable);
     let payload = Box::into_raw(Box::new(duplex));
@@ -584,9 +560,6 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_close(handle: *mut c_void) {
         handle.closed.store(true, Ordering::Release);
         let _ = handle.close_signal.send(());
     }
-    // The owning Promise payload remains responsible for dropping the handle;
-    // close only makes future operations fail, avoiding a second free when the
-    // owning variable leaves scope.
 }
 
 #[no_mangle]
@@ -689,8 +662,6 @@ mod tests {
 
     #[test]
     fn every_code_this_file_rejects_with_has_its_own_message() {
-        // A code missing from `rejection_text` rejects as the generic
-        // `ERR_NET`, and the program never learns what failed.
         let source = include_str!("net_tcp.rs");
         let mut unmapped = Vec::new();
         for (index, _) in source.match_indices("\"ERR_NET_") {

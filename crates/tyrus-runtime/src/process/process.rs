@@ -1,15 +1,3 @@
-//! Process-level information for generated tyrus programs.
-//!
-//! Command-line arguments come from `std::env::args_os`, which works even
-//! though the Rust runtime is not the program's entry point: on the supported
-//! platforms the standard library captures `argc`/`argv` during process
-//! startup, before `main` runs. That keeps the generated `main` signature
-//! unchanged.
-//!
-//! Unlike Node.js, where `argv[0]` is the interpreter and `argv[1]` is the
-//! script, a tyrus program is the executable, so `argv[0]` is the program's own
-//! path and the user's arguments start at index 1, the C and Rust convention.
-
 use super::abi::{CpuUsage, MemoryUsage, ProcessErrorTaken, TyrusArray, TyrusStringArray};
 use super::strings::alloc_string;
 use crate::stream::{self, TyrusReadableStream, TyrusWritableStream};
@@ -22,9 +10,6 @@ use tyrus_string::TyrusString;
 const PROCESS_STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const PROCESS_STREAM_CAPACITY_BYTES: usize = 256 * 1024;
 
-/// Opaque child-process handle. Each standard descriptor has its own bounded
-/// stream capability, so one slow consumer cannot accumulate another
-/// descriptor's output or make it writable by accident.
 pub struct TyrusChildProcess {
     pid: u32,
     stdin: Arc<TyrusWritableStream>,
@@ -75,7 +60,6 @@ fn reject_process_promise(
     }
 }
 
-/// Takes the current thread's recoverable process error, if one is pending.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_take_error(out: *mut ProcessErrorTaken) {
     if out.is_null() {
@@ -138,9 +122,6 @@ pub unsafe extern "C" fn tyrus_process_exec(
         .spawn()
     {
         Ok(child) => child,
-        // A file the program may not execute is its own case: the command was
-        // found, so retrying or fixing the name will not help, and the fix is a
-        // permission on the file.
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
             set_process_error(
                 c"ERR_PROCESS_PERMISSION_DENIED",
@@ -450,14 +431,6 @@ pub unsafe extern "C" fn tyrus_child_process_stderr(
     }
 }
 
-/// Fills `out_array` with the process arguments as a tyrus `string[]`.
-///
-/// An argument that is not valid UTF-8 is replaced lossily rather than dropped,
-/// so indexes still line up with what the shell passed.
-///
-/// # Safety
-///
-/// `out_array` must point at a writable `TyrusArray`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_argv(out_array: *mut TyrusArray) {
     if out_array.is_null() {
@@ -489,13 +462,11 @@ pub unsafe extern "C" fn tyrus_process_argv(out_array: *mut TyrusArray) {
     }
 }
 
-/// Returns the current process's own PID.
 #[no_mangle]
 pub extern "C" fn tyrus_process_pid() -> u32 {
     std::process::id()
 }
 
-/// Returns the parent process's PID, or `0` if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_process_ppid() -> u32 {
     let Ok(pid) = sysinfo::get_current_pid() else {
@@ -510,8 +481,6 @@ pub extern "C" fn tyrus_process_ppid() -> u32 {
         .unwrap_or(0)
 }
 
-/// Returns the current working directory as a freshly allocated C string the
-/// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_process_cwd() -> TyrusString {
     let cwd = std::env::current_dir()
@@ -520,8 +489,6 @@ pub extern "C" fn tyrus_process_cwd() -> TyrusString {
     alloc_string(&cwd)
 }
 
-/// Returns how many milliseconds this process has been running, or `0` if
-/// its start time cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_process_uptime() -> u64 {
     let Ok(pid) = sysinfo::get_current_pid() else {
@@ -540,16 +507,6 @@ pub extern "C" fn tyrus_process_uptime() -> u64 {
     now_seconds.saturating_sub(start_seconds) * 1000
 }
 
-/// Field layout mirrors `MemoryInfo` (`crates/tyrus-core/src/type_checker/type_checker.rs`
-/// built-in interfaces) exactly: codegen allocates a `MemoryInfo`-shaped
-/// struct and passes its address here to fill in place.
-///
-/// Fills `out` with the process's resident set size, in bytes. Zeroed if it
-/// cannot be determined.
-///
-/// # Safety
-///
-/// `out` must point at a writable `MemoryUsage`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_memory_usage(out: *mut MemoryUsage) {
     if out.is_null() {
@@ -571,16 +528,6 @@ pub unsafe extern "C" fn tyrus_process_memory_usage(out: *mut MemoryUsage) {
     }
 }
 
-/// Field layout mirrors `CpuUsage` (`crates/tyrus-core/src/type_checker/type_checker.rs`
-/// built-in interfaces) exactly.
-///
-/// Fills `out` with cumulative user/system CPU time consumed by this process
-/// since it started, in microseconds. Zeroed on platforms without a cheap
-/// single-read equivalent of POSIX `getrusage` (currently: non-Unix targets).
-///
-/// # Safety
-///
-/// `out` must point at a writable `CpuUsage`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_cpu_usage(out: *mut CpuUsage) {
     if out.is_null() {
@@ -659,8 +606,6 @@ mod tests {
 
     #[test]
     fn uptime_is_a_small_but_non_negative_number_of_milliseconds() {
-        // The test process itself just started, so this must be small, but
-        // never negative/huge, which would mean start/now got swapped.
         assert!(tyrus_process_uptime() < 60_000);
     }
 
@@ -675,8 +620,6 @@ mod tests {
     fn cpu_usage_reports_non_negative_user_and_system_micros() {
         let mut usage = CpuUsage { user: 0, system: 0 };
         unsafe { tyrus_process_cpu_usage(&mut usage) };
-        // Just running the test harness burns some user time; system may
-        // legitimately be 0 for a short-lived, syscall-light test process.
         assert!(usage.user > 0 || usage.system > 0);
     }
 

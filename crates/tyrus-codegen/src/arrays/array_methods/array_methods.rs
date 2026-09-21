@@ -1,12 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Array methods that change how many items the array holds.
-    ///
-    /// Only these can break a `@minItems`/`@maxItems` declared on the field the
-    /// array lives in. `reverse`, `fill` and `copyWithin` rearrange or overwrite
-    /// in place and leave the count alone, so re-checking after them would cost
-    /// something and prove nothing.
     pub(super) fn array_method_changes_length(method: &str) -> bool {
         matches!(method, "push" | "unshift" | "pop" | "shift" | "splice")
     }
@@ -18,12 +12,6 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let result = self.emit_array_method_inner(object, method, args)?;
-        // A decoration on the field is a rule about the array, not about the
-        // moment the object was built, so a mutation through the field has to
-        // answer to it. Only the count is re-checked, and only when the method
-        // could have changed it: the elements were each validated as they were
-        // built, and re-walking them here would make a loop of pushes quadratic
-        // for a guarantee that already holds.
         if Self::array_method_changes_length(method) {
             if let ExprKind::FieldAccess {
                 object: owner,
@@ -55,10 +43,6 @@ impl<'ctx> Codegen<'ctx> {
         if is_functional_array_method(method) {
             return self.emit_functional_array_method(object, method, args, None);
         }
-        // A tuple receiver is borrowed as an array header over its own stack
-        // slot, so the reading methods below run unchanged and without copying
-        // the elements. The checker has already rejected the mutating ones on a
-        // tuple, so nothing here grows or frees the borrowed data.
         let borrowed = self.tuple_slice(object, "tuple_receiver")?;
         let (array_type, element_owned, array_slot_borrowed) = match borrowed {
             Some(slice) => {
@@ -185,17 +169,6 @@ impl<'ctx> Codegen<'ctx> {
         let owns_string_elements = async_owned_string_array.is_some()
             || owned_object_string_array
             || sync_tracked_string_array.is_some();
-        // `push`/`unshift` specifically may widen further, to a receiver this
-        // function cannot prove anything about at all, an object field
-        // (`bucket.labels.push(...)`, whose `object` is a `FieldAccess`, not an
-        // `Ident`, so none of the three checks above ever match it) chief among
-        // them. Appending is always safe to store as a clone regardless of
-        // proof, because it can only ever add a new slot, never free an
-        // element already in the array, which is the one thing an unproven
-        // receiver could make unsafe (freeing a `.rodata` pointer). `fill`,
-        // `splice`, `copyWithin`, `pop` and `shift` all free or hand out an
-        // *existing* element and must keep using the narrower, proven
-        // `owns_string_elements` above.
         let appends_owned_string_elements =
             owns_string_elements || matches!(transparent_codegen_type(element), Type::Str);
         if let Some((name, ownership)) = async_owned_string_array {
@@ -243,9 +216,6 @@ impl<'ctx> Codegen<'ctx> {
                     Box::new(args.iter())
                 };
                 for source_expression in values {
-                    // An owned string element is passed by value; anything else
-                    // is copied from a stack slot by size, so the two paths
-                    // build different argument lists.
                     let appended = if owns_string_elements {
                         Some(
                             self.emit_expr_as(source_expression, element)?
@@ -378,20 +348,10 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_int_value();
                 self.emit_abort_if_negative(status, "splice", "array.splice")?;
-                // The runtime *clones* what it inserts (`clone_owned`), so the
-                // temporary array built for the inserted elements is still owned
-                // here. Releasing it is the generic pending-owned-native-result
-                // cleanup's job: one call on the header releases every element
-                // and frees the buffer. This branch used to do its own version of
-                // the same work, and both ran, the generic one then walked a
-                // buffer this one had already freed.
                 self.builder
                     .build_load(llvm_array_type, output, "array_splice_result")
                     .map_err(|error| error.to_string())
             }
-            // `a.equals(b)`: same length, same elements in the same order,
-            // through the runtime helper that answers `includes` and `indexOf`,
-            // so element equality means one thing across the language.
             "equals" => {
                 let other = self.emit_expr_as(&args[0], &Type::Array(Box::new(element.clone())))?;
                 let other_slot = self.entry_alloca(llvm_array_type, "array_equals_other")?;
@@ -500,8 +460,6 @@ impl<'ctx> Codegen<'ctx> {
                     )
                 } else if method == "fill" {
                     let owned_string = owns_string_elements;
-                    // An owned string fill value travels by value; every other
-                    // element type is read from a stack slot.
                     let filled = if owned_string {
                         Some(self.emit_expr_as(&args[0], element)?.into_struct_value())
                     } else {
@@ -833,12 +791,6 @@ impl<'ctx> Codegen<'ctx> {
             "entries" => self.emit_array_entries(array_slot, llvm_array_type, element),
             "slice" | "concat" | "toReversed" | "with" | "values" => {
                 let output = self.entry_alloca(llvm_array_type, "array_output").unwrap();
-                // A raw byte copy only duplicates each `string` pointer, never
-                // the string it points to, the destination array still frees
-                // its own elements at scope exit, so an aliased pointer (or,
-                // for a literal source, a `.rodata` constant) gets freed
-                // wrongly. Every element must be `strdup`ed instead; see
-                // `tyrus_array_slice_owned_strings` in tyrus-runtime.
                 let owned_string = matches!(transparent_codegen_type(element), Type::Str);
                 let result = if method == "concat" {
                     let right_value = self.emit_expr_as(&args[0], &array_type)?;
@@ -988,17 +940,10 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_int_value();
                 self.emit_abort_if_negative(result, method, "array.method")?;
-                // The helpers above copy bytes. For an element that owns memory
-                // (an inner array, a struct holding a `string`) that copies
-                // the pointer and leaves both arrays sharing one allocation,
-                // which each of them frees at scope exit. `string` elements have
-                // their own duplicating helpers (`owned_string` above); every
-                // other owning element is given its own copy here.
                 if !owned_string && !self.resolve_type(element).is_copy() {
                     let clone_element = self.emit_array_element_clone(element)?;
                     let own_elements = self.declare_libc_fn(
                         "tyrus_array_own_elements",
-                        // `u64` on both targets, like every array element size.
                         &[
                             pointer.into(),
                             self.context.i64_type().into(),

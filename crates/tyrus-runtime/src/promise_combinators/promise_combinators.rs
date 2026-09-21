@@ -1,5 +1,3 @@
-//! Callback-driven Promise combinators. They never block or poll in a loop.
-
 use crate::promise::{
     promise_error_string, rejected_aggregate, tyrus_promise_take_payload, TyrusPromise,
     TyrusPromiseDrop, TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
@@ -102,9 +100,6 @@ unsafe extern "C" fn materialize_typed_all(
     for index in 0..list.len {
         let item = &mut *list.items.add(index);
         if context.element_size == 0 {
-            // A `void` promise fulfils with no payload. Nothing is moved into
-            // the result, so anything an item does hold is still its own and
-            // is released here rather than leaked with the list.
             if !item.value.is_null() {
                 match item.drop_value {
                     Some(drop_value) => drop_value(item.value),
@@ -188,8 +183,6 @@ unsafe extern "C" fn materialize_typed_all_settled(
             *target
                 .add(context.rejected_reason_offset)
                 .cast::<TyrusString>() = std::mem::replace(&mut item.error, TyrusString::null());
-            // `Error` carries a `code`; a settled list keeps only the text, so
-            // the reason gets the code a rejection without one has.
             *target
                 .add(context.rejected_code_offset)
                 .cast::<TyrusString>() = TyrusString::literal("ERR_RUNTIME");
@@ -522,9 +515,6 @@ pub unsafe extern "C" fn tyrus_promise_all_typed(
     element_size: usize,
     drop_array: TyrusPromiseDrop,
 ) -> *mut TyrusPromise {
-    // An `element_size` of zero is a `Promise<void>[]`: the result is a
-    // `void[]` whose length is the input count and whose buffer is null.
-    // Code generation only emits zero for a `void` payload.
     let raw = tyrus_promise_all(inputs, len);
     let context = Box::new(TypedAllContext {
         element_size,
@@ -626,16 +616,6 @@ mod tests {
                 resolved(42),
                 crate::tyrus_promise_reject(TyrusString::literal("expected")),
             ];
-            // The layout the codegen computes for `Settled<i32>`, spelled out:
-            // a one-byte tag, the `"fulfilled"`/`"rejected"` status string at
-            // the first eight-byte boundary after it, and the variant payload
-            // after that status. The status is a whole `string` value, sixteen
-            // bytes, not a pointer's eight, so every offset past it moved when
-            // the representation changed, and this test overflowed its own slot
-            // until it did too.
-            //
-            // The rejected payload is an `Error`, `message` then `code`, so the
-            // widest variant ends at 24 + 16 + 16.
             const RESULT_SIZE: usize = 56;
             const STATUS_OFFSET: usize = 8;
             const PAYLOAD_OFFSET: usize = 24;
@@ -672,9 +652,6 @@ mod tests {
         }
     }
 
-    /// `Promise.all` over `Promise<void>` values: each input fulfils with no
-    /// payload, so the typed result is a `void[]` with the input count as its
-    /// length and no buffer. Waiting on several `pipeTo()` calls is this shape.
     #[test]
     fn typed_all_over_void_payloads_counts_inputs_without_a_buffer() {
         unsafe {

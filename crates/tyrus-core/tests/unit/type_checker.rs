@@ -13,13 +13,6 @@ fn diagnostics(source: &str) -> Vec<CheckDiagnostic> {
     TypeChecker::new().check_program(&program)
 }
 
-/// Diagnostics with real spans.
-///
-/// The span-less `diagnostics` above is enough for almost everything here, but
-/// not for anything the checker records *by span*, exhaustive `match`
-/// statements, for one. Every statement would share the dummy span, and the
-/// recording is skipped for those on purpose, so the span-less harness reports
-/// a false `E0310` for a `match` that covers every variant.
 fn spanned_diagnostics(source: &str) -> Vec<CheckDiagnostic> {
     let spanned = crate::lexer::lex_spanned(source).unwrap();
     let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
@@ -64,8 +57,6 @@ fn credentialed_wildcard_cors_anchors_the_wildcard_with_actionable_help() {
         ]
     );
 
-    // The named form is the one a program usually writes, and the check has to
-    // reach it too: it used to be anchored to the `cors(...)` call site alone.
     let named = "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }\nconst cors: CorsOptions = { origin: [\"*\"], methods: [\"GET\"], allowedHeaders: [], exposedHeaders: [], credentials: true, maxAge: 0 };";
     let diagnostic = spanned_diagnostics(named)
         .into_iter()
@@ -349,7 +340,6 @@ fn rejects_variable_type_mismatch() {
 
 #[test]
 fn infers_primitive_initializer_types() {
-    // Inferred bindings type-check and are usable at their inferred type.
     let source = r#"
         const count = 42;
         const ratio = 3.14;
@@ -387,19 +377,15 @@ fn rejects_unsupported_regular_expression_flags_during_type_check() {
 
 #[test]
 fn infers_integer_literal_widening_to_i64() {
-    // A literal outside the i32 range infers i64.
     assert_eq!(
         diagnostics("const big = 5000000000; const same: i64 = big;"),
         Vec::<CheckDiagnostic>::new()
     );
-    // ...and an i64-inferred binding is not assignable to i32.
     assert_error("const big = 5000000000; const small: i32 = big;", "E0308");
-    // An in-range literal stays i32.
     assert_eq!(
         diagnostics("const small = 42; const ok: i32 = small;"),
         Vec::<CheckDiagnostic>::new()
     );
-    // A literal outside the i64 range infers i128 instead of falling back to i32.
     assert_eq!(
         diagnostics("const huge = 3_000_000_000_000_000_000_000; const same: i128 = huge;"),
         Vec::<CheckDiagnostic>::new()
@@ -481,9 +467,6 @@ fn rejects_anonymous_object_binding_without_annotation() {
 
 #[test]
 fn an_object_literal_names_the_interface_it_builds() {
-    // Interfaces are nominal, so the annotation is written rather than guessed
-    // from the literal's shape. Picking the interface by shape made a file's
-    // meaning depend on every interface in the program.
     assert_eq!(
         diagnostics(
             r#"
@@ -502,7 +485,6 @@ fn an_object_literal_names_the_interface_it_builds() {
 
 #[test]
 fn an_unannotated_object_literal_is_rejected_with_the_interface_to_use() {
-    // The help names the interface, which is what the Quick Fix inserts.
     let diagnostics = diagnostics(
         r#"
             interface User {
@@ -523,8 +505,6 @@ fn an_unannotated_object_literal_is_rejected_with_the_interface_to_use() {
 
 #[test]
 fn an_ambiguous_object_literal_offers_every_matching_interface() {
-    // Two interfaces of the same shape are both valid answers, so the checker
-    // lists them and leaves the choice to the author.
     let diagnostics = diagnostics(
         r#"
             interface Point { x: i32; y: i32 }
@@ -658,26 +638,21 @@ fn validates_decorated_call_arguments_when_literal() {
 
 #[test]
 fn validates_optional_validator() {
-    // `@optional` is valid on a nullable `T?` target and never aborts.
     assert_eq!(
         diagnostics("interface Session { @optional() token: string?; }"),
         Vec::<CheckDiagnostic>::new()
     );
-    // It is rejected on a non-nullable target, like `@notNull`.
     assert_error("interface Bad { @optional() name: string; }", "E3161");
 }
 
 #[test]
 fn validates_port_validator() {
-    // `@port` accepts only registered ports 1024..=49151. Privileged (< 1024)
-    // and ephemeral (> 49151) ports fail statically.
     for port in ["80", "1023", "49152", "70000"] {
         assert_error(
             &format!("interface Env {{ @port() PORT: i32; }} const e: Env = {{ PORT: {port} }};"),
             "E3165",
         );
     }
-    // Values inside the range (including the boundaries) pass.
     for port in ["1024", "8080", "49151"] {
         assert_eq!(
             diagnostics(&format!(
@@ -687,26 +662,19 @@ fn validates_port_validator() {
             "expected `{port}` to be a valid port"
         );
     }
-    // `@port` requires a numeric target.
     assert_error("interface Env { @port() PORT: string; }", "E3161");
 }
 
 #[test]
 fn a_numeric_validator_is_checked_in_the_arithmetic_of_its_target() {
-    // The compile-time check used to reduce every value to `f64`, whose 53-bit
-    // mantissa cannot hold these. It answered about the rounded number, accepted
-    // the literal, and the program then aborted on the check emitted for it.
-    // `9007199254740992` is smaller than the minimum, so it must be rejected.
     assert_error(
         "interface B { @min(9007199254740993) value: i64; } const b: B = { value: 9007199254740992 };",
         "E3165",
     );
-    // `9007199254740993` is odd, so it is not a multiple of two.
     assert_error(
         "interface E { @multipleOf(2) value: i64; } const e: E = { value: 9007199254740993 };",
         "E3165",
     );
-    // Still exact one below the limit, where `f64` and `i64` agree.
     assert_eq!(
         diagnostics(
             "interface B { @min(9007199254740993) value: i64; } const b: B = { value: 9007199254740993 };"
@@ -717,9 +685,6 @@ fn a_numeric_validator_is_checked_in_the_arithmetic_of_its_target() {
 
 #[test]
 fn an_integral_float_literal_satisfies_the_integer_validator() {
-    // `3.0` is a whole number, and the emitted check agrees: `frem(x, 1.0) == 0`.
-    // The compile-time check used to read the literal as an integer, find a
-    // `FloatLit`, and reject a value the runtime accepts.
     assert_eq!(
         diagnostics("interface M { @integer() value: f64; } const m: M = { value: 3.0 };"),
         Vec::<CheckDiagnostic>::new(),
@@ -732,9 +697,6 @@ fn an_integral_float_literal_satisfies_the_integer_validator() {
 
 #[test]
 fn a_whole_number_validator_rejects_a_float_target() {
-    // A port is not `8080.5` and a status code is not `200.5`. These used to be
-    // allowed on a float, where codegen had no arm for them and emitted no check
-    // at all, so `99999.0` passed `@port()` in silence.
     for source in [
         "interface C { @port() value: f64; }",
         "interface C { @powerOfTwo() value: f64; }",
@@ -742,7 +704,6 @@ fn a_whole_number_validator_rejects_a_float_target() {
     ] {
         assert_error(source, "E3161");
     }
-    // The same validators on an integer target stay valid.
     assert_eq!(
         diagnostics("interface C { @port() value: i32; }"),
         Vec::<CheckDiagnostic>::new(),
@@ -751,15 +712,10 @@ fn a_whole_number_validator_rejects_a_float_target() {
 
 #[test]
 fn a_negative_literal_is_proven_at_compile_time_like_any_other() {
-    // `-1` is a negation wrapped around a literal. The literal check reads
-    // through it and proved the value valid, but the effect check did not
-    // recognize it as a literal and still demanded a `try`/`catch` around a
-    // value that can never fail.
     assert_eq!(
         diagnostics("interface T { @negative() value: i32; } const t: T = { value: -1 };"),
         Vec::<CheckDiagnostic>::new(),
     );
-    // And it is still checked: a negative literal that breaks the rule fails.
     assert_error(
         "interface T { @positive() value: i32; } const t: T = { value: -1 };",
         "E3165",
@@ -768,12 +724,7 @@ fn a_negative_literal_is_proven_at_compile_time_like_any_other() {
 
 #[test]
 fn unique_rejects_an_element_that_is_not_compared_by_value() {
-    // `@unique` fell back to a byte compare for an element it could not take
-    // apart. An array element is a `{ data, len, cap }` triple, so that compare
-    // read the pointers and `[[1, 2], [1, 2]]` passed as unique.
     assert_error("interface G { @unique() rows: i32[][]; }", "E3161");
-    // An interface whose fields are all comparable by value is still fine, and
-    // so are the scalar element types.
     assert_eq!(
         diagnostics("interface G { @unique() names: string[]; }"),
         Vec::<CheckDiagnostic>::new(),
@@ -782,14 +733,11 @@ fn unique_rejects_an_element_that_is_not_compared_by_value() {
 
 #[test]
 fn flags_repeated_bound_validators_as_redundant() {
-    // Two `@min` on the same field: the looser one is redundant.
     assert_error("interface F { @min(1) @min(5) pageSize: i32; }", "E3164");
-    // Same for an upper bound on string length.
     assert_error(
         "interface F { @maxLength(80) @maxLength(120) name: string; }",
         "E3164",
     );
-    // A single bound is fine.
     assert_eq!(
         diagnostics("interface F { @min(5) pageSize: i32; }"),
         Vec::<CheckDiagnostic>::new()
@@ -1416,13 +1364,6 @@ fn rejects_user_declared_join_handle_type_name() {
     );
 }
 
-// `spawn`, `JoinHandle<T>` payload inference, and `.join()` dispatch are
-// covered end to end in `tests/async_runtime.rs`: `TypeChecker::check_program`
-// in isolation (the `diagnostics` helper above) never resolves native module
-// imports like `tyrus:task`, that wiring lives in `analysis.rs`'s
-// project-level pass, so a unit test here cannot exercise `import { spawn }
-// from "tyrus:task"` meaningfully.
-
 #[test]
 fn accepts_panic_as_a_bare_statement_with_a_string_message() {
     assert_eq!(
@@ -1475,9 +1416,6 @@ fn rejects_panic_used_outside_statement_position() {
 
 #[test]
 fn rejects_panic_redeclaration_as_an_ambient_builtin() {
-    // `panic` is reserved at the parser level (`AMBIENT_BUILTINS`), the same
-    // way `console`/`print`/`assert` are, so the rejection is a `ParseError`
-    // rather than a `CheckDiagnostic` collected by `diagnostics()` above.
     for source in ["function panic(): void {}", "const panic = 1;"] {
         let tokens = crate::lexer::lex(source).unwrap();
         let error = Parser::new(tokens)
@@ -1610,8 +1548,6 @@ fn rejects_integer_literal_that_does_not_fit_its_annotation() {
     assert_error("const byte: u8 = 300;", "E0706");
     assert_error("const small: i16 = 40000;", "E0706");
     assert_error("const tiny: i8 = -129;", "E0706");
-    // The check is not about the new widths only: it closes the same hole on
-    // every integer type, where the value used to wrap silently.
     assert_error("const wide: i32 = 3000000000;", "E0706");
 }
 
@@ -1669,7 +1605,6 @@ fn rejects_a_char_literal_that_is_not_one_character() {
 
 #[test]
 fn rejects_unrelated_conversions_involving_char() {
-    // A `string` is not a character, and a float is not a code point.
     assert_error(
         "const text: string = \"ab\";\nconst letter: char = text as char;",
         "E0605",
@@ -1721,8 +1656,6 @@ fn accepts_const_assertions_with_literal_and_readonly_types() {
 
 #[test]
 fn accepts_a_const_asserted_object_assigned_to_a_mutable_interface() {
-    // Readonly object properties stay assignable to a mutable interface, matching
-    // TypeScript; only readonly arrays/tuples are held back.
     let source = r#"
         interface Config {
             mode: string;
@@ -1768,8 +1701,6 @@ fn classifies_a_uniform_tuple_as_a_contiguous_run() {
 
 #[test]
 fn classifies_literal_positions_by_their_stored_type() {
-    // `1` and `2` are both `i32` in memory, so the tuple is still a contiguous
-    // run even though the two literal types differ.
     let one = Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(1))));
     let two = Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(2))));
     let sequence = tuple_sequence(&[one, two]);
@@ -1789,7 +1720,6 @@ fn classifies_a_mixed_tuple_as_a_union_of_its_positions() {
 
 #[test]
 fn classifies_positions_of_different_widths_as_mixed() {
-    // Same family, different layout: `i32` and `i64` are not a contiguous run.
     let sequence = tuple_sequence(&[Type::I32, Type::I64]);
     assert!(!sequence.is_uniform());
 }
@@ -1803,7 +1733,6 @@ fn classifies_an_empty_tuple_as_having_no_element() {
 
 #[test]
 fn a_transforming_method_on_a_tuple_does_not_produce_a_tuple() {
-    // `slice` returns an array, so it cannot be bound back to a tuple type.
     let source = r#"
         const point: [i32, i32, i32] = [10, 20, 30];
         const same: [i32, i32, i32] = point.slice(0);
@@ -1822,8 +1751,6 @@ fn rejects_a_mutating_method_on_a_tuple() {
 
 #[test]
 fn rejects_sort_on_a_tuple_through_the_functional_path() {
-    // `sort` mutates in place but is dispatched as a functional method, so it
-    // needs the fixed-length rule too.
     let source = r#"
         let point: [i32, i32] = [1, 2];
         point.sort();
@@ -1833,8 +1760,6 @@ fn rejects_sort_on_a_tuple_through_the_functional_path() {
 
 #[test]
 fn offers_no_sequence_surface_on_a_mixed_tuple() {
-    // The array surface needs one element type and a contiguous run; a mixed
-    // tuple has neither, so the method does not exist on it.
     let source = r#"
         const pair: [i32, string] = [1, "a"];
         const has: boolean = pair.includes(1);
@@ -1855,8 +1780,6 @@ fn iterates_a_tuple_with_for_of() {
 
 #[test]
 fn rejects_iterating_a_mixed_tuple() {
-    // A mixed tuple has no single element to bind and no contiguous run to walk,
-    // so it is rejected in the checker rather than reaching codegen.
     let source = r#"
         const pair: [i32, string] = [1, "a"];
         for (const value of pair) {
@@ -2332,11 +2255,6 @@ fn loop_break_values_must_agree_on_type() {
 
 #[test]
 fn print_console_and_assert_cannot_be_redeclared() {
-    // `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` and
-    // `assertThrows` are ambient builtins, not language keywords -- but a
-    // declaration reusing one of these names must still be rejected (E0003),
-    // exactly like a real reserved keyword, so the same call always means the
-    // same thing everywhere.
     for source in [
         "function print(label: string): void { console.log(label); }",
         "const printRaw = 1;",
@@ -2403,8 +2321,6 @@ fn accepts_a_do_while_that_returns_from_its_body() {
     assert_no_diagnostic(source, "E3032");
 }
 
-/// The lint is about starving the executor, which a synchronous function
-/// cannot do: it never shared a worker thread with anything.
 #[test]
 fn leaves_a_never_ending_loop_in_a_synchronous_function_alone() {
     let source = r#"
@@ -2418,8 +2334,6 @@ fn leaves_a_never_ending_loop_in_a_synchronous_function_alone() {
     assert_no_diagnostic(source, "E3032");
 }
 
-/// A loop with a real condition usually ends, and a lint that fires on
-/// ordinary counting loops is one people turn off.
 #[test]
 fn leaves_a_loop_with_a_real_condition_alone() {
     let source = r#"
@@ -2433,9 +2347,6 @@ fn leaves_a_loop_with_a_real_condition_alone() {
     assert_no_diagnostic(source, "E3032");
 }
 
-/// A closure that escapes gets a copy of what it captured, so a write inside it
-/// is discarded. The diagnostic has to land on that write, not on the closure,
-/// and not on some later mention of the same name.
 #[test]
 fn e0436_anchors_on_the_discarded_write() {
     let source = r#"function make(): () => i32 {
@@ -2447,8 +2358,6 @@ fn e0436_anchors_on_the_discarded_write() {
     return f;
 }
 "#;
-    // `from_source` rather than the shared `diagnostics` helper: only that path
-    // keeps byte offsets, and this test is about the range the editor receives.
     let program = Parser::from_source(source)
         .unwrap()
         .parse_program()
@@ -2471,8 +2380,6 @@ fn e0436_anchors_on_the_discarded_write() {
     assert!(diagnostic.help[1].contains("Mutex"));
 }
 
-/// A closure that never leaves its function points at the real slot, so the
-/// same write is meaningful and must not be reported.
 #[test]
 fn e0436_leaves_a_confined_closure_alone() {
     let source = r#"
@@ -2494,8 +2401,6 @@ fn e0436_leaves_a_confined_closure_alone() {
     );
 }
 
-/// Reading a capture from an escaping closure is well defined, it is the value
-/// at the moment the closure was built, so only writes are reported.
 #[test]
 fn e0436_does_not_fire_on_a_read_only_capture() {
     let source = r#"
@@ -2514,8 +2419,6 @@ fn e0436_does_not_fire_on_a_read_only_capture() {
     );
 }
 
-/// A name the closure declares for itself is not a capture, and writing it is
-/// purely local.
 #[test]
 fn e0436_ignores_a_local_of_the_closure() {
     let source = r#"
@@ -2564,9 +2467,6 @@ fn infers_a_for_counter_from_the_loop_bound() {
 
 #[test]
 fn keeps_inferring_i32_for_a_counter_with_a_signed_bound() {
-    // The counter is not always an index. One bounded by an `i32` keeps the
-    // type it has always had, so a negative intermediate value and a call
-    // expecting `i32` both stay valid.
     let source = r#"
         const takes = (n: i32): void => { print(n); };
         const limit: i32 = 3;
@@ -2584,8 +2484,6 @@ fn keeps_inferring_i32_for_a_counter_with_a_signed_bound() {
 
 #[test]
 fn leaves_an_annotated_for_counter_alone() {
-    // An explicit annotation still wins over the bound, so `i` is the `i32`
-    // it was declared as and the comparison against `usize` is still an error.
     assert_error(
         r#"
         const nums = [10, 20, 30];
@@ -2599,8 +2497,6 @@ fn leaves_an_annotated_for_counter_alone() {
 
 #[test]
 fn does_not_infer_a_for_counter_from_an_unrecognised_bound() {
-    // Nothing is guessed from a bound whose type is not readable from the
-    // symbol table: the counter stays `i32` and the mismatch is still reported.
     assert_error(
         r#"
         const size = (): usize => { return 3; };
@@ -2613,12 +2509,6 @@ fn does_not_infer_a_for_counter_from_an_unrecognised_bound() {
     );
 }
 
-/// `Readonly<T>` refuses a mutation two levels down, not just at the surface.
-///
-/// It used to set only each field's flag, so this exact program compiled and
-/// mutated a value the type promised was frozen, with no diagnostic at all.
-/// The plan for the utility type says in three places that it is recursive, and
-/// warns that TypeScript's is shallow; the implementation was TypeScript's.
 #[test]
 fn rejects_nested_mutation_through_the_readonly_utility_type() {
     let source = r#"
@@ -2638,9 +2528,6 @@ fn rejects_nested_mutation_through_the_readonly_utility_type() {
     assert_error(source, "E2541");
 }
 
-/// The surface level keeps its own diagnostic: assigning directly to a field of
-/// a `Readonly<T>` is a readonly *property*, which is a different rule from
-/// reaching through a readonly *value*, and the two codes must not collapse.
 #[test]
 fn rejects_surface_mutation_through_the_readonly_utility_type() {
     let source = r#"
@@ -2676,8 +2563,6 @@ fn rejects_a_mutating_method_on_a_readonly_const_binding() {
 
 #[test]
 fn rejects_nested_mutation_through_a_readonly_const_binding() {
-    // The point of the keyword: `const` alone stops rebinding and the surface
-    // write, but the depth comes from the `readonly` type it declares.
     let source = r#"
         interface Inner { port: i32; }
         interface Cfg { inner: Inner; }
@@ -2688,20 +2573,15 @@ fn rejects_nested_mutation_through_a_readonly_const_binding() {
     assert_error(source, "E2541");
 }
 
-/// A literal union used to be a type you could hold but not use. Each of these
-/// was a separate refusal; they are one test because they are one story, and
-/// because a regression in any of them puts the type back where it was.
 #[test]
 fn a_literal_union_accepts_the_operations_its_variants_do() {
     for source in [
-        // Comparing the union with one of its own literals.
         r#"
 type Status = "active" | "inactive";
 function ask(status: Status): boolean {
     return status === "active";
 }
 "#,
-        // An exhaustive `match` needs no `_` to satisfy the return analysis.
         r#"
 type Status = "active" | "inactive";
 function code(status: Status): i32 {
@@ -2715,7 +2595,6 @@ function code(status: Status): i32 {
     }
 }
 "#,
-        // A ternary over two variants is the union, not `string`.
         r#"
 type Status = "active" | "inactive";
 function choose(flag: boolean): Status {
@@ -2723,7 +2602,6 @@ function choose(flag: boolean): Status {
     return chosen;
 }
 "#,
-        // An array literal of variants is an array of the union.
         r#"
 type Status = "active" | "inactive";
 function table(): Status[] {
@@ -2731,7 +2609,6 @@ function table(): Status[] {
     return rows;
 }
 "#,
-        // Every variant is a `string`, so the union has what a `string` has.
         r#"
 type Status = "active" | "inactive";
 function width(status: Status): usize {
@@ -2747,8 +2624,6 @@ function width(status: Status): usize {
     }
 }
 
-/// The permissiveness is bounded: a literal that is not a variant is still
-/// rejected, and a `match` that misses one still is too.
 #[test]
 fn a_literal_union_still_rejects_what_is_not_a_variant() {
     assert_error(
@@ -2789,8 +2664,6 @@ function code(status: Status): i32 {
     );
 }
 
-/// A literal key on a struct names a field; a dynamic key on one still cannot,
-/// because a struct has no run-time lookup to fall back on.
 #[test]
 fn a_literal_key_on_a_struct_is_a_field_access() {
     assert_eq!(
@@ -2804,7 +2677,6 @@ function greet(person: Person): string {
         ),
         Vec::<CheckDiagnostic>::new()
     );
-    // A key the compiler cannot read is not a field name.
     assert_error(
         r#"
 interface Person { name: string; }
@@ -2814,7 +2686,6 @@ function greet(person: Person, key: string): string {
 "#,
         "E0608",
     );
-    // A literal that names nothing is reported by name.
     assert_error(
         r#"
 interface Person { name: string; }
@@ -2824,7 +2695,6 @@ function greet(person: Person): string {
 "#,
         "E0609",
     );
-    // Writing through a `const` binding stays refused, literal key or not.
     assert_error(
         r#"
 interface Person { age: i32; }
@@ -2837,15 +2707,6 @@ function birthday(): void {
     );
 }
 
-// Array repeat: [value; count]
-
-// Array repeat + comptime integration
-
-// Array.withCapacity integration
-
-/// `exec(command, args?)` is documented with an optional argument list, and
-/// the loader declares it as `Type::Optional`, but native arity comes from the
-/// `native_optional_trailing_param_count` table, where `exec` was missing.
 #[test]
 fn exec_accepts_a_call_without_its_optional_argument_list() {
     let source = r#"
@@ -2861,9 +2722,6 @@ fn exec_accepts_a_call_without_its_optional_argument_list() {
     assert!(arity.is_empty(), "unexpected arity diagnostic: {arity:#?}");
 }
 
-/// A synchronous error carries its type and an inner `catch` that does not
-/// name it passes it on, so an outer `catch` that names the effect handles a
-/// call the inner one does not.
 #[test]
 fn an_outer_catch_that_names_the_effect_handles_a_synchronous_call() {
     let source = r#"
@@ -2901,8 +2759,6 @@ fn an_outer_catch_that_names_the_effect_handles_a_synchronous_call() {
     );
 }
 
-/// A rejected `await` is still bound by the innermost `catch`: the asynchronous
-/// lowering does not pass a rejection on, and the help says so.
 #[test]
 fn an_awaited_rejection_reaches_the_outer_catch_that_names_it() {
     let source = r#"
@@ -2930,8 +2786,6 @@ fn an_awaited_rejection_reaches_the_outer_catch_that_names_it() {
             }
         }
     "#;
-    // The inner `catch` does not name `WriteError`, so the rejection goes on
-    // to the outer `try`, whose `catch` does.
     let unhandled: Vec<_> = diagnostics(source)
         .into_iter()
         .filter(|diagnostic| diagnostic.code == "E3011")
@@ -2939,9 +2793,6 @@ fn an_awaited_rejection_reaches_the_outer_catch_that_names_it() {
     assert!(unhandled.is_empty(), "unexpected E3011: {unhandled:#?}");
 }
 
-/// A closure body runs whenever the closure is called, possibly after the
-/// `try` around its declaration has finished, so that `catch` does not cover
-/// what the body throws.
 #[test]
 fn a_try_around_a_closure_declaration_does_not_handle_the_closure_body() {
     let source = r#"
@@ -2963,8 +2814,6 @@ fn a_try_around_a_closure_declaration_does_not_handle_the_closure_body() {
     assert_error(source, "E3011");
 }
 
-/// Both interfaces declare `code` and `message` with the same types, so a
-/// union of them has those fields in common.
 #[test]
 fn a_union_of_interfaces_exposes_the_fields_they_share() {
     let source = r#"
@@ -2986,8 +2835,6 @@ fn a_union_of_interfaces_exposes_the_fields_they_share() {
     assert!(missing.is_empty(), "unexpected E0609: {missing:#?}");
 }
 
-/// A thrown value carries its type, so an outer `catch` that accepts it handles
-/// a `throw` the innermost `catch` does not.
 #[test]
 fn a_throw_an_outer_catch_accepts_is_handled_by_it() {
     let source = r#"
@@ -3017,8 +2864,6 @@ fn a_throw_an_outer_catch_accepts_is_handled_by_it() {
     );
 }
 
-/// With no `catch` that accepts the value and no `throws` declaring it, the
-/// `throw` is still compared with the innermost `catch`.
 #[test]
 fn a_throw_no_catch_accepts_is_refused() {
     let source = r#"
@@ -3096,9 +2941,6 @@ fn a_well_formed_websocket_route_and_handler_are_accepted() {
     );
     let found = diagnostics(&source);
     assert!(
-        // `HttpRouter` itself is not declared by this harness, which the other
-        // router tests here tolerate as well; everything about the socket must
-        // be accepted.
         found.iter().all(|diagnostic| {
             (diagnostic.code == "E0412" && diagnostic.message.contains("HttpRouter"))
                 || !matches!(
@@ -3200,7 +3042,6 @@ fn a_catch_without_an_annotation_handles_an_error_and_reads_its_code() {
 
 #[test]
 fn a_catch_without_an_annotation_does_not_handle_a_thrown_string() {
-    // `catch (error)` binds `Error`; a `string` needs `catch (error: string)`.
     let source = r#"
         function risky(): void throws string {
             throw "boom";
@@ -3218,8 +3059,6 @@ fn a_catch_without_an_annotation_does_not_handle_a_thrown_string() {
 
 #[test]
 fn a_catch_without_an_annotation_handles_a_native_module_error() {
-    // A native module error is an `Error`, so `catch (error)` handles the
-    // effect and reads its `code`.
     let source = r#"
         interface FsError { code: string; message: string; }
         function readFileSync(path: string): string throws FsError {

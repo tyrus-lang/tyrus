@@ -1,5 +1,3 @@
-//! Allocation-aware wrappers used only by Criterion benchmarks.
-
 use crate::abi::TyrusArray;
 use crate::crypto::{
     tyrus_crypto_cipher_aes_decrypt_bytes, tyrus_crypto_cipher_aes_encrypt,

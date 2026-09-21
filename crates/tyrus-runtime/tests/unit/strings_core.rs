@@ -45,25 +45,17 @@ fn pad_end(text: &str, target_length: i64, pad: &str) -> String {
     super::pad_end(text, text.chars().count(), target_length, pad)
 }
 
-/// Accented text is where a character index and a byte offset disagree, so it is
-/// the shape every index case is written over: `"héllo"` is five characters in
-/// six bytes.
 const ACCENTED: &str = "héllo";
 
 #[test]
 fn slices_on_character_boundaries() {
     assert_eq!(slice(ACCENTED, 1, 3), "él");
     assert_eq!(slice(ACCENTED, 0, INDEX_UNSET), ACCENTED);
-    // A negative bound counts from the end.
     assert_eq!(slice(ACCENTED, -2, INDEX_UNSET), "lo");
-    // An empty or inverted range is empty rather than a panic.
     assert_eq!(slice(ACCENTED, 3, 1), "");
     assert_eq!(slice(ACCENTED, 9, 12), "");
 }
 
-/// `substring` differs from `slice` in exactly two ways, and both are here: a
-/// negative bound clamps to zero instead of counting from the end, and a
-/// reversed pair is swapped instead of being empty.
 #[test]
 fn substring_clamps_and_swaps_where_slice_does_not() {
     assert_eq!(substring(ACCENTED, 3, 1), "él");
@@ -76,14 +68,10 @@ fn finds_indices_in_characters() {
     assert_eq!(index_of(ACCENTED, "llo", 0), 2);
     assert_eq!(index_of(ACCENTED, "z", 0), -1);
     assert_eq!(index_of("abcabc", "a", -1), 0);
-    // An empty search matches at the clamped starting position.
     assert_eq!(index_of(ACCENTED, "", 2), 2);
     assert_eq!(index_of(ACCENTED, "", 99), 5);
 }
 
-/// A negative `from_index` means position zero, as in JavaScript, not "search
-/// the whole string". The two used to share a branch, and `"abcabc"
-/// .lastIndexOf("a", -1)` answered `3` instead of `0`.
 #[test]
 fn last_index_of_treats_a_negative_start_as_zero() {
     assert_eq!(last_index_of("abcabc", "a", INDEX_UNSET), 3);
@@ -102,8 +90,6 @@ fn reads_characters_by_index_counting_a_negative_from_the_end() {
     assert_eq!(char_at(ACCENTED, 1), "é");
     assert_eq!(char_at(ACCENTED, -1), "o");
     assert_eq!(char_at(ACCENTED, -4), "é");
-    // Past either end there is no character, and the index is clamped rather
-    // than wrapped.
     assert_eq!(char_at(ACCENTED, 9), "");
     assert_eq!(char_at(ACCENTED, -99), "h");
 
@@ -116,7 +102,6 @@ fn reads_characters_by_index_counting_a_negative_from_the_end() {
 fn counts_occurrences_without_overlap() {
     assert_eq!(count_occurrences("abcabc", "abc"), 2);
     assert_eq!(count_occurrences("aaa", "aa"), 1);
-    // An empty needle counts nothing rather than once per position.
     assert_eq!(count_occurrences("abc", ""), 0);
 }
 
@@ -134,15 +119,11 @@ fn repeats_and_refuses_a_negative_count() {
     assert_eq!(repeat("", 5), "");
 }
 
-/// Padding counts characters, so accented text pads to the width the user sees
-/// rather than to a byte count.
 #[test]
 fn pads_to_a_character_width_on_either_side() {
     assert_eq!(pad_start(ACCENTED, 8, "."), "...héllo");
     assert_eq!(pad_end(ACCENTED, 8, "."), "héllo...");
-    // The pad text repeats and is cut mid-cycle when it has to be.
     assert_eq!(pad_start("x", 5, "ab"), "ababx");
-    // Already long enough, or nothing to pad with.
     assert_eq!(pad_start(ACCENTED, 2, "."), ACCENTED);
     assert_eq!(pad_start(ACCENTED, 8, ""), ACCENTED);
 }
@@ -156,16 +137,10 @@ fn concatenates() {
 #[test]
 fn splits_on_a_separator_and_on_nothing() {
     assert_eq!(split("a-b-c", "-"), vec!["a", "b", "c"]);
-    // An empty separator splits into characters, not into bytes.
     assert_eq!(split(ACCENTED, ""), vec!["h", "é", "l", "l", "o"]);
-    // A separator that never matches gives the whole text back as one piece.
     assert_eq!(split("abc", "-"), vec!["abc"]);
 }
 
-/// The ASCII fast path must be invisible: a string whose byte length equals its
-/// character count takes the identity conversion, and every other string takes
-/// the walk. These are the same questions asked of both kinds of text, so a
-/// fast path that disagreed with the slow one would show up here.
 #[test]
 fn the_ascii_fast_path_answers_what_the_walk_answers() {
     const ASCII: &str = "hello world";
@@ -177,8 +152,6 @@ fn the_ascii_fast_path_answers_what_the_walk_answers() {
     assert_eq!(index_of(ASCII, "world", 0), 6);
     assert_eq!(last_index_of(ASCII, "o", INDEX_UNSET), 7);
 
-    // The same text with one multi-byte character takes the other path, and
-    // the answers stay in characters rather than bytes.
     const MIXED: &str = "héllo world";
     assert_eq!(slice(MIXED, 1, 3), "él");
     assert_eq!(slice(MIXED, -5, INDEX_UNSET), "world");
@@ -187,8 +160,6 @@ fn the_ascii_fast_path_answers_what_the_walk_answers() {
     assert_eq!(index_of(MIXED, "world", 0), 6);
     assert_eq!(last_index_of(MIXED, "o", INDEX_UNSET), 7);
 }
-
-// --- Advanced string utilities ---
 
 #[test]
 fn to_slug_case_normalizes_accents_and_separators() {

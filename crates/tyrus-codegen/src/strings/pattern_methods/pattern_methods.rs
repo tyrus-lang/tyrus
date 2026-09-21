@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The string methods that take a pattern: `match`, `search`, and `replace`.
     pub(super) fn emit_string_pattern_method(
         &mut self,
         method: &str,
@@ -93,9 +92,6 @@ impl<'ctx> Codegen<'ctx> {
                     (&null_ptr, absent_block),
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
-                // A fresh box around a fresh array of freshly-`CString`'d
-                // captures, exactly like `Regex.exec`, nothing
-                // claimed it here either.
                 self.record_owned_native_result_with(
                     phi.as_basic_value(),
                     Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),

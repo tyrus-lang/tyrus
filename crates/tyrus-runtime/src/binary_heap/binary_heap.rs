@@ -1,10 +1,3 @@
-//! Native binary heap (priority queue) runtime for `tyrus:algorithm`.
-//!
-//! # FFI safety contract
-//!
-//! All pointers must be non-null and point to valid `TyrusBinaryHeap` allocations.
-//! Element indices must be within `[0, len)`.
-
 use crate::tyrus_panic;
 use crate::TyrusArray;
 use std::ffi::c_void;
@@ -19,7 +12,6 @@ fn allocation_failed() -> ! {
     unsafe { tyrus_panic(c"tyrus runtime error: BinaryHeap allocation failed".as_ptr()) }
 }
 
-/// Opaque binary heap handle shared with generated code through a raw pointer.
 pub struct TyrusBinaryHeap {
     data: *mut u8,
     len: usize,
@@ -115,10 +107,6 @@ impl TyrusBinaryHeap {
     }
 }
 
-/// Creates a new empty binary heap.
-///
-/// `element_size` is the size in bytes of each element.
-/// `compare` is an optional comparison function: returns > 0 if a > b, < 0 if a < b, 0 if equal.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binary_heap_new(
     element_size: usize,
@@ -134,19 +122,16 @@ pub unsafe extern "C" fn tyrus_binary_heap_new(
     Box::into_raw(heap)
 }
 
-/// Returns the number of elements in the heap.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binary_heap_len(heap: *const TyrusBinaryHeap) -> usize {
     (*heap).len
 }
 
-/// Returns true if the heap is empty.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binary_heap_is_empty(heap: *const TyrusBinaryHeap) -> bool {
     (*heap).len == 0
 }
 
-/// Pushes an element onto the heap. `element` points to `element_size` bytes.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binary_heap_push(heap: *mut TyrusBinaryHeap, element: *const u8) {
     let heap = &mut *heap;
@@ -160,8 +145,6 @@ pub unsafe extern "C" fn tyrus_binary_heap_push(heap: *mut TyrusBinaryHeap, elem
     heap.sift_up(heap.len - 1);
 }
 
-/// Pops the maximum element. Returns true and writes to `output` if non-empty,
-/// returns false otherwise.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binary_heap_pop(
     heap: *mut TyrusBinaryHeap,
@@ -181,8 +164,6 @@ pub unsafe extern "C" fn tyrus_binary_heap_pop(
     true
 }
 
-/// Peeks at the maximum element without removing it. Returns true and writes
-/// to `output` if non-empty, returns false otherwise.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binary_heap_peek(
     heap: *const TyrusBinaryHeap,
@@ -196,7 +177,6 @@ pub unsafe extern "C" fn tyrus_binary_heap_peek(
     true
 }
 
-/// Clears all elements from the heap without freeing the allocation.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binary_heap_clear(heap: *mut TyrusBinaryHeap) {
     (*heap).len = 0;
@@ -240,7 +220,6 @@ pub unsafe extern "C" fn tyrus_binary_heap_values(
     };
 }
 
-/// Frees the heap and its internal buffer.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binary_heap_free(heap: *mut TyrusBinaryHeap) {
     if !heap.is_null() {

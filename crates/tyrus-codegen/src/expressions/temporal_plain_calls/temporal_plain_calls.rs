@@ -4,7 +4,6 @@ use super::*;
 mod plain_time_calls;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:temporal` plain date, plain time, and duration targets.
     pub(super) fn emit_temporal_plain_fn_call(
         &mut self,
         callee: &str,

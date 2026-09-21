@@ -39,18 +39,11 @@ impl<'ctx> Codegen<'ctx> {
         if self.owned_user_function_call(expression) {
             return true;
         }
-        // A native call the synchronous dispatch already claims with
-        // `record_owned_native_result(result, Type::Str)`. Without the same
-        // proof here, `const text: string = readFileSync(path);` inside an
-        // `async` function refused to compile at all.
         if let ExprKind::FnCall { callee, .. } = expression.kind() {
             if callee == "__tyrus_fs_readFileSync" {
                 return true;
             }
         }
-        // `join` is listed in `array_method_allocates` because it builds a
-        // fresh string, but its receiver is an array, so the `Str`-receiver
-        // branch below never reaches it.
         if let ExprKind::MethodCall { object, method, .. } = expression.kind() {
             if method == "join"
                 && self
@@ -70,18 +63,6 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(expression.kind(), ExprKind::TemplateLit(_)) {
             return true;
         }
-        // `??` on an optional whose payload is owned-supported always returns a
-        // value `emit_null_coalesce` itself claims (`record_owned_native_result`,
-        // unconditionally whenever this same check is true there), mirrored
-        // here rather than shared, since that one runs mid-codegen and this one
-        // is a read-only predicate over the expression alone.
-        //
-        // Missing this left the claimed value with nobody to actually free it:
-        // the caller above only *forgets* the pending registration by SSA
-        // identity, which stops it from being double-counted but does not free
-        // anything, the actual `free()` call in `emit_async_cleanup_source_
-        // expression` is gated on this predicate recognizing the expression
-        // shape, and `BinOp::NullCoalesce` was not one it recognized.
         if let ExprKind::BinOp {
             op: BinOp::NullCoalesce,
             left,
@@ -110,14 +91,6 @@ impl<'ctx> Codegen<'ctx> {
         {
             return true;
         }
-        // The automatic data methods that render a value as text. Each builds a
-        // fresh string, and the synchronous side already claims it
-        // (`record_owned_native_result`); the frame needs the same proof stated
-        // as a shape, because inside an `async` function that registration is
-        // never made and the release is reconstructed from the initializer
-        // alone. Their receiver is an interface value, so the `Str`-receiver
-        // branch above never sees them: without this, serializing a value and
-        // then awaiting the send of it did not compile.
         if matches!(
             tyrus_core::automatic_data_methods::AutomaticDataMethod::instance(method),
             Some(
@@ -138,13 +111,6 @@ impl<'ctx> Codegen<'ctx> {
         if self.numeric_to_string_allocates(object, method, args) {
             return true;
         }
-        // A native crypto namespace call (`jwt.sign(...)`,
-        // `cipher.aes.decryptText(...)`) is not a string-instance method, so
-        // the check above never applies to it, `object` is a namespace, not
-        // a `Str`. Its runtime binding is a separate, syntactic ownership
-        // proof: `method_returns_owned_string` only admits targets whose
-        // codegen returns the call result directly with no borrowed-argument
-        // or output-param path.
         self.crypto_call_target(object, method)
             .is_some_and(tyrus_core::crypto::method_returns_owned_string)
     }
@@ -191,15 +157,6 @@ impl<'ctx> Codegen<'ctx> {
         } else if matches!(expression.kind(), ExprKind::ArrayLit(_))
             || matches!(expression.kind(), ExprKind::ArrayRepeat { .. })
         {
-            // An array literal whose elements are neither all-static nor all
-            // provably fresh allocations, `[value]` wrapping a bare
-            // parameter reference, most commonly, whose own provenance is a
-            // separate question this local check cannot answer. The literal
-            // still built its own buffer fresh, unconditionally, so freeing
-            // just that buffer (mode 1's behavior) is always correct here:
-            // it is a wholly separate allocation from whatever the element
-            // itself turns out to be, and never double-frees anything else's
-            // own tracking of that element.
             Some(1)
         } else {
             None
@@ -293,11 +250,6 @@ impl<'ctx> Codegen<'ctx> {
         if !payload.is_copy() {
             return None;
         }
-        // The re-emitted condition reads its payload from a slot keyed by the span of
-        // the `await` it replaces, so that span has to identify one node and no other.
-        // Source spans do not always: a program parsed without token ranges carries
-        // `Span::DUMMY` everywhere, and every node would answer to the same key. The
-        // copy therefore gets synthetic ids, exactly as a continuation template does.
         let mut expression = continuation.clone();
         let mut id = 0usize;
         assign_async_expression_ids(&mut expression, outer_index, &mut id);
@@ -370,11 +322,6 @@ impl<'ctx> Codegen<'ctx> {
                 .get(path_index + 1)
                 .map(|(index, _)| *index)
                 .unwrap_or(body.len());
-            // The statements between two suspending statements belong to the
-            // `before` of the next path only. Giving them to the `after` of this
-            // path as well ran them twice, once when this path left the block
-            // and again when the next one entered it. Only the last path keeps
-            // an `after`: the rest of the block, like the top-level lowering.
             let after = if path_index + 1 == nested.len() {
                 body[index + 1..next].to_vec()
             } else {
@@ -682,10 +629,6 @@ impl<'ctx> Codegen<'ctx> {
         result
     }
 
-    /// Builds independent continuation states for every direct suspension in both
-    /// branches. The condition is evaluated once and dispatches directly to the
-    /// first state of the selected path; subsequent states never visit the other
-    /// branch and may therefore carry unrelated payload and binding types.
     pub(super) fn async_if_both_branches_sites(
         &mut self,
         outer_index: usize,
@@ -741,8 +684,6 @@ impl<'ctx> Codegen<'ctx> {
         Some(sites)
     }
 
-    /// Record the type of every local an async body declares, in declaration order,
-    /// so that the suspension scan can type an `await` whose operand is one of them.
     pub(super) fn prescan_async_local_types(&mut self, body: &[Stmt]) {
         for statement in body {
             match statement.kind() {
@@ -756,11 +697,6 @@ impl<'ctx> Codegen<'ctx> {
                 StmtKind::ArrayDestructure {
                     bindings, value, ..
                 } => {
-                    // `let [tx, rx] = channel<T>();` needs `tx`/`rx`'s element
-                    // types available before the destructure statement itself
-                    // runs, the same way a plain `VarDecl` above does, an
-                    // `await` on `tx`/`rx` later in the body would otherwise
-                    // reach `emit_expr` as a bare, unrecognized `Await`.
                     if let Some(tuple_ty) =
                         self.expr_type_hint(value).map(|ty| self.resolve_type(&ty))
                     {
@@ -818,11 +754,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Rewrites the await form of `onfail` into the existing async try/catch
-    /// representation before suspension sites and frame locals are collected.
-    /// The deferred outer binding is initialized only by the success assignment;
-    /// the catch binding shadows it for the handler, exactly matching the
-    /// source-level contextual scope.
     pub(super) fn lower_async_onfail_body(
         &mut self,
         body: &[Stmt],
@@ -935,10 +866,6 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
-    // Thirteen parameters because an async switch context is thirteen distinct
-    // pieces of lowering state, each read by a different part of the emitter.
-    // A struct would give the same set one name without shortening the list
-    // anywhere it is actually used.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn begin_async_switch_context(
         &mut self,
@@ -1296,10 +1223,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    // Thirteen parameters because an async switch context is thirteen distinct
-    // pieces of lowering state, each read by a different part of the emitter.
-    // A struct would give the same set one name without shortening the list
-    // anywhere it is actually used.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_async_switch_context(
         &mut self,
@@ -1642,8 +1565,6 @@ impl<'ctx> Codegen<'ctx> {
                                 ));
                             }
                         };
-                        // A preserved throw keeps only its text, so an `Error` bound
-                        // here gets the code a rejection that named none has.
                         let catch_message = if matches!(&resolved_catch_type, Type::Named(name) if name == "Error")
                         {
                             self.builder
@@ -2130,22 +2051,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// `Type::is_copy()` has no case for `Type::Named` at all, it cannot see
-    /// past the name to know whether it is a `ResolvedEnum` (a plain integer
-    /// repr, genuinely `Copy`, e.g. `DirEntryType`) or a heap-owning
-    /// interface/class, since that distinction lives in the codegen's own
-    /// `self.enums` registry, not in the AST-level `Type`. Every `is_copy()`
-    /// check below that decides whether a value needs drop glue must go
-    /// through this instead: undercounting a `ResolvedEnum` field as "not
-    /// Copy" does not just skip an optimization, it makes `async_frame_object`
-    /// answer "not supported" for the whole enclosing struct (its `.all(...)`
-    /// over fields), so a struct with an enum field never gets the owned-drop
-    /// path, and the fallback in `emit_owned_native_value_free` is a no-op
-    /// for named non-interface types, so no field, array buffer, or nested
-    /// allocation is ever freed. `DirEntry { name: string, type: DirEntryType
-    /// }` hit exactly this: `type` sank the whole struct's "supported" check,
-    /// and `readdir`'s `Array<DirEntry>` leaked both the array buffer and
-    /// every entry's `name` on every call.
     pub(super) fn is_copy_for_async(&self, ty: &Type) -> bool {
         ty.is_copy()
             || matches!(transparent_codegen_type(ty), Type::Named(name) if self.enums.contains_key(name))
@@ -2158,19 +2063,8 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if name == "TcpStream" => true,
             Type::Named(name) if matches!(name.as_str(), "TcpListener" | "UdpSocket") => true,
             Type::Named(name) if name == "Error" => true,
-            // `Semaphore`/`SemaphorePermit` carry no type parameter, unlike
-            // `Mutex<T>`/`RwLock<T>` below, so they are `Type::Named`, same
-            // "needs real scope-exit cleanup" rationale otherwise.
             Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit") => true,
             Type::Named(name) if name == "WebSocket" => true,
-            // Unlike `Promise`/`JoinHandle` (see `async_promise_handle`'s doc
-            // comment in `type_checker.rs`), a channel endpoint has no single
-            // consuming operation, so it needs the same real scope-exit
-            // cleanup any other owned native handle gets. `Mutex`/`MutexGuard`
-            // share the same need: a `Mutex<T>` handle moved into a task and
-            // a `MutexGuard<T>` local both need to release something (a
-            // reference, a held lock) exactly once at scope exit. `RwLock`/
-            // `RwReadGuard`/`RwWriteGuard` mirror `Mutex`/`MutexGuard` exactly.
             Type::Apply { name, args }
                 if matches!(
                     name.as_str(),
@@ -2204,13 +2098,6 @@ impl<'ctx> Codegen<'ctx> {
                 (self.is_copy_for_async(success) || self.async_owned_value_supported(success))
                     && (self.is_copy_for_async(error) || self.async_owned_value_supported(error))
             }
-            // A union of literal types is its tag and nothing else: one byte,
-            // no buffer, nothing to clone and nothing to drop. Saying it is an
-            // *owned* value made every call returning one register a cleanup,
-            // and a call inside a ternary branch then had its cleanup emitted
-            // after the merge, `Instruction does not dominate all uses`.
-            // `Type::is_copy` agrees, so an async frame still stores one, by
-            // copy, which is what a byte wants.
             Type::Union(variants) if Self::union_is_payload_free(variants) => false,
             Type::Union(variants) => variants.iter().all(|variant| {
                 self.is_copy_for_async(variant) || self.async_owned_value_supported(variant)
@@ -2260,9 +2147,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// The `finally` that awaits of the `try` `try_id` (or, without one, of the
-    /// single-level `try` at `outer_index`), with the state its first await
-    /// resumes in.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn async_pending_finally<'a>(
         &self,

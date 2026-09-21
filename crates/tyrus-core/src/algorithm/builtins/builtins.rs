@@ -173,16 +173,6 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             throws: vec![],
         },
     );
-    // ─── Path algorithms ───
-    //
-    // `bfs`/`dfs`/`iddfs` return the order in which vertices are visited;
-    // `dijkstra`/`aStar` return the shortest path and its total weight (absent
-    // when the destination is unreachable); `bellmanFord`/`spfa` return the
-    // distances and previous-vertex arrays for every vertex and throw
-    // `AlgorithmError` on a negative-weight cycle; `floydWarshall`/`johnson`
-    // return the all-pairs shortest-path matrix. Every algorithm accepts either
-    // the plain array form or a `Graph<N, i32>` handle, sharing index-based
-    // results and `i32` distances for both forms.
     builtins.insert(
         "bfs".to_string(),
         path_algorithm_export(

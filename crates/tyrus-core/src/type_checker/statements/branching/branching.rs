@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// `switch`, `match`, and the error statements: `throw`, `defer`, and `try`/`catch`.
     pub(super) fn check_branching_stmt(&mut self, statement: &Stmt) {
         match statement.kind() {
             StmtKind::Switch {
@@ -70,11 +69,6 @@ impl TypeChecker {
                     );
                 }
                 let actual = self.check_expr(expr);
-                // A thrown value carries its type, and a `catch` that does not
-                // name it passes it on: any `catch` of this function that
-                // accepts it handles it, and so does a `throws` clause that
-                // declares it. With neither, the value is compared with the
-                // innermost `catch`, which is where a reader looks first.
                 let open_catches = self.try_catch_type.clone();
                 let thrown_is_error =
                     matches!(&actual, ValueType::Known(actual) if self.type_extends_error(actual));
@@ -182,19 +176,10 @@ impl TypeChecker {
                 finally_body,
             } => {
                 self.branch_depth += 1;
-                // A `catch` annotation naming no type used to pass silently and
-                // resurface as a misleading "no field `code`" on every use of the
-                // binding. It is reported once, on the type itself, and the
-                // binding takes the error type so those uses stay quiet.
                 let catch_type_known = self.check_type_name(catch_type, *catch_type_span);
                 self.try_catch_type.push(catch_type.clone());
                 self.try_body_suspends
                     .push(first_await_in_block(try_body).is_some());
-                // A suspending `try` gets a jump target for its synchronous
-                // stretches, so a throw there reaches the handler. That target
-                // is a jump inside one poll call, and a `catch` that awaits has
-                // to resume on a later one, which no jump can reach: that is
-                // the case still refused below.
                 self.try_catch_suspends
                     .push(first_await_in_block(catch_body).is_some());
                 self.try_finally_suspends.push(

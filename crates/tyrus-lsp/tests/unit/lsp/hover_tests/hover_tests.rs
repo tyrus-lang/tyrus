@@ -184,8 +184,6 @@ const claims: string = tokens.decodeUnverified(token);
     assert!(markdown.contains("must never be used for authorization"));
 }
 
-/// Hovering a matcher, a chain modifier, or a registrar modifier shows its
-/// signature and what it does, from the same catalog completion reads.
 #[test]
 pub(super) fn test_framework_hover_describes_matchers_and_modifiers() {
     let source = "import { describe, test, expect } from \"tyrus:test\";\n\ntest.skip(\"later\", () => {\n    expect(2).not.toBeCloseTo(3);\n});\n";
@@ -209,8 +207,6 @@ pub(super) fn test_framework_hover_describes_matchers_and_modifiers() {
     assert_eq!(&source[range], "not");
     assert!(markdown.contains("Inverts the matcher"), "{markdown}");
 
-    // The two promise modifiers say which outcome they assert, so hovering one
-    // tells the reader whether the matcher sees the promise or its value.
     let settling = "import { expect } from \"tyrus:test\";\n\nexpect(load()).rejects.toThrow();\nexpect(load()).resolves.toBe(1);\n";
     let (range, markdown) =
         test_framework_hover_at(settling, settling.find("rejects").unwrap() + 1)
@@ -223,7 +219,6 @@ pub(super) fn test_framework_hover_describes_matchers_and_modifiers() {
     assert_eq!(&settling[range], "resolves");
     assert!(markdown.contains("the value it resolved to"), "{markdown}");
 
-    // Without the import, none of it is the test framework.
     let plain = "const value = 1;\nvalue.toBe(2);\n";
     assert!(test_framework_hover_at(plain, plain.find("toBe").unwrap() + 1).is_none());
 }

@@ -1,5 +1,3 @@
-//! Minimum-spanning-tree algorithms exposed by `tyrus:algorithm`.
-
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::ffi::c_void;
@@ -379,9 +377,6 @@ enum SteinerChoice {
     Relax(usize, usize),
 }
 
-// The Steiner tree dynamic program is indexed by a terminal subset mask and a
-// vertex, and the vertex index travels with its cost into the heap. Iterating
-// `dp[mask]` would hand out the value without the index the algorithm carries.
 #[allow(clippy::needless_range_loop)]
 fn steiner_impl(edges: &[Edge], vertices: usize, terminals: &[usize]) -> Vec<Edge> {
     if terminals.is_empty() {

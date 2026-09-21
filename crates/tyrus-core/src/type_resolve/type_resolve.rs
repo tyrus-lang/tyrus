@@ -1,8 +1,3 @@
-//! Resolution of the generic type system, shared by the type checker and the
-//! code generator: generic type application (`Box<i32>`), `keyof T`, and
-//! interface inheritance (`interface B extends A`) are lowered to concrete
-//! structural types. Conditional types and `infer` are handled in a later phase.
-
 use crate::ast::StmtKind;
 use crate::ast::{
     Expr, ExprKind, Field, Item, Param, Program, Stmt, TemplatePart, Type, TypeParam,
@@ -10,8 +5,6 @@ use crate::ast::{
 use crate::span::Span;
 use std::collections::{HashMap, HashSet};
 
-/// A diagnostic produced while resolving a type. `subject` feeds the analysis
-/// layer's token-based range resolution (the AST has no spans).
 #[derive(Debug, Clone)]
 pub struct ResolveDiag {
     pub code: &'static str,
@@ -30,19 +23,14 @@ struct AliasDef {
     body: Type,
 }
 
-/// The generic type definitions of a program, used to resolve applications.
 #[derive(Default)]
 pub struct GenericDefs {
     interfaces: HashMap<String, InterfaceDef>,
     aliases: HashMap<String, AliasDef>,
-    /// Rewrite `unknown` to its run-time representation in every annotation.
-    /// Only the code generator asks for it: analysis and the editor keep
-    /// showing the `unknown` the author wrote.
     lower_unknown: bool,
 }
 
 impl GenericDefs {
-    /// Collects every interface and type alias (generic or not) in `program`.
     pub fn collect(program: &Program) -> Self {
         let mut defs = GenericDefs::default();
         for item in &program.items {
@@ -83,14 +71,10 @@ impl GenericDefs {
         defs
     }
 
-    /// Whether `name` is a known generic interface or alias.
     pub fn is_defined(&self, name: &str) -> bool {
         self.interfaces.contains_key(name) || self.aliases.contains_key(name)
     }
 
-    /// Registers an imported alias for one of the native stream capability
-    /// constructors. Import aliases live outside the parsed item list, so
-    /// `collect` cannot discover them on its own.
     pub fn register_stream_alias(&mut self, alias: &str, canonical: &str) {
         let parameters = match canonical {
             "ReadableStream" | "WritableStream" => vec!["T"],
@@ -121,7 +105,6 @@ impl GenericDefs {
         );
     }
 
-    /// The number of type parameters a defined type expects, if known.
     fn arity(&self, name: &str) -> Option<usize> {
         self.interfaces
             .get(name)
@@ -129,9 +112,6 @@ impl GenericDefs {
             .or_else(|| self.aliases.get(name).map(|def| def.type_params.len()))
     }
 
-    /// Fully resolves generic applications, `keyof`, and inherited interface
-    /// fields in `ty`, collecting any diagnostics. Idempotent on already-resolved
-    /// types. Conditional types and `infer` are returned unchanged.
     pub fn resolve(&self, ty: &Type, diags: &mut Vec<ResolveDiag>) -> Type {
         self.resolve_depth(ty, diags, 0)
     }
@@ -152,12 +132,6 @@ impl GenericDefs {
                 let args: Vec<Type> = args.iter().map(|arg| recur(arg, diags)).collect();
                 self.resolve_apply(name, args, diags, depth)
             }
-            // A non-generic type alias expands to its body; interfaces stay
-            // nominal (they keep their name and by-name field layout). Native
-            // non-generic `tyrus:algorithm` types are written with their bare
-            // name, so an explicit annotation reaches this point as `Named`;
-            // lowering them to the dedicated variant keeps the annotation equal
-            // to the type the constructor call infers.
             Type::Named(name) => match name.as_str() {
                 "FenwickTree" => Type::FenwickTree,
                 "BubbleSort" => Type::BubbleSort,
@@ -171,8 +145,6 @@ impl GenericDefs {
                 "Lca" => Type::Lca,
                 "Hld" => Type::Hld,
                 "Centroid" => Type::Centroid,
-                // `UnionFind` is generic in the type system but its constructor
-                // defaults to `usize`, so the bare annotation is the default.
                 "UnionFind" => Type::UnionFind(Box::new(Type::Usize)),
                 _ => {
                     if let Some(def) = self.aliases.get(name) {
@@ -248,7 +220,6 @@ impl GenericDefs {
         diags: &mut Vec<ResolveDiag>,
         depth: usize,
     ) -> Type {
-        // Built-in mapped-type utilities lower to a concrete object type.
         match name {
             "Partial" => return self.map_fields(name, &args, diags, Modifier::Optional),
             "Required" => return self.map_fields(name, &args, diags, Modifier::Required),
@@ -406,9 +377,6 @@ impl GenericDefs {
                 });
                 return Type::Unknown;
             }
-            // Built-in type constructors written with generic syntax.
-            // `Array<T>` is lowered by the parser because it also has the `T[]`
-            // spelling; the remaining constructors are normalized here.
             "Tuple" => return Type::Tuple(args),
             "Optional" if args.len() == 1 => {
                 return Type::Optional(Box::new(args.into_iter().next().unwrap()));
@@ -561,7 +529,6 @@ impl GenericDefs {
         Type::Unknown
     }
 
-    /// The fields of an object/interface type, or `None` when it is not one.
     fn object_fields(&self, ty: &Type, diags: &mut Vec<ResolveDiag>) -> Option<Vec<Field>> {
         match ty {
             Type::Object(fields) => Some(fields.clone()),
@@ -570,7 +537,6 @@ impl GenericDefs {
         }
     }
 
-    /// `Partial<T>` / `Required<T>` / `Readonly<T>`: rewrites every field of `T`.
     fn map_fields(
         &self,
         name: &str,
@@ -669,29 +635,8 @@ impl GenericDefs {
         }
     }
 
-    /// The type a `Readonly<T>` field carries, so the guarantee survives past
-    /// the first level.
-    ///
-    /// `Readonly<T>` used to set the field's flag and leave its type alone,
-    /// which made it shallow like TypeScript's: `c.host = "x"` was rejected and
-    /// `c.inner.port = 2` was accepted, with no diagnostic at all. That is the
-    /// worst way for it to fail, the whole value of the type is refusing a
-    /// mutation, and it refused only the outermost one.
-    ///
-    /// Wrapping in [`Type::Readonly`] rather than rewriting the nested fields
-    /// reuses the deep-readonly machinery the checker already has: reading a
-    /// field of a `readonly T` yields `readonly U`, and assigning through it is
-    /// rejected with `E2541`. It also terminates on a recursive interface
-    /// (`interface Node { next: Node? }`), which rewriting field by field does
-    /// not, the wrap is one level and the propagation happens at use.
-    ///
-    /// Only types that can carry mutable state are wrapped. A `readonly i32`
-    /// would be noise in every diagnostic that prints the type, and there is
-    /// nothing behind an `i32` to protect.
     fn deeply_readonly(ty: Type) -> Type {
         match &ty {
-            // Already readonly: wrapping again would nest without adding a
-            // guarantee, and every rendering of the type would show it.
             Type::Readonly(_) => ty,
             Type::Named(_)
             | Type::Object(_)
@@ -702,7 +647,6 @@ impl GenericDefs {
         }
     }
 
-    /// `Pick<T, K>` keeps the keys in `K`; `Omit<T, K>` removes them.
     fn pick_omit(
         &self,
         name: &str,
@@ -727,11 +671,6 @@ impl GenericDefs {
         Type::Object(ObjectProjection::new(fields, keys, mode).apply())
     }
 
-    /// `Optional<T, K>` makes only the keys in `K` optional.
-    ///
-    /// The one-argument `Optional<T>` constructor remains the spelling of
-    /// `T?`, so this mapped-type form is selected only when two arguments are
-    /// present.
     fn optional_fields(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         debug_assert_eq!(args.len(), 2);
         let Some(fields) = self.object_fields(&args[0], diags) else {
@@ -743,11 +682,6 @@ impl GenericDefs {
         Type::Object(ObjectProjection::new(fields, keys, ObjectProjectionMode::Optional).apply())
     }
 
-    /// Resolves and validates the finite key set shared by object projections.
-    ///
-    /// Keeping this before lowering the projection means every current and
-    /// future projection form reports the same key diagnostics against the
-    /// original source fields.
     fn projection_keys(
         &self,
         name: &str,
@@ -775,7 +709,6 @@ impl GenericDefs {
         Some(keys)
     }
 
-    /// `PickByType<T, Type>` keeps the fields whose type matches `Type`.
     fn pick_by_type(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("PickByType", args, 2, diags) {
             return Type::Unknown;
@@ -791,7 +724,6 @@ impl GenericDefs {
         Type::Object(fields)
     }
 
-    /// `OmitByType<T, Type>` removes the fields whose type matches `Type`.
     fn omit_by_type(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("OmitByType", args, 2, diags) {
             return Type::Unknown;
@@ -807,7 +739,6 @@ impl GenericDefs {
         Type::Object(fields)
     }
 
-    /// `CamelCaseKeys<T>` transforms all `snake_case` field names to `camelCase`.
     fn camel_case_keys(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("CamelCaseKeys", args, 1, diags) {
             return Type::Unknown;
@@ -825,7 +756,6 @@ impl GenericDefs {
         Type::Object(fields)
     }
 
-    /// `SnakeCaseKeys<T>` transforms all `camelCase` field names to `snake_case`.
     fn snake_case_keys(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("SnakeCaseKeys", args, 1, diags) {
             return Type::Unknown;
@@ -843,7 +773,6 @@ impl GenericDefs {
         Type::Object(fields)
     }
 
-    /// `DataOnly<T>` removes all fields whose type is a function.
     fn data_only(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("DataOnly", args, 1, diags) {
             return Type::Unknown;
@@ -863,7 +792,6 @@ impl GenericDefs {
         Type::Object(fields)
     }
 
-    /// `DeepPartial<T>` makes all fields recursively optional up to 5 levels.
     fn deep_partial(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("DeepPartial", args, 1, diags) {
             return Type::Unknown;
@@ -919,7 +847,6 @@ impl GenericDefs {
         }
     }
 
-    /// `Require<T, K>` makes the specified optional fields required.
     fn require_fields(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("Require", args, 2, diags) {
             return Type::Unknown;
@@ -951,9 +878,6 @@ impl GenericDefs {
         Type::Object(fields)
     }
 
-    /// `AtLeastOne<T, K>` makes all specified fields optional but requires at
-    /// least one of them to be present. The check is enforced by the type
-    /// checker at use sites; here we just make the fields optional.
     fn at_least_one(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("AtLeastOne", args, 2, diags) {
             return Type::Unknown;
@@ -988,8 +912,6 @@ impl GenericDefs {
         )
     }
 
-    /// `Record<K, T>` with literal keys becomes an object with those keys, each
-    /// typed `T`. A `string`/open key is left for the runtime map phase.
     fn record(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("Record", args, 2, diags) {
             return Type::Unknown;
@@ -1009,7 +931,6 @@ impl GenericDefs {
                 .collect();
             return Type::Object(fields);
         }
-        // Open-key `Record<string, T>` is a dynamic runtime map (string keys).
         Type::Map(Box::new(args[0].clone()), Box::new(value.clone()))
     }
 
@@ -1043,8 +964,6 @@ impl GenericDefs {
         Type::Unknown
     }
 
-    /// Evaluates `check extends bound ? then : otherwise`, distributing over a
-    /// union `check` (as TypeScript does) and binding `infer` variables.
     fn resolve_conditional(
         &self,
         check: &Type,
@@ -1055,7 +974,6 @@ impl GenericDefs {
         depth: usize,
     ) -> Type {
         let check = self.resolve_depth(check, diags, depth + 1);
-        // Distribute the conditional across each member of a union check.
         if let Type::Union(members) = &check {
             let branches = members
                 .iter()
@@ -1077,7 +995,6 @@ impl GenericDefs {
         diags: &mut Vec<ResolveDiag>,
         depth: usize,
     ) -> Type {
-        // The bound keeps its `infer` variables but resolves everything else.
         let bound = self.resolve_depth(bound, diags, depth + 1);
         let mut bindings = HashMap::new();
         if self.type_extends(check, &bound, &mut bindings) {
@@ -1088,9 +1005,6 @@ impl GenericDefs {
         }
     }
 
-    /// Whether `check` is assignable to `bound`, binding any `infer` variable in
-    /// `bound` to the matching part of `check`. A structural subset sufficient
-    /// for conditional types and the built-in utilities.
     fn type_extends(
         &self,
         check: &Type,
@@ -1122,8 +1036,6 @@ impl GenericDefs {
         }
     }
 
-    /// A structural "extends" for non-inferring bounds: identity, a literal
-    /// extending its primitive, and `never`.
     fn simple_extends(&self, check: &Type, bound: &Type) -> bool {
         if check == bound {
             return true;
@@ -1136,8 +1048,6 @@ impl GenericDefs {
         }
     }
 
-    /// The parameter and return types of a function type, resolving a
-    /// non-generic alias that names one.
     fn as_function(&self, ty: &Type) -> Option<(Vec<Type>, Type)> {
         match ty {
             Type::Function { params, ret } => Some((params.clone(), (**ret).clone())),
@@ -1153,8 +1063,6 @@ impl GenericDefs {
         }
     }
 
-    /// `Exclude<T, U>` removes members of the union `T` assignable to `U`;
-    /// `Extract<T, U>` keeps them.
     fn exclude_extract(
         &self,
         name: &str,
@@ -1179,7 +1087,6 @@ impl GenericDefs {
         union_from(kept)
     }
 
-    /// `ReturnType<T>` where `T` is a function type is its return type.
     fn return_type(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("ReturnType", args, 1, diags) {
             return Type::Unknown;
@@ -1190,8 +1097,6 @@ impl GenericDefs {
         }
     }
 
-    /// `Parameters<T>` where `T` is a function type is the tuple of its
-    /// parameter types.
     fn parameters(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
         if !self.check_utility_arity("Parameters", args, 1, diags) {
             return Type::Unknown;
@@ -1259,10 +1164,6 @@ impl GenericDefs {
         Type::Union(variants)
     }
 
-    /// The inheritance-merged fields of a named interface (own fields plus every
-    /// supertype's), or `None` if `name` is not a (non-generic) interface.
-    /// Whether interface `name` inherits from `base`, directly or through its
-    /// supertypes.
     pub fn interface_extends(&self, name: &str, base: &str) -> bool {
         fn walk(defs: &GenericDefs, name: &str, base: &str, depth: usize) -> bool {
             if depth > 64 {
@@ -1281,7 +1182,6 @@ impl GenericDefs {
 
     pub fn interface_fields(&self, name: &str, diags: &mut Vec<ResolveDiag>) -> Option<Vec<Field>> {
         let def = self.interfaces.get(name)?;
-        // A generic interface cannot be referenced by name without arguments.
         if !def.type_params.is_empty() {
             return None;
         }
@@ -1290,8 +1190,6 @@ impl GenericDefs {
         Some(fields)
     }
 
-    /// Appends `def`'s fields (substituted with `map`) and its supertypes' fields
-    /// into `out`, detecting conflicts. Supertypes are resolved recursively.
     fn collect_fields_of(
         &self,
         def: &InterfaceDef,
@@ -1312,8 +1210,6 @@ impl GenericDefs {
             let resolved = self.resolve_depth(&substitute(supertype, map), diags, depth + 1);
             let super_fields = match &resolved {
                 Type::Object(fields) => fields.clone(),
-                // `Error` is built in rather than declared, so its fields come
-                // from the same table the checker registers it from.
                 Type::Named(name) => self.interface_fields(name, diags).unwrap_or_else(|| {
                     crate::async_types::error_interfaces()
                         .remove(name.as_str())
@@ -1347,18 +1243,12 @@ impl GenericDefs {
     }
 }
 
-/// The field modifier applied by `Partial`/`Required`/`Readonly`.
 enum Modifier {
     Optional,
     Required,
     Readonly,
 }
 
-/// The canonical structural projection used by object utility types.
-///
-/// The projection owns the source fields and normalizes keys into a set, so
-/// `Pick`, `Omit`, `Partial`, and the future selective `Optional<T, K>` all
-/// preserve declaration order and handle duplicate keys identically.
 struct ObjectProjection {
     source_fields: Vec<Field>,
     keys: HashSet<String>,
@@ -1417,10 +1307,6 @@ impl ObjectProjection {
     }
 }
 
-/// Applies a normalized object projection while preserving source field order.
-///
-/// The type resolver and type checker share this operation so type utility
-/// aliases and object instance methods always expose the same projected shape.
 pub(crate) fn project_object_fields(
     source_fields: Vec<Field>,
     keys: impl IntoIterator<Item = String>,
@@ -1429,9 +1315,6 @@ pub(crate) fn project_object_fields(
     ObjectProjection::new(source_fields, keys, mode).apply()
 }
 
-/// The literal string keys of a key type: a single `"a"`, a union `"a" | "b"`,
-/// or `never` as the empty set.
-/// `None` when any member is not a string literal (e.g. `string`).
 fn literal_key_names(ty: &Type) -> Option<Vec<String>> {
     fn one(ty: &Type) -> Option<String> {
         match ty {
@@ -1452,8 +1335,6 @@ fn literal_key_names(ty: &Type) -> Option<Vec<String>> {
     }
 }
 
-/// Resolves well-known named type aliases to their canonical forms.
-/// `bool` -> `Type::Bool`, `string` -> `Type::Str`, etc.
 fn resolve_named_type_alias(ty: &Type) -> Type {
     match ty {
         Type::Named(name) => match name.as_str() {
@@ -1470,7 +1351,6 @@ fn resolve_named_type_alias(ty: &Type) -> Type {
     }
 }
 
-/// Structural type equality used by `PickByType`/`OmitByType`.
 fn type_matches(a: &Type, b: &Type) -> bool {
     let a = resolve_named_type_alias(a);
     let b = resolve_named_type_alias(b);
@@ -1535,7 +1415,6 @@ fn type_matches(a: &Type, b: &Type) -> bool {
     }
 }
 
-/// Converts a `snake_case` name to `camelCase`.
 fn snake_to_camel(name: &str) -> String {
     let mut result = String::with_capacity(name.len());
     let mut capitalize_next = false;
@@ -1552,7 +1431,6 @@ fn snake_to_camel(name: &str) -> String {
     result
 }
 
-/// Converts a `camelCase` name to `snake_case`.
 fn camel_to_snake(name: &str) -> String {
     let mut result = String::with_capacity(name.len() + 4);
     for ch in name.chars() {
@@ -1568,7 +1446,6 @@ fn camel_to_snake(name: &str) -> String {
     result
 }
 
-/// The underlying primitive of a literal expression (`"x"` → `string`).
 fn literal_underlying(lit: &Expr) -> Option<Type> {
     match lit.kind() {
         ExprKind::StrLit(_) => Some(Type::Str),
@@ -1579,8 +1456,6 @@ fn literal_underlying(lit: &Expr) -> Option<Type> {
     }
 }
 
-/// Builds a union from `members`, flattening nested unions, dropping `never`,
-/// and de-duplicating; collapses to a single type or `never` when possible.
 fn union_from(members: Vec<Type>) -> Type {
     let mut result: Vec<Type> = Vec::new();
     let push = |ty: Type, result: &mut Vec<Type>| {
@@ -1601,7 +1476,6 @@ fn union_from(members: Vec<Type>) -> Type {
     }
 }
 
-/// Binds type parameters to arguments positionally.
 fn bind(type_params: &[TypeParam], args: &[Type]) -> HashMap<String, Type> {
     type_params
         .iter()
@@ -1610,9 +1484,6 @@ fn bind(type_params: &[TypeParam], args: &[Type]) -> HashMap<String, Type> {
         .collect()
 }
 
-/// Adds `field` to `out`, or reports a conflict when an incompatible field with
-/// the same name already exists. A later (own) field overrides an inherited one
-/// with an identical type.
 fn merge_field(out: &mut Vec<Field>, field: Field, diags: &mut Vec<ResolveDiag>) {
     if let Some(existing) = out.iter_mut().find(|f| f.name == field.name) {
         if existing.ty != field.ty {
@@ -1631,15 +1502,11 @@ fn merge_field(out: &mut Vec<Field>, field: Field, diags: &mut Vec<ResolveDiag>)
     }
 }
 
-/// Substitutes generic parameters (`Type::Generic(name)`) with their bound types.
 pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
     if map.is_empty() {
         return ty.clone();
     }
     match ty {
-        // Generic parameters and `infer` variables are substituted the same way;
-        // a `Named` reference is only replaced when it is a bound name (an
-        // inference variable used in the true branch, e.g. `? R`).
         Type::Generic(name) | Type::Named(name) | Type::InferVar(name) => {
             map.get(name).cloned().unwrap_or_else(|| ty.clone())
         }
@@ -1720,9 +1587,6 @@ fn contains_optional(ty: &Type) -> bool {
     }
 }
 
-/// Resolves a program while preserving aliases introduced by native imports.
-/// Imported declarations are not AST items, so generic aliases need to be
-/// registered explicitly before the normalization pass.
 pub fn normalize_program_with_imports(
     program: &mut Program,
     imported_aliases: &HashMap<String, Type>,
@@ -1736,9 +1600,6 @@ pub fn normalize_program_with_imports(
     normalize_program_with(program, &defs)
 }
 
-/// [`normalize_program`] for the code generator: the same rewrite, and every
-/// `unknown` in an annotation additionally becomes the tagged union it is
-/// represented by at run time (see [`crate::typeof_category`]).
 pub fn normalize_program_for_backend(program: &mut Program) -> Vec<ResolveDiag> {
     let mut defs = GenericDefs::collect(program);
     defs.lower_unknown = true;
@@ -1760,11 +1621,6 @@ fn resolve_in_place(ty: &mut Type, defs: &GenericDefs, diags: &mut Vec<ResolveDi
     }
 }
 
-/// Replaces every `unknown` inside `ty` with its run-time union.
-///
-/// A union that mentions `unknown` becomes that union outright: every value it
-/// can hold is already one of the lowered variants, and keeping the others as
-/// siblings would give one value two tags.
 fn lower_unknown(ty: &mut Type) {
     match ty {
         Type::Unknown => *ty = Type::Union(crate::typeof_category::unknown_runtime_variants()),
@@ -1969,7 +1825,6 @@ fn normalize_item(item: &mut Item, defs: &GenericDefs, diags: &mut Vec<ResolveDi
 }
 
 fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
-    // Rewriting in place keeps the node's span: only the kind changes.
     match &mut stmt.kind {
         StmtKind::VarDecl { ty, value, .. } => {
             resolve_in_place(ty, defs, diags);
@@ -2077,7 +1932,6 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
 }
 
 fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDiag>) {
-    // Rewriting in place keeps the node's span: only the kind changes.
     match &mut expr.kind {
         ExprKind::TypeAssert { value, ty } => {
             resolve_in_place(ty, defs, diags);
@@ -2275,18 +2129,6 @@ mod tests {
         resolved
     }
 
-    /// `Readonly<T>` must reach past the first level.
-    ///
-    /// It used to set each field's `readonly` flag and leave the field's *type*
-    /// alone, which made it shallow like TypeScript's: assigning to `c.host`
-    /// was rejected and assigning to `c.inner.port` was accepted, with no
-    /// diagnostic at all. For a type whose entire purpose is refusing a
-    /// mutation, refusing only the outermost one is the worst way to fail.
-    ///
-    /// The fixture needs fields that can *carry* mutable state, a nested
-    /// interface and an array. An earlier version of this test asserted over a
-    /// fixture of `string` and `i32` fields and passed with the fix reverted,
-    /// which is to say it asserted nothing.
     #[test]
     fn readonly_reaches_past_the_first_level() {
         let (defs, _) = defs(
@@ -2318,9 +2160,6 @@ mod tests {
             Type::Readonly(Box::new(Type::Array(Box::new(Type::Str)))),
             "an array field must become a readonly array, so `push` is refused"
         );
-        // A primitive is left alone on purpose: there is nothing behind an
-        // `i32` to protect, and `readonly i32` would be noise in every
-        // diagnostic that prints the type.
         assert_eq!(field_type("name"), Type::Str);
     }
 
@@ -2334,7 +2173,6 @@ mod tests {
     #[test]
     fn resolves_generic_alias_and_interface_application() {
         let (defs, _) = defs("type Pair<A, B> = [A, B];\ninterface Box<T> { value: T; }");
-        // Pair<i32, string> -> [i32, string]
         let pair = Type::Apply {
             name: "Pair".into(),
             args: vec![Type::I32, Type::Str],
@@ -2343,7 +2181,6 @@ mod tests {
             resolve_ok(&defs, &pair),
             Type::Tuple(vec![Type::I32, Type::Str])
         );
-        // Box<string> -> { value: string }
         let boxed = Type::Apply {
             name: "Box".into(),
             args: vec![Type::Str],
@@ -2442,7 +2279,6 @@ mod tests {
              interface B { x: string; }\n\
              interface C extends A, B {}",
         );
-        // Wrong arity.
         let mut diags = Vec::new();
         defs.resolve(
             &Type::Apply {
@@ -2452,7 +2288,6 @@ mod tests {
             &mut diags,
         );
         assert!(diags.iter().any(|d| d.code == "E3200"));
-        // Unknown generic.
         let mut diags = Vec::new();
         defs.resolve(
             &Type::Apply {
@@ -2462,7 +2297,6 @@ mod tests {
             &mut diags,
         );
         assert!(diags.iter().any(|d| d.code == "E3202"));
-        // Field conflict across inheritance (A.x: i32 vs B.x: string).
         let mut diags = Vec::new();
         defs.interface_fields("C", &mut diags);
         assert!(diags.iter().any(|d| d.code == "E3204"));
@@ -2478,22 +2312,18 @@ mod tests {
         let user = || Type::Named("User".into());
         let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
 
-        // Partial<User> -> all fields optional.
         let Type::Object(fields) = resolve_ok(&defs, &apply("Partial", vec![user()])) else {
             panic!()
         };
         assert!(fields.iter().all(|f| f.optional));
-        // Required<User> -> no optional fields.
         let Type::Object(fields) = resolve_ok(&defs, &apply("Required", vec![user()])) else {
             panic!()
         };
         assert!(fields.iter().all(|f| !f.optional));
-        // Readonly<User> -> all readonly.
         let Type::Object(fields) = resolve_ok(&defs, &apply("Readonly", vec![user()])) else {
             panic!()
         };
         assert!(fields.iter().all(|f| f.readonly));
-        // Pick<User, "name"> -> only name.
         let Type::Object(fields) = resolve_ok(&defs, &apply("Pick", vec![user(), lit("name")]))
         else {
             panic!()
@@ -2502,7 +2332,6 @@ mod tests {
             fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             ["name"]
         );
-        // Omit<User, "age"> -> only name.
         let Type::Object(fields) = resolve_ok(&defs, &apply("Omit", vec![user(), lit("age")]))
         else {
             panic!()
@@ -2511,7 +2340,6 @@ mod tests {
             fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             ["name"]
         );
-        // Optional<User, "name"> -> only name becomes optional.
         let Type::Object(fields) = resolve_ok(&defs, &apply("Optional", vec![user(), lit("name")]))
         else {
             panic!()
@@ -2523,7 +2351,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("name", true), ("age", true)]
         );
-        // Optional<User, never> -> preserve the source fields unchanged.
         let Type::Object(fields) = resolve_ok(&defs, &apply("Optional", vec![user(), Type::Never]))
         else {
             panic!()
@@ -2535,7 +2362,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("name", false), ("age", true)]
         );
-        // Record<"a" | "b", i32> -> { a: i32; b: i32 }.
         let keys = Type::Union(vec![lit("a"), lit("b")]);
         let Type::Object(fields) = resolve_ok(&defs, &apply("Record", vec![keys, Type::I32]))
         else {
@@ -2622,7 +2448,6 @@ mod tests {
             name: name.into(),
             args,
         };
-        // Record<string, i32> is a dynamic map, not a struct.
         let resolved = resolve_ok(&defs, &apply("Record", vec![Type::Str, Type::I32]));
         assert_eq!(
             resolved,
@@ -2638,22 +2463,18 @@ mod tests {
             args,
         };
         let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
-        // Pick of an unknown key.
         let mut diags = Vec::new();
         defs.resolve(
             &apply("Pick", vec![Type::Named("User".into()), lit("missing")]),
             &mut diags,
         );
         assert!(diags.iter().any(|d| d.code == "E3212"));
-        // Partial of a non-object.
         let mut diags = Vec::new();
         defs.resolve(&apply("Partial", vec![Type::I32]), &mut diags);
         assert!(diags.iter().any(|d| d.code == "E3211"));
-        // Selective Optional of a non-object.
         let mut diags = Vec::new();
         defs.resolve(&apply("Optional", vec![Type::I32, lit("name")]), &mut diags);
         assert!(diags.iter().any(|d| d.code == "E3211"));
-        // Optional accepts one legacy argument or two projection arguments.
         let mut diags = Vec::new();
         defs.resolve(
             &apply(
@@ -2677,7 +2498,6 @@ mod tests {
         let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
         let fn_alias = || Type::Named("Fn".into());
 
-        // ReturnType<Fn> -> string; Parameters<Fn> -> [i32].
         assert_eq!(
             resolve_ok(&defs, &apply("ReturnType", vec![fn_alias()])),
             Type::Str
@@ -2687,13 +2507,11 @@ mod tests {
             Type::Tuple(vec![Type::I32])
         );
 
-        // User conditional with `infer` (same shape as ReturnType).
         assert_eq!(
             resolve_ok(&defs, &apply("Ret", vec![fn_alias()])),
             Type::Str
         );
 
-        // Exclude / Extract over a literal union.
         let abc = Type::Union(vec![lit("a"), lit("b"), lit("c")]);
         assert_eq!(
             resolve_ok(&defs, &apply("Exclude", vec![abc.clone(), lit("b")])),
@@ -2707,8 +2525,6 @@ mod tests {
             lit("b")
         );
 
-        // A conditional distributes over a union check.
-        // `("a" | "b") extends string ? 1 : 0` -> 1 (both are strings).
         let cond = Type::Conditional {
             check: Box::new(Type::Union(vec![lit("a"), lit("b")])),
             bound: Box::new(Type::Str),
@@ -2724,7 +2540,6 @@ mod tests {
     #[test]
     fn resolves_native_algorithm_type_annotations() {
         let (defs, _) = defs("");
-        // Generic `tyrus:algorithm` collections written with type arguments.
         assert_eq!(
             resolve_ok(
                 &defs,
@@ -2785,7 +2600,6 @@ mod tests {
             ),
             Type::Treap(Box::new(Type::I32))
         );
-        // Non-generic collections are written with their bare name.
         assert_eq!(
             resolve_ok(&defs, &Type::Named("FenwickTree".into())),
             Type::FenwickTree
@@ -2806,8 +2620,6 @@ mod tests {
             resolve_ok(&defs, &Type::Named("BitSet".into())),
             Type::BitSet
         );
-        // `UnionFind` defaults its element type to `usize`, matching the
-        // constructor when no type argument is given.
         assert_eq!(
             resolve_ok(&defs, &Type::Named("UnionFind".into())),
             Type::UnionFind(Box::new(Type::Usize))
@@ -2823,7 +2635,6 @@ mod tests {
         };
         let user = || Type::Named("User".into());
 
-        // PickByType<User, string> -> only string fields.
         let Type::Object(fields) = resolve_ok(&d, &apply("PickByType", vec![user(), Type::Str]))
         else {
             panic!()
@@ -2832,7 +2643,6 @@ mod tests {
             fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             ["name", "email"]
         );
-        // OmitByType<User, string> -> non-string fields.
         let Type::Object(fields) = resolve_ok(&d, &apply("OmitByType", vec![user(), Type::Str]))
         else {
             panic!()
@@ -2841,7 +2651,6 @@ mod tests {
             fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             ["id", "active"]
         );
-        // PickByType<User, i32> -> only i32 fields.
         let Type::Object(fields) = resolve_ok(&d, &apply("PickByType", vec![user(), Type::I32]))
         else {
             panic!()
@@ -2850,7 +2659,6 @@ mod tests {
             fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             ["id"]
         );
-        // PickByType<User, bool> -> only bool fields.
         let Type::Object(fields) = resolve_ok(&d, &apply("PickByType", vec![user(), Type::Bool]))
         else {
             panic!()
@@ -2870,7 +2678,6 @@ mod tests {
         };
         let api = || Type::Named("Api".into());
 
-        // CamelCaseKeys<Api> -> userId, firstName, isActive.
         let Type::Object(fields) = resolve_ok(&d1, &apply("CamelCaseKeys", vec![api()])) else {
             panic!()
         };
@@ -2878,7 +2685,6 @@ mod tests {
             fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
             ["userId", "firstName", "isActive"]
         );
-        // SnakeCaseKeys with camelCase input.
         let (d2, _) = defs("interface Internal { userId: i32; firstName: string; }");
         let internal = || Type::Named("Internal".into());
         let Type::Object(fields) = resolve_ok(&d2, &apply("SnakeCaseKeys", vec![internal()]))
@@ -2902,7 +2708,6 @@ mod tests {
         };
         let service = || Type::Named("Service".into());
 
-        // DataOnly<Service> -> only non-function fields.
         let Type::Object(fields) = resolve_ok(&d, &apply("DataOnly", vec![service()])) else {
             panic!()
         };
@@ -2922,7 +2727,6 @@ mod tests {
         };
         let config = || Type::Named("Config".into());
 
-        // DeepPartial<Config> -> all fields optional recursively.
         let Type::Object(fields) = resolve_ok(&defs, &apply("DeepPartial", vec![config()])) else {
             panic!()
         };
@@ -2964,7 +2768,6 @@ mod tests {
         let client = || Type::Named("Client".into());
         let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
 
-        // Require<Client, "email"> -> email becomes required.
         let Type::Object(fields) =
             resolve_ok(&defs, &apply("Require", vec![client(), lit("email")]))
         else {
@@ -2972,7 +2775,6 @@ mod tests {
         };
         let email_field = fields.iter().find(|f| f.name == "email").unwrap();
         assert!(!email_field.optional);
-        // phone remains optional.
         let phone_field = fields.iter().find(|f| f.name == "phone").unwrap();
         assert!(phone_field.optional);
     }
@@ -2987,7 +2789,6 @@ mod tests {
         let form = || Type::Named("Form".into());
         let lit = |s: &str| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(s.into()))));
 
-        // AtLeastOne is a union: each member requires one selected field.
         let keys = Type::Union(vec![lit("email"), lit("phone")]);
         let Type::Union(variants) = resolve_ok(&defs, &apply("AtLeastOne", vec![form(), keys]))
         else {

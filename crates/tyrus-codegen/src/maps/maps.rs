@@ -1,8 +1,3 @@
-//! Code generation for dynamic maps (`Record<string, T>`, `Map<K, V>`) and sets
-//! (`Set<T>`). Both are opaque runtime handles: a value is stored as raw bytes,
-//! and a key is passed by a slot pointer whose interpretation (string content or
-//! raw bytes) the runtime picks from a `kind` flag.
-
 use super::*;
 use tyrus_core::ast::ExprKind;
 
@@ -11,13 +6,6 @@ impl<'ctx> Codegen<'ctx> {
         self.context.ptr_type(inkwell::AddressSpace::default())
     }
 
-    /// Byte size of `ty`'s native representation, as a `usize`.
-    ///
-    /// `size_of` always yields an `i64`, but the runtime takes these as `usize`,
-    /// 32-bit on `wasm32`. Narrowing here rather than at each call site is
-    /// what keeps `Map` and `Set` from emitting a call whose argument is wider
-    /// than the parameter, which LLVM rejects outright: `Set` did not compile
-    /// for wasm at all.
     pub(super) fn type_size(&self, ty: &Type) -> Result<IntValue<'ctx>, String> {
         self.llvm_type(ty)
             .size_of()
@@ -25,8 +13,6 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or_else(|| format!("error: collection element type `{ty}` has no native size"))
     }
 
-    /// Runtime `kind` for a key/element type: 1 hashes string content, 2/3
-    /// hash canonical f32/f64 values, and 0 hashes other values by bytes.
     fn collection_kind(&self, ty: &Type) -> IntValue<'ctx> {
         let kind = match transparent_codegen_type(ty) {
             Type::Str => 1,
@@ -37,8 +23,6 @@ impl<'ctx> Codegen<'ctx> {
         self.context.i32_type().const_int(kind, false)
     }
 
-    /// Stores a key/value into a fresh stack slot and returns the slot pointer,
-    /// which is how the runtime receives keys and values.
     pub(super) fn emit_value_slot(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -65,8 +49,6 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
     }
-
-    // ── Map ────────────────────────────────────────────────────────────────────
 
     pub(super) fn emit_map_new(
         &mut self,
@@ -96,8 +78,6 @@ impl<'ctx> Codegen<'ctx> {
             .into_pointer_value())
     }
 
-    /// A `Record<string, T>` literal: a fresh string-keyed map plus one insert
-    /// per entry.
     pub(super) fn emit_map_literal(
         &mut self,
         values: &[(String, Expr)],
@@ -105,16 +85,9 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let handle = self.emit_map_new(&Type::Str, value_ty)?;
         for (key, value) in values {
-            // A record literal's key is a `string` value, the same as any
-            // other key the program could write.
             let key = self.const_string_named(key, "map_key");
             self.emit_map_store(handle, key.into(), &Type::Str, value, value_ty)?;
         }
-        // Unlike `Map()`, whose own dispatch site already claims it, a
-        // `Record<string, T>` literal (`{ apples: 3 }`) built through this
-        // function was never registered as owned anywhere, it owns a native
-        // hash table exactly the same way, released the same way at scope
-        // exit once claimed, but nothing here ever claimed it.
         self.record_owned_native_result(
             handle.into(),
             Type::Map(Box::new(Type::Str), Box::new(value_ty.clone())),
@@ -122,7 +95,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(handle.into())
     }
 
-    /// `Map<K, V>()` / `Map([[k, v], ...])`.
     pub(super) fn emit_new_map(
         &mut self,
         key_ty: &Type,
@@ -175,8 +147,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
-    /// Stores `map[key] = value`, evaluating the value and reusing an already
-    /// evaluated key slot.
     fn emit_map_store(
         &mut self,
         handle: PointerValue<'ctx>,
@@ -192,7 +162,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// `m[key] = value` from an index-assignment statement.
     pub(super) fn emit_map_insert(
         &mut self,
         handle: PointerValue<'ctx>,
@@ -205,7 +174,6 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_map_store(handle, key_value, key_ty, value, value_ty)
     }
 
-    /// `m[key]` / `m.get(key)` → the runtime's nullable pointer as a `V?` value.
     pub(super) fn emit_map_get(
         &mut self,
         object: &Expr,
@@ -230,8 +198,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.build_call_ptr(size_fn, &[handle.into()], "map_size"))
     }
 
-    /// Calls a runtime `values`-style filler (`tyrus_*_keys`/`_values`) and loads
-    /// the resulting array of `element_ty`.
     fn emit_collection_array(
         &mut self,
         handle: PointerValue<'ctx>,
@@ -253,7 +219,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
     }
 
-    /// Builds a `[K, V][]` entries array by zipping the map's keys and values.
     fn emit_map_entries(
         &mut self,
         handle: PointerValue<'ctx>,
@@ -371,14 +336,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(cond).unwrap();
 
         self.builder.position_at_end(end);
-        // Each tuple's fields were copied *by value* out of `keys`/`values`
-        // above (`build_load` then `build_insert_value`), so a key or value
-        // that is itself an allocation (a `string` key, say) now has two
-        // pointers to the same one: the slot inside `keys`/`values`, and the
-        // one just copied into a tuple. Only the buffer that held those
-        // pointers belongs to this function, the pointers themselves moved
-        // into the tuples, so this frees the buffers alone, never an
-        // element, which would double-free what a tuple now aliases.
         self.emit_owned_native_buffer_free(keys.into());
         self.emit_owned_native_buffer_free(values.into());
         let array_type = self.llvm_type(&Type::Array(Box::new(tuple_ty)));
@@ -401,7 +358,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(array.into())
     }
 
-    /// `m.set/get/has/delete/keys/values/entries/forEach`.
     pub(super) fn emit_map_method(
         &mut self,
         object: &Expr,
@@ -454,9 +410,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Implements `getOrInsert` without evaluating its fallback on a hit.
-    /// The key is materialized before branching so it is evaluated exactly once;
-    /// only the missing branch evaluates, stores, and returns the fallback.
     fn emit_map_get_or_insert(
         &mut self,
         handle: PointerValue<'ctx>,
@@ -534,9 +487,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(phi.as_basic_value())
     }
 
-    // ── Set ────────────────────────────────────────────────────────────────────
-
-    /// `Set<T>()` / `Set([...])`.
     pub(super) fn emit_new_set(
         &mut self,
         element_ty: &Type,
@@ -590,7 +540,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.build_call_ptr(size_fn, &[handle.into()], "set_size"))
     }
 
-    /// `s.add/has/delete/values`.
     pub(super) fn emit_set_method(
         &mut self,
         object: &Expr,
@@ -626,8 +575,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Materializes the array a `for...of` iterates for a set (its values) or a
-    /// map (its `[K, V]` entries), returning the array value and element type.
     pub(super) fn emit_collection_iterable(
         &mut self,
         object: &Expr,

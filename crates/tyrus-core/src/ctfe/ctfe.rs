@@ -1,11 +1,3 @@
-//! Deterministic compile-time evaluation for Tyrus expressions.
-//!
-//! The evaluator operates on the typed source AST and records values by the
-//! stable span of each `comptime(...)` wrapper. It never executes generated
-//! code and never mutates the source AST. Consumers that need executable input
-//! call [`apply_evaluations`] to build a normalized projection with ordinary
-//! literals.
-
 use crate::ast::{
     place_root_ident, resolve_enum, AssignOp, BinOp, DecimalLiteral, DestructureBinding, Expr,
     ExprKind, Field, FloatLiteral, FormatSpec, Item, Param, ParamPattern, Program, ResolvedEnum,
@@ -24,7 +16,6 @@ pub const DEFAULT_CALL_DEPTH_LIMIT: usize = 256;
 pub const DEFAULT_VALUE_ELEMENT_LIMIT: usize = 65_536;
 pub const DEFAULT_VALUE_BYTE_LIMIT: usize = 16 * 1024 * 1024;
 
-/// A value that is independent of LLVM, addresses and runtime ownership.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConstValue {
     Bool(bool),
@@ -54,9 +45,6 @@ pub enum ConstValue {
         value: Box<ConstValue>,
     },
 }
-
-// Structured values are owned trees. CTFE has no references, pointer identity or escaping aliases,
-// so local mutation can replace a subtree directly and does not require a temporary heap arena.
 
 impl ConstValue {
     fn materialized_expr(&self, span: Span) -> Expr {
@@ -700,7 +688,6 @@ impl<'a> Evaluator<'a> {
         count: &Expr,
         span: Span,
     ) -> Result<ConstValue, EvalError> {
-        // Evaluate the count to get the number of repetitions
         let count_val = self.eval_expr(count)?;
         let count_num = match &count_val {
             ConstValue::Int { value, .. } => usize::try_from(*value).ok(),
@@ -716,9 +703,7 @@ impl<'a> Evaluator<'a> {
                 "use a positive count within the compile-time value limit",
             )
         })?;
-        // Evaluate the value once
         let element = self.eval_expr(value)?;
-        // Create array with repeated elements
         let result = vec![element; count_num];
         let value = ConstValue::Array(result);
         self.ensure_materializable(&value, span)?;
@@ -2477,7 +2462,6 @@ impl ConstValueExt for ConstValue {
     }
 }
 
-/// Evaluate every independent wrapper with its own deterministic budget.
 pub fn evaluate(program: &Program, facts: &ComptimeFacts) -> CtfeResult {
     evaluate_with_limits(program, facts, EvaluationLimits::default())
 }
@@ -2516,8 +2500,6 @@ pub(crate) fn evaluate_with_limits(
     result
 }
 
-/// Apply evaluated values to a cloned or codegen-bound AST while preserving the
-/// wrapper span as the provenance of every synthesized literal.
 pub fn apply_evaluations(program: &mut Program, evaluations: &[ComptimeEvaluation]) {
     let values = evaluations
         .iter()

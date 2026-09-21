@@ -8,22 +8,10 @@ use crate::config::{Config, PipelineChainLayout};
 
 pub struct Printer {
     pub config: Config,
-    /// The original source text, kept only to let `print_item` tell whether a
-    /// `Item::FnDecl` was written as `function name() {}` or as `const name =
-    /// () => {}` -- the parser normalizes both into the same AST node, so that
-    /// distinction has to be recovered from the source itself, at the item's
-    /// span, rather than from the AST.
     source: String,
     buf: String,
     indent: usize,
     line_len: usize,
-    /// Whether a `const` with a `readonly` annotation may be written back with
-    /// the `readonly const` keyword spelling.
-    ///
-    /// The two spellings are the same declaration, so the formatter picks one.
-    /// The exception is a `for` initializer, which the grammar only admits as
-    /// `const`/`let`, writing the keyword form there would produce a file that
-    /// no longer parses.
     readonly_keyword_allowed: bool,
     source_block_brace_newlines: VecDeque<bool>,
     source_continuation_newlines: VecDeque<bool>,
@@ -50,10 +38,6 @@ impl Printer {
         }
     }
 
-    /// Whether the `Item::FnDecl` at `span` was written with the `function`
-    /// keyword (`function name() {}`, `async function name() {}`) rather than
-    /// as a `const`/`let` bound to an arrow function. Falls back to `false`
-    /// for a synthesized span, which has no source text to inspect.
     fn fn_decl_written_as_function_keyword(&self, span: Span) -> bool {
         if span == Span::DUMMY {
             return false;
@@ -125,9 +109,6 @@ impl Printer {
         .then_some(source.to_string())
     }
 
-    /// Separator between a closing `}` and a continuation keyword (`else`,
-    /// `catch`, `finally`, `while`). Same-line keeps it inline (`} else`);
-    /// next-line drops the keyword to its own line.
     fn brace_keyword_sep(&mut self) {
         match self.config.brace_style {
             crate::config::BraceStyle::Off => {
@@ -145,8 +126,6 @@ impl Printer {
             crate::config::BraceStyle::NextLine => self.newline(),
         }
     }
-
-    // ── Program ───────────────────────────────────────────────────────────────
 
     pub fn print_program(&mut self, program: &Program) {
         let mut first = true;
@@ -180,17 +159,12 @@ impl Printer {
             if !first {
                 self.newline();
             }
-            // Computed after the newline so `line_len` reflects the item's
-            // start column (object/array initializers need it to decide
-            // whether they will expand to multiple lines).
             let curr_block = self.is_block_item(item);
             if !first && self.config.blank_lines_around_blocks && (curr_block || prev_block) {
                 self.newline();
             }
             first = false;
             prev_block = curr_block;
-            // Only an `export` written on the declaration is reprinted here;
-            // separate clauses keep their own form and are emitted below.
             let item_name = match item {
                 Item::FnDecl { name, .. }
                 | Item::InterfaceDecl { name, .. }
@@ -224,11 +198,7 @@ impl Printer {
         }
     }
 
-    // ── Import ─────────────────────────────────────────────────────────────────
-
     fn print_import(&mut self, import: &ImportDecl) {
-        // The default and namespace bindings sit outside the braces, so they
-        // are emitted first and never take part in the wrapping decision.
         let default_local = import
             .specifiers
             .iter()
@@ -329,13 +299,7 @@ impl Printer {
         }
     }
 
-    /// `export { a, b as c };`, `export { a } from "./m";` and
-    /// `export * from "./m";` are not attached to any item, so they are
-    /// emitted together after the declarations, in source order.
     fn print_export_clauses(&mut self, program: &Program) {
-        // Consecutive clauses over the same source merge back into one list,
-        // which is what makes `export { a }; export { b };` round-trip as the
-        // single `export { a, b };` an author would have written.
         enum Clause {
             List {
                 source: Option<String>,
@@ -348,8 +312,6 @@ impl Printer {
         for export in &program.exports {
             let (source, entry) = match export {
                 ExportDecl::Named { inline: true, .. } => continue,
-                // `export { x as default }` and `export default x` mean the
-                // same thing; the dedicated syntax is the canonical form.
                 ExportDecl::Named {
                     exported, local, ..
                 } if exported == DEFAULT_EXPORT => {
@@ -438,8 +400,6 @@ impl Printer {
         let commas = 2 * import.specifiers.len().saturating_sub(1);
         21 + import.source.len() + specs_len + commas
     }
-
-    // ── Items ─────────────────────────────────────────────────────────────────
 
     fn print_item(&mut self, item: &Item, exported: bool, default_export: bool) {
         if exported {
@@ -544,11 +504,6 @@ impl Printer {
                 body,
                 span,
             } => {
-                // `prefer_arrow_function: false` (the default) leaves each
-                // declaration in whichever form it was written, so a file
-                // can freely mix `function` declarations and arrow-bound
-                // `const`s -- `true` forces every declaration to the arrow
-                // form regardless of how it was written.
                 let as_arrow = self.config.prefer_arrow_function
                     || !self.fn_decl_written_as_function_keyword(*span);
                 if as_arrow {
@@ -711,8 +666,6 @@ impl Printer {
         self.newline_dedent();
         self.push("}");
     }
-
-    // ── Type ──────────────────────────────────────────────────────────────────
 
     fn print_type(&mut self, ty: &Type) {
         match ty {
@@ -1149,12 +1102,6 @@ impl Printer {
         self.push(")");
     }
 
-    // ── Statements ────────────────────────────────────────────────────────────
-
-    /// Whether an object/array initializer would expand to multiple lines when
-    /// printed after a prefix of `prefix_len` characters (e.g. `const x = `).
-    /// Temporarily advances `line_len` past the prefix so the expansion check
-    /// sees the initializer's real start column, then restores it.
     fn value_renders_multiline(&mut self, value: &Expr, prefix_len: usize) -> bool {
         let saved = self.line_len;
         self.line_len += prefix_len;
@@ -1167,8 +1114,6 @@ impl Printer {
         result
     }
 
-    // ── Body printer with blank_lines_around_blocks support ──
-
     fn print_body(&mut self, stmts: &[Stmt]) {
         if stmts.is_empty() {
             return;
@@ -1178,8 +1123,6 @@ impl Printer {
             self.newline();
 
             if self.config.blank_lines_around_blocks && i > 0 {
-                // Computed after the newline so `line_len` reflects each
-                // statement's start column.
                 let prev_is_block = self.is_block_stmt(&stmts[i - 1]);
                 let curr_is_block = self.is_block_stmt(stmt);
                 if prev_is_block || curr_is_block {
@@ -1234,8 +1177,6 @@ impl Printer {
             }
         }
     }
-
-    // ── Expressions ───────────────────────────────────────────────────────────
 
     fn print_pipeline(&mut self, left: &Expr, right: &Expr) {
         let mut parts = Vec::new();
@@ -1382,11 +1323,6 @@ impl Printer {
         }
     }
 
-    /// `a < b < c`: prints each term with the same operator spacing
-    /// `print_binop` uses, but flat rather than nested, since a chain of 3+
-    /// terms is one node, not right- or left-nested `BinOp`s. Kept simple
-    /// (no multi-line wrap for an overlong chain, unlike `print_binop`) --
-    /// chains are short in every example this sugar exists for.
     fn print_chained_comparison(&mut self, terms: &[Expr], ops: &[BinOp]) {
         const CHAIN_PREC: u8 = 7;
         let first_paren = needs_parens_left(&terms[0], CHAIN_PREC);
@@ -1479,10 +1415,6 @@ fn is_right_assoc(op: &BinOp) -> bool {
 fn expr_precedence(expr: &Expr) -> Option<u8> {
     match expr.kind() {
         ExprKind::BinOp { op, .. } => Some(binop_precedence(op)),
-        // Same tier as `==`/`!=` (the lower of the two precedence levels a
-        // chain can span, since it may mix `==` with the relational
-        // operators): parenthesizing on that boundary is always safe, if
-        // occasionally one pair of parens more than strictly necessary.
         ExprKind::ChainedComparison { .. } => Some(7),
         _ => None,
     }
@@ -1597,7 +1529,6 @@ fn expr_inline_len(expr: &Expr) -> usize {
             2 + inner + commas + 2
         }
         ExprKind::ArrayRepeat { value, count } => {
-            // [value; count] = 1 + value_len + 2 + count_len + 1
             1 + expr_inline_len(value) + 2 + expr_inline_len(count) + 1
         }
         ExprKind::Ident(s) => s.len(),
@@ -1617,10 +1548,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
             let ops_len: usize = ops.iter().map(|op| binop_str(op).len() + 2).sum();
             terms_len + ops_len
         }
-        ExprKind::Pipeline { left, right } => {
-            // ` |> ` is four characters.
-            expr_inline_len(left) + 4 + expr_inline_len(right)
-        }
+        ExprKind::Pipeline { left, right } => expr_inline_len(left) + 4 + expr_inline_len(right),
         ExprKind::Not(inner) => 1 + expr_inline_len(inner),
         ExprKind::Neg(inner) => 1 + expr_inline_len(inner),
         ExprKind::BitNot(inner) => 1 + expr_inline_len(inner),
@@ -1808,7 +1736,7 @@ fn type_inline_len(ty: &Type) -> usize {
                 + type_inline_len(bound)
                 + type_inline_len(then)
                 + type_inline_len(otherwise)
-                + 15 // " extends  ?  : "
+                + 15
         }
         Type::InferVar(name) => 6 + name.len(),
         Type::Map(key, value) => 10 + type_inline_len(key) + type_inline_len(value),
@@ -1888,9 +1816,6 @@ fn source_layout_newlines(source: &str) -> (VecDeque<bool>, VecDeque<bool>) {
     (block_brace_newlines, continuation_newlines)
 }
 
-/// A float literal is reprinted from the author's own text rather than from its
-/// `f64` value: reformatting must never change what a literal means, and an
-/// `f128` literal carries more precision than the `f64` could hold.
 fn format(n: &tyrus_core::ast::FloatLiteral) -> String {
     tyrus_core::ast::float_literal_source(n)
 }
@@ -1916,8 +1841,6 @@ fn encode_string(s: &str, quote: char) -> String {
 
 #[cfg(test)]
 mod tests {
-    // These tests build a config by assigning one field at a time, which
-    // reads better here than repeating every other field of the default.
     #![allow(clippy::field_reassign_with_default)]
     use super::*;
     use crate::config::{Config, PipelineChainLayout};
@@ -1933,8 +1856,6 @@ mod tests {
 
     #[test]
     fn settles_a_readonly_const_on_the_keyword_spelling() {
-        // Both spellings declare the same binding, so the formatter picks one and
-        // the annotation stops repeating the qualifier.
         assert_eq!(
             fmt("const DAYS: readonly i32[] = [1, 2, 3];"),
             "readonly const DAYS: i32[] = [1, 2, 3];\n"
@@ -1947,8 +1868,6 @@ mod tests {
 
     #[test]
     fn keeps_a_for_initializer_on_the_plain_const_spelling() {
-        // The grammar only admits `const`/`let` in a `for` initializer, so the
-        // keyword spelling there would emit a file that no longer parses.
         let source = "const main=():void=>{for(const i:readonly i32[]=[1];false;i=i){}};";
         assert!(
             fmt(source).contains("for (const i: readonly i32[]"),
@@ -1959,9 +1878,6 @@ mod tests {
 
     #[test]
     fn formats_the_char_type_with_single_quotes() {
-        // A `char` is written with single quotes even under the default double
-        // quote style, which governs `string`s. The annotation sits right next to
-        // the literal, so the formatter can tell the two apart.
         let result = fmt("const main=():void=>{const letter:char=\"A\";const text:string='A';};");
         assert_eq!(
             result,
@@ -2023,10 +1939,6 @@ mod tests {
 
     #[test]
     fn preserves_template_format_specifiers() {
-        // `:spec` is source the parser stripped out of the interpolated
-        // expression into `TemplatePart::Expr`'s second field, the printer
-        // must read it back from there, not from the original source text,
-        // since it rebuilds every node from the AST.
         let result = fmt(
             "const main=():void=>{const pi:f64=3.14;const id:i32=42;console.log(`Valor: ${pi:.2f} | Codigo: ${id:04d}`);};",
         );
@@ -2038,11 +1950,6 @@ mod tests {
 
     #[test]
     fn collapses_a_spelled_out_field_into_shorthand_when_it_matches_its_key() {
-        // `{ name: name }` and `{ name }` parse to the same AST, the parser
-        // desugars shorthand into a plain `Ident` field value with no way to
-        // tell how the user actually wrote it, unlike `function` vs. arrow.
-        // Always printing the shorthand when it applies is a lossless
-        // rewrite, not a preserved-intent choice.
         let result =
             fmt("const main=():void=>{const name:string=\"Neo\";const age:i32=34;const user={name:name,age:age};};");
         assert_eq!(
@@ -2099,9 +2006,6 @@ mod tests {
 
     #[test]
     fn formats_fn_decl_written_as_function_keyword() {
-        // `prefer_arrow_function` defaults to `false`: each declaration keeps
-        // whichever form it was written in, so a file can freely mix
-        // `function` declarations and arrow-bound `const`s.
         let result = fmt("function main(): void { return 1; }");
         assert_eq!(result, "function main(): void {\n    return 1;\n}\n");
     }
@@ -2114,8 +2018,6 @@ mod tests {
 
     #[test]
     fn formats_fn_decl_as_arrow_function_when_configured() {
-        // `prefer_arrow_function: true` forces every declaration to the arrow
-        // form, regardless of how it was originally written.
         let config = Config {
             prefer_arrow_function: true,
             ..Config::default()
@@ -2160,11 +2062,8 @@ mod tests {
 
     #[test]
     fn preserves_type_alias_object_vs_interface() {
-        // `type A = { ... }` must round-trip as a type alias, not be rewritten
-        // into an `interface` declaration.
         let result = fmt("type A={a:string;};");
         assert_eq!(result, "type A = {\n    a: string;\n};\n");
-        // A real `interface` stays an interface.
         let result = fmt("interface B{b:i32;}");
         assert_eq!(result, "interface B {\n    b: i32;\n}\n");
     }
@@ -2197,7 +2096,6 @@ mod tests {
 
     #[test]
     fn formats_index_assignment_with_semicolon() {
-        // Index assignment inside a function body must terminate with `;`.
         let result = fmt("const f=():void=>{let t:[i32,i32]=[1,2];t[0]=5;};");
         assert!(
             result.contains("t[0] = 5;"),
@@ -2426,7 +2324,6 @@ enum Command{Quit,Move(i32,i32),ChangeColor{r:u8,g:u8,b:u8}}
 
     #[test]
     fn else_block_with_single_statement_keeps_braces() {
-        // `else { stmt; }` must not collapse into a brace-less `else stmt`.
         let result = fmt("const f=():void=>{if(x){a();}else{b();}};");
         assert_eq!(
             result,
@@ -2436,8 +2333,6 @@ enum Command{Quit,Move(i32,i32),ChangeColor{r:u8,g:u8,b:u8}}
 
     #[test]
     fn object_literal_value_keeps_brace_on_same_line() {
-        // A multi-field object initializer must keep `= {` on the same line and
-        // expand its fields, not push the whole object onto the next line.
         let result = fmt(
             "const filter: ProductFilter =\n{\nquery: \"notebook\",\ncategory: \"electronics\",\npageSize: 20,\nlimit: 20,\n};",
         );
@@ -2449,8 +2344,6 @@ enum Command{Quit,Move(i32,i32),ChangeColor{r:u8,g:u8,b:u8}}
 
     #[test]
     fn blank_lines_around_multiline_object_initializer() {
-        // A multi-line object initializer is a block: blank lines around it.
-        // A short, inline one is not.
         let result = crate::format_source(
             "const a: i32 = 1;\nconst filter: ProductFilter = { query: \"notebook\", category: \"electronics\", pageSize: 20, limit: 20 };\nconst p: Point = { x: 1, y: 2 };\nconst c: i32 = 3;\n",
             &Config::default(),
@@ -2471,8 +2364,6 @@ enum Command{Quit,Move(i32,i32),ChangeColor{r:u8,g:u8,b:u8}}
 
     #[test]
     fn blank_lines_around_decorated_fields() {
-        // `@deco field` is split onto its own line (always) and decorated
-        // fields are separated by a blank line (default on).
         let result = crate::format_source(
             "interface F{@notEmpty()query:string;@min(5)pageSize:i32;}",
             &Config::default(),
@@ -2509,8 +2400,6 @@ enum Command{Quit,Move(i32,i32),ChangeColor{r:u8,g:u8,b:u8}}
 
     #[test]
     fn blank_lines_around_interface_type_and_enum() {
-        // `blank_lines_around_blocks` (default on) must surround interface,
-        // object-form `type`, and enum declarations.
         let result =
             fmt("const a:i32=1;type A={a:string;};interface B{b:i32;}enum E{X,Y}const b:i32=2;");
         assert_eq!(
@@ -2545,15 +2434,12 @@ const value: used = Local();
     fn prints_what_a_function_type_throws() {
         assert_eq!(
             fmt("type Load = (path: string) => string throws FsError | StreamError;"),
-            // A function type keeps its parameter types, not their names.
             "type Load = (string) => string throws FsError | StreamError;\n"
         );
     }
 
     #[test]
     fn keeps_a_catch_without_an_annotation_as_it_was_written() {
-        // `catch (error)` is parsed as `Error`; writing the type back would
-        // change the source the author wrote.
         let unannotated =
             fmt("const main = (): void => { try { risky(); } catch (error) { report(error); } };");
         assert!(unannotated.contains("catch (error) {"), "{unannotated}");
@@ -2565,10 +2451,6 @@ const value: used = Local();
 
     #[test]
     fn a_type_only_used_in_a_catch_clause_annotation_is_not_removed() {
-        // `catch (error: OsError)` is the only place `OsError` appears,
-        // dropping it here breaks the build, since `catch` type annotations
-        // are exactly where this matters most (a thrown interface almost
-        // never appears anywhere else in the function).
         let mut config = Config::default();
         config.remove_unused_imports = true;
         let source = r#"import { OsError, openUrl } from "tyrus:os";
@@ -2623,8 +2505,6 @@ const printUser = (user: User): void => {
 
     #[test]
     fn formats_const_assertions_and_readonly_types() {
-        // The declaration keeps its meaning and gains the canonical spelling:
-        // `const x: readonly T` and `readonly const x: T` are the same binding.
         let result = fmt("const values: readonly i32[] = [1,2] as const;");
         assert_eq!(result, "readonly const values: i32[] = [1, 2] as const;\n");
     }
@@ -2662,11 +2542,6 @@ const printUser = (user: User): void => {
 
     #[test]
     fn type_assert_parenthesizes_a_lower_precedence_binop_operand() {
-        // `as` parses at postfix precedence, tighter than every binary
-        // operator. Printing `value` bare here would let `as u64` silently
-        // rebind to just the trailing `60` on the next parse instead of the
-        // whole product, changing the program while looking like a no-op
-        // reformat.
         let source =
             "const main = (): void => {\n    const seconds: u64 = (10 * 365 * 24 * 60 * 60) as u64;\n    console.log(seconds);\n};\n";
         let result = crate::format_source(source, &Config::default());
@@ -2748,7 +2623,6 @@ const main = (): void => {
 
     #[test]
     fn preserves_pipeline_operator() {
-        // The formatter keeps `|>` verbatim; it must not desugar to `f(x)`.
         assert_eq!(
             fmt("const r=x|>a|>b;"),
             "const r = x\n    |> a\n    |> b;\n"

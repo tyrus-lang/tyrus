@@ -1,7 +1,6 @@
 use super::*;
 
 impl TypeChecker {
-    /// Method dispatch on the text receivers: `char`, `string`, and `Regex`.
     pub(super) fn check_text_receiver_method(
         &mut self,
         method: &str,
@@ -63,11 +62,7 @@ impl TypeChecker {
                 ),
                 "search" => (1, 1, Type::I32),
                 "split" => (1, 1, Type::Array(Box::new(Type::Str))),
-                // The string's Unicode scalar values, in order. Indexing by
-                // byte would split a character apart; this does not.
                 "chars" => (0, 0, Type::Array(Box::new(Type::Char))),
-                // A grapheme cluster is a `string`, not a `char`: it can hold
-                // several scalar values, which is the whole point of asking.
                 "graphemes" => (0, 0, Type::Array(Box::new(Type::Str))),
                 "matchAll" => (
                     1,
@@ -78,11 +73,7 @@ impl TypeChecker {
                 "replace" => (2, 2, Type::Str),
                 "repeat" => (1, 1, Type::Str),
                 "padStart" | "padEnd" => (1, 2, Type::Str),
-                // No argument returns the length (mirrors `array.count()`);
-                // with one, the number of non-overlapping occurrences of
-                // `sub`.
                 "count" => (0, 1, Type::Usize),
-                // Advanced string utilities.
                 "toSlugCase" | "toDashCase" | "toKebabCase" | "toPascalCase" | "toCamelCase"
                 | "toSnakeCase" | "stripHtml" | "escapeHtml" | "urlEncode" | "urlDecode" => {
                     (0, 0, Type::Str)

@@ -1,8 +1,3 @@
-//! String method code generation.
-//!
-//! Each method is emitted either inline via libc or as a call to a native
-//! runtime function in `tyrus-runtime`.
-
 use super::*;
 
 #[path = "iteration_methods/iteration_methods.rs"]
@@ -11,13 +6,6 @@ mod iteration_methods;
 mod pattern_methods;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Widen a string-method index argument to the `i64` the runtime takes.
-    ///
-    /// A signed argument has to be *sign*-extended. Zero-extending turned `-2`
-    /// into `4294967294`, so every negative index, the form that counts back
-    /// from the end of the string, became an enormous positive one and the
-    /// method returned nothing. An unsigned argument is zero-extended, since
-    /// its high bit is a value bit and not a sign.
     fn widen_string_index(
         &mut self,
         value: IntValue<'ctx>,
@@ -54,8 +42,6 @@ impl<'ctx> Codegen<'ctx> {
         let i64_type = self.context.i64_type();
         let i32_type = self.context.i32_type();
 
-        // The receiver may be a literal union rather than a `string`: every
-        // variant of one is a string, and which one is decided by the tag.
         let s = match self
             .expr_type_hint(object)
             .and_then(|ty| self.payload_free_union_underlying(&ty))
@@ -124,9 +110,6 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     Ok(result)
                 } else {
-                    // Argument-less `count()` is the string's length, so it
-                    // counts code points like `length` does, not UTF-8 bytes,
-                    // and reads it from the same field `length` does.
                     Ok(self.string_char_len(s)?.into())
                 }
             }
@@ -224,11 +207,6 @@ impl<'ctx> Codegen<'ctx> {
                     let e = self.emit_expr(&args[1])?.into_int_value();
                     self.widen_string_index(e, &args[1], "slice_end")
                 } else {
-                    // "to the end of the string". `u64::MAX` was all-ones, which
-                    // the runtime read back as `-1`, a negative bound counting
-                    // one character back from the end, so `slice(1)` quietly
-                    // dropped the last character. `i64::MAX` clamps to the end
-                    // instead.
                     i64_type.const_int(i64::MAX as u64, false)
                 };
                 let runtime_name = if method == "slice" {
@@ -316,7 +294,6 @@ impl<'ctx> Codegen<'ctx> {
                 let pad_string = if args.len() > 1 {
                     self.emit_expr(&args[1])?.into_struct_value()
                 } else {
-                    // Default pad string is " "
                     self.const_string_abi(" ", "pad_default")
                         .into_struct_value()
                 };
@@ -347,13 +324,6 @@ impl<'ctx> Codegen<'ctx> {
 
             "concat" => {
                 let mut result = s;
-                // `result` starts as the receiver, which this call never owns
-                // (freeing it would double-free whatever the receiver binding
-                // itself frees later); every call after the first replaces it
-                // with a fresh allocation this loop alone is responsible for.
-                // With 2+ arguments, each intermediate concatenation was
-                // superseded by the next without ever being freed, only the
-                // final result was claimed by the caller.
                 let mut owns_result = false;
                 for arg in args {
                     let other = self.emit_expr(arg)?.into_struct_value();

@@ -97,13 +97,10 @@ impl Printer {
             ExprKind::ChainedComparison { terms, ops } => {
                 self.print_chained_comparison(terms, ops);
             }
-            // The pipeline operator is preserved verbatim (it is only desugared
-            // by the semantic passes, never by the formatter).
             ExprKind::Pipeline { left, right } => {
                 self.print_pipeline(left, right);
             }
             ExprKind::Not(inner) => {
-                // Special-case `not is` to print `not expr is Type` instead of `!expr is Type`
                 if let ExprKind::Is { expr, ty } = inner.kind() {
                     self.print_expr(expr);
                     self.push(" not is ");
@@ -258,8 +255,6 @@ impl Printer {
                 self.push("(");
                 self.print_args_or_list(args);
             }
-            // `makeAdder(5)(3)`, the callee prints as an ordinary expression
-            // and the argument list follows it.
             ExprKind::CallValue { callee, args, .. } => {
                 self.print_expr(callee);
                 self.push("(");
@@ -299,13 +294,6 @@ impl Printer {
                     self.push(&source);
                     return;
                 }
-                // `as` parses at postfix precedence (`parser.rs`'s postfix
-                // loop, alongside `.`/`[]`/`()`/`!`), tighter than every
-                // binary operator. `value` printed bare would silently
-                // rebind `as` to only its rightmost operand on the next
-                // parse (`a * b as T` reads back as `a * (b as T)`, not
-                // `(a * b) as T`), corrupting the program while looking
-                // like a no-op reformat.
                 let needs_parens = expr_precedence(value).is_some();
                 if needs_parens {
                     self.push("(");
@@ -402,12 +390,6 @@ impl Printer {
         self.print_char_literal(ty, value)
     }
 
-    /// Prints a literal that an annotation types as `char`, if that is what this
-    /// is. A `char` is always written with single quotes and one character,
-    /// `const letter: char = 'A';`, regardless of the configured quote style,
-    /// which governs `string`s. The formatter can only do this where the type is
-    /// written next to the value (a declaration, a parameter default); nothing in
-    /// the formatter knows types beyond that. Returns whether it printed.
     pub(super) fn print_char_literal(&mut self, ty: &Type, value: &Expr) -> bool {
         if !matches!(ty, Type::Char) {
             return false;
@@ -484,13 +466,6 @@ impl Printer {
         }
     }
 
-    /// `{ name: name }` and `{ name }` parse to the same AST, the parser
-    /// desugars shorthand into a plain `Ident` field value, so there is no
-    /// stored "how the user wrote it" to preserve here the way
-    /// `prefer_arrow_function` preserves `function` vs. arrow. Always
-    /// printing the shorthand when it applies is a lossless rewrite, not a
-    /// judgment call: reprinting `name: name` in full would just be
-    /// friction against the sugar's entire point.
     pub(super) fn print_object_field(&mut self, key: &str, val: &Expr) {
         if matches!(val.kind(), ExprKind::Ident(name) if name == key) {
             self.push(key);

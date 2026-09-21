@@ -10,7 +10,6 @@ type ParsedDocLines = (
     Vec<String>,
 );
 
-/// Parsed documentation comment (`/** ... */`) attached to a declaration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocComment {
     pub range: Range<usize>,
@@ -23,7 +22,6 @@ pub struct DocComment {
 }
 
 impl DocComment {
-    /// Renders the documentation body as Markdown for hover and completion.
     pub fn to_markdown(&self) -> String {
         let mut parts = Vec::new();
         if !self.summary.is_empty() {
@@ -48,7 +46,6 @@ impl DocComment {
     }
 }
 
-/// Scans `source` and returns every documentation comment in source order.
 pub fn extract_doc_comments(source: &str) -> Vec<DocComment> {
     let mut docs = Vec::new();
     let bytes = source.as_bytes();
@@ -103,7 +100,6 @@ pub fn extract_doc_comments(source: &str) -> Vec<DocComment> {
     docs
 }
 
-/// Returns the documentation comment immediately preceding `decl_start`, if any.
 pub fn doc_comment_before_decl<'a>(
     source: &str,
     decl_start: usize,
@@ -121,13 +117,9 @@ pub fn doc_comment_before_decl<'a>(
         })
 }
 
-/// Walks backward from an identifier to the start of its declaration keyword.
 pub fn declaration_doc_anchor(source: &str, ident_start: usize) -> usize {
     const KEYWORDS: &[&str] = &["export", "const", "let", "interface", "type", "function"];
     let mut anchor = ident_start.min(source.len());
-    // Clamp to the nearest char boundary so LSP cursor positions inside
-    // multi-byte UTF-8 characters (e.g. box-drawing glyphs like '─') do not
-    // cause a panic when the anchor is later used as a slice endpoint.
     while anchor > 0 && !source.is_char_boundary(anchor) {
         anchor -= 1;
     }
@@ -140,10 +132,6 @@ pub fn declaration_doc_anchor(source: &str, ident_start: usize) -> usize {
             if anchor < keyword.len() {
                 continue;
             }
-            // Use `get` instead of direct indexing: `anchor - keyword.len()` may
-            // land inside a multi-byte character when source contains non-ASCII
-            // text (doc comments, string literals, …).  `get` returns `None`
-            // in that case and we simply skip this keyword.
             let Some(candidate) = source.get(anchor - keyword.len()..anchor) else {
                 continue;
             };

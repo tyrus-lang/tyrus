@@ -21,27 +21,16 @@ const TASK_POLLING: u8 = 2;
 const TASK_NOTIFIED: u8 = 3;
 const TASK_COMPLETE: u8 = 4;
 
-/// Environment variable that overrides the worker-thread count baked into the
-/// program by `runtime.workerThreads`.
 pub const WORKER_THREADS_ENV: &str = "TYRUS_WORKER_THREADS";
 
-/// Environment variable that asks the runtime to report, at shutdown, how many
-/// tasks were still pending when `main` finished.
 pub const REPORT_PENDING_TASKS_ENV: &str = "TYRUS_REPORT_PENDING_TASKS";
 
 static EXECUTOR: OnceLock<Runtime> = OnceLock::new();
 
-/// Worker-thread count read from `runtime.workerThreads` and baked into the
-/// program by the compiler. Zero means "the project did not configure one".
 static CONFIGURED_WORKER_THREADS: AtomicUsize = AtomicUsize::new(0);
 
-/// Tasks created but not yet completed. Read at shutdown to report work the
-/// program abandoned by finishing `main` while it was still pending.
 static LIVE_TASKS: AtomicUsize = AtomicUsize::new(0);
 
-/// Poll futures still executing their post-poll bookkeeping. `main` settles
-/// from inside its final poll, before that bookkeeping releases the poll's
-/// task reference, so process shutdown must also wait for this tail.
 static ACTIVE_POLLS: AtomicUsize = AtomicUsize::new(0);
 
 struct ActivePoll;
@@ -52,33 +41,17 @@ impl Drop for ActivePoll {
     }
 }
 
-/// Configure how many worker threads the asynchronous runtime may use.
-///
-/// Emitted at the start of `main` from the project's `runtime.workerThreads`.
-/// It has no effect once the executor has started, which cannot happen before
-/// `main` runs, and the `TYRUS_WORKER_THREADS` environment variable still wins
-/// over it: a deployment must be able to shrink a program to the machine it
-/// actually landed on without rebuilding it.
 #[no_mangle]
 pub extern "C" fn tyrus_runtime_configure_worker_threads(threads: u64) {
     CONFIGURED_WORKER_THREADS.store(threads as usize, Ordering::Relaxed);
 }
 
-/// Logical CPUs visible to this process, or 1 when the platform cannot say.
 fn detected_parallelism() -> usize {
     std::thread::available_parallelism()
         .map(|value| value.get())
         .unwrap_or(1)
 }
 
-/// Resolve the worker-thread count, in precedence order: the
-/// `TYRUS_WORKER_THREADS` environment variable, then the project's
-/// `runtime.workerThreads`, then the number of logical CPUs.
-///
-/// A value well above the detected capacity is honoured but reported on
-/// stderr: oversubscribing the machine is a legitimate (if rare) choice for
-/// blocking-heavy workloads, so this is a warning about a likely mistake, not
-/// a policy the runtime enforces.
 fn resolve_worker_threads() -> usize {
     let detected = detected_parallelism();
     let (requested, source) = match std::env::var(WORKER_THREADS_ENV) {
@@ -116,33 +89,13 @@ pub(crate) fn executor() -> &'static Runtime {
     })
 }
 
-/// Asynchronous tasks that were created and never completed.
 #[no_mangle]
 pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
     LIVE_TASKS.load(Ordering::Acquire) as u64
 }
 
-/// Shut the asynchronous runtime down once `main` has settled.
-///
-/// The program's lifetime is `main`'s: when `main`'s Promise settles, every
-/// task still pending is cancelled rather than awaited. A task that outlives
-/// the function that started it is only reachable through its `JoinHandle`, so
-/// the way to keep one alive is to `await handle.join()` before returning,
-/// there is no detached-task lifetime beyond `main`.
-///
-/// The count of what was left pending is reported only when
-/// `TYRUS_REPORT_PENDING_TASKS` asks for it. It is deliberately not a default
-/// warning: `race` and `timeout` cancel the tasks they did not pick, so a
-/// program using them correctly ends with pending tasks by design, and a
-/// warning that fires on correct programs is one people learn to ignore. As an
-/// opt-in it stays useful for the case it was built for, finding the task
-/// that silently never ran because its `join` was forgotten.
 #[no_mangle]
 pub extern "C" fn tyrus_runtime_shutdown() {
-    // `block_on` returns the moment `main`'s Promise settles, which happens
-    // inside the poll that is about to mark its own task complete. Without a
-    // short grace period that harmless tail would be reported as abandoned
-    // work on every program that ends normally.
     let mut pending = LIVE_TASKS.load(Ordering::Acquire);
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(5);
     while pending > 0 && std::time::Instant::now() < deadline {
@@ -156,9 +109,6 @@ pub extern "C" fn tyrus_runtime_shutdown() {
         );
     }
 
-    // `main` settles from inside its final poll. Wait only for that poll's
-    // post-processing, not for unrelated tasks: cancellation must keep
-    // process exit prompt even when an abandoned operation would block.
     let poll_deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
     while ACTIVE_POLLS.load(Ordering::Acquire) > 0 && std::time::Instant::now() < poll_deadline {
         std::thread::yield_now();
@@ -228,37 +178,12 @@ pub struct TyrusAsyncTask {
     drop_frame: TyrusAsyncDropFrame,
     frame: *mut c_void,
     result: *mut TyrusPromise,
-    /// The Promise this task is suspended on, and one reference to it.
-    ///
-    /// Owned rather than borrowed, and behind a lock rather than an
-    /// `AtomicPtr`, because three places read this pointer and use it: the
-    /// cancellation hook, the wake callback and `Drop`. Borrowing was sound
-    /// only while the frame that stored the Promise still held it, and
-    /// cancellation broke exactly that: the frame is resumed through the
-    /// failure path *without* the dependency settling, so it can release the
-    /// Promise and move on while this pointer still names it. The lock is what
-    /// lets a reader take its own reference without racing the release; the
-    /// reference is dropped before the Promise is used, so no two Promise locks
-    /// are ever held at once.
     dependency: std::sync::Mutex<*mut TyrusPromise>,
     state: AtomicU8,
-    /// Whether the cancellation has already interrupted a wait.
-    ///
-    /// A cancellation interrupts the wait the task is in, once. Everything the
-    /// task awaits after that is its cleanup running: `finally` sending a close
-    /// frame, removing a temporary file, draining a connection. Interrupting
-    /// those too would mean cleanup can never await at all, which leaves the
-    /// contract promising a grace period that nothing could ever use.
     interrupted: AtomicBool,
 }
 
 impl TyrusAsyncTask {
-    /// Records what this task is now suspended on, taking a reference of its
-    /// own and releasing whatever it was suspended on before.
-    ///
-    /// There normally is nothing before: a dependency is given up when it
-    /// settles. A cancelled task is the exception, because it is resumed
-    /// without its dependency settling and goes on to await something else.
     unsafe fn set_dependency(&self, dependency: *mut TyrusPromise) {
         let replaced = {
             let mut slot = match self.dependency.lock() {
@@ -275,8 +200,6 @@ impl TyrusAsyncTask {
         }
     }
 
-    /// Takes the dependency out, handing its reference to the caller, which
-    /// must release it.
     unsafe fn take_dependency(&self) -> *mut TyrusPromise {
         let mut slot = match self.dependency.lock() {
             Ok(slot) => slot,
@@ -285,12 +208,6 @@ impl TyrusAsyncTask {
         std::mem::replace(&mut *slot, std::ptr::null_mut())
     }
 
-    /// A reference to what this task is suspended on, or null.
-    ///
-    /// The reference is taken under the lock, which is what makes it safe to
-    /// use after the lock is released: without it, a reader holding the bare
-    /// pointer races the release that `set_dependency` or `Drop` is about to
-    /// perform. The caller must release what it gets back.
     unsafe fn dependency_reference(&self) -> *mut TyrusPromise {
         let slot = match self.dependency.lock() {
             Ok(slot) => slot,
@@ -308,9 +225,6 @@ unsafe impl Sync for TyrusAsyncTask {}
 
 impl Drop for TyrusAsyncTask {
     fn drop(&mut self) {
-        // A task released before it ever reported `TYRUS_ASYNC_READY` is gone,
-        // not pending: nothing can poll it again, so it must leave the live
-        // count here instead of being reported as abandoned work at shutdown.
         if self.state.swap(TASK_COMPLETE, Ordering::AcqRel) != TASK_COMPLETE {
             LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
         }
@@ -347,11 +261,6 @@ fn enqueue(task: *mut TyrusAsyncTask) {
         let task_ptr = address as *mut TyrusAsyncTask;
         let task = unsafe { task_ref(task_ptr) };
         task.state.store(TASK_POLLING, Ordering::Release);
-        // A settled result means nothing is left to produce. A *requested*
-        // cancellation is the opposite: the frame still has to be polled, once
-        // per suspension, so it can run its way out through `finally`. Treating
-        // the two alike is what used to abandon the frame at its suspension
-        // point and skip every piece of cleanup the program had written.
         if unsafe { tyrus_promise_state(task.result) } != TYRUS_PROMISE_PENDING {
             if task.state.swap(TASK_COMPLETE, Ordering::AcqRel) != TASK_COMPLETE {
                 LIVE_TASKS.fetch_sub(1, Ordering::AcqRel);
@@ -433,18 +342,12 @@ pub unsafe extern "C" fn tyrus_async_task_new(
         state: AtomicU8::new(TASK_IDLE),
         interrupted: AtomicBool::new(false),
     });
-    // The result Promise owns one task reference for exactly as long as the
-    // task can still make progress. Settlement schedules a final pass (needed
-    // for external cancellation) and releases that owner.
     let result_context = Arc::into_raw(task.clone()).cast_mut().cast();
     tyrus_promise_on_settle(
         result,
         Some(tyrus_async_task_result_settled),
         result_context,
     );
-    // What cancelling this task means. The hook holds a weak reference: the
-    // result promise is the task's liveness owner, and a strong one here would
-    // be a cycle between the two that neither could break.
     let cancel_context = Box::new(TaskCancelRequest {
         task: Arc::downgrade(&task),
     });
@@ -461,16 +364,6 @@ struct TaskCancelRequest {
     task: Weak<TyrusAsyncTask>,
 }
 
-/// Deliver a cancellation request to a task.
-///
-/// Cancelling the promise the task is suspended on is what does the work, and
-/// it is the whole mechanism: the frame is then resumed through the same path a
-/// failed dependency already takes, which is the path that runs `finally`. It is
-/// also what reaches a transfer in flight, since the dependency of a task
-/// waiting on `fetch` is that request's own promise.
-///
-/// A task suspended on nothing is simply scheduled: it will see the request at
-/// its next suspension point.
 unsafe extern "C" fn drop_task_cancel_request(context: *mut c_void) {
     drop(Box::from_raw(context.cast::<TaskCancelRequest>()));
 }
@@ -502,15 +395,6 @@ struct TaskDependencyWake {
     task: Weak<TyrusAsyncTask>,
 }
 
-/// Register the Promise currently suspending a task.
-///
-/// The callback keeps only a weak task reference. The task's result Promise is
-/// its liveness owner, so cancelling that result can destroy the frame without
-/// waiting for a slow dependency to settle.
-///
-/// # Safety
-///
-/// `task` and `dependency` must be valid runtime handles.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_task_await(
     task: *mut TyrusAsyncTask,
@@ -518,12 +402,6 @@ pub unsafe extern "C" fn tyrus_async_task_await(
 ) {
     let task_ref = task_ref(task);
     task_ref.set_dependency(dependency);
-    // A cancellation asked for before this suspension has to reach the promise
-    // being suspended on now: the request arrives once, but a task goes on
-    // reaching new suspension points, and one that started waiting after the
-    // request would otherwise wait out its full duration before noticing. That
-    // is the shape of `spawn` followed straight away by `abort`, where the task
-    // had not yet run and so was suspended on nothing at all.
     if crate::tyrus_promise_cancel_requested(task_ref.result) == 1
         && !task_ref.interrupted.swap(true, Ordering::AcqRel)
     {
@@ -545,15 +423,11 @@ pub unsafe extern "C" fn tyrus_async_task_await(
     );
 }
 
-/// Schedule a task for polling. Duplicate schedules are coalesced.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_task_schedule(task: *mut TyrusAsyncTask) {
     schedule(task);
 }
 
-/// Wake callback registered on an awaited Promise.
-///
-/// This consumes the waiter-owned task reference.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_task_wake(context: *mut c_void) {
     let context = Box::from_raw(context.cast::<TaskDependencyWake>());
@@ -567,7 +441,6 @@ pub unsafe extern "C" fn tyrus_async_task_wake(context: *mut c_void) {
     schedule(Arc::as_ptr(&task).cast_mut());
 }
 
-/// Release one task owner.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_task_free(task: *mut TyrusAsyncTask) {
     if !task.is_null() {
@@ -575,9 +448,6 @@ pub unsafe extern "C" fn tyrus_async_task_free(task: *mut TyrusAsyncTask) {
     }
 }
 
-/// Drive the synchronous program boundary until its root Promise settles.
-///
-/// Tokio worker threads continue running while the calling thread waits.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32 {
     let state = wait_until_settled(promise);
@@ -585,11 +455,6 @@ pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32
         0
     } else {
         let message = crate::tyrus_promise_error_message(promise);
-        // The stable code is printed alongside the prose, in the same
-        // `code: message` shape a `catch` block would write. This is the one
-        // place where nobody caught the error, so the log line is all that is
-        // left of it, and the code is the half that can be compared against
-        // without parsing English.
         let code = crate::tyrus_promise_error_code(promise);
         match (message.is_null(), code.is_null()) {
             (true, _) => eprintln!("tyrus asynchronous operation failed with state {state}"),
@@ -602,14 +467,10 @@ pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32
     }
 }
 
-/// Return a Promise that settles after `milliseconds` without blocking an executor thread.
 #[no_mangle]
 pub extern "C" fn tyrus_task_sleep_async(milliseconds: u64) -> *mut TyrusPromise {
     let promise = crate::tyrus_promise_pending();
     unsafe { crate::tyrus_promise_retain(promise) };
-    // The executor-owned reference lives in an RAII guard. Tokio drops the
-    // future when runtime shutdown cancels a pending timer, so this reference
-    // is released even when the sleep never reaches its normal completion.
     let owner = PromiseTaskOwner {
         promise: promise as usize,
     };
@@ -620,19 +481,11 @@ pub extern "C" fn tyrus_task_sleep_async(milliseconds: u64) -> *mut TyrusPromise
     promise
 }
 
-/// Block the current thread for `milliseconds`.
 #[no_mangle]
 pub extern "C" fn tyrus_sleep(milliseconds: u64) {
     std::thread::sleep(std::time::Duration::from_millis(milliseconds));
 }
 
-/// Cooperatively cancel a pending Promise with a stable UTF-8 reason.
-///
-/// Returns 1 only when this call performs the pending-to-cancelled transition.
-///
-/// # Safety
-///
-/// `promise` must be a valid Promise handle and `reason` must be a valid NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_task_cancel(
     promise: *mut TyrusPromise,
@@ -640,9 +493,6 @@ pub unsafe extern "C" fn tyrus_task_cancel(
     grace_millis: u64,
 ) -> i32 {
     let started = crate::tyrus_promise_request_cancel(promise, reason);
-    // `u64::MAX` is the sentinel the caller writes by omitting the argument:
-    // cleanup that is still making progress is not something to interrupt by
-    // default, so a program with somewhere to be has to say so.
     if started == 0 || grace_millis == u64::MAX {
         return started;
     }
@@ -651,9 +501,6 @@ pub unsafe extern "C" fn tyrus_task_cancel(
     executor().spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(grace_millis)).await;
         let promise = address as *mut TyrusPromise;
-        // Settling here is what cuts the work: the frame stops being resumed,
-        // so whatever its cleanup had not finished does not finish. That is the
-        // deadline doing its job, and the reason it is never the default.
         crate::tyrus_promise_cancel_pending(
             promise,
             TyrusString::literal("cancellation cleanup exceeded its deadline"),

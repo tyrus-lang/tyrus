@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The condition of an object pattern, one field test at a time.
     pub(super) fn emit_object_pattern_condition(
         &mut self,
         pattern: &MatchPattern,
@@ -106,7 +105,6 @@ impl<'ctx> Codegen<'ctx> {
                         }
                     };
 
-                // Check all literal fields against the subject struct
                 for field in fields {
                     if let Some(lit) = &field.literal {
                         let field_index = struct_fields
@@ -156,7 +154,6 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
 
-                // Store bindings from the subject struct
                 for field in fields {
                     if let Some(binding) = &field.binding {
                         let field_index = struct_fields
@@ -180,7 +177,6 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
 
-                // AND with guard if present
                 if let Some(guard_expr) = guard {
                     let guard_val = self.emit_expr(guard_expr)?.into_int_value();
                     Ok(match condition {

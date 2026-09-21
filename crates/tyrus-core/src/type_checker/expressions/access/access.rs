@@ -1,17 +1,12 @@
 use super::*;
 
 impl TypeChecker {
-    /// Field and index access, including their optional forms.
     pub(super) fn check_access_expr(&mut self, expr: &Expr) -> ValueType {
         match expr.kind() {
             ExprKind::FieldAccess { object, field } => {
-                // `process` is the compiler-provided environment namespace
-                // unless a user declaration shadows it.
                 if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
                     && !self.has_symbol("process")
                 {
-                    // The process arguments, as `string[]`. Index 0 is the
-                    // program's own path, so the user's arguments start at 1.
                     if field == "argv" {
                         return ValueType::Known(Type::Array(Box::new(Type::Str)));
                     }
@@ -75,7 +70,6 @@ impl TypeChecker {
                         );
                         return ValueType::Error;
                     }
-                    // Enum member access: `Status.Success` has the enum's type.
                     if self.enums.get(type_name).is_some_and(|enum_info| {
                         enum_info.members.iter().any(|(member, _)| member == field)
                     }) {
@@ -93,8 +87,6 @@ impl TypeChecker {
                 }
                 let object_ty = self.check_expr(object);
                 let field_ty = self.check_field_on_value(object_ty, field);
-                // A condition that proved this exact path present makes the
-                // value here the payload rather than the optional wrapping it.
                 match (&field_ty, expression_path(expr)) {
                     (ValueType::Known(Type::Optional(inner)), Some(path))
                         if self.path_is_narrowed(&path) =>
@@ -120,8 +112,6 @@ impl TypeChecker {
                     );
                     return ValueType::Error;
                 };
-                // The field is read off the present value; the access as a whole
-                // stays optional, because the receiver may be absent.
                 match self.check_field_on_value(ValueType::Known(*inner), field) {
                     ValueType::Known(Type::Optional(field_ty)) => {
                         ValueType::Known(Type::Optional(field_ty))
@@ -133,7 +123,6 @@ impl TypeChecker {
                 }
             }
             ExprKind::IndexAccess { object, index } => {
-                // `process.env["X"]` is not supported; guide to member access.
                 if self.is_process_env(object) {
                     let suggestion = match index.as_ref().kind() {
                         ExprKind::StrLit(name) => format!("process.env.{name}"),
@@ -147,20 +136,11 @@ impl TypeChecker {
                     return ValueType::Error;
                 }
                 let object_ty = self.check_expr(object);
-                // `row["name"]` is `row.name` when the receiver is a struct: the
-                // key is written in the source, so the field it names is known
-                // at compile time and the access is a fixed offset. Only a
-                // *literal* key qualifies, `row[key]` stays `E0608`, because a
-                // struct has no run-time lookup, and only a struct receiver,
-                // since `Record<string, T>` is a real hash map whose string
-                // index is a genuine lookup and is handled just below.
                 if let ExprKind::StrLit(field) = index.kind() {
                     if self.is_struct_like(&object_ty) {
                         return self.check_field_on_value(object_ty, field);
                     }
                 }
-                // Reading `m[k]` on a map yields `V?`, since the key may be absent
-                // at runtime. The index must be assignable to the key type.
                 if let ValueType::Known(Type::Map(key, value)) = &object_ty {
                     let key = key.as_ref().clone();
                     let value = value.as_ref().clone();
@@ -185,8 +165,6 @@ impl TypeChecker {
                         expression_subject(index),
                     );
                 }
-                // Catch a constant index that is provably out of bounds when the
-                // array's length is statically known and stable.
                 if let Some(len) = self.known_array_len(object, &object_ty) {
                     self.check_constant_index_bounds(index, len, expression_subject(object));
                 }
@@ -195,8 +173,6 @@ impl TypeChecker {
                         tuple_index_type(&elements, index, self)
                     }
                     ValueType::Known(Type::Array(element)) => ValueType::Known(*element),
-                    // Indexing a deeply readonly array or tuple yields a readonly
-                    // element, keeping `readonly` transitive through subscripts.
                     ValueType::Known(Type::Readonly(inner)) => match *inner {
                         Type::Tuple(elements) => match tuple_index_type(&elements, index, self) {
                             ValueType::Known(ty) => ValueType::Known(deep_readonly(ty)),
@@ -213,7 +189,6 @@ impl TypeChecker {
                         }
                     },
                     ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
-                        // Auto-deref a borrowed tuple/array before indexing, as Rust does.
                         match *inner {
                             Type::Array(element) => ValueType::Known(*element),
                             Type::Tuple(elements) => tuple_index_type(&elements, index, self),

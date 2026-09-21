@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Lowering of the `tyrus:fs` targets the module loader rewrites calls to.
     pub(super) fn emit_fs_fn_call(
         &mut self,
         callee: &str,

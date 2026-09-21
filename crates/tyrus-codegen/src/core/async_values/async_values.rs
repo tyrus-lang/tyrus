@@ -8,11 +8,6 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
     ) -> Result<(), String> {
         let ty = self.resolve_type(ty);
-        // `Result<T, E>` has exactly the same runtime representation and
-        // ownership rules as the equivalent two-variant union. Keep the
-        // public type intact for LLVM layout queries, but dispatch cloning
-        // through the union walker so an owned payload receives its own
-        // reference instead of being shallow-copied into the destination.
         let result_union = match transparent_codegen_type(&ty) {
             Type::Result { success, error } => Some(Type::Union(vec![
                 success.as_ref().clone(),
@@ -36,13 +31,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_store(destination, value).unwrap();
             }
             Type::Apply { name, args } if name == "Sender" && args.len() == 1 => {
-                // Unlike the plain-store handles above, `Sender`/`Receiver`
-                // are `Arc`-refcounted (`tyrus_channel_sender_retain` exists
-                // for exactly this): retaining here, rather than aliasing
-                // the same reference the source binding still owns, is what
-                // lets the source and this clone each be freed independently
-                // at their own scope exit instead of double-freeing the one
-                // reference they'd otherwise share.
                 let retain = self.declare_libc_fn(
                     "tyrus_channel_sender_retain",
                     &[pointer.into()],
@@ -127,16 +115,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_store(destination, retained).unwrap();
             }
             Type::Apply { name, args } if name == "Mutex" && args.len() == 1 => {
-                // `Mutex<T>` is `Arc`-refcounted like `Sender`/`Receiver`
-                // above, for the same reason: a `Mutex<T>` captured into a
-                // `spawn`ed task needs its own independent reference so the
-                // source binding and the captured copy can each be freed
-                // independently. When this clone instead moves a *fresh*
-                // constructor/method result into a plain local (no separate
-                // source binding survives), `emit_async_cleanup_source_
-                // expression`'s matching `owned_mutex_expression` arm frees
-                // the pre-retain reference right back off, so the net effect
-                // is a plain move rather than a leaked extra reference.
                 let retain = self.declare_libc_fn(
                     "tyrus_mutex_retain",
                     &[pointer.into()],
@@ -156,17 +134,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_store(destination, retained).unwrap();
             }
             Type::Apply { name, args } if name == "MutexGuard" && args.len() == 1 => {
-                // Unlike `Mutex<T>`, a `MutexGuard<T>` is a unique, move-only
-                // resource (like `TcpStream` above): there is never a
-                // scenario where both a source binding and a clone need to
-                // independently outlive each other, so a plain store (moving
-                // the one reference) is always correct.
                 self.builder.build_store(destination, value).unwrap();
             }
             Type::Apply { name, args } if name == "RwLock" && args.len() == 1 => {
-                // `RwLock<T>` mirrors `Mutex<T>` exactly: `Arc`-refcounted,
-                // retained here for the same capture-vs-fresh-constructor
-                // reasoning (see `owned_rwlock_expression`).
                 let retain = self.declare_libc_fn(
                     "tyrus_rwlock_retain",
                     &[pointer.into()],
@@ -188,13 +158,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Apply { name, args }
                 if matches!(name.as_str(), "RwReadGuard" | "RwWriteGuard") && args.len() == 1 =>
             {
-                // Unique, move-only resources, like `MutexGuard<T>` above.
                 self.builder.build_store(destination, value).unwrap();
             }
             Type::Named(name) if name == "Semaphore" => {
-                // `Semaphore` mirrors `Mutex<T>`/`RwLock<T>` exactly: `Arc`-
-                // refcounted, retained here for the same capture-vs-fresh-
-                // constructor reasoning (see `owned_semaphore_expression`).
                 let retain = self.declare_libc_fn(
                     "tyrus_semaphore_retain",
                     &[pointer.into()],
@@ -214,9 +180,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_store(destination, retained).unwrap();
             }
             Type::Named(name) if name == "HttpServer" => {
-                // Refcounted like `Semaphore`: the frame takes its own
-                // reference so releasing it later cannot free a handle the
-                // caller still holds.
                 let retain = self.declare_libc_fn(
                     "tyrus_http_server_retain",
                     &[pointer.into()],
@@ -274,13 +237,8 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_store(destination, retained).unwrap();
             }
             Type::Named(name) if name == "SemaphorePermit" => {
-                // Unique, move-only resource, like `MutexGuard<T>` above.
                 self.builder.build_store(destination, value).unwrap();
             }
-            // The clone walker's half of what the drop walker now does for a
-            // literal type: stored as whatever the literal is, so a literal
-            // `string` has to be shared like any other rather than copied as
-            // bytes that two values would then both consider theirs.
             Type::Lit(expr) => {
                 let underlying = self.lit_underlying_type(expr);
                 self.emit_async_clone_value_into(destination, value, &underlying)?;
@@ -330,7 +288,6 @@ impl<'ctx> Codegen<'ctx> {
                     &[
                         pointer.into(),
                         pointer.into(),
-                        // `u64` on both targets, like every array element size.
                         self.context.i64_type().into(),
                         pointer.into(),
                     ],
@@ -422,9 +379,6 @@ impl<'ctx> Codegen<'ctx> {
                     .build_struct_gep(union_type, destination, 0, "async.union.destination.tag")
                     .map_err(|error| error.to_string())?;
                 self.builder.build_store(destination_tag, tag).unwrap();
-                // A union of literal types is entirely its tag, and the tag has
-                // just been copied. There is no payload to walk and nothing a
-                // constant could own.
                 if Self::union_is_payload_free(variants) {
                     return Ok(());
                 }
@@ -476,9 +430,6 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.position_at_end(merge);
             }
-            // A handle is a pointer to something the runtime owns, with no
-            // fields to walk. Copying the pointer is the whole clone, which is
-            // what the frame already did for a handle it stored directly.
             Type::Named(ref name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {
                 self.builder
                     .build_store(destination, value)
@@ -512,14 +463,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_async_clone_value_into(field_destination, field_value, &field_type)?;
                 }
             }
-            // Same shape as `Named`/`Object` just above, positional rather than
-            // named: without this, a tuple carrying an owned element (a
-            // `string`) fell through to the catch-all below, which stores the
-            // struct as-is, the literal/borrowed pointer inside it, never
-            // cloned. The caller then believes it owns a fresh allocation
-            // (this function's whole point) and frees that pointer at scope
-            // exit, which is a `free` on a `@str`-style global constant, not a
-            // heap chunk: `munmap_chunk(): invalid pointer`.
             Type::Tuple(elements) => {
                 let tuple_type = self.llvm_type(&ty).into_struct_type();
                 let tuple = value.into_struct_value();
@@ -629,16 +572,6 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         let ty = self.resolve_type(ty);
-        // Widening a bare value into `T?` registers a plan describing the *box*
-        // that widening allocated, and the shortcut below releases the source
-        // under it: the box, and nothing reachable through it. That is right
-        // for a payload the clone moved into the destination and wrong for one
-        // the clone retained. `HttpServer` is the second case, because the
-        // frame slot takes a reference of its own, so the source box is left
-        // holding a reference nothing will ever drop. Ninety-six bytes per server
-        // started, hidden behind the box's own plan, which is why this runs
-        // ahead of it and why the non-optional form was already correct.
-        // Only the reference is released here; the box stays for the plan.
         if self.owned_http_server_expression(expression)
             && matches!(
                 transparent_codegen_type(&ty),
@@ -680,47 +613,16 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_unconditional_branch(next).unwrap();
             self.builder.position_at_end(next);
         }
-        // An exact pending entry is the authoritative ownership description of
-        // this source. The clone now owns an independent copy, so release the
-        // source under its recorded plan and stop: reconstructing the release
-        // from expression shape loses distinctions such as an optional box
-        // that owns its string payload versus one that only owns the box.
         if let Some(plan) = self.take_owned_native_result(value) {
             self.emit_owned_native_release(value, &ty, &plan);
             return Ok(());
         }
-        // Reference-counted native handles cross an async function boundary
-        // by borrow, like any other argument. The callee's frame retained a
-        // reference of its own in `store_async_frame_parameter`, so an
-        // identifier source keeps owning the reference it already had and
-        // nothing is released here. This used to be a move that zeroed the
-        // caller's slot, which the checker never enforced: `await
-        // produce(tx); await tx.send(2);` compiled and dereferenced null.
         if async_ref_counted_native_handle(&ty) {
             if let ExprKind::Ident(_) = expression.kind() {
                 return Ok(());
             }
-            // Only an identifier transfers an existing binding's reference
-            // into the callee. A constructor or another fresh expression was
-            // retained while being copied into the destination frame, so its
-            // original reference still has to reach the type-specific cleanup
-            // below. Returning here leaked one Arc allocation for every
-            // Mutex, RwLock, and Semaphore constructed inside an async frame.
         }
         let removed_direct = false;
-        // `value` is not always the same SSA register the call itself
-        // registered: reloaded out of a box (the recursive `Type::Optional`
-        // arm below, for a bare value boxed into `T?`) or out of a `??`'s
-        // phi, it is a different register holding the same runtime pointer,
-        // so the direct forget above never matches it by identity. The
-        // pending entry then survives to be swept and freed a second time,
-        // this once double-freed `const label: string? = "a".toUpperCase();`
-        // for exactly that reason. Falling back to a type-keyed removal, the
-        // same way `owned_user_function_call` already does for a user
-        // function's own owned result, covers a native method call too: any
-        // expression `async_owned_string_expression` already treats as
-        // provably an allocation is about to be freed by shape below, so its
-        // registration (if the direct forget missed it) must go now as well.
         if !removed_direct
             && (self.owned_user_function_call(expression)
                 || self.async_owned_string_expression(expression)
@@ -770,17 +672,8 @@ impl<'ctx> Codegen<'ctx> {
         if transfers_native_handle {
             if let ExprKind::Ident(name) = expression.kind() {
                 if self.async_frame_owns_value(name) {
-                    // The async callee stored this exact handle in its own
-                    // frame. The checker has already made the source binding
-                    // unusable after the move, so its frame slot must stop
-                    // claiming the same reference before either frame drops.
                     self.mark_async_frame_value_initialized(name, false);
                 } else if !self.async_results.is_empty() {
-                    // A captured parameter is borrowed from the closure
-                    // environment, whose destructor remains its owner. The
-                    // callee stored the same handle, so give that frame an
-                    // independent reference instead of trying to transfer a
-                    // capture slot the environment itself owns.
                     let retain = match transparent_codegen_type(&ty) {
                         Type::Apply { name, args }
                             if args.len() == 1
@@ -834,14 +727,6 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
-            // `Mutex<T>` mirrors the `Promise`/`JoinHandle` arm above for the
-            // same reason: `emit_async_clone_value_into` always retains a
-            // `Mutex<T>` clone, which is correct for capturing an *existing*
-            // binding into a `spawn`ed closure (source and clone each need
-            // their own reference) but leaves a fresh constructor call's
-            // pre-retain reference (this `value`) with nowhere left to go
-            // when the destination is a plain local instead. Freeing it here
-            // turns that case back into a plain move.
             Type::Apply { name, args }
                 if name == "Mutex"
                     && args.len() == 1
@@ -852,7 +737,6 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
-            // `RwLock<T>` mirrors `Mutex<T>` above for the same reason.
             Type::Apply { name, args }
                 if name == "RwLock"
                     && args.len() == 1
@@ -863,8 +747,6 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
-            // `Semaphore` mirrors `Mutex<T>`/`RwLock<T>` above for the same
-            // reason.
             Type::Named(name)
                 if name == "Semaphore" && self.owned_semaphore_expression(expression) =>
             {
@@ -873,13 +755,6 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
-            // `HttpServer` mirrors `Semaphore` above for the same reason. The
-            // frame retains the handle on its way into a slot, which is what a
-            // capture of an existing binding needs, and leaves a fresh
-            // `app.start(...)`'s own reference (this `value`) with nowhere
-            // left to go when the destination is a local instead. Freeing it
-            // here turns that case back into a plain move. Ninety-six bytes per
-            // server started, which is what `spawn_http_server`'s `Arc` costs.
             Type::Named(name)
                 if name == "HttpServer" && self.owned_http_server_expression(expression) =>
             {
@@ -888,14 +763,6 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
-            // `removed_direct` alone already proves this exact value was
-            // independently registered as an owned allocation elsewhere
-            // (identity-matched above), a source expression this predicate
-            // does not otherwise recognize, such as a template literal
-            // (`` `Hello, ${name}!` ``, which registers its own result at
-            // construction but whose shape `async_owned_string_expression`
-            // never learned), still needs freeing here, not silently
-            // forgotten.
             Type::Str if removed_direct || self.async_owned_string_expression(expression) => {
                 self.emit_string_release(value.into_struct_value())
                     .expect("releasing an async temporary is always emittable");
@@ -919,24 +786,6 @@ impl<'ctx> Codegen<'ctx> {
             Type::Optional(_) if self.async_owned_array_removal(expression) => {
                 self.emit_owned_native_value_free(value, &ty);
             }
-            // `Receiver.tryRecv()` hands back the very box `trySend` allocated
-            // for the message, a real `T?`, which is why the arm below (for a
-            // bare value boxed *here*) skips it, and why nothing was freeing
-            // it: the frame clones the box and releases the clone, leaving the
-            // original with no owner. Eight bytes per receive.
-            //
-            // Released through the ordinary drop glue rather than a bare
-            // `free`, so a payload that owns memory has that released too and a
-            // `Copy` one still costs nothing: the glue loads the box, drops the
-            // value inside under its own type, then frees the box.
-            //
-            // Balanced because this runs only *after* the destination has been
-            // cloned (that is what this function is for) and cloning a
-            // `string` shares its buffer, taking a reference of its own. The
-            // source's reference is then this one's to drop. A payload that
-            // owns nothing (a literal over `.rodata`, any number) makes the
-            // inner release a no-op through the same ownership bit that already
-            // decides it everywhere else.
             Type::Optional(_) if self.owned_channel_receive_expression(expression) => {
                 self.emit_owned_native_value_free(value, &ty);
             }
@@ -979,11 +828,6 @@ impl<'ctx> Codegen<'ctx> {
                     .build_conditional_branch(present, release, next)
                     .unwrap();
                 self.builder.position_at_end(release);
-                // The widening box owns its slot, while ownership of values inside
-                // that slot depends on the source expression. Reuse the recursive,
-                // expression-aware cleanup so dynamic object fields and array
-                // elements are released without ever freeing literals or bindings
-                // borrowed from another scope.
                 let inner_type = self.resolve_type(inner);
                 let inner_value = self
                     .builder
@@ -1002,12 +846,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.position_at_end(next);
             }
             Type::Array(element) if element.is_copy() => {
-                // `removed_direct` alone already proves this exact value was
-                // independently registered as an owned allocation elsewhere
-                // (identity-matched above), a native call this predicate
-                // does not otherwise recognize, such as a `tyrus:crypto`
-                // namespace method (`hmac.sha256(...)`, `digest.sha256(...)`),
-                // still needs its buffer freed here, not silently forgotten.
                 if removed_direct || self.async_owned_copy_array_expression(expression) {
                     let data = self
                         .builder
@@ -1089,11 +927,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_call(free, &[data.into()], "").unwrap();
             }
             Type::Union(variants) if matches!(expression.kind(), ExprKind::ObjectLit(_)) => {
-                // A discriminated object literal widened to a union has one
-                // statically known payload. Clone-before-return preserves that
-                // payload for the caller; release the original payload here so
-                // its field-level pending results cannot escape into codegen of
-                // the next function (where their SSA values would not dominate).
                 let concrete = self.union_variant_for_expr(expression, variants);
                 let source = self
                     .builder
@@ -1118,16 +951,6 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
             Type::Named(_) | Type::Object(_) => {
-                // An `ObjectUpdate` (`{ ...base, field: value }`) only owns
-                // its *overridden* fields, the base's own fields are
-                // aliased through it, not owned by this expression, which
-                // `values.iter().find` below already expresses correctly: a
-                // field absent from `values` finds nothing and is skipped.
-                // Recognizing the shape at all is what was missing: this
-                // walk only ever matched `ObjectLit`, so an update's own
-                // override, most commonly a `T?` field boxed here, since
-                // `emit_optional_box` never registers its own release,
-                // reached no recursive cleanup and leaked.
                 let values = match expression.kind() {
                     ExprKind::ObjectLit(values) => values,
                     ExprKind::ObjectUpdate { fields, .. } => fields,
@@ -1207,10 +1030,6 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
     ) -> Result<(), String> {
         let ty = self.resolve_type(ty);
-        // `Result<T, E>` uses the tagged-union layout. Dispatch its drop glue
-        // through the same variant walker so only the active payload is
-        // released. Without this normalization, deep cleanup treated Result
-        // as an unknown aggregate and silently left its payload untouched.
         let result_union = match transparent_codegen_type(&ty) {
             Type::Result { success, error } => Some(Type::Union(vec![
                 success.as_ref().clone(),
@@ -1400,9 +1219,6 @@ impl<'ctx> Codegen<'ctx> {
                     .build_load(pointer, slot, "async.payload.drop.http_server")
                     .map_err(|error| error.to_string())?
                     .into_pointer_value();
-                // Releasing the handle does not stop the server: it drops one
-                // reference, and a program that wanted the server stopped says
-                // so with `close()`.
                 let free = self.declare_libc_fn("tyrus_http_server_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
             }
@@ -1425,15 +1241,6 @@ impl<'ctx> Codegen<'ctx> {
                 let free = self.declare_libc_fn("tyrus_websocket_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
             }
-            // Unlike the router below, a response is a handle the program
-            // *can* give up, with `close()`. The two cannot both free it, so
-            // `close()` gives its ownership up where it stands: it writes a
-            // null back into the slot and clears the initialization bit, which
-            // is what keeps this arm from running at all on that path, and
-            // `tyrus_http_client_response_free` ignores a null besides.
-            // Without this arm, every response a program read and did not
-            // explicitly close leaked, which is every response in the
-            // documentation, since `close()` appears nowhere in it.
             Type::Named(name)
                 if matches!(
                     name.as_str(),
@@ -1540,12 +1347,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_async_drop_value_in_place(function, slot, &underlying)?;
             }
             Type::Str => {
-                // Loads the whole string and releases it through its ownership
-                // bit, rather than loading the first eight bytes as a pointer
-                // and freeing those. The old shape assumed field zero is always
-                // an address; it is text in a value that carries its own, and
-                // `free` on `"alpha,be"` is what that assumption looks like
-                // when it is wrong.
                 let value = self
                     .builder
                     .build_load(self.string_abi_type(), slot, "async.payload.drop.string")
@@ -1581,11 +1382,6 @@ impl<'ctx> Codegen<'ctx> {
                 let element_size = self.llvm_type(element).size_of().ok_or_else(|| {
                     format!("error: async array element `{element}` must be sized")
                 })?;
-                // The runtime takes this width as `u64` on both targets, not
-                // `usize`: element sizes travel at a fixed width so the array
-                // helpers keep one signature everywhere. Declaring it as
-                // `usize` made the call pass an `i64` into an `i32` parameter
-                // on wasm, which LLVM rejects.
                 let drop_contents = self.declare_libc_fn(
                     "tyrus_array_drop_owned_contents",
                     &[
@@ -1631,9 +1427,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_unconditional_branch(next).unwrap();
                 self.builder.position_at_end(next);
             }
-            Type::Union(variants) if Self::union_is_payload_free(variants) => {
-                // Every variant is a constant, so nothing here owns anything.
-            }
+            Type::Union(variants) if Self::union_is_payload_free(variants) => {}
             Type::Union(variants) => {
                 let tag = self.load_union_tag(variants, slot)?;
                 let merge = self
@@ -1707,11 +1501,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_async_drop_value_in_place(function, field_slot, &field_type)?;
                 }
             }
-            // Same shape as `Named`/`Object` just above, positional rather
-            // than named: a tuple built by `Map.entries()` (a `string` key
-            // paired with a `Copy` value, say) is the first caller of this,
-            // nothing walked a `Type::Tuple` to release an owned element
-            // before.
             Type::Tuple(elements) => {
                 let tuple_type = self.llvm_type(&ty).into_struct_type();
                 for (index, element_type) in elements.iter().enumerate() {

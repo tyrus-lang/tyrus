@@ -1,18 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Whether *this task* was told to stop.
-    ///
-    /// Deliberately not "was the promise I awaited cancelled". The two look
-    /// alike at the failure site and mean opposite things. A task that was told
-    /// to stop must not run its `catch`; a task that merely awaited something
-    /// someone else cancelled has not been told anything, and its `catch` is
-    /// the only place it can learn what happened.
-    ///
-    /// Conflating them makes `cancel(work, "stop"); await work;` impossible to
-    /// write, and that pattern is the whole point of a cancelled promise
-    /// settling only once its cleanup has run: the caller stops the work and
-    /// then waits to see it finish.
     pub(super) fn emit_async_cancelled_flag(
         &mut self,
         async_result: PointerValue<'ctx>,
@@ -47,15 +35,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(slot)
     }
 
-    /// Leave the function once a cancelled task has finished its cleanup.
-    ///
-    /// A cancellation unwinds: it runs `finally` and goes. Without this the
-    /// frame carries straight on into whatever follows the `try`, which is
-    /// ordinary work on a task that was already told to stop. The final outcome
-    /// would still be a cancellation, because settling honours the request that
-    /// is already recorded, but every statement after the block would have run
-    /// first, and one of them starting new work is exactly what cancelling was
-    /// meant to prevent.
     pub(super) fn emit_async_cancelled_exit(
         &mut self,
         poll: FunctionValue<'ctx>,
@@ -80,8 +59,6 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(cancelled, leave, carry_on)
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(leave);
-        // Settling honours the cancellation already recorded on this promise,
-        // so this hands back the caller's own reason rather than a value.
         let fulfill = self.declare_libc_fn(
             "tyrus_promise_fulfill",
             &[pointer.into(), pointer.into(), pointer.into()],
@@ -105,9 +82,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    // Eighteen parameters, all of them pieces of one await site's recovery
-    // state. Grouping them into a struct is a change of shape, not of dead
-    // code, so it belongs to the function splitting phase of the refactor.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_async_failure_recovery(
         &mut self,
@@ -283,11 +257,6 @@ impl<'ctx> Codegen<'ctx> {
                     )?;
                     let error_cleanup =
                         self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
-                    // A direct async catch binding owns the clone materialized
-                    // by `emit_async_error_binding`. If the catch rethrows that
-                    // binding, transfer the clone to the next catch or rejected
-                    // Promise instead of losing its ownership provenance when
-                    // the block terminates.
                     let error_owned = self
                         .builder
                         .build_alloca(self.context.bool_type(), "async.catch.error.owned")
@@ -305,20 +274,6 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
                     for statement in catch_body {
-                        // Every way out of the handler releases the clone this
-                        // binding owns, and `throw` was missing from all three
-                        // emitters of this handler: it leaves by a branch that
-                        // never reaches the release at the end of the block, so
-                        // the clone stayed behind. Measured at 19 bytes an
-                        // iteration for a `catch (error: string)` whose body
-                        // throws a value of its own.
-                        //
-                        // Rethrowing the binding is the exception, and only for
-                        // `throw`: the value travels on to the next catch, and
-                        // releasing it here hands that reader freed memory while
-                        // it is still copying the strings out. `return error;`
-                        // is not an exception, because an async return clones
-                        // into storage of its own before this runs.
                         let rethrows_binding = matches!(
                             statement.kind(),
                             StmtKind::Throw(expression)
@@ -351,8 +306,6 @@ impl<'ctx> Codegen<'ctx> {
                             self.emit_stmt(statement, poll)?;
                         }
                     }
-                    // Same reasoning as above: an awaiting `finally` runs as
-                    // its own states just below.
                     if !self.current_block_terminated()
                         && !finally_await_groups
                             .iter()
@@ -543,20 +496,6 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
                     for statement in catch_body {
-                        // Every way out of the handler releases the clone this
-                        // binding owns, and `throw` was missing from all three
-                        // emitters of this handler: it leaves by a branch that
-                        // never reaches the release at the end of the block, so
-                        // the clone stayed behind. Measured at 19 bytes an
-                        // iteration for a `catch (error: string)` whose body
-                        // throws a value of its own.
-                        //
-                        // Rethrowing the binding is the exception, and only for
-                        // `throw`: the value travels on to the next catch, and
-                        // releasing it here hands that reader freed memory while
-                        // it is still copying the strings out. `return error;`
-                        // is not an exception, because an async return clones
-                        // into storage of its own before this runs.
                         let rethrows_binding = matches!(
                             statement.kind(),
                             StmtKind::Throw(expression)
@@ -583,8 +522,6 @@ impl<'ctx> Codegen<'ctx> {
                     if awaiting_finally.is_none() && !finally_body.is_empty() {
                         self.finally_scopes.pop();
                     }
-                    // A `finally` that awaits runs as its own states; running
-                    // it here left its `await` without a continuation.
                     if let Some(finally_group) = awaiting_finally {
                         if !self.current_block_terminated() {
                             let preceding = finally_await_groups
@@ -708,9 +645,6 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     return Ok(None);
                 }
-                // The suspending `if` sits inside a `try`: recover into the local
-                // catch, then converge at the if's join block, where the finally
-                // (if any) runs exactly once for every path through the try.
                 if !context.finally_body.is_empty() {
                     self.finally_scopes.push(FinallyScope {
                         body: context.finally_body.clone(),
@@ -822,13 +756,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(recovered)
     }
 
-    /// Installs a jump target for the synchronous stretch of a suspending
-    /// `try`, when its `catch` can run without suspending.
-    ///
-    /// Returns the pieces the catch block needs, or `None` when the catch
-    /// itself awaits: a suspending catch has to resume on a later poll call and
-    /// cannot be reached by a jump inside this one, so that combination stays
-    /// refused by the checker instead of being miscompiled here.
     pub(super) fn emit_async_synchronous_catch_entry(
         &mut self,
         await_site: &AsyncAwaitSite,
@@ -841,10 +768,6 @@ impl<'ctx> Codegen<'ctx> {
         if catch_suspends {
             return Ok(None);
         }
-        // A binding whose type has no layout here is one the asynchronous
-        // machinery already refuses, with a message that says so. Installing a
-        // target for it would replace that refusal with a panic while asking
-        // for the layout.
         let AsyncAwaitKind::Try { catch_type, .. } = &await_site.kind else {
             return Ok(None);
         };
@@ -861,9 +784,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(context_type, "async.sync.try.context")
             .unwrap();
-        // Every throw writes the ownership bit of the context it reaches, so
-        // the field has to point at a real slot even on a path whose catch does
-        // not read it back.
         let owned_slot = self
             .builder
             .build_alloca(self.context.bool_type(), "async.sync.try.error.owned")
@@ -926,13 +846,9 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(caught, catch_block, body_block)
             .unwrap();
         self.builder.position_at_end(body_block);
-        // Anything that leaves the stretch early, a `return`, a `throw` this
-        // `catch` does not handle, has to put the previous target back before
-        // it goes, or a later throw would jump into a frame that is gone.
         let scope_depth = self.owned_native_vars.len().saturating_sub(1);
         self.catch_context_restores
             .push((catch_top, previous, scope_depth));
-        // A throw in this stretch is caught as this `catch` type.
         self.push_throw_catch_target(catch_type);
         Ok(Some(AsyncSynchronousCatch {
             context_slot,
@@ -944,13 +860,6 @@ impl<'ctx> Codegen<'ctx> {
         }))
     }
 
-    /// Emits the `catch` reached by a synchronous throw in a stretch that
-    /// installed a jump target, and rejoins the try's continuation.
-    ///
-    /// The caller owns the success path: it restores the previous target and
-    /// goes wherever that stretch was heading. This only fills in the block the
-    /// jump lands on, and leaves the builder there, so the caller decides where
-    /// emission continues.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_async_synchronous_catch_handler(
         &mut self,
@@ -967,8 +876,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(entry.catch_top, entry.previous)
             .unwrap();
-        // A `finally` that suspends cannot run on this jump; the value is
-        // passed on without it.
         let forward_finally: &[Stmt] = if first_await_in_block(finally_body).is_some() {
             &[]
         } else {
@@ -983,10 +890,6 @@ impl<'ctx> Codegen<'ctx> {
             poll,
             subtype_storage.as_ref(),
         )?;
-        // The value stays where the throw left it: that storage belongs to this
-        // poll frame, which is the same frame the handler runs on. Binding it
-        // directly is what the synchronous `catch` does, and it keeps one
-        // owner, so the release below is the only one.
         self.push_scope();
         self.store_var(catch_binding, entry.error_slot, catch_type.clone());
         let kept_subtypes = subtype_storage.map(|mut storage| {
@@ -1004,9 +907,6 @@ impl<'ctx> Codegen<'ctx> {
             if self.current_block_terminated() {
                 break;
             }
-            // A statement that leaves the handler releases first, unless it is
-            // handing the caught value onward: `return error;` and
-            // `throw error;` transfer it, everything else abandons it here.
             let transfers_binding = match statement.kind() {
                 StmtKind::Return(Some(expression)) | StmtKind::Throw(expression) => {
                     matches!(expression.kind(), ExprKind::Ident(name) if name == catch_binding)
@@ -1056,9 +956,6 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         if !self.current_block_terminated() && tracks_owned_error {
-            // Only when the handler falls out of its own end. A `return` or a
-            // rethrow carries the value onward, and releasing it here would
-            // free what the caller is about to read.
             if matches!(catch_type, Type::Str) {
                 self.emit_conditional_catch_string_release(
                     poll,
@@ -1096,8 +993,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Restores the jump target the stretch replaced, on the path where nothing
-    /// was thrown.
     pub(super) fn end_async_synchronous_catch_stretch(
         &mut self,
         entry: &AsyncSynchronousCatch<'ctx>,
@@ -1111,8 +1006,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    // Ten parameters describing one `try` inside an async function; same
-    // reasoning as `emit_async_failure_recovery`.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_async_catch_only_try(
         &mut self,
@@ -1139,12 +1032,6 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(context_type, "async.try.context")
             .unwrap();
-        // Every throw that reaches a context writes its ownership bit
-        // unconditionally, regardless of what the catch does with it, so this
-        // field has to hold a valid slot even though this path's catch body
-        // does not read it. Leaving it as whatever `build_alloca` produced was
-        // a wild pointer: the write in `emit_throw_value_in_async` landed
-        // wherever that garbage happened to point.
         let owned_slot = self
             .builder
             .build_alloca(self.context.bool_type(), "async.try.error.owned")
@@ -1273,9 +1160,6 @@ impl<'ctx> Codegen<'ctx> {
                 "async.try.caught.error",
             )
             .unwrap();
-        // A synchronously thrown `Error` may contain static string fields. The
-        // catch frame outlives the setjmp stack storage and owns its cleanup, so
-        // clone the value deeply instead of treating borrowed fields as owned.
         self.emit_async_clone_value_into(error_frame_slot, error, &error_type)?;
         self.mark_async_frame_slot_initialized(error_frame_slot, true);
         let frame_subtypes = match stack_subtypes.as_ref() {
@@ -1516,7 +1400,6 @@ impl<'ctx> Codegen<'ctx> {
                         state_pointer,
                         async_result,
                     )? {
-                        // Handled by the next `try` out.
                     } else {
                         let propagate = self.declare_libc_fn(
                             "tyrus_promise_propagate_failure",
@@ -1891,8 +1774,6 @@ impl<'ctx> Codegen<'ctx> {
                     &[pointer.into(), pointer.into()],
                     Some(self.context.i32_type().into()),
                 );
-                // A rejection from the `finally` itself replaces the pending one
-                // and goes on like any other.
                 if !self.emit_async_route_rejection_outward(
                     group.recursive_try_id,
                     group.outer_index,
@@ -2037,8 +1918,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_store(failure_slot, pointer.const_null())
                         .unwrap();
-                    // The failure the `finally` held goes on once it ends: to
-                    // the next `try` out when there is one.
                     let routed = self.emit_async_route_rejection_outward(
                         group.recursive_try_id,
                         group.outer_index,
@@ -2267,14 +2146,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Fails this async function with an awaited rejection whose thrown value
-    /// is not a type the `catch` takes, instead of running the handler with it:
-    /// the same path an `await` outside any `try` takes. A rejection that carries
-    /// no value (only text, as native operations and `Error` produce) is handled
-    /// as before, since there is no type to compare.
-    /// Recovers from a rejection into the recursive async `try` at `depth` of
-    /// the await site's contexts. A rejection its `catch` does not name goes on
-    /// to the next `try` out, and past the outermost one fails the function.
     pub(super) fn emit_async_recursive_try_recovery(
         &mut self,
         depth: usize,
@@ -2322,8 +2193,6 @@ impl<'ctx> Codegen<'ctx> {
             let (error_slot, _) = self.async_frame_slot(&group.storage_name).ok_or_else(|| {
                 "internal: recursive async catch error has no frame slot".to_string()
             })?;
-            // The site may already have this `finally` open; a second copy ran
-            // it twice when the `catch` threw.
             let pushed_finally = !group.finally_body.is_empty()
                 && !self
                     .finally_scopes
@@ -2432,20 +2301,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
         for statement in catch_body {
-            // Every way out of the handler releases the clone this
-            // binding owns, and `throw` was missing from all three
-            // emitters of this handler: it leaves by a branch that
-            // never reaches the release at the end of the block, so
-            // the clone stayed behind. Measured at 19 bytes an
-            // iteration for a `catch (error: string)` whose body
-            // throws a value of its own.
-            //
-            // Rethrowing the binding is the exception, and only for
-            // `throw`: the value travels on to the next catch, and
-            // releasing it here hands that reader freed memory while
-            // it is still copying the strings out. `return error;`
-            // is not an exception, because an async return clones
-            // into storage of its own before this runs.
             let rethrows_binding = matches!(
                 statement.kind(),
                 StmtKind::Throw(expression)
@@ -2482,9 +2337,6 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
-        // Only where the `finally` has just run inline. When it has
-        // awaits of its own it runs as its own states, further down,
-        // and leaving here would leave before it.
         if !self.current_block_terminated() && recursive_finally.is_none() {
             self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
         }
@@ -2529,10 +2381,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Lets a rejection into the recursive `try` at `depth` only when its
-    /// `catch` names it. Any other one runs that `try`'s `finally` and goes on
-    /// to the next `try` out, the way a synchronous throw does, or fails the
-    /// function when no `try` is left.
     pub(super) fn emit_async_recursive_rejection_filter(
         &mut self,
         depth: usize,
@@ -2556,8 +2404,6 @@ impl<'ctx> Codegen<'ctx> {
             Some(AsyncControlContext::Try { try_id, .. }) => Some(*try_id),
             _ => None,
         });
-        // A `finally` that awaits runs as its own states and, when it ends,
-        // hands the failure outward (`emit_async_finally_resume`).
         if let Some(pending) = try_id.and_then(|try_id| {
             self.async_pending_finally(
                 recovery.await_site.outer_index,
@@ -2582,8 +2428,6 @@ impl<'ctx> Codegen<'ctx> {
         });
         match outer {
             Some(outer) => {
-                // This `try` is already left on this path and its `finally` has
-                // run, so what the outer handler emits must not run it again.
                 let saved = self.finally_scopes.clone();
                 if self
                     .finally_scopes
@@ -2624,8 +2468,6 @@ impl<'ctx> Codegen<'ctx> {
                 .ok_or("internal: async catch has no insertion block")?;
             self.builder.position_at_end(forward);
             match pending_finally {
-                // A `finally` that awaits runs as its own states, holding the
-                // failure until it ends.
                 Some(pending) => pending.begin(self, dependency)?,
                 None => self.emit_async_propagate_rejection(
                     dependency,
@@ -2638,9 +2480,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Hands a rejection that leaves the recursive `try` `try_id` to the next
-    /// `try` out in the same function. Answers whether there was one; when
-    /// there is not, the caller fails the function.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn emit_async_route_rejection_outward(
         &mut self,
@@ -2706,10 +2545,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(true)
     }
 
-    /// Lets only a rejection the `catch` names reach the code that follows,
-    /// where the builder is left. Any other one runs `finally_body` and the
-    /// answer is the block it goes on from, or `None` when that `finally` left
-    /// the function on its own.
     pub(super) fn emit_async_rejection_filter(
         &mut self,
         dependency: PointerValue<'ctx>,
@@ -2766,11 +2601,6 @@ impl<'ctx> Codegen<'ctx> {
                 "async.catch.forward.untyped",
             )
             .unwrap();
-        // A rejection without a value is one a native operation produced, with
-        // only a code and a message. A `catch` that can hold that pair (text, an
-        // `Error`, or an interface shaped `{ code, message }`) receives it; any
-        // other `catch` receives it only when its code names a module error the
-        // `catch` names, and passes on one whose code names another module.
         let receives_any_untyped = variants.iter().any(|variant| match variant {
             Type::Str => true,
             Type::Named(name) if name == "Error" || name == "AggregateError" => true,
@@ -2864,13 +2694,8 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(handled, handle, forward)
             .unwrap();
         self.builder.position_at_end(forward);
-        // This `try`'s `finally` runs before the failure leaves the function,
-        // as it does for any other way out. One that awaits cannot run on this
-        // path, which ends the poll call.
         if !finally_body.is_empty() && first_await_in_block(finally_body).is_none() {
             let saved = self.finally_scopes.clone();
-            // Already open when the site pushed it: a `return` inside the
-            // `finally` would otherwise run it a second time.
             if self
                 .finally_scopes
                 .last()
@@ -2900,8 +2725,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(Some(forward_end))
     }
 
-    /// Fails the function's Promise with the rejection `dependency` holds and
-    /// ends the poll call.
     pub(super) fn emit_async_propagate_rejection(
         &mut self,
         dependency: PointerValue<'ctx>,
@@ -2998,12 +2821,6 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         let owned_message = self.emit_string_clone(message, "async.error.message.clone")?;
-        // Whether this binding is a structured `code`/`message` error is
-        // decided by the shape the interface actually declares, not by its
-        // name. Materializing on a naming convention was tried and reverted:
-        // it accepted any `<Module>Error`, including one whose fields were not
-        // two strings, and filled it with whatever happened to be there. The
-        // layout is the only thing that says this code can fill it correctly.
         let structured = self.is_structured_error_binding(&resolved);
         let binds_error = matches!(&resolved, Type::Named(name) if name == "Error");
         let net_code = if structured || binds_error {
@@ -3020,9 +2837,6 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .unwrap()
                 .into_struct_value();
-            // A rejection that named no code answers null, which is absence and
-            // not text; an `Error` gets the code the runtime gives such a
-            // rejection. Chosen before the clone, so a null is never shared.
             let code = if binds_error {
                 let absent = self.string_is_null(code)?;
                 self.builder
@@ -3038,8 +2852,6 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 code
             };
-            // Lent by the runtime, like the message: cloned here because the
-            // frame outlives the promise it came from.
             Some(
                 self.emit_string_clone(code, "async.error.code.clone")?
                     .into_struct_value(),
@@ -3099,8 +2911,6 @@ impl<'ctx> Codegen<'ctx> {
             self.mark_async_frame_slot_initialized(slot, true);
         }
         self.store_var(binding, slot, resolved.clone());
-        // A handler that suspends keeps the subtype in the async frame, next to
-        // the binding, so `is` still reads it after the handler resumes.
         if binds_error {
             if let Some(storage) = destination
                 .and_then(|slot| self.async_frame_slot_name(slot))
@@ -3110,7 +2920,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.catch_error_subtypes.push(storage);
             }
         }
-        // A handler that runs within this poll call keeps it on the stack.
         if binds_error && destination.is_none() {
             if let Some(mut storage) = self.error_subtype_storage(binding, &resolved)? {
                 storage.scope_depth = self.vars.len();
@@ -3129,11 +2938,6 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
-    /// Keeps, for `is`, the `Error` subtype an awaited rejection carries: a copy
-    /// of the thrown value when there is one, or for a native module error,
-    /// which carries only its code and message, that pair shaped as the module
-    /// error its code names. A thrown value also gives the `Error` binding its
-    /// `code`, which the rejection's text does not have.
     pub(super) fn emit_async_keep_error_subtype(
         &mut self,
         dependency: PointerValue<'ctx>,
@@ -3176,7 +2980,6 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_store(storage.tag_slot, i64_type.const_zero())
             .unwrap();
-        // A frame slot may still hold what an earlier run of this `catch` kept.
         for (name, slot) in storage.slots.clone() {
             if let Some(local) = self.async_frame_slot_name(slot) {
                 self.clear_async_frame_local_before_store(
@@ -3341,13 +3144,6 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Binds an awaiting `catch` from the value the rejection carries, chosen by
-    /// its type tag; a variant of the union receives the copy.
-    ///
-    /// A rejection without a value, such as one a native operation produced
-    /// with only a code and a message, fills the first variant shaped like
-    /// that. Anything else is a value this `catch` was never going to be able to
-    /// hold, and the program stops saying so.
     pub(super) fn emit_async_error_binding_from_cell(
         &mut self,
         dependency: PointerValue<'ctx>,
@@ -3492,9 +3288,6 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .map_err(|error| error.to_string())?
                     .into_struct_value();
-                // The code names the module a native rejection came from, so a
-                // union of module errors receives the variant it names; the
-                // first variant of that shape takes any other code.
                 let code = self
                     .emit_string_clone(code, "async.catch.code.clone")?
                     .into_struct_value();
@@ -3574,8 +3367,6 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn emit_async_error_cleanup(&mut self, cleanup: &AsyncErrorCleanup<'ctx>) {
         match cleanup {
-            // A string value is released the way every string is: through the
-            // ownership bit it carries.
             AsyncErrorCleanup::Message(message) => {
                 self.emit_string_release(*message)
                     .expect("releasing a caught message is always emittable");

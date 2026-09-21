@@ -160,9 +160,6 @@ pub(crate) fn http_builtins() -> HashMap<String, ExportInfo> {
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                // A connection that never opens rejects; one the server refuses
-                // during the upgrade does too. Once open, a failed send or
-                // receive rejects that operation, not this one.
                 throws: vec![Type::Named("HttpError".to_string())],
             },
         ),
@@ -268,9 +265,6 @@ pub(crate) fn http_builtins() -> HashMap<String, ExportInfo> {
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
-                // A status is not a failure: `4xx` and `5xx` arrive as a
-                // response. What rejects is the request never getting an
-                // answer, which is what `HttpError` describes.
                 throws: vec![Type::Named("HttpError".to_string())],
             },
         ),
@@ -435,10 +429,6 @@ pub(crate) fn stream_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: name.to_string(),
                 ty: Type::Named(name.to_string()),
-                // Methods are added with the runtime-backed slice. Registering
-                // the nominal exports first makes generic arity and explicit
-                // import behavior available without pretending a method can
-                // execute before its ownership contract exists in codegen.
                 interface_fields: Some(Vec::new()),
                 behavior_info: None,
                 type_alias_ty: None,
@@ -515,9 +505,6 @@ pub(crate) fn utils_builtins() -> HashMap<String, ExportInfo> {
         (
             "styleText".to_string(),
             ExportInfo {
-                // `styleText` is polymorphic (three syntaxes) and resolved by
-                // shape in the type checker and codegen, so it carries a marker
-                // type and has no ordinary function signature.
                 target: "styleText".to_string(),
                 ty: Type::Named(crate::style_text::STYLE_TEXT_MARKER.to_string()),
                 interface_fields: None,
@@ -530,8 +517,6 @@ pub(crate) fn utils_builtins() -> HashMap<String, ExportInfo> {
         (
             "figlet".to_string(),
             ExportInfo {
-                // `figlet` validates its literal font at compile time, so it also
-                // carries a marker type recognized by shape.
                 target: "figlet".to_string(),
                 ty: Type::Named(crate::figlet::FIGLET_MARKER.to_string()),
                 interface_fields: None,
@@ -732,9 +717,6 @@ pub(crate) fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo
                     throws: Vec::new(),
                 },
             ),
-            // The handle types `spawn` and `channel` produce. Like every other
-            // type a native module exports, naming one in an annotation needs
-            // the import; a binding whose type is only inferred does not.
             task_handle_type_export("JoinHandle"),
             task_handle_type_export("Sender"),
             task_handle_type_export("Receiver"),
@@ -750,12 +732,6 @@ pub(crate) fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo
     }
 }
 
-/// The native module that exports `name` as an interface type, if any.
-///
-/// Such a type must be imported by name before an annotation can use it, so a
-/// diagnostic about an unknown type uses this to name the import that fixes it.
-/// Namespace objects such as `utf8` are exports too, but they are values, not
-/// type names, and an annotation never spells them, so they are not matched.
 pub fn native_interface_module(name: &str) -> Option<&'static str> {
     NATIVE_MODULES.iter().copied().find(|module| {
         native_builtins(module)
@@ -779,9 +755,6 @@ pub fn native_export_info(
     })
 }
 
-/// Runtime target of an exported native symbol. Editor analysis uses this
-/// alongside [`native_export_info`] so checks that depend on a builtin's
-/// identity keep working when the import has a local alias.
 pub fn native_export_target(source: &str, name: &str) -> Option<String> {
     native_builtins(source).and_then(|builtins| builtins.get(name).map(|info| info.target.clone()))
 }
@@ -793,16 +766,6 @@ pub fn native_module_exporting(name: &str) -> Option<&'static str> {
         .find(|source| native_builtins(source).is_some_and(|builtins| builtins.contains_key(name)))
 }
 
-/// What a call to a native export answers with, looked up by the symbol the
-/// module loader rewrote the call to.
-///
-/// Code generation needs the return type of a native call to type a binding
-/// that was written without an annotation, and it used to answer from a list of
-/// its own, one hand-written line per export. A list like that is only ever as
-/// complete as the last person to remember it: every handle-returning export
-/// missing from it made `const app = createRouter();` fail to infer, with an
-/// error that named neither the binding nor the call. The types are declared
-/// once, here, so this reads them rather than restating them.
 pub fn native_target_return_type(target: &str) -> Option<Type> {
     for source in NATIVE_MODULES {
         let Some(builtins) = native_builtins(source) else {
@@ -836,9 +799,6 @@ pub fn native_export_enum(source: &str, name: &str) -> Option<ResolvedEnum> {
     })
 }
 
-/// Behavior exported by a native module. Unlike `native_export_info`, this
-/// preserves method bodies so the code generator can materialize an imported
-/// `interface ... at ...` exactly as if it had been declared by the consumer.
 pub fn native_export_behavior(source: &str, name: &str) -> Option<BehaviorInterfaceInfo> {
     native_builtins(source).and_then(|builtins| {
         builtins

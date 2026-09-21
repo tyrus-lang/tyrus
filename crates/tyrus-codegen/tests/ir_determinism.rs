@@ -1,17 +1,3 @@
-//! The same source must generate the same code, every time.
-//!
-//! Release order inside a scope and capture order inside a closure environment
-//! were both read straight out of a `HashMap`, whose iteration order changes
-//! between compilations. The same program produced different IR from one run to
-//! the next, which made the generated binary unreproducible and the order in
-//! which a scope releases its resources unpredictable.
-//!
-//! Compiling repeatedly inside one process is what catches it: every `HashMap`
-//! gets its own random state, so two compilations in the same process disagree
-//! as readily as two separate runs. The program below holds several owned
-//! values in one scope and a closure with several captures, because the
-//! disagreement only shows when there is more than one thing to order.
-
 use std::fs;
 
 use tyrus_codegen as codegen;

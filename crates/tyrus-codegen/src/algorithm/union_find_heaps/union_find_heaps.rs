@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// Runtime calls of `UnionFind`, the two heaps, and `Counter`.
     pub(super) fn emit_union_find_heap_call(
         &mut self,
         target: &str,
@@ -10,12 +9,10 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let result = match target {
-            // UnionFind.new(size) -> *mut TyrusUnionFind
             tyrus_core::algorithm::UNION_FIND_NEW_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `UnionFind` expects 1 argument".into());
                 }
-                // Runtime always receives usize; the type checker already validated T.
                 let size = self.emit_expr_as(&args[0], &Type::Usize)?;
                 let fn_val = self.declare_libc_fn(
                     "tyrus_union_find_new",
@@ -29,13 +26,11 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // UnionFind.find(x) -> T
             tyrus_core::algorithm::UNION_FIND_FIND_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `find` expects 1 argument".into());
                 }
                 let uf = self.emit_expr(&args[0])?;
-                // Cast element to usize for the runtime call.
                 let x = self.emit_expr_as(&args[1], &Type::Usize)?;
                 let fn_val = self.declare_libc_fn(
                     "tyrus_union_find_find",
@@ -49,7 +44,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // UnionFind.union(x, y) -> bool
             tyrus_core::algorithm::UNION_FIND_UNION_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `union` expects 2 arguments".into());
@@ -73,7 +67,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // UnionFind.connected(x, y) -> bool
             tyrus_core::algorithm::UNION_FIND_CONNECTED_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `connected` expects 2 arguments".into());
@@ -97,7 +90,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // UnionFind.setCount() -> T
             tyrus_core::algorithm::UNION_FIND_SET_COUNT_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `setCount` expects 0 arguments".into());
@@ -115,7 +107,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // BinaryHeap.new(element_size, compare) -> *mut TyrusBinaryHeap
             tyrus_core::algorithm::BINARY_HEAP_NEW_TARGET => {
                 let elem_ty = element_type.ok_or_else(|| {
                     "error: `BinaryHeap` requires a type argument like `BinaryHeap<i32>()`"
@@ -139,7 +130,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // BinaryHeap.push(item) -> void
             tyrus_core::algorithm::BINARY_HEAP_PUSH_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `push` expects 1 argument".into());
@@ -159,7 +149,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // BinaryHeap.pop() -> T?
             tyrus_core::algorithm::BINARY_HEAP_POP_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `pop` expects 0 arguments".into());
@@ -187,7 +176,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "bh.pop")?
             }
-            // BinaryHeap.peek() -> T?
             tyrus_core::algorithm::BINARY_HEAP_PEEK_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `peek` expects 0 arguments".into());
@@ -215,7 +203,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "bh.peek")?
             }
-            // BinaryHeap.len() -> usize
             tyrus_core::algorithm::BINARY_HEAP_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -233,7 +220,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // BinaryHeap.isEmpty() -> bool
             tyrus_core::algorithm::BINARY_HEAP_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -251,7 +237,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // BinaryHeap.clear() -> void
             tyrus_core::algorithm::BINARY_HEAP_CLEAR_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `clear` expects 0 arguments".into());
@@ -264,7 +249,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // BinomialHeap.new(element_size, compare) -> *mut TyrusBinomialHeap
             tyrus_core::algorithm::BINOMIAL_HEAP_NEW_TARGET => {
                 let elem_ty = element_type.ok_or_else(|| {
                     "error: `BinomialHeap` requires a type argument like `BinomialHeap<i32>()`"
@@ -292,7 +276,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // BinomialHeap.push(item) -> void
             tyrus_core::algorithm::BINOMIAL_HEAP_PUSH_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `push` expects 1 argument".into());
@@ -312,7 +295,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // BinomialHeap.pop() -> T?
             tyrus_core::algorithm::BINOMIAL_HEAP_POP_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `pop` expects 0 arguments".into());
@@ -340,7 +322,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "binh.pop")?
             }
-            // BinomialHeap.peek() -> T?
             tyrus_core::algorithm::BINOMIAL_HEAP_PEEK_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `peek` expects 0 arguments".into());
@@ -368,7 +349,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
                 self.emit_binary_heap_optional(ok, output, elem_ty, "binh.peek")?
             }
-            // BinomialHeap.len() -> usize
             tyrus_core::algorithm::BINOMIAL_HEAP_LEN_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `len` expects 0 arguments".into());
@@ -386,7 +366,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // BinomialHeap.isEmpty() -> bool
             tyrus_core::algorithm::BINOMIAL_HEAP_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -404,7 +383,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // BinomialHeap.clear() -> void
             tyrus_core::algorithm::BINOMIAL_HEAP_CLEAR_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `clear` expects 0 arguments".into());
@@ -417,7 +395,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // Counter.new() -> *mut TyrusCounter
             tyrus_core::algorithm::COUNTER_NEW_TARGET => {
                 let elem_ty = element_type.ok_or_else(|| {
                     "error: `Counter` requires a type argument like `Counter<string>()`".to_string()
@@ -435,7 +412,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Counter.add(item, count) -> void
             tyrus_core::algorithm::COUNTER_ADD_TARGET => {
                 if args.len() < 2 || args.len() > 3 {
                     return Err("error: `add` expects 1 or 2 arguments".into());
@@ -468,7 +444,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // Counter.remove(item, count) -> void
             tyrus_core::algorithm::COUNTER_REMOVE_TARGET => {
                 if args.len() < 2 || args.len() > 3 {
                     return Err("error: `remove` expects 1 or 2 arguments".into());
@@ -501,7 +476,6 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
-            // Counter.count(item) -> i32
             tyrus_core::algorithm::COUNTER_COUNT_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `count` expects 1 argument".into());
@@ -523,7 +497,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Counter.mostCommon(k) -> Array<[T, i32]>
             tyrus_core::algorithm::COUNTER_MOST_COMMON_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `mostCommon` expects 1 argument".into());
@@ -579,7 +552,6 @@ impl<'ctx> Codegen<'ctx> {
                 self.record_owned_native_result(result, result_ty);
                 result
             }
-            // Counter.total() -> i32
             tyrus_core::algorithm::COUNTER_TOTAL_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `total` expects 0 arguments".into());
@@ -597,7 +569,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Counter.unique() -> usize
             tyrus_core::algorithm::COUNTER_UNIQUE_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `unique` expects 0 arguments".into());
@@ -615,7 +586,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Counter.isEmpty() -> bool
             tyrus_core::algorithm::COUNTER_IS_EMPTY_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `isEmpty` expects 0 arguments".into());
@@ -633,7 +603,6 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // Counter.clear() -> void
             tyrus_core::algorithm::COUNTER_CLEAR_TARGET => {
                 if args.len() != 1 {
                     return Err("error: `clear` expects 0 arguments".into());

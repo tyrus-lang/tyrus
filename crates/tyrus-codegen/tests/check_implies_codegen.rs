@@ -1,27 +1,5 @@
-//! The invariant behind `tyrus check`: **whatever the checker approves, code
-//! generation must be able to emit.**
-//!
-//! `tyrus check` exists to be the fast, trustworthy validation of a change. A
-//! program it accepts and the backend then rejects breaks that contract twice:
-//! the user is told the code is fine, and the failure that follows arrives as
-//! `error[codegen]: internal: ...`, with no range and no `help:`.
-//!
-//! Auditing the backend's hundreds of bail-outs by hand is neither complete nor
-//! stable. This corpus turns the property into something executable instead:
-//! every program below is checked first, and any program the checker approves
-//! must also generate. A backend restriction that has no matching front-end
-//! diagnostic fails here, which is what makes the gap visible before a user
-//! finds it.
-//!
-//! Adding a program here is the cheapest way to lock a fixed gap shut.
-
 use std::path::PathBuf;
 
-/// Writes `source` as the entry point of a throwaway project, so the test walks
-/// the same path `tyrus build` walks: module resolution, then the full
-/// front-end analysis, then code generation. Checking an in-memory `Program`
-/// directly would skip import resolution and make any program with an `import`
-/// untestable here.
 fn project_with(label: &str, source: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
         "tyrus-invariant-{label}-{}-{:?}",
@@ -35,20 +13,9 @@ fn project_with(label: &str, source: &str) -> PathBuf {
     root
 }
 
-/// Asserts the invariant for one program: what the front end approves, the
-/// backend must be able to emit.
-///
-/// Returns whether code generation actually ran. A program the front end
-/// rejects never reaches the backend, so it holds the invariant without
-/// exercising it, the healthy corpus asserts this is `true` so the suite
-/// cannot start passing merely because everything is rejected.
 #[must_use]
 fn check_implies_codegen(label: &str, source: &str) -> bool {
     let root = project_with(label, source);
-    // `load_program` resolves the modules and runs the same analysis the
-    // command does, returning the rendered diagnostics when it fails. An error
-    // here means the front end rejected the program, which is a valid outcome:
-    // the backend is never reached and the invariant does not apply.
     let Ok(program) = tyrus_core::module_loader::load_program(&root.join("src/main.tyr"), None)
     else {
         let _ = std::fs::remove_dir_all(&root);
@@ -70,9 +37,6 @@ fn check_implies_codegen(label: &str, source: &str) -> bool {
 
 #[test]
 fn a_closure_capturing_two_levels_out_is_diagnosed_by_the_front_end() {
-    // `a` is captured by the innermost closure, two levels above it. Closure
-    // conversion does not support that, and used to report
-    // `internal: 'a' not in codegen scope` after `tyrus check` reported success.
     let _ = check_implies_codegen(
         "transitive-capture",
         r#"
@@ -91,11 +55,6 @@ fn a_closure_capturing_two_levels_out_is_diagnosed_by_the_front_end() {
 
 #[test]
 fn native_module_arguments_resolved_at_compile_time_are_checked_by_the_front_end() {
-    // The `encoding` argument of `tyrus:fs` is resolved during code generation,
-    // and its validation used to live only there: `readFileSync(path, "latin1")`
-    // passed `tyrus check` and then failed the build. The alias form matters
-    // too, because the check has to key on what the import resolves to rather
-    // than on the local name.
     for (label, source) in [
         (
             "fs-encoding-literal",
@@ -123,9 +82,6 @@ fn native_module_arguments_resolved_at_compile_time_are_checked_by_the_front_end
 
 #[test]
 fn cli_is_tty_generates_after_check_approves() {
-    // `isTTY` is a zero-argument boolean query lowering to a plain libc call.
-    // The checker approves the call, so the backend must emit it; any argument
-    // passed is a front-end E0061 that never reaches codegen.
     let _ = check_implies_codegen(
         "cli-is-tty",
         r#"
@@ -346,10 +302,6 @@ fn ordinary_programs_hold_the_invariant() {
     }
 }
 
-/// Whether the front end is the one that rejects `source`.
-///
-/// `Some(true)` means the front end reported it, `Some(false)` means only the
-/// backend did, and `None` means the program compiled.
 fn rejected_by_front_end(label: &str, source: &str) -> Option<bool> {
     let root = project_with(label, source);
     let loaded = tyrus_core::module_loader::load_program(&root.join("src/main.tyr"), None);
@@ -369,14 +321,6 @@ fn rejected_by_front_end(label: &str, source: &str) -> Option<bool> {
 
 #[test]
 fn invalid_programs_are_rejected_by_the_front_end_and_not_by_the_backend() {
-    // The mirror of the invariant above. That one asks "does everything the
-    // front end approves compile?"; this one asks "is the front end the one
-    // doing the rejecting?". A restriction that only the backend enforces
-    // reaches the user as `error[codegen]: ...` with no range and no `help:`,
-    // and `tyrus check` says the program is fine right up until the build.
-    //
-    // Every program here is invalid on purpose. Each one that moves from the
-    // backend to the front end should stay locked here.
     let invalid: &[(&str, &str)] = &[
         (
             "tuple-index-out-of-bounds",

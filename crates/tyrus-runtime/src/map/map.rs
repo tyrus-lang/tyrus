@@ -15,7 +15,6 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
-/// Opaque map handle shared with generated code through a raw pointer.
 pub struct TyrusMap {
     values: HashMap<Vec<u8>, Vec<u8>>,
     order: Vec<Vec<u8>>,
@@ -26,15 +25,11 @@ pub struct TyrusMap {
 }
 
 impl TyrusMap {
-    /// Canonical byte key for a key-slot pointer: string content for `key_kind`
-    /// 1, raw key bytes otherwise.
     unsafe fn canonical_key(&self, key: *const u8) -> Option<Vec<u8>> {
         if key.is_null() {
             return None;
         }
         if self.key_kind == 1 {
-            // The key slot holds the `string` value itself, not a pointer to
-            // one: the representation is sixteen bytes stored inline.
             let stored = &*(key.cast::<TyrusString>());
             text(stored).ok().map(String::into_bytes)
         } else if self.key_kind == 2 {
@@ -50,9 +45,6 @@ impl TyrusMap {
         }
     }
 
-    /// Fills `output` with either the canonical keys or the stored values (in
-    /// insertion order), each `element_size` bytes wide. When `as_strings` is
-    /// set the byte vectors are emitted as freshly allocated C strings.
     unsafe fn collect(
         &self,
         output: *mut TyrusArray,
@@ -103,8 +95,6 @@ impl TyrusMap {
     }
 }
 
-/// Allocates an empty map. `key_kind` is 1 for string keys (hash by content) and
-/// 0 otherwise (hash by bytes).
 #[no_mangle]
 pub extern "C" fn tyrus_map_new(
     key_size: usize,
@@ -163,7 +153,6 @@ pub unsafe extern "C" fn tyrus_map_group_push(
     0
 }
 
-/// Inserts (or overwrites) `key -> value`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_map_insert(map: *mut TyrusMap, key: *const u8, value: *const u8) {
     let Some(map) = map.as_mut() else {
@@ -178,8 +167,6 @@ pub unsafe extern "C" fn tyrus_map_insert(map: *mut TyrusMap, key: *const u8, va
     }
 }
 
-/// Returns a freshly allocated copy of the value stored at `key`, or null when
-/// the key is absent. The layout matches the compiler's `T?` representation.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_map_get(map: *const TyrusMap, key: *const u8) -> *mut u8 {
     let Some(map) = map.as_ref() else {
@@ -222,7 +209,6 @@ pub unsafe extern "C" fn tyrus_map_get(map: *const TyrusMap, key: *const u8) -> 
     storage
 }
 
-/// Whether `key` is present.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_map_has(map: *const TyrusMap, key: *const u8) -> bool {
     let Some(map) = map.as_ref() else {
@@ -234,7 +220,6 @@ pub unsafe extern "C" fn tyrus_map_has(map: *const TyrusMap, key: *const u8) -> 
     }
 }
 
-/// Removes `key`, returning whether it was present.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_map_delete(map: *mut TyrusMap, key: *const u8) -> bool {
     let Some(map) = map.as_mut() else {
@@ -251,13 +236,11 @@ pub unsafe extern "C" fn tyrus_map_delete(map: *mut TyrusMap, key: *const u8) ->
     }
 }
 
-/// The number of entries.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_map_size(map: *const TyrusMap) -> usize {
     map.as_ref().map_or(0, |map| map.values.len())
 }
 
-/// Fills `output` with the keys in insertion order.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_map_keys(map: *const TyrusMap, output: *mut TyrusArray) {
     let Some(map) = map.as_ref() else {
@@ -266,7 +249,6 @@ pub unsafe extern "C" fn tyrus_map_keys(map: *const TyrusMap, output: *mut Tyrus
     map.collect(output, |key| key, map.key_size, map.key_kind == 1);
 }
 
-/// Fills `output` with the values in insertion order (raw value bytes).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_map_values(map: *const TyrusMap, output: *mut TyrusArray) {
     let Some(map) = map.as_ref() else {
@@ -281,7 +263,6 @@ pub unsafe extern "C" fn tyrus_map_values(map: *const TyrusMap, output: *mut Tyr
     );
 }
 
-/// Releases a map allocated by `tyrus_map_new`.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_map_free(map: *mut TyrusMap) {
     if !map.is_null() {
@@ -293,18 +274,12 @@ pub unsafe extern "C" fn tyrus_map_free(map: *mut TyrusMap) {
 mod tests {
     use super::*;
 
-    /// Frees a buffer returned by `tyrus_map_get`, which is always a fresh
-    /// `malloc` copy owned by the caller.
     unsafe fn free_value(ptr: *mut u8) {
         if !ptr.is_null() {
             libc::free(ptr.cast());
         }
     }
 
-    /// Frees a `TyrusArray` produced by `tyrus_map_keys`/`tyrus_map_values`:
-    /// string-keyed output additionally owns one `CString` per slot (from
-    /// `collect`'s `into_raw`), which must be reclaimed before the backing
-    /// `malloc` buffer itself.
     unsafe fn free_collected(array: &TyrusArray, owns_strings: bool) {
         if owns_strings {
             let slots = array.data as *mut TyrusString;
@@ -325,8 +300,6 @@ mod tests {
             (&key_ptr as *const TyrusString).cast(),
             (&value as *const i32).cast(),
         );
-        // The map canonicalizes a string key into its own byte vector, so it
-        // keeps a copy and this one is finished with.
         key.release();
     }
 

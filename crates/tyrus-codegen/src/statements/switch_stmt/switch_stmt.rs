@@ -1,7 +1,6 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    /// The `switch` statement and the two error statements, `throw` and `try`/`catch`.
     pub(super) fn emit_switch_stmt(
         &mut self,
         stmt: &Stmt,
@@ -23,13 +22,6 @@ impl<'ctx> Codegen<'ctx> {
                 }
 
                 let subject = self.emit_expr(expr)?;
-                // Any owned native result the subject expression produced, an
-                // unbound constructor or allocating call inside it, is a
-                // temporary: the subject's own value (an integer, enum or
-                // boolean) is compared by value, so nothing here needs the
-                // allocation after this point. `forget` guards the owned string
-                // subject of `emit_string_switch`, which is compared through a
-                // pointer across the case chain and must outlive this block.
                 self.forget_owned_native_result(subject);
                 self.discard_owned_native_result();
                 let subject_int = subject.into_int_value();
@@ -45,13 +37,6 @@ impl<'ctx> Codegen<'ctx> {
                     .as_ref()
                     .map(|_| self.context.append_basic_block(fn_val, "switch.default"));
 
-                // A jump table needs every label to be a compile-time integer
-                // constant, because that is what the LLVM `switch` instruction
-                // takes. When they all qualify, one instruction replaces the
-                // whole `icmp`/`br` chain and the backend lowers dense labels to
-                // an indirect jump, one bounds check and one load instead of N
-                // comparisons, and the same code size no matter how many cases
-                // there are.
                 let jump_table = self.switch_jump_table_labels(&subject_type, cases)?;
 
                 if let Some(labels) = jump_table {
@@ -72,9 +57,6 @@ impl<'ctx> Codegen<'ctx> {
                             default_block.unwrap_or(end_block)
                         };
 
-                        // Coerce an integer-literal case to the subject's width so the
-                        // comparison does not mix, say, an `i64` subject with an `i32`
-                        // literal. Enum subjects already share the member's repr.
                         let case_val = if is_integer_type(&subject_type) {
                             self.emit_expr_as(&case.value, &subject_type)?
                         } else {
