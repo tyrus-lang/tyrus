@@ -1,0 +1,609 @@
+use super::*;
+
+impl TypeChecker {
+    pub fn new() -> Self {
+        let interfaces = crate::async_types::error_interfaces();
+        Self {
+            exhaustive_matches: HashSet::default(),
+            confined_closures: crate::escape_analysis::ConfinedClosures::default(),
+            item_span: None,
+            span_stack: Vec::new(),
+            scopes: vec![HashMap::default()],
+            constant_integers: vec![HashMap::default()],
+            narrowed_paths: vec![HashSet::default()],
+            declaration_depths: vec![HashMap::default()],
+            import_targets: HashMap::default(),
+            entry_point: false,
+            pending_entry_point_return_check: None,
+            unresolved_namespaces: Vec::new(),
+            validator_facts: vec![HashMap::default()],
+            for_index_hint: None,
+            diagnostics: Vec::new(),
+            expected_return: None,
+            inferred_returns: Vec::new(),
+            expressions: Vec::new(),
+            contextual_parameters: Vec::new(),
+            onfail_bindings: Vec::new(),
+            interfaces,
+            data_interfaces: HashSet::default(),
+            reachable_only_types: HashSet::default(),
+            type_aliases: HashMap::default(),
+            generic_defs: crate::type_resolve::GenericDefs::default(),
+            type_param_constraints: Vec::new(),
+            type_param_names: Vec::new(),
+            enums: HashMap::default(),
+            fn_param_metadata: HashMap::default(),
+            fn_body_metadata: HashMap::default(),
+            extension_methods: Vec::new(),
+            behavior_targets: HashMap::default(),
+            fn_throws: HashMap::default(),
+            async_fns: std::collections::HashSet::default(),
+            current_throws: Vec::new(),
+            control_stack: Vec::new(),
+            try_catch_type: Vec::new(),
+            awaited_operand: None,
+            try_body_suspends: Vec::new(),
+            try_catch_suspends: Vec::new(),
+            try_finally_suspends: Vec::new(),
+            error_catch_bindings: Vec::new(),
+            finalizer_scopes: vec![Vec::new()],
+            finalizer_contexts: Vec::new(),
+            branch_depth: 0,
+            fn_depth: 0,
+            env_fields: None,
+            topic_stack: Vec::new(),
+            async_depth: 0,
+            async_function_stack: Vec::new(),
+            joined_handle_names: vec![HashMap::default()],
+            awaited_promise_names: vec![HashMap::default()],
+            mutex_guard_names: vec![HashSet::default()],
+        }
+    }
+
+    pub fn set_import_targets(&mut self, targets: HashMap<String, String>) {
+        self.import_targets = targets;
+    }
+
+    pub fn set_entry_point(&mut self, entry_point: bool) {
+        self.entry_point = entry_point;
+    }
+
+    pub fn set_env_schema(&mut self, fields: Vec<Field>) {
+        self.env_fields = Some(fields);
+    }
+
+    pub fn check_program(self, program: &Program) -> Vec<CheckDiagnostic> {
+        let types = HashMap::default();
+        let interfaces = HashMap::default();
+        let behaviors = HashMap::default();
+        let type_aliases = HashMap::default();
+        let enums = HashMap::default();
+        let throws = HashMap::default();
+        let reachable_interfaces = HashMap::default();
+        self.analyze_program_with_imports(
+            program,
+            ImportedProgramSymbols {
+                types: &types,
+                interfaces: &interfaces,
+                behaviors: &behaviors,
+                type_aliases: &type_aliases,
+                enums: &enums,
+                throws: &throws,
+                reachable_interfaces: &reachable_interfaces,
+            },
+        )
+        .diagnostics
+    }
+
+    pub fn check_program_with_imports(
+        self,
+        program: &Program,
+        imports: &HashMap<String, Type>,
+    ) -> Vec<CheckDiagnostic> {
+        let interfaces = HashMap::default();
+        let behaviors = HashMap::default();
+        let type_aliases = HashMap::default();
+        let enums = HashMap::default();
+        let throws = HashMap::default();
+        let reachable_interfaces = HashMap::default();
+        self.analyze_program_with_imports(
+            program,
+            ImportedProgramSymbols {
+                types: imports,
+                interfaces: &interfaces,
+                behaviors: &behaviors,
+                type_aliases: &type_aliases,
+                enums: &enums,
+                throws: &throws,
+                reachable_interfaces: &reachable_interfaces,
+            },
+        )
+        .diagnostics
+    }
+
+    pub fn analyze_program_with_imports(
+        mut self,
+        program: &Program,
+        imports: ImportedProgramSymbols<'_>,
+    ) -> CheckResult {
+        let ImportedProgramSymbols {
+            types: import_types,
+            interfaces: import_interfaces,
+            behaviors: import_behaviors,
+            type_aliases: import_type_aliases,
+            enums: import_enums,
+            throws: import_throws,
+            reachable_interfaces: import_reachable_interfaces,
+        } = imports;
+        let mut program = program.clone();
+        crate::validators::resolve_membership_decorator_constants(&mut program, import_enums);
+        let program = &program;
+        self.confined_closures = crate::escape_analysis::analyze_confined_closures(program);
+        self.check_entry_point(program);
+        self.fn_throws.extend(import_throws.clone());
+        self.interfaces
+            .extend(crate::builtin_interfaces::ambient_builtin_interfaces());
+        self.interfaces.insert(
+            "DigestStream".to_string(),
+            crate::crypto::digest_stream_methods(),
+        );
+        for (name, fields) in crate::crypto::crypto_namespace_interface_fields() {
+            self.interfaces.entry(name).or_insert(fields);
+        }
+        for (name, fields) in crate::encoding::encoding_namespace_interface_fields() {
+            self.interfaces.entry(name).or_insert(fields);
+        }
+        for interface in crate::cli::option_interfaces() {
+            self.interfaces
+                .insert(interface.name.to_string(), interface.fields);
+        }
+        let declared_here = program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::InterfaceDecl { name, .. }
+                | Item::EnumDecl { name, .. }
+                | Item::TypeAlias { name, .. } => Some(name.as_str()),
+                _ => None,
+            })
+            .collect::<HashSet<_>>();
+        for (name, fields) in import_reachable_interfaces {
+            if declared_here.contains(name.as_str())
+                || import_interfaces.contains_key(name)
+                || import_type_aliases.contains_key(name)
+                || import_enums.contains_key(name)
+                || self.interfaces.contains_key(name)
+            {
+                continue;
+            }
+            self.interfaces.insert(name.clone(), fields.clone());
+            self.data_interfaces.insert(name.clone());
+            self.reachable_only_types.insert(name.clone());
+        }
+        let builtins = crate::builtin_interfaces::builtin_interfaces();
+        for (name, fields) in import_interfaces {
+            self.interfaces
+                .entry(name.clone())
+                .or_insert_with(|| fields.clone());
+            if !builtins.contains_key(name) {
+                self.data_interfaces.insert(name.clone());
+            }
+        }
+        let mut behavior_targets = HashMap::default();
+        for (name, behavior) in import_behaviors {
+            self.interfaces.entry(name.clone()).or_default();
+            behavior_targets.insert(name.clone(), behavior.targets.clone());
+        }
+        for (name, ty) in import_type_aliases {
+            self.type_aliases
+                .entry(name.clone())
+                .or_insert_with(|| ty.clone());
+        }
+        for (name, enum_info) in import_enums {
+            self.enums
+                .entry(name.clone())
+                .or_insert_with(|| enum_info.clone());
+        }
+        self.validate_native_promise_name_conflicts(program);
+        self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
+        for (alias, ty) in import_type_aliases {
+            if let Type::Named(canonical) = ty {
+                self.generic_defs.register_stream_alias(alias, canonical);
+            }
+        }
+        for item in &program.items {
+            if let Item::BehaviorInterfaceDecl { name, targets, .. } = item {
+                behavior_targets.insert(name.clone(), targets.clone());
+                self.interfaces.entry(name.clone()).or_default();
+            }
+        }
+        for _ in 0..program.items.len() {
+            let mut changed = false;
+            for (name, behavior) in import_behaviors {
+                let inherited = behavior
+                    .extends
+                    .iter()
+                    .filter_map(|ty| match ty {
+                        Type::Named(super_name) => behavior_targets.get(super_name).cloned(),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>();
+                let entry = behavior_targets.entry(name.clone()).or_default();
+                for target in inherited {
+                    if !entry.contains(&target) {
+                        entry.push(target);
+                        changed = true;
+                    }
+                }
+            }
+            for item in &program.items {
+                let Item::BehaviorInterfaceDecl { name, extends, .. } = item else {
+                    continue;
+                };
+                let inherited = extends
+                    .iter()
+                    .filter_map(|ty| match ty {
+                        Type::Named(super_name) => behavior_targets.get(super_name).cloned(),
+                        _ => None,
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>();
+                let entry = behavior_targets.entry(name.clone()).or_default();
+                for target in inherited {
+                    if !entry.contains(&target) {
+                        entry.push(target);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.behavior_targets.clone_from(&behavior_targets);
+        for (name, behavior) in import_behaviors {
+            let targets = behavior_targets
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| behavior.targets.clone());
+            for target in targets {
+                for method in behavior.methods.iter().chain(&behavior.binding_methods) {
+                    if method.params.is_empty() {
+                        continue;
+                    }
+                    self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
+                        target: target.clone(),
+                        name: method.name.clone(),
+                        params: specialize_extension_receiver(&method.params, &target),
+                        ret_type: method.ret_type.clone(),
+                    });
+                }
+            }
+        }
+        for item in &program.items {
+            let Item::BehaviorInterfaceDecl { name, methods, .. } = item else {
+                continue;
+            };
+            for target in behavior_targets.get(name).cloned().unwrap_or_default() {
+                for method in methods {
+                    if method.params.is_empty() {
+                        self.error_at(
+                            "E0315",
+                            format!("extension method `{}` must declare its receiver as the first parameter", method.name),
+                            method.span,
+                        );
+                        continue;
+                    }
+                    let params = specialize_extension_receiver(&method.params, &target);
+                    let receiver = &params[0].ty;
+                    if !self.is_assignable(receiver, &ValueType::Known(target.clone())) {
+                        self.error_at(
+                            "E0308",
+                            format!("receiver of extension method `{}` must accept `{target}`, found `{receiver}`", method.name),
+                            method.params[0].span,
+                        );
+                    }
+                    self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
+                        target: target.clone(),
+                        name: method.name.clone(),
+                        params,
+                        ret_type: method.ret_type.clone(),
+                    });
+                }
+            }
+        }
+        self.register_declared_types(program);
+        self.register_imports(program, import_types);
+        self.register_function_symbols(program);
+        for item in &program.items {
+            let Item::BehaviorInterfaceDecl { name, bindings, .. } = item else {
+                continue;
+            };
+            let targets = behavior_targets.get(name).cloned().unwrap_or_default();
+            for binding in bindings {
+                let Some(ValueType::Known(Type::Function { params, ret })) =
+                    self.lookup(binding).map(|symbol| symbol.ty.clone())
+                else {
+                    self.error_at(
+                        "E0433",
+                        format!("shorthand extension binding `{binding}` must name a function"),
+                        item.span(),
+                    );
+                    continue;
+                };
+                if params.is_empty() {
+                    self.error_at("E0315", format!("extension binding `{binding}` must accept its receiver as the first parameter"), item.span());
+                    continue;
+                }
+                for target in &targets {
+                    if !self.is_assignable(&params[0], &ValueType::Known(target.clone())) {
+                        self.error_at("E0308", format!("receiver of extension binding `{binding}` must accept `{target}`, found `{}`", params[0]), item.span());
+                    }
+                    self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
+                        target: target.clone(),
+                        name: binding.clone(),
+                        params: params
+                            .iter()
+                            .enumerate()
+                            .map(|(index, ty)| Param {
+                                pattern: ParamPattern::Name(format!("__at_param_{index}")),
+                                ty: ty.clone(),
+                                mutable: false,
+                                optional: false,
+                                rest: false,
+                                default_value: None,
+                                decorators: Vec::new(),
+                                span: item.span(),
+                            })
+                            .collect(),
+                        ret_type: (*ret).clone(),
+                    });
+                }
+            }
+        }
+        for item in &program.items {
+            self.item_span = Some(item.span());
+            self.check_item(item);
+        }
+        self.check_entry_point_inferred_return();
+        self.report_unused_imports();
+        self.diagnostics
+            .extend(crate::definite_assignment::check(program));
+        let resolved_symbols = self
+            .scopes
+            .first()
+            .map(|scope| {
+                scope
+                    .iter()
+                    .filter_map(|(name, symbol)| match &symbol.ty {
+                        ValueType::Known(ty) => Some((name.clone(), ty.clone())),
+                        _ => None,
+                    })
+                    .collect::<HashMap<_, _>>()
+            })
+            .unwrap_or_default();
+        CheckResult {
+            diagnostics: self.diagnostics,
+            expressions: self.expressions,
+            contextual_parameters: self.contextual_parameters,
+            onfail_bindings: self.onfail_bindings,
+            resolved_symbols,
+        }
+    }
+
+    fn register_declared_types(&mut self, program: &Program) {
+        for item in &program.items {
+            self.item_span = Some(item.span());
+            match item {
+                Item::InterfaceDecl {
+                    name,
+                    fields,
+                    type_params,
+                    from_type_alias,
+                    ..
+                } => {
+                    self.validate_field_decorators(fields);
+                    let merged = if type_params.is_empty() {
+                        let mut diagnostics = Vec::new();
+                        let fields = self
+                            .generic_defs
+                            .interface_fields(name, &mut diagnostics)
+                            .unwrap_or_else(|| fields.clone());
+                        for diagnostic in diagnostics {
+                            self.error(
+                                diagnostic.code,
+                                diagnostic.message,
+                                diagnostic.subject.as_deref(),
+                            );
+                        }
+                        fields
+                    } else {
+                        fields.clone()
+                    };
+                    if self.interfaces.insert(name.clone(), merged).is_some() {
+                        self.error(
+                            "E0428",
+                            format!("interface `{name}` is declared more than once"),
+                            Some(name),
+                        );
+                    }
+                    if !from_type_alias {
+                        self.data_interfaces.insert(name.clone());
+                    }
+                }
+                Item::EnumDecl {
+                    name,
+                    repr,
+                    members,
+                    ..
+                } => {
+                    let (resolved, diagnostics) = resolve_enum(repr, members);
+                    for diagnostic in diagnostics {
+                        self.error(
+                            diagnostic.code,
+                            diagnostic.message,
+                            diagnostic.member.as_deref().or(Some(name.as_str())),
+                        );
+                    }
+                    if self.enums.insert(name.clone(), resolved).is_some() {
+                        self.error(
+                            "E0428",
+                            format!("enum `{name}` is declared more than once"),
+                            Some(name),
+                        );
+                    }
+                    self.declare(
+                        name,
+                        Symbol {
+                            ty: ValueType::Known(Type::Named(name.clone())),
+                            mutable: false,
+                            kind: SymbolKind::Variable,
+                            used: false,
+                            array_len: None,
+                        },
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn register_imports(&mut self, program: &Program, import_types: &HashMap<String, Type>) {
+        for import in &program.imports {
+            for specifier in &import.specifiers {
+                if specifier.kind == crate::ast::ImportKind::Namespace {
+                    let prefix =
+                        crate::module_loader::namespace_member_binding(&specifier.local, "");
+                    if !import_types.keys().any(|name| name.starts_with(&prefix)) {
+                        self.unresolved_namespaces.push(prefix);
+                    }
+                }
+                for local in crate::module_loader::specifier_bindings(specifier, import_types) {
+                    self.declare(
+                        local.as_str(),
+                        Symbol {
+                            ty: import_types
+                                .get(local.as_str())
+                                .map(ValueType::known)
+                                .unwrap_or(ValueType::Unknown),
+                            mutable: false,
+                            kind: SymbolKind::Import,
+                            used: false,
+                            array_len: None,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn register_function_symbols(&mut self, program: &Program) {
+        for item in &program.items {
+            self.item_span = Some(item.span());
+            match item {
+                Item::FnDecl {
+                    name,
+                    is_async,
+                    type_params,
+                    params,
+                    ret_type,
+                    throws,
+                    body,
+                    ..
+                } => {
+                    self.validate_param_decorators(params);
+                    self.fn_param_metadata.insert(name.clone(), params.clone());
+                    self.fn_body_metadata.insert(
+                        name.clone(),
+                        FunctionBodyMetadata {
+                            params: params.clone(),
+                            body: body.clone(),
+                        },
+                    );
+                    let mut effects = throws.clone();
+                    if params.iter().any(|param| !param.decorators.is_empty())
+                        && !effects
+                            .iter()
+                            .any(|ty| ty == &Type::Named("ValidationError".to_string()))
+                    {
+                        effects.push(Type::Named("ValidationError".to_string()));
+                    }
+                    self.fn_throws.insert(name.clone(), effects);
+                    if *is_async {
+                        self.async_fns.insert(name.clone());
+                    }
+                    let parameter_types = params.iter().map(|param| param.ty.clone()).collect();
+                    let symbol_return = if *is_async && matches!(ret_type, Type::Infer) {
+                        promise_of(Type::Infer)
+                    } else {
+                        ret_type.clone()
+                    };
+                    let ty = if type_params.is_empty() {
+                        Type::Function {
+                            params: parameter_types,
+                            ret: Box::new(symbol_return),
+                        }
+                    } else {
+                        Type::GenericFunction {
+                            type_params: type_params.clone(),
+                            params: parameter_types,
+                            ret: Box::new(symbol_return),
+                        }
+                    };
+                    self.declare(
+                        name,
+                        Symbol {
+                            ty: ValueType::Known(ty),
+                            mutable: false,
+                            kind: SymbolKind::Function,
+                            used: false,
+                            array_len: None,
+                        },
+                    );
+                }
+                Item::Stmt(Stmt {
+                    kind:
+                        StmtKind::VarDecl {
+                            mutable,
+                            name,
+                            ty,
+                            value,
+                            ..
+                        },
+                    ..
+                }) => {
+                    if let Some(Expr {
+                        kind: ExprKind::ArrowFn { params, body, .. },
+                        ..
+                    }) = value
+                    {
+                        self.fn_body_metadata.insert(
+                            name.clone(),
+                            FunctionBodyMetadata {
+                                params: params.clone(),
+                                body: body.clone(),
+                            },
+                        );
+                    }
+                    self.declare(
+                        name,
+                        Symbol {
+                            ty: ValueType::known(ty),
+                            mutable: *mutable,
+                            kind: SymbolKind::Variable,
+                            used: false,
+                            array_len: value
+                                .as_ref()
+                                .and_then(|value| array_literal_len(ty, value)),
+                        },
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+}

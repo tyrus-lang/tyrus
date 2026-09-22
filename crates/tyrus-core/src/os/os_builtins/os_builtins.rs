@@ -1,5 +1,6 @@
 use super::*;
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
     [
         (

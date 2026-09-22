@@ -564,6 +564,7 @@ fn render_kate_syntax() -> String {
 }
 
 fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
+    verify_rust_file_line_limits()?;
     verify_public_diagnostic_codes()?;
     verify_no_kebab_diagnostic_codes()?;
     let grammar_path = editors_dir().join("vscode/syntaxes/tyrus.tmLanguage.json");
@@ -589,6 +590,119 @@ fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
             render_error_codes(),
         ),
     ])
+}
+
+const RUST_FILE_LINE_LIMIT: usize = 3_000;
+
+const RUST_FILE_LINE_EXCEPTIONS: &[(&str, &str)] = &[
+    (
+        "crates/tyrus-codegen/src/core/core.rs",
+        "async codegen state machine",
+    ),
+    (
+        "crates/tyrus-codegen/src/expressions/expressions.rs",
+        "expression dispatcher",
+    ),
+    (
+        "crates/tyrus-codegen/src/methods/methods.rs",
+        "method dispatcher",
+    ),
+    (
+        "crates/tyrus-codegen/tests/unit/codegen.rs",
+        "flat codegen test suite",
+    ),
+    (
+        "crates/tyrus-core/src/analysis/analysis.rs",
+        "analysis pipeline",
+    ),
+    (
+        "crates/tyrus-core/src/ctfe/ctfe.rs",
+        "compile-time evaluation pipeline",
+    ),
+    (
+        "crates/tyrus-core/src/type_checker/type_checker.rs",
+        "type checker core and dispatch",
+    ),
+    (
+        "crates/tyrus-core/tests/semantic_success.rs",
+        "flat semantic test suite",
+    ),
+    (
+        "crates/tyrus-core/tests/unit/analysis.rs",
+        "flat analysis test suite",
+    ),
+    (
+        "crates/tyrus-core/tests/unit/parser.rs",
+        "flat parser test suite",
+    ),
+    (
+        "crates/tyrus-core/tests/unit/type_checker.rs",
+        "flat type checker test suite",
+    ),
+    (
+        "crates/tyrus-lsp/src/completion/completion.rs",
+        "completion dispatcher",
+    ),
+    (
+        "crates/tyrus-lsp/src/server/server.rs",
+        "LSP request dispatcher",
+    ),
+    ("crates/tyrus-lsp/tests/unit/lsp.rs", "flat LSP test suite"),
+    (
+        "crates/tyrus-runtime/src/crypto/crypto.rs",
+        "crypto FFI dispatch and contracts",
+    ),
+    (
+        "crates/tyrus-runtime/src/http/http.rs",
+        "HTTP runtime dispatch",
+    ),
+    (
+        "crates/tyrus-runtime/src/temporal/temporal.rs",
+        "temporal runtime dispatch",
+    ),
+    (
+        "crates/tyrus-runtime/tests/unit/http_runtime.rs",
+        "flat HTTP runtime test suite",
+    ),
+    (
+        "crates/tyrus-temporal-data/src/lib.rs",
+        "generated temporal data table",
+    ),
+    ("src/repl/repl.rs", "REPL command dispatcher"),
+];
+
+fn verify_rust_file_line_limits() -> Result<(), String> {
+    let root = repository_root();
+    let mut files = Vec::new();
+    for directory in ["crates", "src", "xtask"] {
+        collect_rust_files(&root.join(directory), &mut files)?;
+    }
+    let exceptions = RUST_FILE_LINE_EXCEPTIONS
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let mut offenders = Vec::new();
+    for path in files {
+        let relative = path
+            .strip_prefix(&root)
+            .map_err(|error| format!("could not relativize {}: {error}", path.display()))?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let source = fs::read_to_string(&path)
+            .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+        let lines = source.lines().count();
+        if lines > RUST_FILE_LINE_LIMIT && !exceptions.contains_key(relative.as_str()) {
+            offenders.push(format!("{relative} ({lines} lines)"));
+        }
+    }
+    if offenders.is_empty() {
+        return Ok(());
+    }
+    offenders.sort();
+    Err(format!(
+        "Rust files exceed the {RUST_FILE_LINE_LIMIT}-line limit: {}",
+        offenders.join(", ")
+    ))
 }
 
 const EM_DASH_SKIPPED_DIRECTORIES: &[&str] = &[

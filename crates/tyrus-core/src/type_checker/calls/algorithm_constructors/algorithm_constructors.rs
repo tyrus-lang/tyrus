@@ -1,6 +1,7 @@
 use super::*;
 
 impl TypeChecker {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check_algorithm_constructor_call(
         &mut self,
         callee: &str,

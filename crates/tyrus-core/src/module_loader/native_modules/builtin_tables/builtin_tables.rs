@@ -1,5 +1,6 @@
 use super::*;
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
     [
         (
@@ -680,6 +681,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
     .collect()
 }
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
     [
         (

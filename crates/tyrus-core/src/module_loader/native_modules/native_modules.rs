@@ -5,6 +5,7 @@ mod builtin_tables;
 
 pub(crate) use builtin_tables::{fs_builtins, math_builtins};
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn http_builtins() -> HashMap<String, ExportInfo> {
     [
         (

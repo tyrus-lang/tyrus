@@ -46,6 +46,7 @@ impl TypeChecker {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check_call(
         &mut self,
         callee: &str,
@@ -635,6 +636,7 @@ impl TypeChecker {
         has_decorators
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check_method_call(
         &mut self,
         object: &Expr,

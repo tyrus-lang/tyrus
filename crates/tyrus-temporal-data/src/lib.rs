@@ -2402,6 +2402,8 @@ pub static TIME_ZONES: [TimeZoneInfo; TIME_ZONE_COUNT] = [
     },
 ];
 
+#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)]
 pub fn ordinal(name: &str) -> Option<i32> {
     Some(match name {
         "Africa/Abidjan" => 0,

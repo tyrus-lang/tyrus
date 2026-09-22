@@ -1,6 +1,7 @@
 use super::*;
 
 impl TypeChecker {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check_native_receiver_method(
         &mut self,
         object: &Expr,

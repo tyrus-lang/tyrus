@@ -1,5 +1,6 @@
 use super::*;
 
+#[allow(clippy::too_many_lines)]
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
     let mut builtins = HashMap::default();
     builtins.insert(
