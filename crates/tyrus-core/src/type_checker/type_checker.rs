@@ -10,6 +10,10 @@ use crate::async_types::{
     static_string_array_frame_literal,
 };
 use crate::borrow_checker::closure_capture_names;
+use crate::numeric_types::{
+    integer_type_bounds, is_float_type, is_integer_type, is_unsigned_integer_type,
+    numeric_constant_type,
+};
 use crate::span::Span;
 use crate::type_resolve::{project_object_fields, ObjectProjectionMode};
 use crate::validators::{
@@ -229,7 +233,7 @@ impl ValueType {
             Self::Union(variants) => variants
                 .iter()
                 .rev()
-                .map(|v| v.display())
+                .map(ValueType::display)
                 .collect::<Vec<_>>()
                 .join(" | "),
         }
@@ -642,11 +646,14 @@ impl TypeChecker {
             self.data_interfaces.insert(name.clone());
             self.reachable_only_types.insert(name.clone());
         }
+        // Built once: `builtin_interfaces` allocates every field list of every
+        // builtin interface, and this loop only asks whether a name is in it.
+        let builtins = crate::builtin_interfaces::builtin_interfaces();
         for (name, fields) in import_interfaces {
             self.interfaces
                 .entry(name.clone())
                 .or_insert_with(|| fields.clone());
-            if !crate::builtin_interfaces::builtin_interfaces().contains_key(name) {
+            if !builtins.contains_key(name) {
                 self.data_interfaces.insert(name.clone());
             }
         }
@@ -726,7 +733,7 @@ impl TypeChecker {
                 break;
             }
         }
-        self.behavior_targets = behavior_targets.clone();
+        self.behavior_targets.clone_from(&behavior_targets);
         for (name, behavior) in import_behaviors {
             let targets = behavior_targets
                 .get(name)
@@ -1416,7 +1423,7 @@ impl TypeChecker {
                         other => {
                             self.error(
                                 "E0308",
-                                format!("cannot destructure array parameter from type `{}`", other),
+                                format!("cannot destructure array parameter from type `{other}`"),
                                 None,
                             );
                             Type::Void
@@ -1442,10 +1449,7 @@ impl TypeChecker {
                         other => {
                             self.error(
                                 "E0308",
-                                format!(
-                                    "cannot destructure object parameter from type `{}`",
-                                    other
-                                ),
+                                format!("cannot destructure object parameter from type `{other}`"),
                                 None,
                             );
                             vec![]
@@ -1602,7 +1606,7 @@ impl TypeChecker {
                                 .members
                                 .iter()
                                 .map(|(member_name, _)| {
-                                    Type::Named(format!("{}.{}", name, member_name))
+                                    Type::Named(format!("{name}.{member_name}"))
                                 })
                                 .collect(),
                         );
@@ -2219,14 +2223,16 @@ impl TypeChecker {
             _ => None,
         };
         match resolved_object_ty.as_ref().map(transparent_type) {
-            Some(Type::Range(elem))
-            | Some(Type::Array(elem))
-            | Some(Type::Set(elem))
-            | Some(Type::BinaryHeap(elem))
-            | Some(Type::BinomialHeap(elem))
-            | Some(Type::UnionFind(elem))
-            | Some(Type::Counter(elem))
-            | Some(Type::Deque(elem)) => {
+            Some(
+                Type::Range(elem)
+                | Type::Array(elem)
+                | Type::Set(elem)
+                | Type::BinaryHeap(elem)
+                | Type::BinomialHeap(elem)
+                | Type::UnionFind(elem)
+                | Type::Counter(elem)
+                | Type::Deque(elem),
+            ) => {
                 if !matches!(key_ty, ValueType::Unknown) && !self.is_assignable(elem, &key_ty) {
                     self.error(
                         "E0308",
@@ -2250,7 +2256,7 @@ impl TypeChecker {
                     );
                 }
             }
-            Some(Type::Named(_)) | Some(Type::Object(_)) | None => {
+            Some(Type::Named(_) | Type::Object(_)) | None => {
                 if !matches!(key_ty, ValueType::Known(Type::Str) | ValueType::Unknown) {
                     self.error(
                         "E0308",
@@ -3067,8 +3073,7 @@ impl TypeChecker {
                         self.error(
                             "E0308",
                             format!(
-                                "`assertThrows` can only compare a message when the value thrown is a `string`, but `{}` is thrown",
-                                thrown
+                                "`assertThrows` can only compare a message when the value thrown is a `string`, but `{thrown}` is thrown"
                             ),
                             expression_subject(&args[0]),
                         );
@@ -4603,12 +4608,10 @@ impl TypeChecker {
         }
         let named = match &object_ty {
             ValueType::Known(Type::Named(name)) => Some(name.clone()),
-            ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
-                match inner.as_ref() {
-                    Type::Named(name) => Some(name.clone()),
-                    _ => None,
-                }
-            }
+            ValueType::Known(Type::Ref(inner) | Type::MutRef(inner)) => match inner.as_ref() {
+                Type::Named(name) => Some(name.clone()),
+                _ => None,
+            },
             _ => None,
         };
         if let Some(name) = named {
@@ -5616,8 +5619,7 @@ impl TypeChecker {
                                     self.error_at_with_help(
                                         "E3292",
                                         format!(
-                                            "variant `{}.{}` has no payload, but a binding was given",
-                                            enum_name, variant
+                                            "variant `{enum_name}.{variant}` has no payload, but a binding was given"
                                         ),
                                         pattern_span,
                                         vec![format!(
@@ -7540,7 +7542,7 @@ pub fn const_assertion_type(expr: &Expr) -> Type {
                     ExprKind::Spread(inner) => match const_assertion_type(inner) {
                         Type::Readonly(spread) => match *spread {
                             Type::Tuple(mut spread_positions) => {
-                                positions.append(&mut spread_positions)
+                                positions.append(&mut spread_positions);
                             }
                             other => positions.push(other),
                         },
@@ -8292,8 +8294,7 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                 return true;
             }
             match (expected, actual) {
-                (Type::Ref(expected), Type::Ref(actual))
-                | (Type::Ref(expected), Type::MutRef(actual))
+                (Type::Ref(expected), Type::Ref(actual) | Type::MutRef(actual))
                 | (Type::MutRef(expected), Type::MutRef(actual)) => {
                     return transparent_type(expected) == transparent_type(actual)
                         || is_lit_assignable_to(actual, expected);
@@ -8467,15 +8468,20 @@ fn types_overlap(left: &ValueType, right: &ValueType) -> bool {
         (ValueType::Error | ValueType::Unknown, _) | (_, ValueType::Error | ValueType::Unknown) => {
             true
         }
-        (ValueType::Null, ValueType::Known(Type::Optional(_)))
-        | (ValueType::Known(Type::Optional(_)), ValueType::Null)
-        | (ValueType::Null, ValueType::Null) => true,
-        (ValueType::IntegerLiteral, other)
-        | (other, ValueType::IntegerLiteral)
-        | (ValueType::NegativeIntegerLiteral, other)
-        | (other, ValueType::NegativeIntegerLiteral)
-        | (ValueType::UnsignedIntegerLiteral, other)
-        | (other, ValueType::UnsignedIntegerLiteral) => is_numeric(other),
+        (ValueType::Null, ValueType::Known(Type::Optional(_)) | ValueType::Null)
+        | (ValueType::Known(Type::Optional(_)), ValueType::Null) => true,
+        (
+            ValueType::IntegerLiteral
+            | ValueType::NegativeIntegerLiteral
+            | ValueType::UnsignedIntegerLiteral,
+            other,
+        )
+        | (
+            other,
+            ValueType::IntegerLiteral
+            | ValueType::NegativeIntegerLiteral
+            | ValueType::UnsignedIntegerLiteral,
+        ) => is_numeric(other),
         (ValueType::FloatLiteral, other) | (other, ValueType::FloatLiteral) => is_numeric(other),
         (ValueType::Known(left), ValueType::Known(right)) => {
             if matches!(left, Type::Unknown) || matches!(right, Type::Unknown) {
@@ -8880,35 +8886,6 @@ fn value_type_is_numeric(value: &ValueType) -> bool {
     }
 }
 
-fn is_integer_type(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::I8
-            | Type::I16
-            | Type::I32
-            | Type::I64
-            | Type::I128
-            | Type::Isize
-            | Type::U8
-            | Type::U16
-            | Type::U32
-            | Type::U64
-            | Type::U128
-            | Type::Usize
-    )
-}
-
-fn is_unsigned_integer_type(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
-    )
-}
-
-fn is_float_type(ty: &Type) -> bool {
-    matches!(ty, Type::F32 | Type::F64 | Type::F128)
-}
-
 fn is_collection_key_type(ty: &Type) -> bool {
     let ty = transparent_type(ty);
     matches!(ty, Type::Str | Type::Bool | Type::Char | Type::Decimal)
@@ -8935,45 +8912,6 @@ fn is_stringifiable_scalar(value: &ValueType) -> bool {
         }
         None => false,
     }
-}
-
-fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {
-    if !matches!(field, "MIN" | "MAX") {
-        return None;
-    }
-    match type_name {
-        "i8" => Some(Type::I8),
-        "i16" => Some(Type::I16),
-        "i32" => Some(Type::I32),
-        "i64" => Some(Type::I64),
-        "i128" => Some(Type::I128),
-        "u8" => Some(Type::U8),
-        "u16" => Some(Type::U16),
-        "u32" => Some(Type::U32),
-        "u64" => Some(Type::U64),
-        "u128" => Some(Type::U128),
-        "f32" => Some(Type::F32),
-        "f64" => Some(Type::F64),
-        "f128" => Some(Type::F128),
-        "decimal" => Some(Type::Decimal),
-        _ => None,
-    }
-}
-
-fn integer_type_bounds(ty: &Type) -> Option<(i128, Option<i128>)> {
-    Some(match ty {
-        Type::I8 => (i128::from(i8::MIN), Some(i128::from(i8::MAX))),
-        Type::I16 => (i128::from(i16::MIN), Some(i128::from(i16::MAX))),
-        Type::I32 => (i128::from(i32::MIN), Some(i128::from(i32::MAX))),
-        Type::I64 => (i128::from(i64::MIN), Some(i128::from(i64::MAX))),
-        Type::I128 => (i128::MIN, Some(i128::MAX)),
-        Type::U8 => (0, Some(i128::from(u8::MAX))),
-        Type::U16 => (0, Some(i128::from(u16::MAX))),
-        Type::U32 => (0, Some(i128::from(u32::MAX))),
-        Type::U64 => (0, Some(i128::from(u64::MAX))),
-        Type::U128 => (0, None),
-        _ => return None,
-    })
 }
 
 fn narrowest_integer_type_for(literal: i128, rejected: &Type) -> Option<&'static str> {
@@ -9768,7 +9706,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::PostfixIncr(inner)
         | ExprKind::PostfixDecr(inner) => walk_expr_mutations(inner, names),
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            walk_expr_mutations(object, names)
+            walk_expr_mutations(object, names);
         }
         ExprKind::IndexAccess { object, index } => {
             walk_expr_mutations(object, names);
@@ -9802,7 +9740,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
                 .for_each(|(_, value)| walk_expr_mutations(value, names));
         }
         ExprKind::FnCall { args, .. } => {
-            args.iter().for_each(|arg| walk_expr_mutations(arg, names))
+            args.iter().for_each(|arg| walk_expr_mutations(arg, names));
         }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
@@ -10222,7 +10160,7 @@ fn match_pattern_variant_indices(pattern: &MatchPattern, variants: &[Type]) -> V
         MatchPattern::EnumVariant {
             enum_name, variant, ..
         } => {
-            let full_name = format!("{}.{}", enum_name, variant);
+            let full_name = format!("{enum_name}.{variant}");
             variants
                 .iter()
                 .enumerate()

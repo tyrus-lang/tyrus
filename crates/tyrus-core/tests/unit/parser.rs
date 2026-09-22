@@ -2025,7 +2025,7 @@ fn parses_a_braceless_switch_clause_with_several_statements() {
     assert_eq!(cases[0].body.len(), 2);
     assert!(cases[1].body.is_empty());
     assert_eq!(cases[2].body.len(), 2);
-    assert_eq!(default.as_ref().map(|body| body.len()), Some(1));
+    assert_eq!(default.as_ref().map(std::vec::Vec::len), Some(1));
 }
 
 #[test]

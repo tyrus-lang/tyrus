@@ -1,4 +1,5 @@
 use super::*;
+use crate::statements::ThrownValue;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::span::Span;
 use tyrus_decimal::Decimal;
@@ -119,30 +120,11 @@ fn promise_settled_codegen_type(payload: Type) -> Type {
 }
 
 fn int_type_bounds(ty: &Type) -> Option<(i128, Option<i128>)> {
-    Some(match transparent_codegen_type(ty) {
-        Type::I8 => (i128::from(i8::MIN), Some(i128::from(i8::MAX))),
-        Type::I16 => (i128::from(i16::MIN), Some(i128::from(i16::MAX))),
-        Type::I32 => (i128::from(i32::MIN), Some(i128::from(i32::MAX))),
-        Type::I64 | Type::Isize => (i128::from(i64::MIN), Some(i128::from(i64::MAX))),
-        Type::I128 => (i128::MIN, Some(i128::MAX)),
-        Type::U8 => (0, Some(i128::from(u8::MAX))),
-        Type::U16 => (0, Some(i128::from(u16::MAX))),
-        Type::U32 => (0, Some(i128::from(u32::MAX))),
-        Type::U64 | Type::Usize => (0, Some(i128::from(u64::MAX))),
-        Type::U128 => (0, None),
-        _ => return None,
-    })
+    tyrus_core::numeric_types::integer_type_bounds(transparent_codegen_type(ty))
 }
 
 fn int_type_bits(ty: &Type) -> Option<u32> {
-    Some(match transparent_codegen_type(ty) {
-        Type::I8 | Type::U8 => 8,
-        Type::I16 | Type::U16 => 16,
-        Type::I32 | Type::U32 => 32,
-        Type::I64 | Type::Isize | Type::U64 | Type::Usize => 64,
-        Type::I128 | Type::U128 => 128,
-        _ => return None,
-    })
+    tyrus_core::numeric_types::integer_type_bits(transparent_codegen_type(ty))
 }
 
 fn exact_codegen_interface_match(expected_fields: &[Field], actual_fields: &[Field]) -> bool {
@@ -245,7 +227,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("internal: zero check outside function");
         let zero_block = self.context.append_basic_block(function, "div.zero");
         let ok_block = self.context.append_basic_block(function, "div.ok");
@@ -281,7 +263,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("internal: overflow check outside function");
         let overflow_block = self.context.append_basic_block(function, "overflow.error");
         let ok_block = self.context.append_basic_block(function, "overflow.ok");
@@ -334,7 +316,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("internal: char range check outside function");
         let error_block = self.context.append_basic_block(function, "cast.char.error");
         let ok_block = self.context.append_basic_block(function, "cast.char.ok");
@@ -1235,7 +1217,7 @@ impl<'ctx> Codegen<'ctx> {
             if let Some(function) = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
             {
                 self.emit_async_throw_region_marker(expr.span, function);
             }
@@ -1277,7 +1259,7 @@ impl<'ctx> Codegen<'ctx> {
                 let current_fn = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: `?` outside a function")?;
                 let success_block = self
                     .context
@@ -1436,7 +1418,7 @@ impl<'ctx> Codegen<'ctx> {
                             let fn_val = self
                                 .builder
                                 .get_insert_block()
-                                .and_then(|b| b.get_parent())
+                                .and_then(inkwell::basic_block::BasicBlock::get_parent)
                                 .ok_or("internal: typeof outside function")?;
                             return self.emit_union_typeof(ptr, variants, fn_val);
                         }
@@ -1799,7 +1781,7 @@ impl<'ctx> Codegen<'ctx> {
                 let function = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: unwrap expression outside function")?;
                 let failure = self.context.append_basic_block(function, "unwrap.failure");
                 let present = self.context.append_basic_block(function, "unwrap.present");
@@ -2036,7 +2018,7 @@ impl<'ctx> Codegen<'ctx> {
                 let needle = self.emit_expr_as(key, &element)?;
                 self.emit_range_contains(range_value, needle, &element)
             }
-            Some(Type::Array(_)) | Some(Type::Tuple(_)) => {
+            Some(Type::Array(_) | Type::Tuple(_)) => {
                 self.emit_array_method(object, "includes", std::slice::from_ref(key))
             }
             Some(Type::Map(map_key, map_value)) => {
@@ -2425,7 +2407,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 .into(),
             ),
-            ("decimal", "MIN") | ("decimal", "MAX") => {
+            ("decimal", "MIN" | "MAX") => {
                 let coefficient = if field == "MIN" {
                     -Decimal::MAX_COEFFICIENT
                 } else {
@@ -2479,7 +2461,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: optional pointer box outside a function")?;
         let present_block = self
             .context
@@ -2691,7 +2673,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("internal: decimal cast outside function");
         let error_block = self
             .context
@@ -2821,8 +2803,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         Err(format!(
             "error: unsupported value in template interpolation (type `{}`)",
-            hint.map(|ty| ty.to_string())
-                .unwrap_or_else(|| "unknown".to_string())
+            hint.map_or_else(|| "unknown".to_string(), std::string::ToString::to_string)
         ))
     }
 
@@ -2834,7 +2815,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: template union outside function")?;
 
         let slot = self
@@ -2947,7 +2928,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "internal: assert outside a function".to_string())?;
         let passed = self.emit_expr_as(&condition, &Type::Bool)?.into_int_value();
         let fail = self.context.append_basic_block(function, "assert.fail");
@@ -3006,7 +2987,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "internal: assertThrows outside a function".to_string())?;
         let ExprKind::Ident(name) = args[0].kind() else {
             return Err("internal: assertThrows argument is not a function name".to_string());
@@ -3456,7 +3437,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: logical expression outside function")?;
         let right_block = self.context.append_basic_block(function, "logical.right");
         let merge_block = self.context.append_basic_block(function, "logical.merge");
@@ -3573,11 +3554,9 @@ impl<'ctx> Codegen<'ctx> {
             Err(format!(
                 "internal: cannot compare a `{}` with a `{}`",
                 self.expr_type_hint(left_expr)
-                    .map(|ty| ty.to_string())
-                    .unwrap_or_else(|| "unknown".to_string()),
+                    .map_or_else(|| "unknown".to_string(), |ty| ty.to_string()),
                 self.expr_type_hint(right_expr)
-                    .map(|ty| ty.to_string())
-                    .unwrap_or_else(|| "unknown".to_string()),
+                    .map_or_else(|| "unknown".to_string(), |ty| ty.to_string()),
             ))
         }
     }
@@ -4091,7 +4070,7 @@ impl<'ctx> Codegen<'ctx> {
         let current_fn = self
             .builder
             .get_insert_block()
-            .and_then(|b| b.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: ternary outside function")?;
         let cond_val = self.emit_condition_value(cond)?;
         let arm_ty = self.ternary_common_arm_type(then_expr, else_expr);
@@ -4189,14 +4168,25 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn guard_os_runtime_error(&mut self) -> Result<(), String> {
-        self.guard_module_runtime_error("os", "OsError")
+        self.guard_module_runtime_error("os", "OsError", ThrownValue::Coded("OsError"), true)
     }
 
     pub(super) fn guard_http_runtime_error(&mut self) -> Result<(), String> {
-        self.guard_module_runtime_error("http", "HttpError")
+        self.guard_module_runtime_error("http", "HttpError", ThrownValue::Coded("OsError"), true)
     }
 
-    fn guard_module_runtime_error(&mut self, module: &str, error_type: &str) -> Result<(), String> {
+    /// The one implementation of the recoverable native error check that
+    /// `AGENTS.md` mandates: take the last error the module recorded, and throw
+    /// `<Module>Error` when it is present. Every `guard_<module>_runtime_error`
+    /// is a call to this with its own names; the manual call after each dispatch
+    /// stays where it was, because only the caller knows which dispatch can fail.
+    pub(crate) fn guard_module_runtime_error(
+        &mut self,
+        module: &str,
+        error_type: &'static str,
+        thrown: ThrownValue,
+        structured_async_rejection: bool,
+    ) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let taken_ty = self
             .context
@@ -4245,7 +4235,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| format!("error: {module} call is not inside a function"))?;
         let failure = self
             .context
@@ -4290,19 +4280,23 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(error, message, 1, &format!("{module}.error.value.message"))
             .map_err(|error| error.to_string())?
             .into_struct_value();
-        let async_throw = self.async_results.last().copied().map(|promise| {
-            (
-                promise,
-                crate::AsyncRejection::Structured {
-                    code_index: 0,
-                    message_index: 1,
-                },
-            )
-        });
+        let async_throw = structured_async_rejection
+            .then(|| {
+                self.async_results.last().copied().map(|promise| {
+                    (
+                        promise,
+                        crate::AsyncRejection::Structured {
+                            code_index: 0,
+                            message_index: 1,
+                        },
+                    )
+                })
+            })
+            .flatten();
         self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into(),
-            super::statements::ThrownValue::Coded("OsError"),
+            thrown,
             function,
             async_throw,
             self.context.bool_type().const_zero(),
@@ -4314,83 +4308,12 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn guard_temporal_runtime_error(&mut self) -> Result<(), String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let taken_ty = self
-            .context
-            .struct_type(&[self.string_abi_type(), self.string_abi_type()], false);
-        let taken_slot = self
-            .builder
-            .build_alloca(taken_ty, "temporal.error.taken")
-            .unwrap();
-        self.builder
-            .build_store(taken_slot, taken_ty.const_zero())
-            .unwrap();
-        let take = self.declare_libc_fn("tyrus_temporal_take_error", &[pointer.into()], None);
-        self.builder
-            .build_call(take, &[taken_slot.into()], "")
-            .unwrap();
-        let code_field = self
-            .builder
-            .build_struct_gep(taken_ty, taken_slot, 0, "temporal.error.code_field")
-            .unwrap();
-        let code = self
-            .builder
-            .build_load(self.string_abi_type(), code_field, "temporal.error.code")
-            .unwrap()
-            .into_struct_value();
-        let failed = self
-            .builder
-            .build_not(self.string_is_null(code)?, "temporal.error.present")
-            .map_err(|error| error.to_string())?;
-        let function = self
-            .builder
-            .get_insert_block()
-            .and_then(|block| block.get_parent())
-            .ok_or_else(|| "error: temporal call is not inside a function".to_string())?;
-        let failure = self.context.append_basic_block(function, "temporal.error");
-        let success = self.context.append_basic_block(function, "temporal.ok");
-        self.builder
-            .build_conditional_branch(failed, failure, success)
-            .map_err(|error| error.to_string())?;
-        self.builder.position_at_end(failure);
-        let message_field = self
-            .builder
-            .build_struct_gep(taken_ty, taken_slot, 1, "temporal.error.message_field")
-            .unwrap();
-        let message = self
-            .builder
-            .build_load(
-                self.string_abi_type(),
-                message_field,
-                "temporal.error.message",
-            )
-            .unwrap();
-        let error_type = Type::Named("TemporalError".to_string());
-        let error = self
-            .builder
-            .build_insert_value(
-                self.llvm_type(&error_type).into_struct_type().const_zero(),
-                code,
-                0,
-                "temporal.error.value.code",
-            )
-            .map_err(|error| error.to_string())?;
-        let error = self
-            .builder
-            .build_insert_value(error, message, 1, "temporal.error.value.message")
-            .map_err(|error| error.to_string())?
-            .into_struct_value();
-        self.emit_recoverable_runtime_error_cleanups()?;
-        self.emit_throw_value_in_async(
-            error.into(),
-            super::statements::ThrownValue::Coded("TemporalError"),
-            function,
-            None,
-            self.context.bool_type().const_zero(),
-            &error_type,
-        )?;
-        self.builder.position_at_end(success);
-        Ok(())
+        self.guard_module_runtime_error(
+            "temporal",
+            "TemporalError",
+            ThrownValue::Coded("TemporalError"),
+            false,
+        )
     }
 
     fn load_var_for_mutation(&self, expr: &Expr) -> Result<(PointerValue<'ctx>, Type), String> {

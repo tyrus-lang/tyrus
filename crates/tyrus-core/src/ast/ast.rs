@@ -317,7 +317,7 @@ impl std::fmt::Display for Type {
 pub fn expr_display(expr: &Expr) -> String {
     match expr.kind() {
         ExprKind::Typeof(inner) => format!("typeof {}", expr_display(inner)),
-        ExprKind::StrLit(s) => format!("\"{}\"", s),
+        ExprKind::StrLit(s) => format!("\"{s}\""),
         ExprKind::RegexLit { pattern, flags } => {
             format!("/{}/{}", pattern.replace('/', "\\/"), flags)
         }
@@ -666,7 +666,7 @@ impl ParamPattern {
         match self {
             ParamPattern::Name(n) => vec![n.as_str()],
             ParamPattern::Array(names) | ParamPattern::Object(names) => {
-                names.iter().map(|s| s.as_str()).collect()
+                names.iter().map(std::string::String::as_str).collect()
             }
         }
     }
@@ -1694,7 +1694,7 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
             collect_expr_identifiers(count, names);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            collect_expr_identifiers(object, names)
+            collect_expr_identifiers(object, names);
         }
         ExprKind::IndexAccess { object, index } => {
             collect_expr_identifiers(object, names);
@@ -1722,7 +1722,7 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
         | ExprKind::Unwrap(value) => collect_expr_identifiers(value, names),
         ExprKind::TypeAssert { value, .. } => collect_expr_identifiers(value, names),
         ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
-            collect_expr_identifiers(inner, names)
+            collect_expr_identifiers(inner, names);
         }
         ExprKind::PrefixIncr(value)
         | ExprKind::PrefixDecr(value)

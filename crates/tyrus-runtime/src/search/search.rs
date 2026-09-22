@@ -189,7 +189,7 @@ fn quickselect_info(values: &mut [i32], k: usize) -> (Option<i32>, usize, usize,
         (0, values.len() - 1, 0, 0, 0);
     loop {
         partitions += 1;
-        let pivot = values[(left + right) / 2];
+        let pivot = values[usize::midpoint(left, right)];
         let (mut i, mut j) = (left, right);
         while i <= j {
             while values[i] < pivot {
@@ -231,7 +231,7 @@ fn quickselect(values: &mut [i32], k: usize) -> Option<i32> {
     }
     let (mut left, mut right) = (0, values.len() - 1);
     loop {
-        let pivot = values[(left + right) / 2];
+        let pivot = values[usize::midpoint(left, right)];
         let (mut i, mut j) = (left, right);
         while i <= j {
             while values[i] < pivot {

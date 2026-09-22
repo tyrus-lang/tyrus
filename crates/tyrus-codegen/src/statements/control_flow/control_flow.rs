@@ -512,7 +512,7 @@ impl<'ctx> Codegen<'ctx> {
         let current_fn = self
             .builder
             .get_insert_block()
-            .and_then(|b| b.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: loop expression outside function")?;
 
         let cond_bb = self.context.append_basic_block(current_fn, "loop.cond");
@@ -667,7 +667,7 @@ impl<'ctx> Codegen<'ctx> {
         for (i, case) in cases.iter().enumerate() {
             let next_comparison = if i + 1 < cases.len() {
                 self.context
-                    .append_basic_block(fn_val, &format!("switch.next.{}", i))
+                    .append_basic_block(fn_val, &format!("switch.next.{i}"))
             } else {
                 default_block.unwrap_or(end_block)
             };
@@ -945,7 +945,7 @@ impl<'ctx> Codegen<'ctx> {
         let fn_val = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: deferred finalizer outside a function")?;
         self.emit_deferred_finalizers_since(fn_val, depth, reason)
     }

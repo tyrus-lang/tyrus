@@ -330,10 +330,7 @@ fn a_key_that_does_not_match_the_certificate_is_refused() {
             "/CN=other",
         ])
         .output();
-    if !generated
-        .map(|output| output.status.success())
-        .unwrap_or(false)
-    {
+    if !generated.is_ok_and(|output| output.status.success()) {
         // `openssl` is not part of the toolchain this project requires, so its
         // absence skips the case rather than failing it. The tests above do not
         // depend on it.

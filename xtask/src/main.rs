@@ -267,8 +267,7 @@ fn strip_generated_pattern(content: &str, comment: &str) -> String {
     let comma_start = content[..obj_start].rfind(',').unwrap_or(obj_start);
     let obj_end = content[comment_pos..]
         .find('}')
-        .map(|offset| comment_pos + offset + 1)
-        .unwrap_or(content.len());
+        .map_or(content.len(), |offset| comment_pos + offset + 1);
     format!("{}{}", &content[..comma_start], &content[obj_end..])
 }
 
@@ -412,8 +411,6 @@ fn render_treesitter_highlights() -> String {
   {keywords}
 ] @keyword
 "#,
-        keywords = keywords,
-        reserved = reserved,
     )
 }
 
@@ -431,7 +428,7 @@ fn render_kate_syntax() -> String {
         .chain(RESERVED_FUTURE.iter())
         .copied()
         .collect();
-    all_keywords.sort();
+    all_keywords.sort_unstable();
     all_keywords.dedup();
     let keyword_items: String = all_keywords
         .iter()
@@ -607,8 +604,7 @@ const EM_DASH_SKIPPED_DIRECTORIES: &[&str] = &[
 fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."))
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
 fn em_dash_occurrences(root: &Path) -> Vec<(PathBuf, usize)> {

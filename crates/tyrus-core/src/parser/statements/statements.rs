@@ -24,7 +24,7 @@ impl Parser {
                 self.advance();
                 let value = if matches!(
                     self.peek(),
-                    None | Some(Token::Semicolon) | Some(Token::RBrace) | Some(Token::RParen)
+                    None | Some(Token::Semicolon | Token::RBrace | Token::RParen)
                 ) {
                     None
                 } else {
@@ -40,7 +40,7 @@ impl Parser {
                 Ok(StmtKind::Continue.spanned(self.finish_span(__stmt_start)))
             }
 
-            Some(Token::Defer) | Some(Token::ErrDefer) => {
+            Some(Token::Defer | Token::ErrDefer) => {
                 let kind = if matches!(self.peek(), Some(Token::Defer)) {
                     DeferKind::Always
                 } else {
@@ -87,11 +87,11 @@ impl Parser {
             Some(Token::For) => {
                 self.advance();
                 self.expect(&Token::LParen)?;
-                if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
+                if matches!(self.peek(), Some(Token::Const | Token::Let)) {
                     let mark = self.mark();
                     let mutable = matches!(self.peek(), Some(Token::Let));
                     self.advance();
-                    if matches!(self.peek(), Some(Token::LBracket) | Some(Token::LBrace)) {
+                    if matches!(self.peek(), Some(Token::LBracket | Token::LBrace)) {
                         let is_object = matches!(self.peek(), Some(Token::LBrace));
                         let bindings = if is_object {
                             self.parse_object_destructure_bindings(mutable)?
@@ -224,7 +224,7 @@ impl Parser {
 
             Some(Token::Match) => self.parse_match_stmt(),
 
-            Some(Token::Readonly) | Some(Token::Const) | Some(Token::Let) => {
+            Some(Token::Readonly | Token::Const | Token::Let) => {
                 let is_readonly = self.consume_readonly_binding_prefix()?;
                 let mutable = matches!(self.peek(), Some(Token::Let));
                 self.advance();
@@ -250,7 +250,7 @@ impl Parser {
                 if is_readonly
                     && matches!(self.peek(), Some(Token::Eq))
                     && (self.arrow_signature_follows_eq()
-                        || matches!(self.peek2(), Some(Token::Async) | Some(Token::Function)))
+                        || matches!(self.peek2(), Some(Token::Async | Token::Function)))
                 {
                     return Err(READONLY_FUNCTION_MESSAGE.to_string());
                 }
@@ -302,10 +302,7 @@ impl Parser {
 
             Some(Token::Return) => {
                 self.advance();
-                if matches!(
-                    self.peek(),
-                    Some(Token::Semicolon) | Some(Token::RBrace) | None
-                ) {
+                if matches!(self.peek(), Some(Token::Semicolon | Token::RBrace) | None) {
                     self.skip_semicolon();
                     Ok(StmtKind::Return(None).spanned(self.finish_span(__stmt_start)))
                 } else if matches!(self.peek(), Some(Token::TyVoid)) {
@@ -444,7 +441,7 @@ impl Parser {
         let mut body = Vec::new();
         while !matches!(
             self.peek(),
-            Some(Token::Case) | Some(Token::Default) | Some(Token::RBrace) | None
+            Some(Token::Case | Token::Default | Token::RBrace) | None
         ) {
             body.push(self.parse_stmt()?);
         }
@@ -705,14 +702,16 @@ impl Parser {
                     if matches!(self.peek(), Some(Token::Colon)) {
                         self.advance();
                         match self.peek() {
-                            Some(Token::StringLit(_))
-                            | Some(Token::IntLit(_))
-                            | Some(Token::FloatLit(_))
-                            | Some(Token::SpecialFloatLit(_))
-                            | Some(Token::True)
-                            | Some(Token::False)
-                            | Some(Token::Null)
-                            | Some(Token::None) => {
+                            Some(
+                                Token::StringLit(_)
+                                | Token::IntLit(_)
+                                | Token::FloatLit(_)
+                                | Token::SpecialFloatLit(_)
+                                | Token::True
+                                | Token::False
+                                | Token::Null
+                                | Token::None,
+                            ) => {
                                 let value = self.parse_literal_expr()?;
                                 fields.push(ObjectMatchField {
                                     key,
@@ -822,7 +821,7 @@ impl Parser {
                     span: self.finish_span(array_start),
                 })
             }
-            Some(Token::DotDot) | Some(Token::DotDotEq) => {
+            Some(Token::DotDot | Token::DotDotEq) => {
                 let inclusive = matches!(self.peek(), Some(Token::DotDotEq));
                 self.advance();
                 let end = self.parse_addition()?;
@@ -837,7 +836,7 @@ impl Parser {
                 match self.peek() {
                     Some(Token::DotDot) => {
                         self.advance();
-                        let end = if matches!(self.peek(), Some(Token::Arrow) | Some(Token::If)) {
+                        let end = if matches!(self.peek(), Some(Token::Arrow | Token::If)) {
                             None
                         } else {
                             Some(self.parse_addition()?)

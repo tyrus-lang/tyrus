@@ -39,7 +39,7 @@ pub fn analyze(program: &Program) -> CheckedIndexes {
                 analyze_body(body, &bound, &lengths, &mut checked);
             }
             Item::Stmt(stmt) => {
-                analyze_nested_bodies(stmt, &HashSet::new(), &globals, &mut checked)
+                analyze_nested_bodies(stmt, &HashSet::new(), &globals, &mut checked);
             }
             Item::InterfaceDecl { .. }
             | Item::BehaviorInterfaceDecl { .. }

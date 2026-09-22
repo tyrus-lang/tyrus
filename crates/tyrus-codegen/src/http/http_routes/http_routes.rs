@@ -304,8 +304,7 @@ impl<'ctx> Codegen<'ctx> {
                         router.into(),
                         proxies_slot.into(),
                         identity_header_slot
-                            .map(|slot| slot.into())
-                            .unwrap_or_else(|| pointer.const_null().into()),
+                            .map_or_else(|| pointer.const_null().into(), std::convert::Into::into),
                     ],
                     "http_trusted_proxies",
                 )
@@ -494,7 +493,7 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap();
         if let (Some(ExprKind::StrLit(route_path)), Some(_)) =
-            (args.first().map(|path| path.kind()), path)
+            (args.first().map(tyrus_core::ast::Expr::kind), path)
         {
             self.emit_http_route_description(router, method, route_path, &route.contract)?;
         }
@@ -812,16 +811,17 @@ impl<'ctx> Codegen<'ctx> {
         };
         let (origins, origins_value) = list_slot(self, "origins")?;
         let (protocols, protocols_value) = list_slot(self, "subprotocols")?;
-        let pre_handler_names: Vec<&str> = match field("preHandler").map(|value| value.kind()) {
-            Some(ExprKind::ArrayLit(handlers)) => handlers
-                .iter()
-                .filter_map(|handler| match handler.kind() {
-                    ExprKind::Ident(name) => Some(name.as_str()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        let pre_handler_names: Vec<&str> =
+            match field("preHandler").map(tyrus_core::ast::Expr::kind) {
+                Some(ExprKind::ArrayLit(handlers)) => handlers
+                    .iter()
+                    .filter_map(|handler| match handler.kind() {
+                        ExprKind::Ident(name) => Some(name.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
         let (pre_handlers, pre_handlers_len) =
             self.emit_http_pre_handler_table(&pre_handler_names)?;
         let usize_type = self.usize_type();
@@ -916,7 +916,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_async_cleanup_source_expression(value, &string_array, expression)?;
             }
         }
-        if let Some(ExprKind::StrLit(route_path)) = args.first().map(|path| path.kind()) {
+        if let Some(ExprKind::StrLit(route_path)) = args.first().map(tyrus_core::ast::Expr::kind) {
             let fragment = tyrus_core::openapi::websocket_fragment(route_path);
             let fragment = self
                 .emit_expr_as(&Expr::synthetic(ExprKind::StrLit(fragment)), &Type::Str)?
@@ -1248,7 +1248,7 @@ impl<'ctx> Codegen<'ctx> {
             if self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_terminator())
+                .and_then(inkwell::basic_block::BasicBlock::get_terminator)
                 .is_none()
             {
                 self.emit_owned_closure_cleanups(None)?;

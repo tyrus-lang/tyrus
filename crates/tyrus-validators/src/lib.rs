@@ -395,8 +395,7 @@ pub fn char_index_of_byte(value: &str, offset: usize) -> usize {
 pub fn char_byte_offset(text: &str, index: usize) -> usize {
     text.char_indices()
         .nth(index)
-        .map(|(offset, _)| offset)
-        .unwrap_or(text.len())
+        .map_or(text.len(), |(offset, _)| offset)
 }
 
 pub fn normalize_char_index(index: i64, count: usize) -> usize {

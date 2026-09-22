@@ -1174,7 +1174,7 @@ impl<'a> Analyzer<'a> {
                 const_eligible,
                 diagnostics,
                 enclosing,
-            )
+            );
         });
         if let ExprKind::ArrowFn { body, .. } = expr.kind() {
             self.validate_statements(
@@ -1990,7 +1990,7 @@ fn collect_pattern_names(pattern: &MatchPattern, names: &mut BTreeSet<String>) {
             names.insert(name.clone());
         }
         MatchPattern::Object(fields) => {
-            names.extend(fields.iter().filter_map(|field| field.binding.clone()))
+            names.extend(fields.iter().filter_map(|field| field.binding.clone()));
         }
         MatchPattern::Array { elements, .. } => {
             for element in elements {
@@ -2102,7 +2102,7 @@ fn visit_expr_children(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
             visitor(count);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            visitor(object)
+            visitor(object);
         }
         ExprKind::IndexAccess { object, index }
         | ExprKind::BinOp {

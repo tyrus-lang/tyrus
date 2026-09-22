@@ -107,7 +107,7 @@ fn main() {
             let mut o_count = 0u32;
             let mut entries: Vec<_> = std::fs::read_dir(&extract_dir)
                 .unwrap()
-                .filter_map(|e| e.ok())
+                .filter_map(std::result::Result::ok)
                 .map(|e| e.path())
                 .filter(|p| p.extension().is_some_and(|e| e == "o"))
                 .collect();
@@ -121,10 +121,7 @@ fn main() {
                 println!("cargo:rustc-link-arg-tests={}", o.display());
                 o_count += 1;
             }
-            println!(
-                "cargo:warning=linked {} runtime objects for JIT symbol resolution",
-                o_count
-            );
+            println!("cargo:warning=linked {o_count} runtime objects for JIT symbol resolution");
         }
     } else {
         // Watch the places the staticlib *would* be, so that the run which

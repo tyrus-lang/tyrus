@@ -22,7 +22,7 @@ pub unsafe extern "C" fn tyrus_sparse_table_new(
     let levels = if n == 0 {
         1
     } else {
-        (63 - (n as u64).leading_zeros()) as usize + 1
+        (n as u64).ilog2() as usize + 1
     };
     let total = levels.checked_mul(n).unwrap_or_else(|| allocation_failed());
     let mut table = vec![0i32; total];
@@ -54,7 +54,7 @@ pub unsafe extern "C" fn tyrus_sparse_table_query(
         out_of_bounds_range();
     }
     let len = to - from;
-    let j = (63 - (len as u64).leading_zeros()) as usize;
+    let j = (len as u64).ilog2() as usize;
     let table = &st.data;
     let a = table[j * st.n + from];
     let b = table[j * st.n + (to - (1usize << j))];

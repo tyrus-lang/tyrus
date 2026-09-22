@@ -31,7 +31,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: `onfail` outside a function")?;
         let success_block = self.context.append_basic_block(function, "onfail.success");
         let error_block = self.context.append_basic_block(function, "onfail.error");
@@ -293,7 +293,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: catch storage outside a function")?;
         Ok(Some(ErrorSubtypeStorage {
             binding: binding.to_string(),
@@ -346,7 +346,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())?;
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)?;
         Some(ErrorSubtypeStorage {
             binding: binding.to_string(),
             tag_slot,
@@ -360,7 +360,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())?;
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)?;
         self.catch_error_subtypes
             .iter()
             .rev()
@@ -621,8 +621,7 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_pending_validation_cleanups_for_throw(expr);
             let thrown_type = self
                 .expr_type_hint(expr)
-                .map(|ty| self.resolve_type(&ty))
-                .unwrap_or(Type::Str);
+                .map_or(Type::Str, |ty| self.resolve_type(&ty));
             self.emit_async_cleanup_source_expression(value, &thrown_type, expr)?;
             self.emit_owned_value_cleanups(None)?;
             self.builder
@@ -750,7 +749,7 @@ impl<'ctx> Codegen<'ctx> {
         let Some(function) = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
         else {
             return Ok(());
         };

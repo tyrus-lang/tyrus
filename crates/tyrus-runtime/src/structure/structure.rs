@@ -953,17 +953,15 @@ pub unsafe extern "C" fn tyrus_algorithm_topological_sort_dfs_info(
     };
     fill_usize(&mut order_out, &order);
     fill_usize(&mut states_out, &states);
-    let back_edge = back_edge
-        .map(|(u, v)| {
-            let pair = malloc(16).cast::<u8>();
-            if pair.is_null() {
-                invalid();
-            }
-            ptr::write_unaligned(pair.cast::<usize>(), u);
-            ptr::write_unaligned(pair.add(8).cast::<usize>(), v);
-            pair.cast::<TyrusArray>()
-        })
-        .unwrap_or(ptr::null_mut());
+    let back_edge = back_edge.map_or(ptr::null_mut(), |(u, v)| {
+        let pair = malloc(16).cast::<u8>();
+        if pair.is_null() {
+            invalid();
+        }
+        ptr::write_unaligned(pair.cast::<usize>(), u);
+        ptr::write_unaligned(pair.add(8).cast::<usize>(), v);
+        pair.cast::<TyrusArray>()
+    });
     *output = TyrusTopologicalDfsInfo {
         order: order_out,
         processed_vertex_count: order.len(),

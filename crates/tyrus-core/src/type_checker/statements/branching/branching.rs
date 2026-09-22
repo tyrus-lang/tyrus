@@ -135,7 +135,7 @@ impl TypeChecker {
                 if matches!(kind, DeferKind::OnError)
                     && !matches!(
                         self.expected_return.as_ref(),
-                        Some(Type::Result { .. }) | Some(Type::Optional(_))
+                        Some(Type::Result { .. } | Type::Optional(_))
                     )
                 {
                     self.error_at_with_help(

@@ -188,20 +188,18 @@ impl TypeChecker {
                             ValueType::Error
                         }
                     },
-                    ValueType::Known(Type::Ref(inner)) | ValueType::Known(Type::MutRef(inner)) => {
-                        match *inner {
-                            Type::Array(element) => ValueType::Known(*element),
-                            Type::Tuple(elements) => tuple_index_type(&elements, index, self),
-                            other => {
-                                self.error(
-                                    "E0608",
-                                    format!("cannot index into type `{other}`"),
-                                    expression_subject(object),
-                                );
-                                ValueType::Error
-                            }
+                    ValueType::Known(Type::Ref(inner) | Type::MutRef(inner)) => match *inner {
+                        Type::Array(element) => ValueType::Known(*element),
+                        Type::Tuple(elements) => tuple_index_type(&elements, index, self),
+                        other => {
+                            self.error(
+                                "E0608",
+                                format!("cannot index into type `{other}`"),
+                                expression_subject(object),
+                            );
+                            ValueType::Error
                         }
-                    }
+                    },
                     ValueType::Array(values) => infer_array_element_type(&values)
                         .map(ValueType::Known)
                         .unwrap_or(ValueType::Unknown),

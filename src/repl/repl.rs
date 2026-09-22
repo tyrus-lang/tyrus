@@ -162,7 +162,7 @@ fn push_token(
         Token::TypedUIntLit((_, ty))
         | Token::TypedIntLit((_, ty))
         | Token::TypedFloatLit((_, ty)) => {
-            push_typed_numeric(line, range, numeric_type_suffix_len(ty), styled)
+            push_typed_numeric(line, range, numeric_type_suffix_len(ty), styled);
         }
         Token::DecimalLit(_) => push_typed_numeric(line, range, 1, styled),
         _ => styled.push((
@@ -678,8 +678,7 @@ fn member_context(trimmed: &str) -> Option<(&str, &str)> {
     }
     let start = before
         .rfind(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
-        .map(|index| index + 1)
-        .unwrap_or(0);
+        .map_or(0, |index| index + 1);
     let receiver = &before[start..];
     if receiver.is_empty() {
         return None;
@@ -778,8 +777,7 @@ fn add_symbol_completions(
 ) {
     let word_start = trimmed
         .rfind(|c: char| !c.is_alphanumeric() && c != '_')
-        .map(|i| i + 1)
-        .unwrap_or(0);
+        .map_or(0, |i| i + 1);
     let partial = &trimmed[word_start..];
     if partial.is_empty() {
         return;
@@ -824,8 +822,7 @@ fn code_completions(trimmed: &str, pos: usize) -> Vec<Suggestion> {
 
     let word_start = trimmed
         .rfind(|c: char| !c.is_alphanumeric() && c != '_')
-        .map(|i| i + 1)
-        .unwrap_or(0);
+        .map_or(0, |i| i + 1);
     let partial = &trimmed[word_start..];
     if partial.is_empty() {
         return vec![];
@@ -903,7 +900,7 @@ fn complete_path(partial: &str, pos: usize) -> Vec<Suggestion> {
     };
 
     entries
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .map(|e| e.path())
         .filter(|p| {
             p.file_name()
@@ -914,7 +911,7 @@ fn complete_path(partial: &str, pos: usize) -> Vec<Suggestion> {
             let display = p.to_string_lossy().to_string();
             let is_dir = p.is_dir();
             let value = if is_dir {
-                format!("{}/", display)
+                format!("{display}/")
             } else {
                 display
             };
@@ -942,7 +939,7 @@ fn complete_saved_sessions(partial: &str, pos: usize, dir: &Path) -> Vec<Suggest
         return vec![];
     };
     entries
-        .filter_map(|e| e.ok())
+        .filter_map(std::result::Result::ok)
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|ext| ext == "tyr"))
         .filter_map(|path| {
@@ -1098,15 +1095,17 @@ fn input_status(source: &str) -> InputStatus {
 }
 
 fn history_path() -> PathBuf {
-    directories::BaseDirs::new()
-        .map(|d| d.home_dir().join(".tyrus_repl_history"))
-        .unwrap_or_else(|| PathBuf::from(".tyrus_repl_history"))
+    directories::BaseDirs::new().map_or_else(
+        || PathBuf::from(".tyrus_repl_history"),
+        |d| d.home_dir().join(".tyrus_repl_history"),
+    )
 }
 
 fn sessions_dir() -> PathBuf {
-    directories::BaseDirs::new()
-        .map(|d| d.home_dir().join(".tyrus").join("repl"))
-        .unwrap_or_else(|| PathBuf::from(".tyrus/repl"))
+    directories::BaseDirs::new().map_or_else(
+        || PathBuf::from(".tyrus/repl"),
+        |d| d.home_dir().join(".tyrus").join("repl"),
+    )
 }
 
 struct SavedSession {
@@ -1142,8 +1141,7 @@ fn session_file(dir: &Path, arg: &str) -> PathBuf {
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .map_or(0, |d| d.as_secs())
 }
 
 fn relative_time(now: u64, epoch_secs: u64) -> String {
@@ -1162,7 +1160,7 @@ fn relative_time(now: u64, epoch_secs: u64) -> String {
 fn display_sessions(dir: &Path) -> String {
     let mut sessions: Vec<SavedSession> = match fs::read_dir(dir) {
         Ok(entries) => entries
-            .filter_map(|e| e.ok())
+            .filter_map(std::result::Result::ok)
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|ext| ext == "tyr"))
             .filter_map(|path| {
@@ -1173,8 +1171,7 @@ fn display_sessions(dir: &Path) -> String {
                     .modified()
                     .ok()
                     .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
+                    .map_or(0, |d| d.as_secs());
                 Some(SavedSession {
                     name: path.file_name()?.to_string_lossy().into_owned(),
                     path,
@@ -1284,7 +1281,7 @@ impl Session {
 
     fn sync_buffer(&self) {
         if let Ok(mut locked) = self.buffer_arc.lock() {
-            *locked = self.buffer.clone();
+            (*locked).clone_from(&self.buffer);
         }
     }
 
@@ -1350,7 +1347,7 @@ impl Session {
         match result {
             Ok(stdout) => {
                 if !stdout.is_empty() {
-                    print!("{}", stdout);
+                    print!("{stdout}");
                 }
                 Ok(())
             }
@@ -1391,16 +1388,16 @@ impl Session {
                     println!("{}", doc.description);
                 }
                 for (name, desc) in &doc.params {
-                    println!("  @param {}, {}", name, desc);
+                    println!("  @param {name}, {desc}");
                 }
                 if let Some(ret) = &doc.returns {
-                    println!("  @returns {}", ret);
+                    println!("  @returns {ret}");
                 }
                 if let Some(msg) = &doc.deprecated {
-                    println!("  @deprecated {}", msg);
+                    println!("  @deprecated {msg}");
                 }
                 for example in &doc.examples {
-                    println!("\n```\n{}\n```", example);
+                    println!("\n```\n{example}\n```");
                 }
             }
         } else {
@@ -1411,11 +1408,11 @@ impl Session {
     fn cmd_type(&self, expr: &str) -> Result<String, String> {
         let mut source = self.buffer.clone();
         source.push('\n');
-        source.push_str(&format!("const __tyrus_type_result = {};\n", expr));
+        source.push_str(&format!("const __tyrus_type_result = {expr};\n"));
         let analysis = analysis::analyze(&source);
         if let Some(sym) = analysis.symbol_named("__tyrus_type_result") {
             if sym.ty != "unknown" {
-                return Ok(sym.ty.to_string());
+                return Ok(sym.ty.clone());
             }
         }
         let mut msgs = Vec::new();
@@ -1448,7 +1445,7 @@ impl Session {
             return;
         }
         match fs::write(&dest, &self.buffer) {
-            Ok(_) => println!(
+            Ok(()) => println!(
                 "Session saved to `{}` ({} bytes).",
                 dest.display(),
                 self.buffer.len()
@@ -1472,10 +1469,9 @@ impl Session {
         let path = session_file(&self.sessions_dir, name);
         let file_name = path
             .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| name.to_string());
+            .map_or_else(|| name.to_string(), |n| n.to_string_lossy().into_owned());
         match fs::remove_file(&path) {
-            Ok(_) => println!("File {file_name} deleted successfully."),
+            Ok(()) => println!("File {file_name} deleted successfully."),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 eprintln!("error: File {file_name} not found.\nRun :list to see saved sessions.");
             }
@@ -1569,7 +1565,7 @@ impl Session {
         match self.eval(code) {
             Ok(()) => true,
             Err(stderr) => {
-                eprint!("{}", stderr);
+                eprint!("{stderr}");
                 false
             }
         }
@@ -1614,13 +1610,13 @@ impl Session {
                     Ok(stdout) => {
                         println!("Buffer updated from editor.");
                         if !stdout.is_empty() {
-                            print!("{}", stdout);
+                            print!("{stdout}");
                         }
                     }
                     Err(stderr) => {
                         self.restore_snapshot(saved);
                         self.reset_jit();
-                        eprint!("{}", stderr);
+                        eprint!("{stderr}");
                         eprintln!("error: edited code has errors; session unchanged.");
                     }
                 }
@@ -1912,8 +1908,7 @@ mod tests {
         let suggestions = c.suggestions_for("my", 2);
         assert!(
             suggestions.iter().any(|s| s.value == "myVar"),
-            "expected `myVar` in symbol completions, got: {:?}",
-            suggestions,
+            "expected `myVar` in symbol completions, got: {suggestions:?}",
         );
     }
 
@@ -3206,7 +3201,7 @@ pub fn run() {
                     break;
                 }
                 Ok(Signal::CtrlD) => return,
-                Ok(Signal::HostCommand(_)) | Ok(Signal::ExternalBreak(_)) => continue,
+                Ok(Signal::HostCommand(_) | Signal::ExternalBreak(_)) => continue,
                 Ok(Signal::Success(line)) => {
                     let trimmed = line.trim();
 
@@ -3297,7 +3292,7 @@ pub fn run() {
 
                     if trimmed.is_empty() && !multi.is_empty() {
                         if let Err(stderr) = session.eval(multi.trim_end()) {
-                            eprint!("{}", stderr);
+                            eprint!("{stderr}");
                         }
                         break;
                     }
@@ -3312,7 +3307,7 @@ pub fn run() {
                     match input_status(&multi) {
                         InputStatus::Ready => {
                             if let Err(stderr) = session.eval(multi.trim_end()) {
-                                eprint!("{}", stderr);
+                                eprint!("{stderr}");
                             }
                             break;
                         }

@@ -62,9 +62,7 @@ pub unsafe extern "C" fn tyrus_trie_insert(trie: *mut TyrusTrie, word: TyrusStri
 pub unsafe extern "C" fn tyrus_trie_search(trie: *const TyrusTrie, word: TyrusString) -> bool {
     let trie = &*trie;
     let bytes = word.as_str().as_bytes().to_vec();
-    find_node(&trie.root, &bytes)
-        .map(|node| node.is_end)
-        .unwrap_or(false)
+    find_node(&trie.root, &bytes).is_some_and(|node| node.is_end)
 }
 
 #[no_mangle]

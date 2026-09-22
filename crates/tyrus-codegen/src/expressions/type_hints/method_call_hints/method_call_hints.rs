@@ -1,6 +1,6 @@
 use super::*;
 
-impl<'ctx> Codegen<'ctx> {
+impl Codegen<'_> {
     pub(super) fn declared_method_call_type_hint(&self, expr: &Expr) -> Option<Type> {
         match expr.kind() {
             ExprKind::MethodCall {

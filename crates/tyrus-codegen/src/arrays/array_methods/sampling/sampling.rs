@@ -60,7 +60,7 @@ impl<'ctx> Codegen<'ctx> {
                     let function = self
                         .builder
                         .get_insert_block()
-                        .and_then(|block| block.get_parent())
+                        .and_then(inkwell::basic_block::BasicBlock::get_parent)
                         .ok_or("internal: array.random outside function")?;
                     let failure = self
                         .context

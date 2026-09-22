@@ -370,7 +370,7 @@ unsafe fn write_plain_date_time(out: *mut PlainDateTime, value: PlainDateTime) {
             value,
             c"ERR_TEMPORAL_INVALID_DATE_TIME",
             c"date-time output pointer must not be null",
-        )
+        );
     }
 }
 
@@ -2627,7 +2627,7 @@ mod tests {
         let date_time_text = TyrusString::literal("2026-07-09T14:30:15.500");
         let mut date_time = super::invalid_plain_date_time();
         unsafe {
-            super::tyrus_temporal_plain_date_time_from(date_time_text.borrow(), &mut date_time)
+            super::tyrus_temporal_plain_date_time_from(date_time_text.borrow(), &mut date_time);
         };
         assert_eq!(
             date_time.date,
@@ -2663,7 +2663,7 @@ mod tests {
         };
         let mut later = super::invalid_plain_date_time();
         unsafe {
-            super::tyrus_temporal_plain_date_time_add_duration(&date_time, &duration, &mut later)
+            super::tyrus_temporal_plain_date_time_add_duration(&date_time, &duration, &mut later);
         };
         assert_eq!((later.date.day, later.time.hour), (10, 15));
         let mut difference = super::invalid_duration();
@@ -2673,7 +2673,7 @@ mod tests {
         let year_month_text = TyrusString::literal("2026-07");
         let mut year_month = super::PlainYearMonth { year: 0, month: 1 };
         unsafe {
-            super::tyrus_temporal_plain_year_month_from(year_month_text.borrow(), &mut year_month)
+            super::tyrus_temporal_plain_year_month_from(year_month_text.borrow(), &mut year_month);
         };
         let mut next_month = year_month;
         unsafe { super::tyrus_temporal_plain_year_month_add(&year_month, 6, &mut next_month) };
@@ -2687,7 +2687,7 @@ mod tests {
         let month_day_text = TyrusString::literal("02-29");
         let mut month_day = super::PlainMonthDay { month: 1, day: 1 };
         unsafe {
-            super::tyrus_temporal_plain_month_day_from(month_day_text.borrow(), &mut month_day)
+            super::tyrus_temporal_plain_month_day_from(month_day_text.borrow(), &mut month_day);
         };
         assert_eq!(
             super::tyrus_temporal_plain_month_day_to_plain_date(month_day, 2028),
@@ -2765,7 +2765,7 @@ mod tests {
         };
         let mut invalid_result = invalid_year_month;
         unsafe {
-            super::tyrus_temporal_plain_year_month_add(&invalid_year_month, 0, &mut invalid_result)
+            super::tyrus_temporal_plain_year_month_add(&invalid_year_month, 0, &mut invalid_result);
         };
         assert_eq!(invalid_result, invalid_year_month);
         assert_eq!(take_error_code(), "ERR_TEMPORAL_INVALID_YEAR_MONTH");

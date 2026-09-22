@@ -194,7 +194,7 @@ fn bucket_sort(values: &[i32]) -> Vec<i32> {
         buckets[index].push(value);
     }
     for bucket in &mut buckets {
-        bucket.sort();
+        bucket.sort_unstable();
     }
     buckets.into_iter().flatten().collect()
 }
@@ -366,7 +366,7 @@ pub unsafe extern "C" fn tyrus_algorithm_tim_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    sort_with(source, output, |values| values.sort())
+    sort_with(source, output, <[i32]>::sort)
 }
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_insertion_sort(

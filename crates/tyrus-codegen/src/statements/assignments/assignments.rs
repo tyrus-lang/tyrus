@@ -52,16 +52,12 @@ impl<'ctx> Codegen<'ctx> {
                                 .to_string(),
                         );
                     }
-                    if self
-                        .expr_type_hint(value)
-                        .map(|hint| {
-                            matches!(
-                                transparent_codegen_type(&self.resolve_type(&hint)),
-                                Type::Union(_)
-                            )
-                        })
-                        .unwrap_or(false)
-                        && !matches!(value.kind(), ExprKind::Ternary { .. })
+                    if self.expr_type_hint(value).is_some_and(|hint| {
+                        matches!(
+                            transparent_codegen_type(&self.resolve_type(&hint)),
+                            Type::Union(_)
+                        )
+                    }) && !matches!(value.kind(), ExprKind::Ternary { .. })
                     {
                         let val = self.emit_expr_as(value, &target_ty)?;
                         self.builder.build_store(ptr, val).unwrap();
@@ -237,8 +233,7 @@ impl<'ctx> Codegen<'ctx> {
                 } else if let Some(mode_slot) = sync_string_array_ownership {
                     let stored_type = self
                         .load_var(name)
-                        .map(|(_, ty)| ty)
-                        .unwrap_or_else(|| Type::Array(Box::new(Type::Str)));
+                        .map_or_else(|| Type::Array(Box::new(Type::Str)), |(_, ty)| ty);
                     self.replace_string_array_ownership(
                         fn_val,
                         name,

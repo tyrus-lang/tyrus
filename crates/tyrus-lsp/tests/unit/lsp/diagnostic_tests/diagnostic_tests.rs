@@ -735,7 +735,7 @@ pub(super) fn env_file_missing_diagnostic_anchors_on_the_env_file_value() {
     let value_start = config.find("\".env\"").unwrap() + 1;
     let before = &config[..value_start];
     let line = before.matches('\n').count() as u32;
-    let character = (value_start - before.rfind('\n').map(|i| i + 1).unwrap_or(0)) as u32;
+    let character = (value_start - before.rfind('\n').map_or(0, |i| i + 1)) as u32;
     assert_eq!(diagnostic.range.start.line, line);
     assert_eq!(diagnostic.range.start.character, character);
     assert_eq!(

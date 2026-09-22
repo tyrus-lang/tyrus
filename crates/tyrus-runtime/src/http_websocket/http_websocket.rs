@@ -181,7 +181,7 @@ impl WebSocketHandle {
                 .map(|handle| handle.close_signal.subscribe());
             loop {
                 tokio::select! {
-                    _ = async {
+                    () = async {
                         if let Some(closed) = &mut closed {
                             let _ = closed.changed().await;
                         }
@@ -615,7 +615,7 @@ fn spawn_duplex_pumps(
                     producer.fail_with(websocket_stream_error());
                     return;
                 }
-                Some(Ok(Some(_))) | Some(Ok(None)) => {
+                Some(Ok(Some(_) | None)) => {
                     producer.close();
                     return;
                 }
@@ -785,8 +785,7 @@ pub unsafe extern "C" fn tyrus_websocket_protocol(handle: *const WebSocketHandle
 pub unsafe extern "C" fn tyrus_websocket_close_code(handle: *const WebSocketHandle) -> *mut i32 {
     unsafe { handle.as_ref() }
         .and_then(WebSocketHandle::peer_close_code)
-        .map(|code| Box::into_raw(Box::new(code)))
-        .unwrap_or(std::ptr::null_mut())
+        .map_or(std::ptr::null_mut(), |code| Box::into_raw(Box::new(code)))
 }
 
 #[no_mangle]
@@ -922,8 +921,7 @@ fn accept(
     if let Some(limiter) = rate_limit {
         let peer = request
             .peer
-            .map(|peer| peer.ip())
-            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+            .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |peer| peer.ip());
         let client = crate::http::client_address(peer, headers, &route.config);
         if let Err(rejection) = limiter.allow(client) {
             return crate::http::rate_limit_response(rejection);
@@ -1512,7 +1510,7 @@ mod tests {
         let stream = tokio::net::TcpStream::connect(address).await.unwrap();
         match tokio_tungstenite::client_async(request, stream).await {
             Err(tungstenite::Error::Http(response)) => {
-                assert_eq!(response.status(), StatusCode::FORBIDDEN)
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
             }
             _ => panic!("the upgrade must be refused"),
         }

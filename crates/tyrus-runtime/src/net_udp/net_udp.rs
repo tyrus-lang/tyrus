@@ -279,8 +279,9 @@ pub unsafe extern "C" fn tyrus_net_udp_local_address(handle: *mut c_void) -> Tyr
     socket
         .local_addr()
         .ok()
-        .map(|address| alloc_string(&address.to_string()))
-        .unwrap_or_else(TyrusString::null)
+        .map_or_else(TyrusString::null, |address| {
+            alloc_string(&address.to_string())
+        })
 }
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_udp_close(handle: *mut c_void) {

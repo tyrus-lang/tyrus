@@ -9,7 +9,7 @@ impl TypeChecker {
         args: &[Expr],
     ) -> ValueType {
         self.require_method_arity(method, args, 1, 2);
-        let key = match args.first().map(|arg| arg.kind()) {
+        let key = match args.first().map(super::super::ast::Expr::kind) {
             Some(ExprKind::StrLit(key)) => key.clone(),
             Some(argument) => {
                 self.check_expr(&Expr {
@@ -85,7 +85,7 @@ impl TypeChecker {
         args: &[Expr],
     ) -> ValueType {
         self.require_method_arity(method, args, 1, 1);
-        let key = match args.first().map(|arg| arg.kind()) {
+        let key = match args.first().map(super::super::ast::Expr::kind) {
             Some(ExprKind::StrLit(key)) => key.clone(),
             Some(argument) => {
                 self.check_expr(&Expr {
@@ -192,7 +192,7 @@ impl TypeChecker {
             }
             "partition" => {
                 if matches!(
-                    args.first().map(|argument| argument.kind()),
+                    args.first().map(super::super::ast::Expr::kind),
                     Some(ExprKind::StrLit(_))
                 ) {
                     self.require_method_arity(method, args, 1, usize::MAX);

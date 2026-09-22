@@ -182,7 +182,7 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(match condition {
                         Some(cond) => self
                             .builder
-                            .build_and(cond, guard_val, &format!("match.guard.{}", index))
+                            .build_and(cond, guard_val, &format!("match.guard.{index}"))
                             .unwrap(),
                         None => guard_val,
                     })

@@ -498,7 +498,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(run);
         let arguments = wrapper
             .get_param_iter()
-            .map(|parameter| parameter.into())
+            .map(std::convert::Into::into)
             .collect::<Vec<_>>();
         let status = self
             .builder

@@ -79,9 +79,7 @@ const main = (): void => {
 #[test]
 fn is_tty_is_true_when_stdout_is_a_terminal() {
     let script_version = Command::new("script").arg("--version").output();
-    let has_script = script_version
-        .map(|output| output.status.success())
-        .unwrap_or(false);
+    let has_script = script_version.is_ok_and(|output| output.status.success());
     if !has_script {
         eprintln!("skipping pty check: util-linux `script` not available");
         return;

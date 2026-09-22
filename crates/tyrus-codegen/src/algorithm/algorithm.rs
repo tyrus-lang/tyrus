@@ -29,7 +29,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("error: optional graph result is not inside a function")?;
         let present = self
             .context
@@ -363,7 +363,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "error: algorithm call is not inside a function".to_string())?;
         let failure = self.context.append_basic_block(function, "algorithm.error");
         let success = self.context.append_basic_block(function, "algorithm.ok");
@@ -1234,7 +1234,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: heap optional outside function")?;
         let yes = self
             .context
@@ -1305,7 +1305,7 @@ impl<'ctx> Codegen<'ctx> {
         let i8_ptr = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
 
-        let fn_name = format!("__tyrus_cmp_{}", element_type);
+        let fn_name = format!("__tyrus_cmp_{element_type}");
         if let Some(existing) = self.module.get_function(&fn_name) {
             return Ok(existing.as_global_value().as_pointer_value().into());
         }

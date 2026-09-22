@@ -14,7 +14,7 @@ fn build(tree: &mut [i32], data: *const i32, node: usize, l: usize, r: usize) {
     if r - l == 1 {
         tree[node] = unsafe { *data.add(l) };
     } else {
-        let mid = (l + r) / 2;
+        let mid = usize::midpoint(l, r);
         build(tree, data, 2 * node + 1, l, mid);
         build(tree, data, 2 * node + 2, mid, r);
         tree[node] = tree[2 * node + 1] + tree[2 * node + 2];
@@ -50,7 +50,7 @@ fn update_range_rec(
     if to <= l || r <= from {
         return;
     }
-    let mid = (l + r) / 2;
+    let mid = usize::midpoint(l, r);
     update_range_rec(st, 2 * node + 1, l, mid, from, to, delta);
     update_range_rec(st, 2 * node + 2, mid, r, from, to, delta);
     st.tree[node] = st.tree[2 * node + 1] + st.tree[2 * node + 2];
@@ -71,7 +71,7 @@ fn query_rec(
     if to <= l || r <= from {
         return 0;
     }
-    let mid = (l + r) / 2;
+    let mid = usize::midpoint(l, r);
     query_rec(st, 2 * node + 1, l, mid, from, to) + query_rec(st, 2 * node + 2, mid, r, from, to)
 }
 

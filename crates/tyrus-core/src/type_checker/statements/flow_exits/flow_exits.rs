@@ -77,9 +77,11 @@ impl TypeChecker {
                                     ty == target
                                         || matches!(
                                             (&actual, target),
-                                            (ValueType::IntegerLiteral, Type::I32)
-                                                | (ValueType::NegativeIntegerLiteral, Type::I32)
-                                                | (ValueType::FloatLiteral, Type::F64)
+                                            (
+                                                ValueType::IntegerLiteral
+                                                    | ValueType::NegativeIntegerLiteral,
+                                                Type::I32
+                                            ) | (ValueType::FloatLiteral, Type::F64)
                                         )
                                 });
                                 if !exact && !matches!(actual, ValueType::Error) {
@@ -109,18 +111,22 @@ impl TypeChecker {
                             ty == success.as_ref()
                                 || matches!(
                                     (&actual, success.as_ref()),
-                                    (ValueType::IntegerLiteral, Type::I32)
-                                        | (ValueType::NegativeIntegerLiteral, Type::I32)
-                                        | (ValueType::FloatLiteral, Type::F64)
+                                    (
+                                        ValueType::IntegerLiteral
+                                            | ValueType::NegativeIntegerLiteral,
+                                        Type::I32
+                                    ) | (ValueType::FloatLiteral, Type::F64)
                                 )
                         });
                         let error_match = actual_ty.as_ref().is_some_and(|ty| {
                             ty == error.as_ref()
                                 || matches!(
                                     (&actual, error.as_ref()),
-                                    (ValueType::IntegerLiteral, Type::I32)
-                                        | (ValueType::NegativeIntegerLiteral, Type::I32)
-                                        | (ValueType::FloatLiteral, Type::F64)
+                                    (
+                                        ValueType::IntegerLiteral
+                                            | ValueType::NegativeIntegerLiteral,
+                                        Type::I32
+                                    ) | (ValueType::FloatLiteral, Type::F64)
                                 )
                         });
                         if !matches!(actual, ValueType::Error) {
@@ -300,7 +306,7 @@ impl TypeChecker {
                                 "`break` inside a `{kind}` arm would exit the enclosing control structure, not the `{kind}`"
                             ),
                             Some("break"),
-                        )
+                        );
                     }
                     _ => self.error(
                         "E0268",

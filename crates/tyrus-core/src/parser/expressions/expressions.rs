@@ -241,7 +241,7 @@ impl Parser {
                 Ok(ExprKind::Comptime(Box::new(expr)).spanned(self.finish_span(__start)))
             }
 
-            Some(Token::Function) | Some(Token::Async) => {
+            Some(Token::Function | Token::Async) => {
                 let is_async = matches!(self.peek(), Some(Token::Async));
                 if matches!(self.peek(), Some(Token::Async)) {
                     self.advance();

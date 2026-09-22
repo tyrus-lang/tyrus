@@ -87,12 +87,14 @@ impl TypeChecker {
                         _ => None,
                     },
                     ValueType::Array(values) => infer_array_element_type(values),
-                    ValueType::Known(Type::Set(element))
-                    | ValueType::Known(Type::BinaryHeap(element))
-                    | ValueType::Known(Type::BinomialHeap(element))
-                    | ValueType::Known(Type::UnionFind(element))
-                    | ValueType::Known(Type::Counter(element))
-                    | ValueType::Known(Type::Deque(element)) => Some(element.as_ref().clone()),
+                    ValueType::Known(
+                        Type::Set(element)
+                        | Type::BinaryHeap(element)
+                        | Type::BinomialHeap(element)
+                        | Type::UnionFind(element)
+                        | Type::Counter(element)
+                        | Type::Deque(element),
+                    ) => Some(element.as_ref().clone()),
                     ValueType::Known(Type::Map(key, value)) => Some(Type::Tuple(vec![
                         key.as_ref().clone(),
                         value.as_ref().clone(),

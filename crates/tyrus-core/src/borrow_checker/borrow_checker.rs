@@ -578,13 +578,13 @@ impl BorrowChecker {
     fn check_binding_state(&mut self, name: &str) {
         match self.lookup(name) {
             None if !self.is_external(name) => {
-                self.error(format!("error: use of undeclared variable `{name}`"))
+                self.error(format!("error: use of undeclared variable `{name}`"));
             }
             Some(v) if v.availability == Availability::Moved => {
-                self.error(format!("error: use of moved value: `{name}`"))
+                self.error(format!("error: use of moved value: `{name}`"));
             }
             Some(v) if v.availability == Availability::Dropped => {
-                self.error(format!("error: use of dropped value: `{name}`"))
+                self.error(format!("error: use of dropped value: `{name}`"));
             }
             Some(v) if v.borrow == BorrowState::Mutable => self.error(format!(
                 "error: cannot use `{name}` while it is mutably borrowed"
@@ -696,7 +696,7 @@ impl BorrowChecker {
                 }
             }
             ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-                self.collect_reference_origins(object, origins)
+                self.collect_reference_origins(object, origins);
             }
             ExprKind::IndexAccess { object, index } => {
                 self.collect_reference_origins(object, origins);
@@ -1219,12 +1219,16 @@ impl BorrowChecker {
 
             StmtKind::Assign { name, op: _, value } => {
                 match self.lookup(name) {
-                    None => self.error(format!("error: cannot assign to undeclared variable `{name}`")),
+                    None => self.error(format!(
+                        "error: cannot assign to undeclared variable `{name}`"
+                    )),
                     Some(v) if !v.mutable => {
-                        self.error(format!("error: cannot assign to immutable variable `{name}` (declared with `const`)"))
+                        self.error(format!("error: cannot assign to immutable variable `{name}` (declared with `const`)"));
                     }
                     Some(v) if v.borrow != BorrowState::None => {
-                        self.error(format!("error: cannot assign to `{name}` while it is borrowed"))
+                        self.error(format!(
+                            "error: cannot assign to `{name}` while it is borrowed"
+                        ));
                     }
                     _ => {}
                 }
@@ -1447,7 +1451,7 @@ impl BorrowChecker {
                     );
                 }
                 for entry in 0..bodies.len() {
-                    self.scopes = scopes_before_branches.clone();
+                    self.scopes.clone_from(&scopes_before_branches);
                     let mut reaches_next_statement = true;
                     for body in &bodies[entry..] {
                         self.push_scope();
@@ -1475,7 +1479,7 @@ impl BorrowChecker {
                 let scopes_before_branches = self.scopes.clone();
                 let mut branch_scopes = Vec::new();
                 for arm in arms {
-                    self.scopes = scopes_before_branches.clone();
+                    self.scopes.clone_from(&scopes_before_branches);
                     self.push_scope();
                     self.declare_match_bindings(&arm.pattern);
                     if let Some(guard) = &arm.guard {
@@ -1489,7 +1493,7 @@ impl BorrowChecker {
                     ));
                 }
                 if let Some(default_body) = default {
-                    self.scopes = scopes_before_branches.clone();
+                    self.scopes.clone_from(&scopes_before_branches);
                     self.push_scope();
                     self.check_stmt_sequence(default_body);
                     self.pop_scope();
@@ -1533,7 +1537,7 @@ impl BorrowChecker {
                 self.pop_scope();
                 let try_scopes = self.scopes.clone();
 
-                self.scopes = scopes_before_branches.clone();
+                self.scopes.clone_from(&scopes_before_branches);
                 self.push_scope();
                 self.declare(catch_binding, false, catch_type.clone());
                 self.check_stmt_sequence(catch_body);
@@ -1640,13 +1644,13 @@ impl BorrowChecker {
             }
             ExprKind::Ident(name) => match self.lookup(name) {
                 None if !self.is_external(name) => {
-                    self.error(format!("error: use of undeclared variable `{name}`"))
+                    self.error(format!("error: use of undeclared variable `{name}`"));
                 }
                 Some(v) if v.availability == Availability::Moved => {
-                    self.error(format!("error: use of moved value: `{name}`"))
+                    self.error(format!("error: use of moved value: `{name}`"));
                 }
                 Some(v) if v.availability == Availability::Dropped => {
-                    self.error(format!("error: use of dropped value: `{name}`"))
+                    self.error(format!("error: use of dropped value: `{name}`"));
                 }
                 Some(v) if !v.moved_fields.is_empty() => self.error(format!(
                     "error: use of moved value: `{name}` (its field `{}` was moved out)",
@@ -1691,7 +1695,7 @@ impl BorrowChecker {
 
                 match state {
                     None if !self.is_external(name) => {
-                        self.error(format!("error: cannot borrow undeclared variable `{name}`"))
+                        self.error(format!("error: cannot borrow undeclared variable `{name}`"));
                     }
                     None => {}
                     Some((owns, var_mutable, borrow)) => {
@@ -1774,7 +1778,7 @@ impl BorrowChecker {
                     match self.lookup(name) {
                         None => self.error(format!("error: use of undeclared variable `{name}`")),
                         Some(v) if !v.mutable => {
-                            self.error(format!("error: cannot mutate immutable variable `{name}`"))
+                            self.error(format!("error: cannot mutate immutable variable `{name}`"));
                         }
                         Some(v) if v.borrow != BorrowState::None => self.error(format!(
                             "error: cannot mutate `{name}` while it is borrowed"
@@ -1981,7 +1985,7 @@ impl BorrowChecker {
                 let null_narrow = Self::null_narrowing(cond);
                 let typeof_narrow = Self::typeof_narrowing(cond);
 
-                self.scopes = scopes_before_branches.clone();
+                self.scopes.clone_from(&scopes_before_branches);
                 self.push_scope();
                 self.apply_null_narrowing(null_narrow, true);
                 self.apply_typeof_narrowing(typeof_narrow.as_ref(), true);
@@ -1990,7 +1994,7 @@ impl BorrowChecker {
                 let then_scopes = self.scopes.clone();
 
                 let else_scopes = if let Some(else_stmts) = else_block {
-                    self.scopes = scopes_before_branches.clone();
+                    self.scopes.clone_from(&scopes_before_branches);
                     self.push_scope();
                     self.apply_null_narrowing(null_narrow, false);
                     self.apply_typeof_narrowing(typeof_narrow.as_ref(), false);
@@ -2225,7 +2229,7 @@ impl BorrowChecker {
                 if let Some(field_type) = field_type.as_ref().filter(|field_type| {
                     !matches!(declared, Type::Infer) && *field_type != declared
                 }) {
-                    let owner = crate::ast::place_path(object).unwrap_or_else(|| root.to_string());
+                    let owner = crate::ast::place_path(object).unwrap_or_else(|| root.clone());
                     self.error(format!(
                         "error: cannot move out of `{owner}`: field `{field}` holds `{field_type}` and the binding is declared `{declared}`, so the value would have to change shape where it stands; use `{owner}.{field}` directly to work on it in place, `&{owner}.{field}` to borrow it, or `{owner}.{field}.copy()` for an independent value"
                     ));
@@ -2602,7 +2606,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                 expr_refs(count, names);
             }
             ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-                expr_refs(object, names)
+                expr_refs(object, names);
             }
             ExprKind::IndexAccess { object, index } => {
                 expr_refs(object, names);
@@ -2842,14 +2846,25 @@ fn last_mentions(stmts: &[Stmt]) -> HashMap<String, usize> {
     let mut last = HashMap::new();
     let mut carriers: Vec<(Vec<String>, Vec<String>)> = Vec::new();
     for (index, stmt) in stmts.iter().enumerate() {
-        let mut mentioned = Vec::new();
-        mention_stmt(stmt, &mut |name| {
-            last.insert(name.to_string(), index);
-            mentioned.push(name.to_string());
-        });
+        // `defined` first: a statement that defines nothing never becomes a
+        // carrier, and then the names it mentions do not have to be collected.
         let mut defined = Vec::new();
         defined_names(stmt, &mut |name| defined.push(name.to_string()));
-        if !defined.is_empty() {
+        let carries = !defined.is_empty();
+        let mut mentioned = Vec::new();
+        mention_stmt(stmt, &mut |name| {
+            // A name mentioned again only moves its index; allocating the key
+            // again to overwrite it is the common case in a long block.
+            if let Some(slot) = last.get_mut(name) {
+                *slot = index;
+            } else {
+                last.insert(name.to_string(), index);
+            }
+            if carries {
+                mentioned.push(name.to_string());
+            }
+        });
+        if carries {
             carriers.push((defined, mentioned));
         }
     }
@@ -2860,7 +2875,11 @@ fn last_mentions(stmts: &[Stmt]) -> HashMap<String, usize> {
                 continue;
             }
             mention_stmt(stmt, &mut |name| {
-                last.insert(name.to_string(), last_index);
+                if let Some(slot) = last.get_mut(name) {
+                    *slot = last_index;
+                } else {
+                    last.insert(name.to_string(), last_index);
+                }
             });
         }
     }

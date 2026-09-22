@@ -1189,7 +1189,7 @@ impl<'ctx> Codegen<'ctx> {
                         .basic()
                         .unwrap())
                 }
-                ("ReadableStream", "close") | ("WritableStream", "close") if args.is_empty() => {
+                ("ReadableStream" | "WritableStream", "close") if args.is_empty() => {
                     let symbol = if name == "ReadableStream" {
                         "tyrus_readable_stream_close"
                     } else {
@@ -1205,7 +1205,7 @@ impl<'ctx> Codegen<'ctx> {
                         .basic()
                         .unwrap())
                 }
-                ("DuplexStream", "close") | ("TransformStream", "close") if args.is_empty() => {
+                ("DuplexStream" | "TransformStream", "close") if args.is_empty() => {
                     let symbol = if name == "DuplexStream" {
                         "tyrus_duplex_stream_close"
                     } else {

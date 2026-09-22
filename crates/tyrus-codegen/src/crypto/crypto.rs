@@ -530,7 +530,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "error: JWT JSON conversion is not inside a function".to_string())?;
         let success = self
             .context
@@ -599,7 +599,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "error: crypto call is not inside a function".to_string())?;
         let failure = self.context.append_basic_block(function, "crypto.error");
         let success = self.context.append_basic_block(function, "crypto.ok");

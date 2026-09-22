@@ -1853,7 +1853,7 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             normalize_expr(value, defs, diags);
         }
         StmtKind::Return(Some(expr)) | StmtKind::Throw(expr) | StmtKind::Expr(expr) => {
-            normalize_expr(expr, defs, diags)
+            normalize_expr(expr, defs, diags);
         }
         StmtKind::Return(None) | StmtKind::Continue => {}
         StmtKind::Break(Some(expr)) => normalize_expr(expr, defs, diags),
@@ -2015,7 +2015,7 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             }
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            normalize_expr(object, defs, diags)
+            normalize_expr(object, defs, diags);
         }
         ExprKind::IndexAccess { object, index } => {
             normalize_expr(object, defs, diags);

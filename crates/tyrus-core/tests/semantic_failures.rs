@@ -2025,8 +2025,7 @@ fn rejects_enum_variant_arity_mismatch() {
     );
     assert!(
         codes.contains(&"E3292"),
-        "must report E3292 for arity mismatch, got: {:?}",
-        codes
+        "must report E3292 for arity mismatch, got: {codes:?}"
     );
 }
 
@@ -2047,8 +2046,7 @@ fn rejects_a_single_binding_for_a_multi_field_variant() {
     );
     assert!(
         codes.contains(&"E3292"),
-        "must report E3292 for a single binding on a multi-field variant, got: {:?}",
-        codes
+        "must report E3292 for a single binding on a multi-field variant, got: {codes:?}"
     );
 }
 
@@ -2069,8 +2067,7 @@ fn accepts_a_single_binding_for_a_one_field_variant() {
     );
     assert!(
         !codes.contains(&"E3292"),
-        "a one-field payload takes a single binding, got: {:?}",
-        codes
+        "a one-field payload takes a single binding, got: {codes:?}"
     );
 }
 

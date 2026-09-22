@@ -511,7 +511,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn current_block_terminated(&self) -> bool {
         self.builder
             .get_insert_block()
-            .and_then(|block| block.get_terminator())
+            .and_then(inkwell::basic_block::BasicBlock::get_terminator)
             .is_some()
     }
 
@@ -718,7 +718,7 @@ impl<'ctx> Codegen<'ctx> {
         if self
             .builder
             .get_insert_block()
-            .and_then(|b| b.get_terminator())
+            .and_then(inkwell::basic_block::BasicBlock::get_terminator)
             .is_none()
         {
             self.builder.build_unconditional_branch(merge_bb).unwrap();
@@ -766,7 +766,7 @@ impl<'ctx> Codegen<'ctx> {
         if self
             .builder
             .get_insert_block()
-            .and_then(|b| b.get_terminator())
+            .and_then(inkwell::basic_block::BasicBlock::get_terminator)
             .is_none()
         {
             self.builder.build_unconditional_branch(merge_bb).unwrap();
@@ -1316,7 +1316,7 @@ impl<'ctx> Codegen<'ctx> {
         let current_fn = self
             .builder
             .get_insert_block()
-            .and_then(|b| b.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: if expression outside function")?;
 
         self.emit_if_stmt(cond, then_block, else_block, current_fn)?;

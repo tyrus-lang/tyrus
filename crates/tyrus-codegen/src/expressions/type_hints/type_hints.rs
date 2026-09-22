@@ -5,7 +5,7 @@ mod fn_call_hints;
 #[path = "method_call_hints/method_call_hints.rs"]
 mod method_call_hints;
 
-impl<'ctx> Codegen<'ctx> {
+impl Codegen<'_> {
     pub(crate) fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         let declared = self.declared_expr_type_hint(expr)?;
         let Type::Optional(inner) = transparent_codegen_type(&declared) else {

@@ -80,15 +80,11 @@ fn collect_dir_entries(dir: &Path, recursive: bool) -> Vec<FsDirEntry> {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let file_type = entry.file_type();
-            let type_ = if file_type.as_ref().map(|ft| ft.is_file()).unwrap_or(false) {
+            let type_ = if file_type.as_ref().is_ok_and(std::fs::FileType::is_file) {
                 0
-            } else if file_type.as_ref().map(|ft| ft.is_dir()).unwrap_or(false) {
+            } else if file_type.as_ref().is_ok_and(std::fs::FileType::is_dir) {
                 1
-            } else if file_type
-                .as_ref()
-                .map(|ft| ft.is_symlink())
-                .unwrap_or(false)
-            {
+            } else if file_type.as_ref().is_ok_and(std::fs::FileType::is_symlink) {
                 2
             } else {
                 3
@@ -98,7 +94,7 @@ fn collect_dir_entries(dir: &Path, recursive: bool) -> Vec<FsDirEntry> {
                 name: alloc_string(&name),
                 type_,
             });
-            if recursive && file_type.as_ref().map(|ft| ft.is_dir()).unwrap_or(false) {
+            if recursive && file_type.as_ref().is_ok_and(std::fs::FileType::is_dir) {
                 let child_entries = collect_dir_entries(&entry.path(), recursive);
                 vec.extend(child_entries);
             }
@@ -216,7 +212,7 @@ pub unsafe extern "C" fn tyrus_fs_write_file(
         return promise;
     };
     let resolved = resolve_path(&path_str);
-    let content = data_str.to_string();
+    let content = data_str.clone();
     let promise = crate::tyrus_promise_pending();
     unsafe { crate::tyrus_promise_retain(promise) };
     let addr = promise as usize;
@@ -379,7 +375,7 @@ pub unsafe extern "C" fn tyrus_fs_append_file(
         return promise;
     };
     let resolved = resolve_path(&path_str);
-    let content = data_str.to_string();
+    let content = data_str.clone();
     let promise = crate::tyrus_promise_pending();
     unsafe { crate::tyrus_promise_retain(promise) };
     let addr = promise as usize;
@@ -697,22 +693,14 @@ pub unsafe extern "C" fn tyrus_fs_stat(path: TyrusString, out: *mut FsFileStats)
             };
             #[cfg(not(unix))]
             let permissions: u32 = 0;
-            let modified = meta
-                .modified()
-                .map(|t| {
-                    t.duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0)
-                })
-                .unwrap_or(0);
-            let created = meta
-                .created()
-                .map(|t| {
-                    t.duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0)
-                })
-                .unwrap_or(0);
+            let modified = meta.modified().map_or(0, |t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs())
+            });
+            let created = meta.created().map_or(0, |t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs())
+            });
             unsafe {
                 (*out).size = meta.len();
                 (*out).is_file = meta.is_file();
@@ -748,30 +736,18 @@ pub unsafe extern "C" fn tyrus_fs_metadata(path: TyrusString, out: *mut FsMetada
             };
             #[cfg(not(unix))]
             let (permissions, uid, gid): (u32, u32, u32) = (0, 0, 0);
-            let modified = meta
-                .modified()
-                .map(|t| {
-                    t.duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0)
-                })
-                .unwrap_or(0);
-            let created = meta
-                .created()
-                .map(|t| {
-                    t.duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0)
-                })
-                .unwrap_or(0);
-            let accessed = meta
-                .accessed()
-                .map(|t| {
-                    t.duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0)
-                })
-                .unwrap_or(0);
+            let modified = meta.modified().map_or(0, |t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs())
+            });
+            let created = meta.created().map_or(0, |t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs())
+            });
+            let accessed = meta.accessed().map_or(0, |t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs())
+            });
             unsafe {
                 (*out).size = meta.len();
                 (*out).is_file = meta.is_file();
@@ -1165,7 +1141,7 @@ fn walk_glob_segments(dir: &Path, prefix: &str, segments: &[&str], results: &mut
     if *segment == "**" {
         walk_glob_segments(dir, prefix, rest, results);
         for entry in entries.flatten() {
-            if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+            if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
                 let name = entry.file_name().to_string_lossy().to_string();
                 let next_prefix = join(prefix, &name);
                 walk_glob_segments(&entry.path(), &next_prefix, segments, results);
@@ -1181,7 +1157,7 @@ fn walk_glob_segments(dir: &Path, prefix: &str, segments: &[&str], results: &mut
         let next_prefix = join(prefix, &name);
         if rest.is_empty() {
             results.push(next_prefix);
-        } else if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+        } else if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
             walk_glob_segments(&entry.path(), &next_prefix, rest, results);
         }
     }
@@ -1263,7 +1239,7 @@ fn collect_search(pattern: &str, recursive: bool, max_results: Option<usize>) ->
                         return;
                     }
                 }
-                if recursive && entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+                if recursive && entry.file_type().is_ok_and(|ft| ft.is_dir()) {
                     walk_dir(&entry.path(), recursive, glob_pattern, max_results, results);
                 }
             }
@@ -1470,7 +1446,7 @@ pub unsafe extern "C" fn tyrus_fs_atomic_write(path: TyrusString, data: TyrusStr
         fs_error!(c"ERR_FS_INVALID_DATA", c"data must be a valid string", ());
     };
     let resolved = resolve_path(&path_str);
-    let temp_path = format!("{}.tmp.tyrus", resolved);
+    let temp_path = format!("{resolved}.tmp.tyrus");
     if fs::write(&temp_path, data_str).is_err() {
         let _ = fs::remove_file(&temp_path);
         fs_error!(c"ERR_FS_WRITE_FAILED", c"failed to write temp file", ());
@@ -1610,13 +1586,13 @@ mod stream_tests {
             unsafe {
                 crate::stream::write_byte_stream(destination, chunk.to_vec())
                     .await
-                    .unwrap()
+                    .unwrap();
             };
         }
         unsafe {
             crate::stream::close_byte_writable_stream(destination)
                 .await
-                .unwrap()
+                .unwrap();
         };
         unsafe { crate::stream::tyrus_writable_stream_free(destination) };
         assert_eq!(fs::read(&destination_path).unwrap(), input);

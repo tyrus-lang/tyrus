@@ -71,7 +71,7 @@ fn parse_env_file(content: &str) -> HashMap<String, String> {
 pub(crate) fn lookup(name: &str) -> Option<String> {
     let state = state()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     resolve(name, &state)
 }
 
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn tyrus_env_init(path: TyrusString) {
         .unwrap_or_default();
     let mut state = state()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     state.raw = file_values;
     state.parsed.clear();
     state.sealed = false;
@@ -150,7 +150,7 @@ pub unsafe extern "C" fn tyrus_env_init_sealed(
     let file_values = load_sealed_env(&project_name, &expected_fingerprint);
     let mut state = state()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     state.raw = file_values;
     state.parsed.clear();
     state.sealed = true;
@@ -165,7 +165,7 @@ pub unsafe extern "C" fn tyrus_env_require(
     let name = text_or_abort(name, "env variable name");
     let mut state = state()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let value = resolve(&name, &state);
     if let Some(resolved) = &value {
         state.raw.insert(name.clone(), resolved.clone());
@@ -189,7 +189,7 @@ fn raw_value(name: TyrusString) -> String {
     let name = unsafe { text_or_abort(name, "env variable name") };
     let state = state()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match state.raw.get(&name) {
         Some(value) => value.clone(),
         None => {
@@ -207,7 +207,7 @@ fn parsed_value(name: TyrusString) -> Parsed {
     let name_text = unsafe { text_or_abort(name, "env variable name") };
     let state = state()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match state.parsed.get(&name_text) {
         Some(parsed) => *parsed,
         None => {

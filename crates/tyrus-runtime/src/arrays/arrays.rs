@@ -2039,7 +2039,10 @@ mod tests {
             );
             let after = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length);
             assert_eq!(
-                after.iter().map(|v| v.as_raw_ptr()).collect::<Vec<_>>(),
+                after
+                    .iter()
+                    .map(tyrus_string::TyrusString::as_raw_ptr)
+                    .collect::<Vec<_>>(),
                 vec![last_pointer.as_raw_ptr(), first_pointer.as_raw_ptr()]
             );
             assert_eq!(after[0].as_bytes(), b"last");

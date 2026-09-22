@@ -33,7 +33,9 @@ fn lock_begin(
     lock: &'static Mutex<()>,
     slot: &'static std::thread::LocalKey<RefCell<Option<MutexGuard<'static, ()>>>>,
 ) {
-    let guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let guard = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     slot.with(|cell| *cell.borrow_mut() = Some(guard));
 }
 

@@ -472,7 +472,7 @@ impl<'ctx> Codegen<'ctx> {
     fn current_emitting_function_is_main(&self) -> bool {
         self.builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .is_some_and(|function| function.get_name().to_str() == Ok("main"))
     }
 
@@ -535,8 +535,7 @@ impl<'ctx> Codegen<'ctx> {
         let catch_scope_depth = self
             .catch_context_restores
             .last()
-            .map(|(_, _, depth)| *depth)
-            .unwrap_or(0);
+            .map_or(0, |(_, _, depth)| *depth);
         self.emit_owned_value_cleanups_to_depth(catch_scope_depth, None)
     }
 
@@ -632,7 +631,7 @@ impl<'ctx> Codegen<'ctx> {
                 let function = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .unwrap();
                 let free_block = self
                     .context
@@ -685,7 +684,7 @@ impl<'ctx> Codegen<'ctx> {
             if let Some(function) = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
             {
                 let slot = self
                     .entry_alloca(self.llvm_type(ty), "native.cleanup.owned")
@@ -1045,7 +1044,7 @@ impl<'ctx> Codegen<'ctx> {
                 if let Some(function) = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                 {
                     self.emit_async_drop_value_in_place(function, slot, &ty)
                         .expect("internal: supported native owned value has no drop glue");
@@ -1094,7 +1093,7 @@ impl<'ctx> Codegen<'ctx> {
             let Some(function) = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
             else {
                 continue;
             };
@@ -1124,7 +1123,7 @@ impl<'ctx> Codegen<'ctx> {
             let Some(function) = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
             else {
                 continue;
             };
@@ -1246,7 +1245,7 @@ impl<'ctx> Codegen<'ctx> {
             let Some(function) = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
             else {
                 continue;
             };
@@ -1783,7 +1782,11 @@ impl<'ctx> Codegen<'ctx> {
             .get(name)
             .copied()
         {
-            if let Some(function) = self.builder.get_insert_block().and_then(|b| b.get_parent()) {
+            if let Some(function) = self
+                .builder
+                .get_insert_block()
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            {
                 let previous = self
                     .builder
                     .build_load(self.llvm_type(ty), slot, "conditional.replace.previous")
@@ -1801,8 +1804,7 @@ impl<'ctx> Codegen<'ctx> {
         let guard = self
             .pending_owned_native_guard
             .last()
-            .map(|(_, guard)| *guard)
-            .unwrap_or(0);
+            .map_or(0, |(_, guard)| *guard);
         let guard = guard.min(self.pending_owned_native_results.len());
         let pending = self.pending_owned_native_results.split_off(guard);
         for (value, ty, plan) in pending {
@@ -1816,7 +1818,7 @@ impl<'ctx> Codegen<'ctx> {
             let Some(function) = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
             else {
                 continue;
             };
@@ -1840,7 +1842,7 @@ impl<'ctx> Codegen<'ctx> {
             let Some(function) = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
             else {
                 continue;
             };
@@ -1855,7 +1857,7 @@ impl<'ctx> Codegen<'ctx> {
         let Some(function) = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
         else {
             return;
         };
@@ -2042,7 +2044,7 @@ impl<'ctx> Codegen<'ctx> {
 
     fn type_query_underlying_type(&self, expr: &Expr) -> Type {
         match expr.kind() {
-            ExprKind::Ident(name) => self.load_var(name).map(|(_, ty)| ty).unwrap_or(Type::Str),
+            ExprKind::Ident(name) => self.load_var(name).map_or(Type::Str, |(_, ty)| ty),
             _ => Type::Str,
         }
     }
@@ -2141,7 +2143,7 @@ impl<'ctx> Codegen<'ctx> {
             let function = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
                 .ok_or("internal: union ternary outside function")?;
             let condition = self.emit_condition_value(cond)?;
             let then_block = self
@@ -2336,7 +2338,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: union field access outside a function")?;
         let tag = self.load_union_tag(variants, union_ptr)?;
         let merge = self
@@ -2595,7 +2597,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: union retag outside a function")?;
         let source_ty = self.union_llvm_type(source_variants);
         let target_ty = self.union_llvm_type(target_variants);
@@ -2695,7 +2697,7 @@ impl<'ctx> Codegen<'ctx> {
         for i in 0..variants.len() {
             let store_bb = self
                 .context
-                .append_basic_block(fn_val, &format!("typeof.set.{}", i));
+                .append_basic_block(fn_val, &format!("typeof.set.{i}"));
 
             let cmp_next = if i < variants.len() - 1 {
                 self.context
@@ -2711,7 +2713,7 @@ impl<'ctx> Codegen<'ctx> {
                     IntPredicate::EQ,
                     tag,
                     i8_ty.const_int(i as u64, false),
-                    &format!("typeof.eq.{}", i),
+                    &format!("typeof.eq.{i}"),
                 )
                 .unwrap();
             self.builder
@@ -2720,7 +2722,7 @@ impl<'ctx> Codegen<'ctx> {
 
             self.builder.position_at_end(store_bb);
             let name = Self::type_string_for_variant(&variants[i]);
-            let str_val = self.const_string_named(&name, &format!("typeof.str.{}", i));
+            let str_val = self.const_string_named(&name, &format!("typeof.str.{i}"));
             self.builder.build_store(result_alloca, str_val).unwrap();
             self.builder.build_unconditional_branch(merge_bb).unwrap();
 
@@ -2798,8 +2800,8 @@ impl<'ctx> Codegen<'ctx> {
         let entry = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
-            .and_then(|function| function.get_first_basic_block())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .and_then(inkwell::values::FunctionValue::get_first_basic_block)
             .ok_or("internal: a stack slot needs an enclosing function")?;
         let builder = self.context.create_builder();
         match entry.get_first_instruction() {
@@ -3654,7 +3656,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         for name in tyrus_core::module_loader::math_constant_names() {
             if let Some(value) = tyrus_core::module_loader::math_constant_value(name) {
-                let target = format!("__tyrus_math_{}", name);
+                let target = format!("__tyrus_math_{name}");
                 let ty = Type::F64;
                 let llvm_ty = self.llvm_type(&ty);
                 let float_ty = llvm_ty.into_float_type();
@@ -3700,9 +3702,9 @@ impl<'ctx> Codegen<'ctx> {
                     ..
                 } if !matches!(ret_type, Type::Infer) => {
                     if *is_async && name == "main" {
-                        self.forward_declare_async_main(name, params, ret_type)
+                        self.forward_declare_async_main(name, params, ret_type);
                     } else {
-                        self.forward_declare_fn(name, params, ret_type)
+                        self.forward_declare_fn(name, params, ret_type);
                     }
                 }
                 Item::Stmt(Stmt {
@@ -3757,7 +3759,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 match resolved {
                     Ok(ret_type) if *is_async && name == "main" => {
-                        self.forward_declare_async_main(name, params, &ret_type)
+                        self.forward_declare_async_main(name, params, &ret_type);
                     }
                     Ok(ret_type) => self.forward_declare_fn(name, params, &ret_type),
                     Err(_) => deferred.push(item),
@@ -4318,7 +4320,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_validation_issues_begin();
                 }
                 let mut fixed_param_count = 0;
-                for param in params.iter() {
+                for param in params {
                     let storage_type = if param.optional && param.default_value.is_none() {
                         Type::Optional(Box::new(param.ty.clone()))
                     } else {
@@ -5413,7 +5415,7 @@ impl<'ctx> Codegen<'ctx> {
             let current_function = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent());
+                .and_then(inkwell::basic_block::BasicBlock::get_parent);
             if current_function == Some(f) {
                 if self.current_block_terminated() {
                     return Err(
@@ -5658,7 +5660,7 @@ fn first_value_return(body: &[Stmt]) -> Option<&Expr> {
 }
 
 #[allow(deprecated)]
-fn basic_type_to_ptr_type<'ctx>(ty: BasicTypeEnum<'ctx>) -> PointerType<'ctx> {
+fn basic_type_to_ptr_type(ty: BasicTypeEnum<'_>) -> PointerType<'_> {
     use inkwell::AddressSpace;
     match ty {
         BasicTypeEnum::PointerType(t) => t,
@@ -6235,8 +6237,7 @@ fn direct_awaits_in_switch(
         for (site_index, (await_index, dependency, action)) in awaits.iter().enumerate() {
             let start = site_index
                 .checked_sub(1)
-                .map(|previous| awaits[previous].0 + 1)
-                .unwrap_or(0);
+                .map_or(0, |previous| awaits[previous].0 + 1);
             let final_in_clause = site_index + 1 == awaits.len();
             result.push(AsyncSwitchAwaitSlice {
                 await_clause: clause_index,
@@ -6250,10 +6251,10 @@ fn direct_awaits_in_switch(
                     previous
                 },
                 before: if site_index == 0 {
-                    entry_guard
-                        .as_ref()
-                        .map(|guard| guard.outer_before.clone())
-                        .unwrap_or_else(|| await_body[start..*await_index].to_vec())
+                    entry_guard.as_ref().map_or_else(
+                        || await_body[start..*await_index].to_vec(),
+                        |guard| guard.outer_before.clone(),
+                    )
                 } else {
                     await_body[start..*await_index].to_vec()
                 },
@@ -7420,7 +7421,7 @@ static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
     let _serialized = STDOUT_CAPTURE_LOCK
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     let stdout_handle = std::io::stdout();
     let mut rust_stdout = stdout_handle.lock();

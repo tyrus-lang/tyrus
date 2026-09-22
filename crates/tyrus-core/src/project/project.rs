@@ -438,7 +438,7 @@ fn render_project_config_json(value: &serde_json::Value) -> String {
         .unwrap_or(".env");
     let env_sealed = security
         .and_then(|security| security.get("envSealed"))
-        .and_then(|value| value.as_bool())
+        .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let dependencies = value
         .get("dependencies")

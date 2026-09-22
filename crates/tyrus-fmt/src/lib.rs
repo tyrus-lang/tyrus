@@ -373,7 +373,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(count, used);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            collect_expr_names(object, used)
+            collect_expr_names(object, used);
         }
         ExprKind::IndexAccess { object, index } => {
             collect_expr_names(object, used);
@@ -910,7 +910,7 @@ fn reinsert_comments(
     let mut trailing_for_fmt: BTreeMap<usize, Vec<String>> = BTreeMap::new();
     let mut unplaced: Vec<String> = Vec::new();
 
-    for (&anchor_line, comments) in anchored.iter() {
+    for (&anchor_line, comments) in anchored {
         if let Some(fmt_line) = orig_to_fmt.get(anchor_line).copied().flatten() {
             for (is_trailing, text) in comments {
                 if *is_trailing {
@@ -1096,7 +1096,7 @@ fn preserve_blank_lines_only(
         result.push(line.to_string());
     }
 
-    if formatted.ends_with('\n') && !result.last().is_none_or(|l| l.is_empty()) {
+    if formatted.ends_with('\n') && !result.last().is_none_or(std::string::String::is_empty) {
         result.push(String::new());
     }
 

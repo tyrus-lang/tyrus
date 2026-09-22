@@ -237,7 +237,7 @@ pub(crate) fn mention_expr(expr: &Expr, visit: &mut dyn FnMut(&str)) {
             }
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            mention_expr(object, visit)
+            mention_expr(object, visit);
         }
         ExprKind::IndexAccess { object, index } => {
             mention_expr(object, visit);

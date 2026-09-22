@@ -846,8 +846,7 @@ pub fn render_json(reports: &[FileReport], sources: &[(String, String)]) -> Stri
         let source = sources
             .iter()
             .find(|(path, _)| path == &report.path)
-            .map(|(_, source)| source.as_str())
-            .unwrap_or("");
+            .map_or("", |(_, source)| source.as_str());
         for diagnostic in &report.diagnostics {
             let (line, column) = line_column(source, diagnostic.range.start);
             items.push(serde_json::json!({

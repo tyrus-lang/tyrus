@@ -289,7 +289,10 @@ unsafe fn settle_input(state: &Arc<CombinatorState>, index: usize) {
     if input_state == TYRUS_PROMISE_PENDING {
         return;
     }
-    let mut data = state.data.lock().unwrap_or_else(|error| error.into_inner());
+    let mut data = state
+        .data
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if data.remaining == 0 {
         return;
     }

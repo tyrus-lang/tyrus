@@ -200,7 +200,7 @@ impl<'ctx> Codegen<'ctx> {
             let function = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
                 .ok_or("internal: string-array mutation outside function")?;
             self.normalize_string_array_for_mutation(
                 function,
@@ -219,7 +219,7 @@ impl<'ctx> Codegen<'ctx> {
             let function = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
                 .ok_or("internal: async string-array mutation outside function")?;
             self.normalize_async_string_array_for_mutation(
                 function,

@@ -18,12 +18,8 @@ impl<'ctx> Codegen<'ctx> {
                     .get(2)
                     .map(|value| self.emit_bytes_as_ptr_len(value))
                     .transpose()?;
-                let aad_ptr = aad
-                    .map(|value| value.0)
-                    .unwrap_or_else(|| pointer.const_null());
-                let aad_len = aad
-                    .map(|value| value.1)
-                    .unwrap_or_else(|| self.usize_type().const_zero());
+                let aad_ptr = aad.map_or_else(|| pointer.const_null(), |value| value.0);
+                let aad_len = aad.map_or_else(|| self.usize_type().const_zero(), |value| value.1);
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_cipher_aes_encrypt",
                     &[
@@ -65,12 +61,8 @@ impl<'ctx> Codegen<'ctx> {
                     .get(2)
                     .map(|value| self.emit_bytes_as_ptr_len(value))
                     .transpose()?;
-                let aad_ptr = aad
-                    .map(|value| value.0)
-                    .unwrap_or_else(|| pointer.const_null());
-                let aad_len = aad
-                    .map(|value| value.1)
-                    .unwrap_or_else(|| self.usize_type().const_zero());
+                let aad_ptr = aad.map_or_else(|| pointer.const_null(), |value| value.0);
+                let aad_len = aad.map_or_else(|| self.usize_type().const_zero(), |value| value.1);
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_cipher_aes_decrypt_str",
                     &[
@@ -113,12 +105,8 @@ impl<'ctx> Codegen<'ctx> {
                     .get(2)
                     .map(|value| self.emit_bytes_as_ptr_len(value))
                     .transpose()?;
-                let aad_ptr = aad
-                    .map(|value| value.0)
-                    .unwrap_or_else(|| pointer.const_null());
-                let aad_len = aad
-                    .map(|value| value.1)
-                    .unwrap_or_else(|| self.usize_type().const_zero());
+                let aad_ptr = aad.map_or_else(|| pointer.const_null(), |value| value.0);
+                let aad_len = aad.map_or_else(|| self.usize_type().const_zero(), |value| value.1);
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_cipher_aes_decrypt_bytes",
                     &[

@@ -307,7 +307,7 @@ pub unsafe extern "C" fn tyrus_math_median(data: *const f64, length: usize) -> f
     slice.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mid = slice.len() / 2;
     if slice.len() % 2 == 0 {
-        (slice[mid - 1] + slice[mid]) / 2.0
+        f64::midpoint(slice[mid - 1], slice[mid])
     } else {
         slice[mid]
     }

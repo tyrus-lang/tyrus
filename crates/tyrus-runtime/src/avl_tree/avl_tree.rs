@@ -55,13 +55,7 @@ fn rotate_left(mut node: Box<AvlNode>) -> Box<AvlNode> {
 fn rebalance(mut node: Box<AvlNode>) -> Box<AvlNode> {
     let balance = balance_factor(&node);
     if balance > 1 {
-        if node
-            .left
-            .as_ref()
-            .map(|n| node_balance_factor(n))
-            .unwrap_or(0)
-            >= 0
-        {
+        if node.left.as_ref().map_or(0, |n| node_balance_factor(n)) >= 0 {
             rotate_right(node)
         } else {
             let left = node.left.take().unwrap();
@@ -69,13 +63,7 @@ fn rebalance(mut node: Box<AvlNode>) -> Box<AvlNode> {
             rotate_right(node)
         }
     } else if balance < -1 {
-        if node
-            .right
-            .as_ref()
-            .map(|n| node_balance_factor(n))
-            .unwrap_or(0)
-            <= 0
-        {
+        if node.right.as_ref().map_or(0, |n| node_balance_factor(n)) <= 0 {
             rotate_left(node)
         } else {
             let right = node.right.take().unwrap();

@@ -539,7 +539,7 @@ impl Parser {
                     if depth == 0 {
                         return matches!(
                             self.tokens.get(index + 1),
-                            Some(Token::Arrow) | Some(Token::Colon)
+                            Some(Token::Arrow | Token::Colon)
                         );
                     }
                 }
@@ -660,7 +660,7 @@ impl Parser {
 
     fn consume_readonly_binding_prefix(&mut self) -> Result<bool, String> {
         if matches!(self.peek(), Some(Token::Readonly))
-            && matches!(self.peek2(), Some(Token::Const) | Some(Token::Let))
+            && matches!(self.peek2(), Some(Token::Const | Token::Let))
         {
             self.advance();
             return Ok(true);
@@ -890,11 +890,13 @@ impl Parser {
                 }
                 if matches!(
                     self.peek(),
-                    Some(Token::Function)
-                        | Some(Token::Const)
-                        | Some(Token::Let)
-                        | Some(Token::Async)
-                        | Some(Token::Comptime)
+                    Some(
+                        Token::Function
+                            | Token::Const
+                            | Token::Let
+                            | Token::Async
+                            | Token::Comptime
+                    )
                 ) {
                     let item = self.parse_item()?;
                     let name = match &item {
@@ -1247,7 +1249,7 @@ impl Parser {
             (self.peek(), self.peek2()),
             (Some(Token::Comptime), Some(Token::Function))
         );
-        if matches!(self.peek(), Some(Token::Async) | Some(Token::Function)) || comptime_function {
+        if matches!(self.peek(), Some(Token::Async | Token::Function)) || comptime_function {
             let is_async = matches!(self.peek(), Some(Token::Async));
             let is_comptime = matches!(self.peek(), Some(Token::Comptime));
             if matches!(self.peek(), Some(Token::Async)) {
@@ -1279,7 +1281,7 @@ impl Parser {
             self.advance();
         }
         let is_readonly = self.consume_readonly_binding_prefix()?;
-        if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
+        if matches!(self.peek(), Some(Token::Const | Token::Let)) {
             let mutable = matches!(self.peek(), Some(Token::Let));
             self.advance();
             self.reject_trailing_readonly_binding_prefix()?;
@@ -1312,7 +1314,7 @@ impl Parser {
             if is_readonly
                 && matches!(self.peek(), Some(Token::Eq))
                 && (self.arrow_signature_follows_eq()
-                    || matches!(self.peek2(), Some(Token::Async) | Some(Token::Function)))
+                    || matches!(self.peek2(), Some(Token::Async | Token::Function)))
             {
                 return Err(READONLY_FUNCTION_MESSAGE.to_string());
             }
@@ -1334,7 +1336,7 @@ impl Parser {
             }
 
             if matches!(self.peek(), Some(Token::Eq))
-                && matches!(self.peek2(), Some(Token::Async) | Some(Token::Function))
+                && matches!(self.peek2(), Some(Token::Async | Token::Function))
             {
                 self.advance();
                 let is_async = matches!(self.peek(), Some(Token::Async));
@@ -1887,7 +1889,7 @@ impl Parser {
 
     fn try_parse_slice_spec(&mut self) -> Option<(Option<Expr>, Option<Expr>, bool)> {
         let mark = self.mark();
-        let start = if matches!(self.peek(), Some(Token::DotDot) | Some(Token::DotDotEq)) {
+        let start = if matches!(self.peek(), Some(Token::DotDot | Token::DotDotEq)) {
             None
         } else {
             match self.parse_addition() {
@@ -2267,7 +2269,7 @@ impl Parser {
 
             let ty = if matches!(self.peek(), Some(Token::Colon)) {
                 self.advance();
-                if matches!(self.peek(), Some(Token::RParen) | Some(Token::Comma)) {
+                if matches!(self.peek(), Some(Token::RParen | Token::Comma)) {
                     Type::Infer
                 } else {
                     self.parse_type()?

@@ -676,8 +676,9 @@ pub unsafe extern "C" fn tyrus_http_client_response_text(handle: *mut c_void) ->
     handle
         .cast::<HttpClientResponse>()
         .as_ref()
-        .map(|response| crate::strings::alloc_string(&String::from_utf8_lossy(&response.body)))
-        .unwrap_or_else(TyrusString::null)
+        .map_or_else(TyrusString::null, |response| {
+            crate::strings::alloc_string(&String::from_utf8_lossy(&response.body))
+        })
 }
 
 #[no_mangle]

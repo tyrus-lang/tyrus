@@ -1462,8 +1462,8 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::StrLit(s) => s.len() + 2,
         ExprKind::RegexLit { pattern, flags } => pattern.len() + flags.len() + 2,
         ExprKind::NewSet { ty, initial } => {
-            let type_len = ty.as_ref().map(|ty| 2 + type_inline_len(ty)).unwrap_or(0);
-            let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);
+            let type_len = ty.as_ref().map_or(0, |ty| 2 + type_inline_len(ty));
+            let inner = initial.as_deref().map_or(0, expr_inline_len);
             "Set()".len() + type_len + inner
         }
         ExprKind::NewMap {
@@ -1475,7 +1475,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
                 (Some(key), Some(value)) => 4 + type_inline_len(key) + type_inline_len(value),
                 _ => 0,
             };
-            let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);
+            let inner = initial.as_deref().map_or(0, expr_inline_len);
             "Map()".len() + type_len + inner
         }
         ExprKind::TemplateLit(parts) => {

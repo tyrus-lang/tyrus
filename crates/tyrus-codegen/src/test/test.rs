@@ -521,8 +521,7 @@ impl<'ctx> Codegen<'ctx> {
             let value = self.emit_expr(actual)?;
             let ty = self
                 .expr_type_hint(actual)
-                .map(|ty| self.resolve_type(&ty))
-                .unwrap_or(Type::Unknown);
+                .map_or(Type::Unknown, |ty| self.resolve_type(&ty));
             (value, ty)
         };
 
@@ -585,7 +584,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "internal: matcher outside a function".to_string())?;
         let fail = self
             .context
@@ -753,7 +752,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "internal: `.resolves` outside a function".to_string())?;
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let promise_type = self
@@ -896,7 +895,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "internal: `.rejects` outside a function".to_string())?;
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let promise = self.emit_expr(actual)?;
@@ -1062,7 +1061,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "internal: toThrow outside a function".to_string())?;
         let ExprKind::Ident(name) = actual.kind() else {
             return Err("internal: `toThrow` expects a function name".to_string());

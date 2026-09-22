@@ -31,7 +31,7 @@ impl<'ctx> Codegen<'ctx> {
                 let function = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: automatic JSON encoding outside a function")?;
                 let present = self
                     .context
@@ -134,7 +134,7 @@ impl<'ctx> Codegen<'ctx> {
                 let function = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: automatic JSON encoding outside a function")?;
                 let union_ty = self.union_llvm_type(&variants);
                 let slot = self.entry_alloca(union_ty, "automatic.json.union")?;
@@ -263,7 +263,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: JSON array encoding outside a function")?;
         let index_slot = self.entry_alloca(self.usize_type(), "automatic.json.array.index")?;
         self.builder
@@ -456,7 +456,7 @@ impl<'ctx> Codegen<'ctx> {
                 let function = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: automatic JSON encoding outside a function")?;
                 let union_ty = self.union_llvm_type(&variants);
                 let slot = self.entry_alloca(union_ty, "automatic.json.union")?;
@@ -632,7 +632,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: automatic JSON decoding outside a function")?;
         let invalid = self
             .context
@@ -1157,7 +1157,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: nested JSON decoding outside a function")?;
         let present = self
             .context
@@ -1284,7 +1284,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: union JSON decoding outside a function")?;
         let present = self
             .context
@@ -1515,7 +1515,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: JSON array decoding outside a function")?;
         let build = self
             .context
@@ -1680,7 +1680,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.position_at_end(raw_present);
             let result = self.emit_automatic_json_decode_value(name, raw)?;
             self.emit_string_release(raw)?;
-            let nested_type = Type::Named(name.to_string());
+            let nested_type = Type::Named(name.clone());
             let variants = vec![nested_type.clone(), Type::Named("JsonError".to_string())];
             let result_slot = self.entry_alloca(
                 self.union_llvm_type(&variants),

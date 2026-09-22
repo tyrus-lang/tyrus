@@ -147,7 +147,7 @@ impl AxumHttpBody for ObservedBody {
     ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
         let this = self.get_mut();
         let frame = Pin::new(&mut this.body).poll_frame(cx);
-        if matches!(frame, Poll::Ready(None) | Poll::Ready(Some(Err(_)))) {
+        if matches!(frame, Poll::Ready(None | Some(Err(_)))) {
             this.complete();
         }
         frame
@@ -357,7 +357,7 @@ fn register_reply_writable(response: *const HttpResponse) -> ReplyWritableSignal
     };
     let mut entries = REPLY_WRITABLE_OPEN
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     entries.insert(reply_header_key(response), signal.clone());
     signal
 }
@@ -365,14 +365,14 @@ fn register_reply_writable(response: *const HttpResponse) -> ReplyWritableSignal
 fn unregister_reply_writable(response: *const HttpResponse) {
     let mut entries = REPLY_WRITABLE_OPEN
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     entries.remove(&reply_header_key(response));
 }
 
 fn notify_reply_writable(response: *const HttpResponse) {
     let entries = REPLY_WRITABLE_OPEN
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(signal) = entries.get(&reply_header_key(response)) {
         signal.opened.store(true, Ordering::Release);
         signal.ready.notify_one();
@@ -751,8 +751,7 @@ pub(crate) fn axum_route_path(path: &str) -> String {
         .map(|segment| {
             segment
                 .strip_prefix(':')
-                .map(|name| format!("{{{name}}}"))
-                .unwrap_or_else(|| segment.to_string())
+                .map_or_else(|| segment.to_string(), |name| format!("{{{name}}}"))
         })
         .collect::<Vec<_>>()
         .join("/")
@@ -866,7 +865,7 @@ pub unsafe extern "C" fn tyrus_http_take_error(out: *mut crate::abi::HttpErrorTa
                 }
             }
         }
-    })
+    });
 }
 
 unsafe fn server_host(options: *const HttpServerOptions) -> Result<IpAddr, String> {
@@ -1342,8 +1341,7 @@ async fn invoke(
     let request_id = request
         .extensions()
         .get::<RequestId>()
-        .map(|id| id.0.clone())
-        .unwrap_or_else(|| "req-unknown".to_string());
+        .map_or_else(|| "req-unknown".to_string(), |id| id.0.clone());
     let is_head = request.method() == Method::HEAD;
     let conditional_get = request.method() == Method::GET || request.method() == Method::HEAD;
     let if_none_match = request
@@ -1364,8 +1362,7 @@ async fn invoke(
     let peer = request
         .extensions()
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
-        .map(|peer| peer.0.ip())
-        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        .map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |peer| peer.0.ip());
     let client = client_address(peer, request.headers(), &config);
     let (request_timeout, concurrency, server_rate_limit) = match config.read() {
         Ok(config) => (
@@ -1494,9 +1491,9 @@ async fn invoke(
             raw_body_length: body_bytes.len(),
             parts: multipart_parts.as_ptr(),
             parts_length: multipart_parts.len(),
-            body_stream: body_stream_address
-                .map(|stream| stream as *const crate::stream::TyrusReadableStream)
-                .unwrap_or(std::ptr::null()),
+            body_stream: body_stream_address.map_or(std::ptr::null(), |stream| {
+                stream as *const crate::stream::TyrusReadableStream
+            }),
         };
         for pre_handler in &pre_handlers {
             let mut pre_response = HttpResponse::empty();
@@ -1521,7 +1518,7 @@ async fn invoke(
         unsafe {
             crate::stream::tyrus_readable_stream_free(
                 stream as *const crate::stream::TyrusReadableStream,
-            )
+            );
         };
     }
     unsafe { crate::http_multipart::release_parts(multipart_parts) };
@@ -1598,7 +1595,7 @@ pub(crate) fn finalize_response(
                 .body
                 .text()
                 .ok_or(())
-                .and_then(|body_text| text(body_text).map(|value| value.into_bytes())),
+                .and_then(|body_text| text(body_text).map(std::string::String::into_bytes)),
             1 => response.body.bytes().ok_or(()).map(|(data, length)| {
                 if data.is_null() || length == 0 {
                     Vec::new()
@@ -2678,7 +2675,7 @@ async fn serve_http_connection(
     let _permit = permit;
     let connection = serve_one_http_connection(app, response_hooks, stream, peer, settings);
     tokio::select! {
-        _ = connection => {}
+        () = connection => {}
         _ = hard_stop.changed() => {}
     }
 }
@@ -2952,7 +2949,7 @@ pub unsafe extern "C" fn tyrus_http_server_closed(
     };
     let Some(handle) = (unsafe { server.as_ref() }) else {
         unsafe {
-            owner.reject_structured("ERR_HTTP_SHUTDOWN", "the server handle was not created")
+            owner.reject_structured("ERR_HTTP_SHUTDOWN", "the server handle was not created");
         };
         return promise;
     };
@@ -3126,7 +3123,7 @@ pub unsafe extern "C" fn tyrus_http_server_close(
                 owner.reject_structured(
                     "ERR_HTTP_SHUTDOWN_TIMEOUT",
                     "the shutdown deadline expired and the requests still running were ended",
-                )
+                );
             },
         }
     });
@@ -3198,7 +3195,7 @@ pub unsafe extern "C" fn tyrus_http_set_response_error(
     let Some(response) = response.as_mut() else {
         return;
     };
-    let message = text(&message).unwrap_or_else(|_| "response validation failed".to_string());
+    let message = text(&message).unwrap_or_else(|()| "response validation failed".to_string());
     let issues = crate::validation::take_validation_issues();
     if issues.is_empty() {
         eprintln!("error: HTTP response does not match its declared schema: {message}");
@@ -3227,7 +3224,7 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
     let Some(response) = response.as_mut() else {
         return;
     };
-    let message = text(&message).unwrap_or_else(|_| "validation failed".to_string());
+    let message = text(&message).unwrap_or_else(|()| "validation failed".to_string());
     let issues = crate::validation::take_validation_issues()
         .into_iter()
         .map(|(field, validator, message)| {

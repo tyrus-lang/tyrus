@@ -226,9 +226,7 @@ pub unsafe extern "C" fn tyrus_parse_decimal(text: TyrusString) -> *mut TyrusDec
         return std::ptr::null_mut();
     }
     let text = unsafe { text.as_str() };
-    TyrusDecimal::parse(text)
-        .map(|value| Box::into_raw(Box::new(value)))
-        .unwrap_or(std::ptr::null_mut())
+    TyrusDecimal::parse(text).map_or(std::ptr::null_mut(), |value| Box::into_raw(Box::new(value)))
 }
 
 #[no_mangle]

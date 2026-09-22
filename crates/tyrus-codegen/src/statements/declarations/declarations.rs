@@ -83,16 +83,12 @@ impl<'ctx> Codegen<'ctx> {
                         .async_frame_slot(name)
                         .map(|(slot, _)| slot)
                         .map_or_else(|| self.entry_alloca(union_ty, name), Ok)?;
-                    let (val, concrete) = if self
-                        .expr_type_hint(value)
-                        .map(|hint| {
-                            matches!(
-                                transparent_codegen_type(&self.resolve_type(&hint)),
-                                Type::Union(_)
-                            )
-                        })
-                        .unwrap_or(false)
-                        && !matches!(value.kind(), ExprKind::Ternary { .. })
+                    let (val, concrete) = if self.expr_type_hint(value).is_some_and(|hint| {
+                        matches!(
+                            transparent_codegen_type(&self.resolve_type(&hint)),
+                            Type::Union(_)
+                        )
+                    }) && !matches!(value.kind(), ExprKind::Ternary { .. })
                     {
                         (self.emit_expr_as(value, &ty)?, None)
                     } else {

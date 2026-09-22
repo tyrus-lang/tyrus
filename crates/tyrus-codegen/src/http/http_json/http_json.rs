@@ -419,7 +419,7 @@ impl<'ctx> Codegen<'ctx> {
         let current_function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: HTTP optional field emitted outside function")?;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
@@ -544,7 +544,7 @@ impl<'ctx> Codegen<'ctx> {
         let current_function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("HTTP JSON status check emitted outside function");
         let ok_bb = self
             .context
@@ -643,7 +643,7 @@ impl<'ctx> Codegen<'ctx> {
         let current_function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("HTTP JSON validation response emitted outside function");
         let invalid_bb = self
             .context
@@ -703,7 +703,7 @@ impl<'ctx> Codegen<'ctx> {
             valid_body,
             self.builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
                 .and_then(|function| function.get_nth_param(1))
                 .unwrap()
                 .into_pointer_value(),

@@ -47,9 +47,7 @@ pub extern "C" fn tyrus_runtime_configure_worker_threads(threads: u64) {
 }
 
 fn detected_parallelism() -> usize {
-    std::thread::available_parallelism()
-        .map(|value| value.get())
-        .unwrap_or(1)
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }
 
 fn resolve_worker_threads() -> usize {

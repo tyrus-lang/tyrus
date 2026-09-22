@@ -24,7 +24,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("internal: range check outside function");
         let error_block = self
             .context
@@ -50,7 +50,7 @@ impl<'ctx> Codegen<'ctx> {
             .members
             .iter()
             .position(|(name, _)| name == variant_name)
-            .ok_or_else(|| format!("enum variant `{}` not found", variant_name))?;
+            .ok_or_else(|| format!("enum variant `{variant_name}` not found"))?;
 
         let enum_ty = self.llvm_type(&Type::Named(type_name.to_string()));
         let struct_ty = enum_ty.into_struct_type();
@@ -297,8 +297,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             if self
                 .expr_type_hint(expr)
-                .map(|ty| matches!(self.resolve_type(&ty), Type::Result { .. }))
-                .unwrap_or(false)
+                .is_some_and(|ty| matches!(self.resolve_type(&ty), Type::Result { .. }))
             {
                 return self.emit_expr(expr);
             }
@@ -757,7 +756,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("internal: fallible cast outside function");
         let present_block = self.context.append_basic_block(function, "cast.present");
         let absent_block = self.context.append_basic_block(function, "cast.absent");
@@ -813,7 +812,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("internal: fallible cast outside function");
         let fits_block = self.context.append_basic_block(function, "cast.fits");
         let empty_block = self.context.append_basic_block(function, "cast.empty");

@@ -38,7 +38,7 @@ impl<'ctx> Codegen<'ctx> {
                 let fn_val = self
                     .builder
                     .get_insert_block()
-                    .and_then(|b| b.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: regex.match outside function")?;
                 let present = self
                     .context

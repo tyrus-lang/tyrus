@@ -282,7 +282,7 @@ pub unsafe extern "C" fn tyrus_encoding_hex_decode(value: TyrusString, out: *mut
             tyrus_encoding::hex_decode,
             c"ERR_ENCODING_INVALID_HEX",
             c"input is not valid hexadecimal",
-        )
+        );
     }
 }
 
@@ -336,7 +336,7 @@ pub unsafe extern "C" fn tyrus_encoding_base64_decode(value: TyrusString, out: *
             |text| tyrus_encoding::base64_decode(text, false),
             c"ERR_ENCODING_INVALID_BASE64",
             c"input is not valid base64",
-        )
+        );
     }
 }
 
@@ -349,7 +349,7 @@ pub unsafe extern "C" fn tyrus_encoding_base64url_decode(value: TyrusString, out
             |text| tyrus_encoding::base64_decode(text, true),
             c"ERR_ENCODING_INVALID_BASE64",
             c"input is not valid base64url",
-        )
+        );
     }
 }
 
@@ -362,7 +362,7 @@ pub unsafe extern "C" fn tyrus_encoding_base32_decode(value: TyrusString, out: *
             tyrus_encoding::base32_decode,
             c"ERR_ENCODING_INVALID_BASE32",
             c"input is not valid base32",
-        )
+        );
     }
 }
 

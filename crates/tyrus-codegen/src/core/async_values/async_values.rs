@@ -365,7 +365,7 @@ impl<'ctx> Codegen<'ctx> {
                 let function = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: union clone outside a function")?;
                 let source = self
                     .builder
@@ -586,7 +586,7 @@ impl<'ctx> Codegen<'ctx> {
             let function = self
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
                 .ok_or("internal: optional server cleanup outside function")?;
             let box_pointer = value.into_pointer_value();
             let release = self
@@ -812,7 +812,7 @@ impl<'ctx> Codegen<'ctx> {
                 let function = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: optional argument cleanup outside function")?;
                 let release = self
                     .context

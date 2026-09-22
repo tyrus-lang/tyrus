@@ -743,32 +743,41 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
     matches!(
         (interface, base),
         ("BubbleSortInfo", "SortInfo")
-            | ("InterpolationSearchInfo", "SearchInfo")
-            | ("ExponentialSearchInfo", "SearchInfo")
+            | (
+                "InterpolationSearchInfo" | "ExponentialSearchInfo",
+                "SearchInfo"
+            )
             | ("IddfsInfo", "TraversalInfo")
-            | ("DijkstraInfo", "ShortestPathInfo")
-            | ("AStarInfo", "ShortestPathInfo")
-            | ("BellmanFordInfo", "ShortestPathInfo")
-            | ("SpfaInfo", "ShortestPathInfo")
-            | ("KruskalInfo", "SpanningTreeInfo")
-            | ("PrimInfo", "SpanningTreeInfo")
-            | ("BoruvkaInfo", "SpanningTreeInfo")
-            | ("EdmondsKarpInfo", "FlowInfo")
-            | ("DinicInfo", "FlowInfo")
-            | ("PushRelabelInfo", "FlowInfo")
-            | ("TopologicalSortKahnInfo", "TopologicalSortInfo")
-            | ("TopologicalSortDfsInfo", "TopologicalSortInfo")
-            | ("TarjanSccInfo", "SccInfo")
-            | ("KosarajuSccInfo", "SccInfo")
-            | ("FleuryEulerianInfo", "EulerianInfo")
-            | ("HierholzerEulerianInfo", "EulerianInfo")
-            | ("FindBridgesInfo", "ConnectivityInfo")
-            | ("FindCutVerticesInfo", "ConnectivityInfo")
-            | ("BiconnectedComponentsInfo", "ConnectivityInfo")
+            | (
+                "DijkstraInfo" | "AStarInfo" | "BellmanFordInfo" | "SpfaInfo",
+                "ShortestPathInfo"
+            )
+            | (
+                "KruskalInfo" | "PrimInfo" | "BoruvkaInfo",
+                "SpanningTreeInfo"
+            )
+            | (
+                "EdmondsKarpInfo" | "DinicInfo" | "PushRelabelInfo",
+                "FlowInfo"
+            )
+            | (
+                "TopologicalSortKahnInfo" | "TopologicalSortDfsInfo",
+                "TopologicalSortInfo"
+            )
+            | ("TarjanSccInfo" | "KosarajuSccInfo", "SccInfo")
+            | (
+                "FleuryEulerianInfo" | "HierholzerEulerianInfo",
+                "EulerianInfo"
+            )
+            | (
+                "FindBridgesInfo" | "FindCutVerticesInfo" | "BiconnectedComponentsInfo",
+                "ConnectivityInfo"
+            )
             | ("EdmondsBlossomInfo", "MatchingInfo")
-            | ("KmpSearchInfo", "StringSearchInfo")
-            | ("RabinKarpInfo", "StringSearchInfo")
-            | ("BoyerMooreInfo", "StringSearchInfo")
+            | (
+                "KmpSearchInfo" | "RabinKarpInfo" | "BoyerMooreInfo",
+                "StringSearchInfo"
+            )
     )
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::statements::ThrownValue;
 
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_read_file_sync(
@@ -1061,90 +1062,6 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn guard_fs_runtime_error(&mut self) -> Result<(), String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let taken_ty = self
-            .context
-            .struct_type(&[self.string_abi_type(), self.string_abi_type()], false);
-        let taken_slot = self
-            .builder
-            .build_alloca(taken_ty, "fs.error.taken")
-            .unwrap();
-        self.builder
-            .build_store(taken_slot, taken_ty.const_zero())
-            .unwrap();
-        let take = self.declare_libc_fn("tyrus_fs_take_error", &[pointer.into()], None);
-        self.builder
-            .build_call(take, &[taken_slot.into()], "")
-            .unwrap();
-        let code_field = self
-            .builder
-            .build_struct_gep(taken_ty, taken_slot, 0, "fs.error.code_field")
-            .unwrap();
-        let code = self
-            .builder
-            .build_load(self.string_abi_type(), code_field, "fs.error.code")
-            .unwrap()
-            .into_struct_value();
-        let failed = self
-            .builder
-            .build_not(self.string_is_null(code)?, "fs.error.present")
-            .map_err(|error| error.to_string())?;
-
-        let function = self
-            .builder
-            .get_insert_block()
-            .and_then(|block| block.get_parent())
-            .ok_or_else(|| "error: fs call is not inside a function".to_string())?;
-        let failure = self.context.append_basic_block(function, "fs.error");
-        let success = self.context.append_basic_block(function, "fs.ok");
-        self.builder
-            .build_conditional_branch(failed, failure, success)
-            .map_err(|error| error.to_string())?;
-
-        self.builder.position_at_end(failure);
-        let message_field = self
-            .builder
-            .build_struct_gep(taken_ty, taken_slot, 1, "fs.error.message_field")
-            .unwrap();
-        let message = self
-            .builder
-            .build_load(self.string_abi_type(), message_field, "fs.error.message")
-            .unwrap();
-        let error_type = Type::Named("FsError".to_string());
-        let error = self
-            .builder
-            .build_insert_value(
-                self.llvm_type(&error_type).into_struct_type().const_zero(),
-                code,
-                0,
-                "fs.error.value.code",
-            )
-            .map_err(|error| error.to_string())?;
-        let error = self
-            .builder
-            .build_insert_value(error, message, 1, "fs.error.value.message")
-            .map_err(|error| error.to_string())?
-            .into_struct_value();
-        let async_throw = self.async_results.last().copied().map(|promise| {
-            (
-                promise,
-                crate::AsyncRejection::Structured {
-                    code_index: 0,
-                    message_index: 1,
-                },
-            )
-        });
-        self.emit_recoverable_runtime_error_cleanups()?;
-        self.emit_throw_value_in_async(
-            error.into(),
-            super::statements::ThrownValue::Coded("FsError"),
-            function,
-            async_throw,
-            self.context.bool_type().const_zero(),
-            &error_type,
-        )?;
-
-        self.builder.position_at_end(success);
-        Ok(())
+        self.guard_module_runtime_error("fs", "FsError", ThrownValue::Coded("FsError"), true)
     }
 }

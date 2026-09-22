@@ -477,8 +477,7 @@ pub extern "C" fn tyrus_process_ppid() -> u32 {
     system
         .process(pid)
         .and_then(sysinfo::Process::parent)
-        .map(|parent| parent.as_u32())
-        .unwrap_or(0)
+        .map_or(0, sysinfo::Pid::as_u32)
 }
 
 #[no_mangle]
@@ -502,8 +501,7 @@ pub extern "C" fn tyrus_process_uptime() -> u64 {
     let start_seconds = process.start_time();
     let now_seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(start_seconds);
+        .map_or(start_seconds, |elapsed| elapsed.as_secs());
     now_seconds.saturating_sub(start_seconds) * 1000
 }
 
@@ -512,17 +510,11 @@ pub unsafe extern "C" fn tyrus_process_memory_usage(out: *mut MemoryUsage) {
     if out.is_null() {
         return;
     }
-    let rss = sysinfo::get_current_pid()
-        .ok()
-        .map(|pid| {
-            let mut system = sysinfo::System::new();
-            system.refresh_process(pid);
-            system
-                .process(pid)
-                .map(sysinfo::Process::memory)
-                .unwrap_or(0)
-        })
-        .unwrap_or(0);
+    let rss = sysinfo::get_current_pid().ok().map_or(0, |pid| {
+        let mut system = sysinfo::System::new();
+        system.refresh_process(pid);
+        system.process(pid).map_or(0, sysinfo::Process::memory)
+    });
     unsafe {
         (*out).rss = rss;
     }

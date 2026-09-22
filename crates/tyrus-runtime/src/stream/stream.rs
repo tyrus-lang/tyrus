@@ -93,7 +93,7 @@ impl<T> SharedStream<T> {
     fn lock(&self) -> MutexGuard<'_, StreamState<T>> {
         self.state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn close_writer(&self) {

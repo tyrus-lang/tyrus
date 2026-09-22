@@ -417,7 +417,7 @@ impl Analyzer {
                 self.reads(right, assigned, out);
             }
             ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-                self.reads(object, assigned, out)
+                self.reads(object, assigned, out);
             }
             ExprKind::IndexAccess { object, index } => {
                 self.reads(object, assigned, out);
@@ -451,7 +451,7 @@ impl Analyzer {
                     .for_each(|(_, value)| self.reads(value, assigned, out));
             }
             ExprKind::FnCall { args, .. } => {
-                args.iter().for_each(|arg| self.reads(arg, assigned, out))
+                args.iter().for_each(|arg| self.reads(arg, assigned, out));
             }
             ExprKind::CallValue { callee, args, .. } => {
                 self.reads(callee, assigned, out);
@@ -678,7 +678,7 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
                 in_expr(count, visit);
             }
             ExprKind::ObjectLit(fields) | ExprKind::ObjectUpdate { fields, .. } => {
-                fields.iter().for_each(|(_, value)| in_expr(value, visit))
+                fields.iter().for_each(|(_, value)| in_expr(value, visit));
             }
             ExprKind::FnCall { args, .. } => args.iter().for_each(|arg| in_expr(arg, visit)),
             ExprKind::MethodCall { object, args, .. }
@@ -724,7 +724,7 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
     for_each_child_block(statement, &mut |child| {
         child
             .iter()
-            .for_each(|stmt| for_each_closure_body(stmt, visit))
+            .for_each(|stmt| for_each_closure_body(stmt, visit));
     });
 }
 

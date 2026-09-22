@@ -88,8 +88,7 @@ pub(crate) fn index_of(text: &str, chars: usize, search: &str, from_index: i64) 
     let start = byte_offset(text, chars, from);
     text[start..]
         .find(search)
-        .map(|offset| char_index(text, start + offset) as i64)
-        .unwrap_or(-1)
+        .map_or(-1, |offset| char_index(text, start + offset) as i64)
 }
 
 pub(crate) fn last_index_of(text: &str, chars: usize, search: &str, from_index: i64) -> i64 {
@@ -115,8 +114,7 @@ pub(crate) fn last_index_of(text: &str, chars: usize, search: &str, from_index: 
     let end = byte_offset(text, chars, window_end);
     text[..end]
         .rfind(search)
-        .map(|offset| char_index(text, offset) as i64)
-        .unwrap_or(-1)
+        .map_or(-1, |offset| char_index(text, offset) as i64)
 }
 
 pub(crate) fn slice(text: &str, chars: usize, start: i64, end: i64) -> &str {

@@ -953,7 +953,7 @@ impl TypeChecker {
             return ValueType::Error;
         }
         if !crate::automatic_data_methods::supports_json(
-            &Type::Named(name.to_string()),
+            &Type::Named(name.clone()),
             &self.interfaces,
             &self.data_interfaces,
         ) {
@@ -968,7 +968,7 @@ impl TypeChecker {
             return ValueType::Error;
         }
         ValueType::Known(Type::Result {
-            success: Box::new(Type::Named(name.to_string())),
+            success: Box::new(Type::Named(name.clone())),
             error: Box::new(Type::Named("JsonError".to_string())),
         })
     }
@@ -1175,7 +1175,7 @@ impl TypeChecker {
         let message = "HTTP route `handler` must use `(request, reply)` and send responses with `reply.status(HttpStatus.X).send(value)`".to_string();
         match handler.kind() {
             ExprKind::Ident(_) => {
-                self.error_with_help("E3108", message, Some(handler_subject), help)
+                self.error_with_help("E3108", message, Some(handler_subject), help);
             }
             _ => self.error_at_with_help("E3108", message, handler.span, help),
         }

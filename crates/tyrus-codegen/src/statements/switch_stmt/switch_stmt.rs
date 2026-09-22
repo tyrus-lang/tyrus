@@ -52,7 +52,7 @@ impl<'ctx> Codegen<'ctx> {
                     for (i, case) in cases.iter().enumerate() {
                         let next_comparison = if i + 1 < cases.len() {
                             self.context
-                                .append_basic_block(fn_val, &format!("switch.next.{}", i))
+                                .append_basic_block(fn_val, &format!("switch.next.{i}"))
                         } else {
                             default_block.unwrap_or(end_block)
                         };
@@ -68,7 +68,7 @@ impl<'ctx> Codegen<'ctx> {
                                 IntPredicate::EQ,
                                 subject_int,
                                 case_val.into_int_value(),
-                                &format!("switch.cmp.{}", i),
+                                &format!("switch.cmp.{i}"),
                             )
                             .unwrap();
                         self.builder

@@ -249,7 +249,7 @@ pub(super) fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
             }
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            validate_codegen_expr(object)?
+            validate_codegen_expr(object)?;
         }
         ExprKind::IndexAccess { object, index } => {
             validate_codegen_expr(object)?;

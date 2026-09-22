@@ -24,7 +24,7 @@ impl TypeChecker {
             | StmtKind::IndexAssign { .. }
             | StmtKind::FieldAssign { .. } => self.check_binding_stmt(statement),
             StmtKind::Return { .. } | StmtKind::Break { .. } | StmtKind::Continue => {
-                self.check_flow_exit_stmt(statement)
+                self.check_flow_exit_stmt(statement);
             }
             StmtKind::While { .. }
             | StmtKind::DoWhile { .. }

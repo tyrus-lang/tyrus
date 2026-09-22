@@ -591,7 +591,7 @@ fn test_framework_completion_items(source: &str, offset: usize) -> Option<Vec<Co
         return None;
     }
     let modifiers: &[TestModifier] = match imported_as(receiver).as_deref() {
-        Some("test") | Some("it") => &[
+        Some("test" | "it") => &[
             TestModifier::Skip,
             TestModifier::Only,
             TestModifier::Todo,
@@ -2302,7 +2302,7 @@ fn env_type_argument_prefix(source: &str, offset: usize) -> bool {
     let Some(prefix) = source.get(..offset) else {
         return false;
     };
-    let line_start = prefix.rfind('\n').map(|index| index + 1).unwrap_or(0);
+    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
     let line = &prefix[line_start..];
     let Some(paren) = line.rfind('(') else {
         return false;
@@ -2614,8 +2614,7 @@ fn validator_decorator_from_tokens(
         args.push(parse_validator_hover_arg(tokens, &mut index)?);
         let end = tokens
             .get(index.saturating_sub(1))
-            .map(|(_, range)| range.end)
-            .unwrap_or(start);
+            .map_or(start, |(_, range)| range.end);
         argument_ranges.push(start..end);
         match tokens.get(index).map(|(token, _)| token) {
             Some(Token::Comma) => index += 1,

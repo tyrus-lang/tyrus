@@ -808,7 +808,7 @@ pub(crate) fn child_expressions(expr: &Expr) -> Vec<&Expr> {
             children.push(index);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            children.push(object)
+            children.push(object);
         }
         ExprKind::OptionalMethodCall { object, args, .. }
         | ExprKind::MethodCall { object, args, .. } => {

@@ -135,11 +135,7 @@ fn async_poll_function<'ir>(ir: &'ir str, function: &str) -> &'ir str {
 /// A worker-thread count this machine will certainly consider oversubscribed,
 /// while staying small enough to actually start.
 fn oversubscribed_worker_threads() -> usize {
-    std::thread::available_parallelism()
-        .map(|value| value.get())
-        .unwrap_or(1)
-        * 2
-        + 1
+    std::thread::available_parallelism().map_or(1, |value| value.get()) * 2 + 1
 }
 
 #[test]

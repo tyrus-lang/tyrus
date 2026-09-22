@@ -189,9 +189,7 @@ impl ReplSession {
         loop {
             let clean = strip_ansi(&self.buffer);
             let mark_at = clean.rfind(marker);
-            let found = mark_at
-                .map(|at| clean[at + marker.len()..].find(needle).is_some())
-                .unwrap_or(false);
+            let found = mark_at.is_some_and(|at| clean[at + marker.len()..].find(needle).is_some());
             if found {
                 return Ok(());
             }
@@ -582,7 +580,7 @@ fn repl_bench_basic() {
     p.send_line(":exit").unwrap();
     p.exp_eof().unwrap();
     let elapsed = start.elapsed();
-    eprintln!("repl_bench_basic: 10 statements + expr in {:?}", elapsed);
+    eprintln!("repl_bench_basic: 10 statements + expr in {elapsed:?}");
 }
 
 #[test]

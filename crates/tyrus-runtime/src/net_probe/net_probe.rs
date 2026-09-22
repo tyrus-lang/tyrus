@@ -39,9 +39,10 @@ fn reject(promise: *mut TyrusPromise, code: &'static str) {
 }
 
 fn probe_timeout(timeout_ms: *const u64) -> Duration {
-    unsafe { timeout_ms.as_ref() }
-        .map(|value| Duration::from_millis(*value))
-        .unwrap_or_else(|| Duration::from_secs(3))
+    unsafe { timeout_ms.as_ref() }.map_or_else(
+        || Duration::from_secs(3),
+        |value| Duration::from_millis(*value),
+    )
 }
 
 fn resolve_ipv4(address: &str) -> Result<Ipv4Addr, &'static str> {

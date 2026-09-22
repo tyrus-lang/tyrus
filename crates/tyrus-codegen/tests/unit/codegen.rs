@@ -8394,7 +8394,7 @@ fn no_scratch_slot_is_reserved_inside_a_loop() {
                 if !label.contains(char::is_whitespace) {
                     block = label.to_string();
                 }
-            } else if let Some(label) = trimmed.split_once(":").map(|(head, _)| head) {
+            } else if let Some(label) = trimmed.split_once(':').map(|(head, _)| head) {
                 if !label.is_empty()
                     && !label.starts_with(' ')
                     && trimmed.contains("; preds =")

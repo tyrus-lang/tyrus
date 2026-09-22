@@ -548,27 +548,12 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::Named("PlainMonthDay".to_string()), Type::I32],
             ret: Box::new(Type::Named("PlainDate".to_string())),
         }),
-        ("tyrus:math", "abs")
-        | ("tyrus:math", "sign")
-        | ("tyrus:math", "sqrt")
-        | ("tyrus:math", "cbrt")
-        | ("tyrus:math", "floor")
-        | ("tyrus:math", "ceil")
-        | ("tyrus:math", "trunc")
-        | ("tyrus:math", "round")
-        | ("tyrus:math", "sin")
-        | ("tyrus:math", "cos")
-        | ("tyrus:math", "tan")
-        | ("tyrus:math", "asin")
-        | ("tyrus:math", "acos")
-        | ("tyrus:math", "atan")
-        | ("tyrus:math", "sinh")
-        | ("tyrus:math", "cosh")
-        | ("tyrus:math", "tanh")
-        | ("tyrus:math", "exp")
-        | ("tyrus:math", "log")
-        | ("tyrus:math", "log10")
-        | ("tyrus:math", "log2") => Some(Type::Function {
+        (
+            "tyrus:math",
+            "abs" | "sign" | "sqrt" | "cbrt" | "floor" | "ceil" | "trunc" | "round" | "sin" | "cos"
+            | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "exp" | "log" | "log10"
+            | "log2",
+        ) => Some(Type::Function {
             params: vec![Type::F64],
             ret: Box::new(Type::F64),
         }),
@@ -580,7 +565,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::F64, Type::F64],
             ret: Box::new(Type::F64),
         }),
-        ("tyrus:math", "max") | ("tyrus:math", "min") => Some(Type::Function {
+        ("tyrus:math", "max" | "min") => Some(Type::Function {
             params: vec![Type::F64, Type::F64],
             ret: Box::new(Type::F64),
         }),
@@ -1969,8 +1954,7 @@ pub(super) fn native_namespace_member_hover_at(
                         .find(|character: char| {
                             !(character.is_ascii_alphanumeric() || character == '_')
                         })
-                        .map(|length| member_start + length)
-                        .unwrap_or(source.len());
+                        .map_or(source.len(), |length| member_start + length);
                     let range = member_start..member_end;
                     if !(range.contains(&offset) || offset == range.end) || range.is_empty() {
                         continue;

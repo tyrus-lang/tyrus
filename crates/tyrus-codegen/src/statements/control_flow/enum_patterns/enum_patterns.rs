@@ -32,8 +32,7 @@ impl<'ctx> Codegen<'ctx> {
                                 .position(|(name, _)| name == variant)
                                 .ok_or_else(|| {
                                     format!(
-                                        "error: variant `{}` not found in enum `{}`",
-                                        variant, type_name
+                                        "error: variant `{variant}` not found in enum `{type_name}`"
                                     )
                                 })?;
                             let tag = self

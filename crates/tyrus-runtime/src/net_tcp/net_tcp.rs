@@ -330,10 +330,10 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_read(
                 unsafe { fulfill_u8_array(promise, buffer) };
             }
             Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
-                reject(promise, "ERR_NET_TIMEOUT")
+                reject(promise, "ERR_NET_TIMEOUT");
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotConnected => {
-                reject(promise, "ERR_NET_STREAMED")
+                reject(promise, "ERR_NET_STREAMED");
             }
             Err(_) => reject(promise, "ERR_NET_READ"),
         }
@@ -405,7 +405,7 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_write(
                 crate::tyrus_promise_fulfill_owned(promise, value.cast(), Some(drop_u64_payload));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotConnected => {
-                reject(promise, "ERR_NET_STREAMED")
+                reject(promise, "ERR_NET_STREAMED");
             }
             Err(_) => reject(promise, "ERR_NET_WRITE"),
         }
@@ -459,7 +459,7 @@ unsafe fn tcp_stream_address(handle: *mut c_void, peer: bool) -> TyrusString {
     } else {
         handle.local_address.as_deref()
     };
-    address.map(alloc_string).unwrap_or_else(TyrusString::null)
+    address.map_or_else(TyrusString::null, alloc_string)
 }
 
 unsafe extern "C" fn drop_duplex_stream_payload(value: *mut c_void) {
@@ -633,8 +633,9 @@ pub unsafe extern "C" fn tyrus_net_tcp_listener_local_address(handle: *mut c_voi
     listener
         .local_addr()
         .ok()
-        .map(|address| alloc_string(&address.to_string()))
-        .unwrap_or_else(TyrusString::null)
+        .map_or_else(TyrusString::null, |address| {
+            alloc_string(&address.to_string())
+        })
 }
 
 #[no_mangle]

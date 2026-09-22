@@ -135,7 +135,7 @@ impl<'ctx> Codegen<'ctx> {
                 let fn_val = self
                     .builder
                     .get_insert_block()
-                    .and_then(|b| b.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: regex.exec outside function")?;
                 let present = self
                     .context
@@ -236,7 +236,7 @@ impl<'ctx> Codegen<'ctx> {
                 let fn_val = self
                     .builder
                     .get_insert_block()
-                    .and_then(|b| b.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: regex.exec_all outside function")?;
                 let present = self
                     .context
@@ -308,7 +308,7 @@ impl<'ctx> Codegen<'ctx> {
 
             "toString" => {
                 if let ExprKind::RegexLit { pattern, flags } = object.kind() {
-                    let text = format!("/{}/{}", pattern, flags);
+                    let text = format!("/{pattern}/{flags}");
                     let global = self
                         .const_string_abi(&text, "regex.to_string")
                         .into_struct_value();
@@ -360,7 +360,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: optional field access outside function")?;
         let absent = self
             .context
@@ -502,7 +502,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: optional method call outside function")?;
         let absent = self.context.append_basic_block(function, "optional.absent");
         let present = self
@@ -611,7 +611,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         if let ExprKind::Ident(obj_name) = object.kind() {
             match (obj_name.as_str(), method) {
-                ("console", "log") | ("console", "error") | ("console", "warn") => {
+                ("console", "log" | "error" | "warn") => {
                     return self.emit_console_log(args, obj_name, method);
                 }
                 ("process", "exit") if self.load_var("process").is_none() => {
@@ -713,7 +713,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 tyrus_core::automatic_data_methods::AutomaticDataMethod::JsonEncode => {
                     let value = self.emit_expr_as(object, &receiver)?.into_struct_value();
-                    let pretty = matches!(args.first().map(|arg| arg.kind()), Some(ExprKind::ObjectLit(fields)) if fields.iter().any(|(name, value)| name == "pretty" && matches!(value.kind(), ExprKind::BoolLit(true))));
+                    let pretty = matches!(args.first().map(tyrus_core::ast::Expr::kind), Some(ExprKind::ObjectLit(fields)) if fields.iter().any(|(name, value)| name == "pretty" && matches!(value.kind(), ExprKind::BoolLit(true))));
                     let result = self.emit_automatic_json_encode(value, &receiver, pretty)?;
                     self.record_owned_native_result(result.into(), Type::Str);
                     return Ok(result.into());
@@ -1394,7 +1394,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: automatic optional debug outside a function")?;
         let present = self
             .context
@@ -1471,7 +1471,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: automatic array debug outside a function")?;
         let index = self
             .builder
@@ -1620,7 +1620,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: automatic union debug outside a function")?;
         let slot = self
             .builder
@@ -1887,7 +1887,7 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|name| format!("internal: unknown text style `{name}`"))?;
         self.builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "internal: colored console line outside a function".to_string())?;
         let color_check_fn = self.declare_libc_fn(
             "tyrus_console_stderr_color_enabled",
@@ -1941,7 +1941,7 @@ impl<'ctx> Codegen<'ctx> {
         let Some(function) = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
         else {
             return;
         };
@@ -2134,8 +2134,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     let type_hint = self
                         .expr_type_hint(arg)
-                        .map(|hint| self.resolve_type(&hint))
-                        .unwrap_or(Type::Unknown);
+                        .map_or(Type::Unknown, |hint| self.resolve_type(&hint));
                     let val = self.emit_expr(arg)?;
                     pieces.push(PrintPiece::Value {
                         val,
@@ -2215,7 +2214,7 @@ impl<'ctx> Codegen<'ctx> {
         let fn_val = self
             .builder
             .get_insert_block()
-            .and_then(|b| b.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: console.log union outside function")?;
 
         let merge_bb = self.context.append_basic_block(fn_val, "log.merge");
@@ -2228,7 +2227,7 @@ impl<'ctx> Codegen<'ctx> {
         for i in 0..variants.len() {
             let print_bb = self
                 .context
-                .append_basic_block(fn_val, &format!("log.print.{}", i));
+                .append_basic_block(fn_val, &format!("log.print.{i}"));
             let miss_bb = if i < variants.len() - 1 {
                 self.context
                     .append_basic_block(fn_val, &format!("log.cmp.{}", i + 1))
@@ -2243,7 +2242,7 @@ impl<'ctx> Codegen<'ctx> {
                     IntPredicate::EQ,
                     tag,
                     i8_ty.const_int(i as u64, false),
-                    &format!("log.eq.{}", i),
+                    &format!("log.eq.{i}"),
                 )
                 .unwrap();
             self.builder
@@ -2461,7 +2460,7 @@ impl<'ctx> Codegen<'ctx> {
         let Some(function) = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
         else {
             return;
         };
@@ -2846,7 +2845,7 @@ impl<'ctx> Codegen<'ctx> {
         let Some(function) = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
         else {
             return;
         };
@@ -2986,7 +2985,7 @@ impl<'ctx> Codegen<'ctx> {
                 let func = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent());
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent);
                 let Some(func) = func else { return };
                 let null_bb = self.context.append_basic_block(func, "obj.opt.none");
                 let some_bb = self.context.append_basic_block(func, "obj.opt.some");

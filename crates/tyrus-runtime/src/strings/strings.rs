@@ -319,7 +319,7 @@ pub unsafe extern "C" fn tyrus_string_search_regex(s: TyrusString, pattern: Tyru
     let Ok(regex) = regex::Regex::new(pattern) else {
         return -1;
     };
-    regex.find(text).map(|m| m.start() as i32).unwrap_or(-1)
+    regex.find(text).map_or(-1, |m| m.start() as i32)
 }
 
 #[no_mangle]

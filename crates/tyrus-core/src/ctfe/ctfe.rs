@@ -2766,7 +2766,7 @@ fn visit_expr_children<'a>(expr: &'a Expr, visitor: &mut impl FnMut(&'a Expr)) {
             visitor(count);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            visitor(object)
+            visitor(object);
         }
         ExprKind::IndexAccess { object, index }
         | ExprKind::BinOp {
@@ -2886,7 +2886,7 @@ fn visit_expr_children_mut(expr: &mut Expr, visitor: &mut impl FnMut(&mut Expr))
             visitor(count);
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            visitor(object)
+            visitor(object);
         }
         ExprKind::IndexAccess { object, index }
         | ExprKind::BinOp {
@@ -3308,7 +3308,7 @@ mod tests {
             .iter()
             .find(|diagnostic| diagnostic.code == DEPTH_LIMIT)
             .unwrap_or_else(|| panic!("{:#?}", result.diagnostics));
-        assert!(diagnostic.message.contains("4"));
+        assert!(diagnostic.message.contains('4'));
         assert!(diagnostic
             .related
             .iter()

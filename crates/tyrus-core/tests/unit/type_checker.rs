@@ -1552,6 +1552,13 @@ fn rejects_integer_literal_that_does_not_fit_its_annotation() {
 }
 
 #[test]
+fn rejects_out_of_range_literal_for_pointer_sized_integers() {
+    assert_error("const size: usize = 18446744073709551616;", "E0706");
+    assert_error("const offset: isize = 9223372036854775808;", "E0706");
+    assert_error("const negative: usize = -1;", "E0706");
+}
+
+#[test]
 fn rejects_constant_integer_expression_that_overflows_its_annotation() {
     assert_error("const numberOverflow: i32 = i32.MAX + 1;", "E0706");
 }

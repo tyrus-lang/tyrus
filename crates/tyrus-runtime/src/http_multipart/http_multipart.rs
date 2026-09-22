@@ -68,7 +68,7 @@ pub async fn parse_multipart(
         }
         let name = field.name().unwrap_or_default().to_string();
         let file_name = field.file_name().and_then(base_file_name);
-        let content_type = field.content_type().map(|value| value.to_string());
+        let content_type = field.content_type().map(std::string::ToString::to_string);
         let bytes = match field.bytes().await {
             Ok(bytes) => bytes.to_vec(),
             Err(error) => return Err(refusal_for(&error)),

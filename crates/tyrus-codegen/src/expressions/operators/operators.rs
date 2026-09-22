@@ -96,7 +96,7 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_expr(right)?
         };
 
-        let is_unsigned = hint.as_ref().map(is_unsigned_int_type).unwrap_or(false);
+        let is_unsigned = hint.as_ref().is_some_and(is_unsigned_int_type);
 
         match op {
             BinOp::Add => {
@@ -643,7 +643,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: nullish expression outside function")?;
         let fallback = self
             .context
@@ -731,12 +731,12 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: chained comparison outside function")?;
         let merge_block = self.context.append_basic_block(function, "chaincmp.merge");
 
         let hint = terms.iter().find_map(|term| self.expr_type_hint(term));
-        let is_unsigned = hint.as_ref().map(is_unsigned_int_type).unwrap_or(false);
+        let is_unsigned = hint.as_ref().is_some_and(is_unsigned_int_type);
         let emit_term = |this: &mut Self, term: &Expr| -> Result<BasicValueEnum<'ctx>, String> {
             match &hint {
                 Some(expected) => this.emit_expr_as(term, expected),

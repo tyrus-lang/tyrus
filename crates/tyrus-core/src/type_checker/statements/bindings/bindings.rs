@@ -152,7 +152,7 @@ impl TypeChecker {
                 };
                 match element_ty {
                     Some(element_ty) => {
-                        for binding in bindings.iter() {
+                        for binding in bindings {
                             let binding_type = binding.ty.clone();
                             let resolved = if matches!(binding_type, Type::Infer) {
                                 element_ty.clone()

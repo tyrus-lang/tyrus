@@ -492,7 +492,7 @@ pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
                 }
             }
         }
-    })
+    });
 }
 
 #[no_mangle]
@@ -835,11 +835,7 @@ pub unsafe extern "C" fn tyrus_os_system_fonts(out_array: *mut TyrusArray) {
     let mut fonts: Vec<FontInfo> = db
         .faces()
         .map(|face| {
-            let name = face
-                .families
-                .first()
-                .map(|(name, _)| name.as_str())
-                .unwrap_or("");
+            let name = face.families.first().map_or("", |(name, _)| name.as_str());
             let style = match face.style {
                 fontdb::Style::Normal => "normal",
                 fontdb::Style::Italic => "italic",
@@ -1206,7 +1202,7 @@ mod tests {
                 array.data as *mut f64,
                 array.length,
                 array.capacity,
-            ))
+            ));
         };
     }
 

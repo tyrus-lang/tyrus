@@ -273,7 +273,7 @@ pub unsafe extern "C" fn tyrus_graph_remove_node(graph: *mut TyrusGraph, node: *
     let Some(removed_id) = graph.node_index.remove(&key) else {
         return false;
     };
-    for adjacency in graph.adjacency.iter_mut() {
+    for adjacency in &mut graph.adjacency {
         adjacency.retain(|edge| edge.to != removed_id);
     }
     graph.nodes.remove(removed_id);
@@ -283,7 +283,7 @@ pub unsafe extern "C" fn tyrus_graph_remove_node(graph: *mut TyrusGraph, node: *
             *id -= 1;
         }
     }
-    for adjacency in graph.adjacency.iter_mut() {
+    for adjacency in &mut graph.adjacency {
         for edge in adjacency.iter_mut() {
             if edge.to > removed_id {
                 edge.to -= 1;
@@ -427,7 +427,7 @@ pub unsafe extern "C" fn tyrus_graph_node_count(graph: *const TyrusGraph) -> usi
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_graph_edge_count(graph: *const TyrusGraph) -> usize {
     let graph = &*graph;
-    graph.adjacency.iter().map(|edges| edges.len()).sum()
+    graph.adjacency.iter().map(std::vec::Vec::len).sum()
 }
 
 #[no_mangle]
@@ -481,7 +481,7 @@ pub unsafe extern "C" fn tyrus_graph_edges_weights(
     let Some(output) = output.as_mut() else {
         return;
     };
-    let total: usize = graph.adjacency.iter().map(|edges| edges.len()).sum();
+    let total: usize = graph.adjacency.iter().map(std::vec::Vec::len).sum();
     let bytes = total
         .checked_mul(graph.weight_size)
         .unwrap_or_else(|| allocation_failed());
@@ -521,7 +521,7 @@ pub unsafe extern "C" fn tyrus_graph_reverse(graph: *const TyrusGraph) -> *mut T
         node_tag: graph.node_tag,
         weight_tag: graph.weight_tag,
     });
-    reversed.node_index = graph.node_index.clone();
+    reversed.node_index.clone_from(&graph.node_index);
     for (source, edges) in graph.adjacency.iter().enumerate() {
         for edge in edges {
             reversed.adjacency[edge.to].push(Edge {

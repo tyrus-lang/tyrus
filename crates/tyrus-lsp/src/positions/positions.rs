@@ -48,7 +48,7 @@ pub(super) fn lint_diagnostic_to_lsp(
             tyrus_lint::Severity::Error => tower_lsp::lsp_types::DiagnosticSeverity::ERROR,
         }),
         source: Some("tyrus-lint".to_string()),
-        code: Some(NumberOrString::String(diagnostic.code.to_string())),
+        code: Some(NumberOrString::String(diagnostic.code.clone())),
         message: diagnostic.message.clone(),
         ..Diagnostic::default()
     }
@@ -100,8 +100,9 @@ fn diagnostic_line<'a>(source: &'a str, range: &std::ops::Range<usize>) -> (usiz
     let column = source[line_start..offset].chars().count() + 1;
     let line_text = source[offset..]
         .find('\n')
-        .map(|length| &source[line_start..offset + length])
-        .unwrap_or(&source[line_start..]);
+        .map_or(&source[line_start..], |length| {
+            &source[line_start..offset + length]
+        });
     (line, column, line_text)
 }
 
@@ -271,8 +272,7 @@ pub(super) fn comptime_hover_at(
     let wrapper = evaluation.expression_span.to_range();
     let ty = analysis
         .type_at(wrapper.start)
-        .map(|expression| expression.ty.to_string())
-        .unwrap_or_else(|| "unknown".to_string());
+        .map_or_else(|| "unknown".to_string(), |expression| expression.ty.clone());
     let keyword = wrapper.start..wrapper.start + "comptime".len();
     Some((
         keyword,

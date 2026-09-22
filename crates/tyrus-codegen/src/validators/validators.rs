@@ -260,7 +260,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: optional validator emitted outside a function")?;
         let present = self
             .context
@@ -368,7 +368,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: optional validator emitted outside a function")?;
         let present = self
             .context
@@ -408,7 +408,7 @@ impl<'ctx> Codegen<'ctx> {
         let current_function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("validator predicate emitted outside function");
         let failed = self
             .context
@@ -721,10 +721,10 @@ impl<'ctx> Codegen<'ctx> {
                 .emit_string_predicate(value, "tyrus_string_is_url")
                 .map(|valid| self.invert_runtime_predicate(valid)),
             "uuid" => {
-                let version = self
-                    .integer_arg(&decorator.args, 0)
-                    .map(|value| i64_type.const_int(value as u64, true))
-                    .unwrap_or_else(|| i64_type.const_zero());
+                let version = self.integer_arg(&decorator.args, 0).map_or_else(
+                    || i64_type.const_zero(),
+                    |value| i64_type.const_int(value as u64, true),
+                );
                 let function = self.declare_libc_fn(
                     "tyrus_string_is_uuid",
                     &[self.string_abi_type(), i64_type.into()],
@@ -1417,7 +1417,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("internal: validator check outside function");
         let failure = self
             .context
@@ -1493,7 +1493,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("internal: validation collection outside function");
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let usize_type = self.usize_type();
@@ -1807,7 +1807,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("internal: unique validator outside function");
         let i64_type = self.context.i64_type();
         let bool_type = self.context.bool_type();
@@ -2133,7 +2133,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: optional equality outside a function")?;
         let both_absent = self
             .context
@@ -2224,7 +2224,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: array equality outside a function")?;
         let left = left.into_struct_value();
         let right = right.into_struct_value();

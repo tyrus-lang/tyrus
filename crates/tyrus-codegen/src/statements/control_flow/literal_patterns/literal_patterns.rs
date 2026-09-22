@@ -75,7 +75,7 @@ impl<'ctx> Codegen<'ctx> {
                             IntPredicate::EQ,
                             subject.into_int_value(),
                             case_val.into_int_value(),
-                            &format!("match.cmp.{}", index),
+                            &format!("match.cmp.{index}"),
                         )
                         .unwrap()
                 };
@@ -83,7 +83,7 @@ impl<'ctx> Codegen<'ctx> {
                     let guard_val = self.emit_expr(guard_expr)?.into_int_value();
                     Ok(self
                         .builder
-                        .build_and(eq, guard_val, &format!("match.guard.{}", index))
+                        .build_and(eq, guard_val, &format!("match.guard.{index}"))
                         .unwrap())
                 } else {
                     Ok(eq)

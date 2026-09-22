@@ -10,7 +10,9 @@ pub(crate) static JIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 pub(crate) fn acquire_jit_lock() -> std::sync::MutexGuard<'static, ()> {
-    JIT_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    JIT_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub struct ReplCompiler {

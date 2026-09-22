@@ -1354,7 +1354,7 @@ fn resolves_a_default_import_against_an_export_default() {
         panic!("expected the default import to be called");
     };
     assert!(matches!(
-        value.as_ref().map(|expr| expr.kind()),
+        value.as_ref().map(|value| value.kind()),
         Some(ExprKind::FnCall { callee, .. })
             if callee.starts_with("__tyrus_module_") && callee.ends_with("_add")
     ));
@@ -1387,7 +1387,7 @@ fn a_namespace_import_binds_every_export_as_a_flat_member() {
         panic!("expected the namespace member call to survive loading");
     };
     assert!(matches!(
-        value.as_ref().map(|expr| expr.kind()),
+        value.as_ref().map(|value| value.kind()),
         Some(ExprKind::FnCall { callee, .. })
             if callee.starts_with("__tyrus_module_") && callee.ends_with("_add")
     ));
@@ -1682,7 +1682,7 @@ fn exposes_math_constants() {
 fn the_golden_ratio_satisfies_its_own_definition() {
     let phi = crate::module_loader::math_constant_value("PHI").expect("PHI");
     assert_eq!(phi * phi - phi, 1.0);
-    assert_eq!(phi, (1.0 + 5.0_f64.sqrt()) / 2.0);
+    assert_eq!(phi, f64::midpoint(1.0, 5.0_f64.sqrt()));
 }
 
 #[test]

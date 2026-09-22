@@ -281,8 +281,7 @@ impl<'ctx> Codegen<'ctx> {
                     .map(|(site_index, (await_index, dependency, action))| {
                         let start = site_index
                             .checked_sub(1)
-                            .map(|previous| sites[previous].0 + 1)
-                            .unwrap_or(0);
+                            .map_or(0, |previous| sites[previous].0 + 1);
                         let final_in_path = site_index + 1 == sites.len();
                         AsyncAwaitSite {
                             outer_index,
@@ -316,12 +315,10 @@ impl<'ctx> Codegen<'ctx> {
         for (path_index, (index, statement)) in nested.iter().enumerate() {
             let previous = path_index
                 .checked_sub(1)
-                .map(|previous| nested[previous].0 + 1)
-                .unwrap_or(0);
+                .map_or(0, |previous| nested[previous].0 + 1);
             let next = nested
                 .get(path_index + 1)
-                .map(|(index, _)| *index)
-                .unwrap_or(body.len());
+                .map_or(body.len(), |(index, _)| *index);
             let after = if path_index + 1 == nested.len() {
                 body[index + 1..next].to_vec()
             } else {
@@ -345,14 +342,12 @@ impl<'ctx> Codegen<'ctx> {
                 .map(<[AsyncControlContext]>::to_vec);
             let (contexts, enter_depth, exit_depth) =
                 control_flow_contexts_mut(&mut paths[site_index])?;
-            *enter_depth = previous_contexts
-                .as_deref()
-                .map(|previous| common_control_context_prefix(previous, contexts))
-                .unwrap_or(0);
+            *enter_depth = previous_contexts.as_deref().map_or(0, |previous| {
+                common_control_context_prefix(previous, contexts)
+            });
             *exit_depth = next_contexts
                 .as_deref()
-                .map(|next| common_control_context_prefix(contexts, next))
-                .unwrap_or(0);
+                .map_or(0, |next| common_control_context_prefix(contexts, next));
         }
         Some(paths)
     }
@@ -428,8 +423,7 @@ impl<'ctx> Codegen<'ctx> {
                             .map(|(site_index, (await_index, dependency, action))| {
                                 let start = site_index
                                     .checked_sub(1)
-                                    .map(|previous| finally_sites[previous].0 + 1)
-                                    .unwrap_or(0);
+                                    .map_or(0, |previous| finally_sites[previous].0 + 1);
                                 let final_in_finally = site_index + 1 == finally_sites.len();
                                 AsyncAwaitSite {
                                     outer_index,
@@ -504,7 +498,7 @@ impl<'ctx> Codegen<'ctx> {
                         else {
                             unreachable!()
                         };
-                        *site_contexts = contexts.clone();
+                        site_contexts.clone_from(contexts);
                     }
                     return Some(sites);
                 }
@@ -652,8 +646,7 @@ impl<'ctx> Codegen<'ctx> {
             for (site_index, (await_index, dependency, action)) in awaits.iter().enumerate() {
                 let start = site_index
                     .checked_sub(1)
-                    .map(|previous| awaits[previous].0 + 1)
-                    .unwrap_or(0);
+                    .map_or(0, |previous| awaits[previous].0 + 1);
                 let final_in_branch = site_index + 1 == awaits.len();
                 let end = if final_in_branch {
                     body.len()
@@ -1711,12 +1704,14 @@ impl<'ctx> Codegen<'ctx> {
                     false
                 }
             }
-            Some(AsyncSwitchContextBlocks::While {
-                condition, after, ..
-            })
-            | Some(AsyncSwitchContextBlocks::DoWhile {
-                condition, after, ..
-            }) => {
+            Some(
+                AsyncSwitchContextBlocks::While {
+                    condition, after, ..
+                }
+                | AsyncSwitchContextBlocks::DoWhile {
+                    condition, after, ..
+                },
+            ) => {
                 self.push_loop_control(condition, after);
                 true
             }
@@ -1832,8 +1827,7 @@ impl<'ctx> Codegen<'ctx> {
             .map(|clause_index| {
                 clauses
                     .get(clause_index + 1)
-                    .map(|(block, _)| *block)
-                    .unwrap_or(end)
+                    .map_or(end, |(block, _)| *block)
             })
             .collect::<Vec<_>>();
         blocks.switch_blocks.insert(

@@ -39,7 +39,7 @@ impl<'ctx> Codegen<'ctx> {
                             let function = self
                                 .builder
                                 .get_insert_block()
-                                .and_then(|block| block.get_parent())
+                                .and_then(inkwell::basic_block::BasicBlock::get_parent)
                                 .ok_or("internal: async string-array sort outside function")?;
                             self.normalize_async_string_array_for_mutation(
                                 function, name, slot, ownership, array_type,
@@ -498,7 +498,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: array method outside function")?;
         let index_type = self.context.i64_type();
         let index_slot = self
@@ -608,7 +608,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
         method: &str,
     ) -> Result<(usize, Type), String> {
-        let key = match args.first().map(|argument| argument.kind()) {
+        let key = match args.first().map(tyrus_core::ast::Expr::kind) {
             Some(ExprKind::StrLit(key)) => key,
             _ => {
                 return Err(format!(
@@ -654,7 +654,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: transpose outside function")?;
         let no_rows = self.context.append_basic_block(function, "transpose.empty");
         let rows_body = self.context.append_basic_block(function, "transpose.rows");
@@ -702,7 +702,7 @@ impl<'ctx> Codegen<'ctx> {
             let function = this
                 .builder
                 .get_insert_block()
-                .and_then(|block| block.get_parent())
+                .and_then(inkwell::basic_block::BasicBlock::get_parent)
                 .ok_or("internal: transpose validation outside function")?;
             let error = this
                 .context
@@ -920,7 +920,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
         average: bool,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let key = match args.first().map(|argument| argument.kind()) {
+        let key = match args.first().map(tyrus_core::ast::Expr::kind) {
             Some(ExprKind::StrLit(key)) => key,
             _ => {
                 return Err(
@@ -958,7 +958,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: keyed aggregate outside function")?;
 
         let accumulator = self.builder.build_alloca(field_llvm, "agg_acc").unwrap();

@@ -143,7 +143,7 @@ pub unsafe extern "C" fn tyrus_algorithm_take_error(out: *mut AlgorithmErrorTake
                 }
             }
         }
-    })
+    });
 }
 
 fn bfs(adj: &[Vec<usize>], start: usize) -> Vec<usize> {

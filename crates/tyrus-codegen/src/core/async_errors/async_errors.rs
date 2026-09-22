@@ -1,5 +1,37 @@
 use super::*;
 
+#[path = "if_branch_recovery/if_branch_recovery.rs"]
+mod if_branch_recovery;
+#[path = "switch_subject_recovery/switch_subject_recovery.rs"]
+mod switch_subject_recovery;
+#[path = "try_recovery/try_recovery.rs"]
+mod try_recovery;
+
+/// Everything the failure-recovery handlers share. `emit_async_failure_recovery`
+/// fills it once and each `AsyncAwaitKind` arm reads what it needs, which is
+/// what lets those arms live in files of their own. Every field is `Copy`.
+#[derive(Clone, Copy)]
+pub(super) struct AsyncFailure<'a, 'ctx> {
+    pub(super) await_site: &'a AsyncAwaitSite,
+    pub(super) await_sites: &'a [AsyncAwaitSite],
+    pub(super) catch_await_groups: &'a [AsyncCatchAwaitGroup],
+    pub(super) finally_await_groups: &'a [AsyncFinallyAwaitGroup],
+    pub(super) catch_resume_blocks: &'a [BasicBlock<'ctx>],
+    pub(super) async_try_blocks: &'a HashMap<usize, BasicBlock<'ctx>>,
+    pub(super) async_if_blocks: &'a HashMap<usize, BasicBlock<'ctx>>,
+    pub(super) async_if_branch_path_blocks: &'a HashMap<Span, BasicBlock<'ctx>>,
+    pub(super) poll: FunctionValue<'ctx>,
+    pub(super) frame_type: inkwell::types::StructType<'ctx>,
+    pub(super) frame: PointerValue<'ctx>,
+    pub(super) state_pointer: PointerValue<'ctx>,
+    pub(super) async_result: PointerValue<'ctx>,
+    pub(super) dependency: PointerValue<'ctx>,
+    pub(super) dependency_pointer: PointerValue<'ctx>,
+    pub(super) promise_free: FunctionValue<'ctx>,
+    pub(super) pointer: inkwell::types::PointerType<'ctx>,
+    pub(super) cancelled_flag: PointerValue<'ctx>,
+}
+
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_async_cancelled_flag(
         &mut self,
@@ -113,6 +145,26 @@ impl<'ctx> Codegen<'ctx> {
         {
             self.finish_async_switch_subject(poll, subject_storage, subject_type)?;
         }
+        let failure = AsyncFailure {
+            await_site,
+            await_sites,
+            catch_await_groups,
+            finally_await_groups,
+            catch_resume_blocks,
+            async_try_blocks,
+            async_if_blocks,
+            async_if_branch_path_blocks,
+            poll,
+            frame_type,
+            frame,
+            state_pointer,
+            async_result,
+            dependency,
+            dependency_pointer,
+            promise_free,
+            pointer,
+            cancelled_flag,
+        };
         let recovered = match &await_site.kind {
             _ if control_flow_contexts(await_site).is_some_and(|contexts| {
                 contexts
@@ -155,201 +207,14 @@ impl<'ctx> Codegen<'ctx> {
                 finally_body,
                 final_in_try,
                 ..
-            } => {
-                if let Some(group) = catch_await_groups.iter().find(|group| {
-                    group.outer_index == await_site.outer_index
-                        && group.recursive_try_depth.is_none()
-                }) {
-                    let (error_slot, _) =
-                        self.async_frame_slot(&group.storage_name).ok_or_else(|| {
-                            "internal: async catch error has no frame slot".to_string()
-                        })?;
-                    self.push_scope();
-                    self.emit_async_forward_unhandled_rejection(
-                        dependency,
-                        dependency_pointer,
-                        async_result,
-                        &group.catch_type,
-                        &group.finally_body,
-                        self.async_pending_finally(
-                            await_site.outer_index,
-                            None,
-                            await_sites,
-                            catch_await_groups,
-                            finally_await_groups,
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                        ),
-                    )?;
-                    self.emit_async_error_binding(
-                        dependency,
-                        &group.catch_binding,
-                        &group.catch_type,
-                        Some(error_slot),
-                    )?;
-                    self.builder
-                        .build_call(promise_free, &[dependency.into()], "")
-                        .unwrap();
-                    self.builder
-                        .build_store(dependency_pointer, pointer.const_null())
-                        .unwrap();
-                    if !group.finally_body.is_empty() {
-                        self.finally_scopes.push(FinallyScope {
-                            body: group.finally_body.clone(),
-                            catches_throw: true,
-                            loop_depth: self.loop_stack.len(),
-                        });
-                    }
-                    for statement in &group.sites[0].before {
-                        self.emit_stmt(statement, poll)?;
-                    }
-                    if !group.finally_body.is_empty() {
-                        self.finally_scopes.pop();
-                    }
-                    self.pop_scope();
-                    if self.current_block_terminated() {
-                        None
-                    } else {
-                        let preceding_catch_sites = catch_await_groups
-                            .iter()
-                            .take_while(|candidate| candidate.storage_name != group.storage_name)
-                            .map(|candidate| candidate.sites.len())
-                            .sum::<usize>();
-                        let catch_state = await_sites.len() + preceding_catch_sites + 1;
-                        self.emit_async_suspend_dependency(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            catch_state as u64,
-                            &group.sites[0].dependency,
-                        )?;
-                        None
-                    }
-                } else {
-                    if !finally_body.is_empty() {
-                        self.finally_scopes.push(FinallyScope {
-                            body: finally_body.clone(),
-                            catches_throw: true,
-                            loop_depth: self.loop_stack.len(),
-                        });
-                    }
-                    self.push_scope();
-                    self.emit_async_forward_unhandled_rejection(
-                        dependency,
-                        dependency_pointer,
-                        async_result,
-                        catch_type,
-                        finally_body,
-                        self.async_pending_finally(
-                            await_site.outer_index,
-                            None,
-                            await_sites,
-                            catch_await_groups,
-                            finally_await_groups,
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                        ),
-                    )?;
-                    let error_cleanup =
-                        self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
-                    let error_owned = self
-                        .builder
-                        .build_alloca(self.context.bool_type(), "async.catch.error.owned")
-                        .unwrap();
-                    self.builder
-                        .build_store(error_owned, self.context.bool_type().const_int(1, false))
-                        .unwrap();
-                    self.catch_error_owned_slots
-                        .push((catch_binding.clone(), error_owned));
-                    self.builder
-                        .build_call(promise_free, &[dependency.into()], "")
-                        .unwrap();
-                    self.builder
-                        .build_store(dependency_pointer, pointer.const_null())
-                        .unwrap();
-                    let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
-                    for statement in catch_body {
-                        let rethrows_binding = matches!(
-                            statement.kind(),
-                            StmtKind::Throw(expression)
-                                if matches!(
-                                    expression.kind(),
-                                    ExprKind::Ident(name) if name == catch_binding
-                                )
-                        );
-                        if matches!(
-                            statement.kind(),
-                            StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
-                        ) || (!rethrows_binding
-                            && matches!(statement.kind(), StmtKind::Throw(_)))
-                        {
-                            self.emit_async_error_cleanup(&error_cleanup);
-                        }
-                        self.emit_stmt(statement, poll)?;
-                    }
-                    self.emit_async_catch_body_exit(catch_join)?;
-                    if !self.current_block_terminated() {
-                        self.emit_async_error_cleanup(&error_cleanup);
-                    }
-                    self.catch_error_owned_slots.pop();
-                    self.pop_scope();
-                    if !finally_body.is_empty() {
-                        self.finally_scopes.pop();
-                    }
-                    if !self.current_block_terminated() {
-                        for statement in finally_body {
-                            self.emit_stmt(statement, poll)?;
-                        }
-                    }
-                    if !self.current_block_terminated()
-                        && !finally_await_groups
-                            .iter()
-                            .any(|group| group.outer_index == await_site.outer_index)
-                    {
-                        self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
-                    }
-                    if self.current_block_terminated() {
-                        None
-                    } else if let Some(finally_group) = finally_await_groups
-                        .iter()
-                        .find(|group| group.outer_index == await_site.outer_index)
-                    {
-                        let preceding = finally_await_groups
-                            .iter()
-                            .take_while(|candidate| {
-                                candidate.mode_storage != finally_group.mode_storage
-                            })
-                            .map(|candidate| candidate.sites.len())
-                            .sum::<usize>();
-                        let finally_state =
-                            await_sites.len() + catch_resume_blocks.len() + preceding + 1;
-                        self.emit_async_begin_finally(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            finally_state as u64,
-                            finally_group,
-                            None,
-                        )?;
-                        None
-                    } else {
-                        let recovered = async_try_blocks
-                            .get(&await_site.outer_index)
-                            .copied()
-                            .ok_or_else(|| {
-                                "internal: async try continuation was not initialized".to_string()
-                            })?;
-                        self.builder.build_unconditional_branch(recovered).unwrap();
-                        final_in_try.then_some(recovered)
-                    }
-                }
-            }
+            } => self.emit_async_try_failure(
+                failure,
+                catch_binding,
+                catch_type,
+                catch_body,
+                finally_body,
+                *final_in_try,
+            )?,
             AsyncAwaitKind::SwitchSubject {
                 context:
                     Some(AsyncSwitchContext::Try {
@@ -382,190 +247,13 @@ impl<'ctx> Codegen<'ctx> {
                         ..
                     }),
                 ..
-            } => {
-                if let Some(group) = catch_await_groups.iter().find(|group| {
-                    group.outer_index == await_site.outer_index
-                        && group.recursive_try_depth.is_none()
-                }) {
-                    let (error_slot, _) =
-                        self.async_frame_slot(&group.storage_name).ok_or_else(|| {
-                            "internal: async switch catch error has no frame slot".to_string()
-                        })?;
-                    self.push_scope();
-                    self.emit_async_forward_unhandled_rejection(
-                        dependency,
-                        dependency_pointer,
-                        async_result,
-                        &group.catch_type,
-                        &group.finally_body,
-                        self.async_pending_finally(
-                            await_site.outer_index,
-                            None,
-                            await_sites,
-                            catch_await_groups,
-                            finally_await_groups,
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                        ),
-                    )?;
-                    self.emit_async_error_binding(
-                        dependency,
-                        &group.catch_binding,
-                        &group.catch_type,
-                        Some(error_slot),
-                    )?;
-                    self.builder
-                        .build_call(promise_free, &[dependency.into()], "")
-                        .unwrap();
-                    self.builder
-                        .build_store(dependency_pointer, pointer.const_null())
-                        .unwrap();
-                    if !group.finally_body.is_empty() {
-                        self.finally_scopes.push(FinallyScope {
-                            body: group.finally_body.clone(),
-                            catches_throw: true,
-                            loop_depth: self.loop_stack.len(),
-                        });
-                    }
-                    for statement in &group.sites[0].before {
-                        self.emit_stmt(statement, poll)?;
-                    }
-                    if !group.finally_body.is_empty() {
-                        self.finally_scopes.pop();
-                    }
-                    self.pop_scope();
-                    if self.current_block_terminated() {
-                        None
-                    } else {
-                        let preceding_catch_sites = catch_await_groups
-                            .iter()
-                            .take_while(|candidate| candidate.storage_name != group.storage_name)
-                            .map(|candidate| candidate.sites.len())
-                            .sum::<usize>();
-                        let catch_state = await_sites.len() + preceding_catch_sites + 1;
-                        self.emit_async_suspend_dependency(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            catch_state as u64,
-                            &group.sites[0].dependency,
-                        )?;
-                        None
-                    }
-                } else {
-                    let awaiting_finally = finally_await_groups.iter().find(|group| {
-                        group.outer_index == await_site.outer_index
-                            && group.recursive_try_id.is_none()
-                    });
-                    if awaiting_finally.is_none() && !finally_body.is_empty() {
-                        self.finally_scopes.push(FinallyScope {
-                            body: finally_body.clone(),
-                            catches_throw: true,
-                            loop_depth: self.loop_stack.len(),
-                        });
-                    }
-                    self.push_scope();
-                    self.emit_async_forward_unhandled_rejection(
-                        dependency,
-                        dependency_pointer,
-                        async_result,
-                        catch_type,
-                        finally_body,
-                        self.async_pending_finally(
-                            await_site.outer_index,
-                            None,
-                            await_sites,
-                            catch_await_groups,
-                            finally_await_groups,
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                        ),
-                    )?;
-                    let error_cleanup =
-                        self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
-                    self.builder
-                        .build_call(promise_free, &[dependency.into()], "")
-                        .unwrap();
-                    self.builder
-                        .build_store(dependency_pointer, pointer.const_null())
-                        .unwrap();
-                    let catch_join = self.emit_async_catch_body_entry(poll, cancelled_flag)?;
-                    for statement in catch_body {
-                        let rethrows_binding = matches!(
-                            statement.kind(),
-                            StmtKind::Throw(expression)
-                                if matches!(
-                                    expression.kind(),
-                                    ExprKind::Ident(name) if name == catch_binding
-                                )
-                        );
-                        if matches!(
-                            statement.kind(),
-                            StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
-                        ) || (!rethrows_binding
-                            && matches!(statement.kind(), StmtKind::Throw(_)))
-                        {
-                            self.emit_async_error_cleanup(&error_cleanup);
-                        }
-                        self.emit_stmt(statement, poll)?;
-                    }
-                    self.emit_async_catch_body_exit(catch_join)?;
-                    if !self.current_block_terminated() {
-                        self.emit_async_error_cleanup(&error_cleanup);
-                    }
-                    self.pop_scope();
-                    if awaiting_finally.is_none() && !finally_body.is_empty() {
-                        self.finally_scopes.pop();
-                    }
-                    if let Some(finally_group) = awaiting_finally {
-                        if !self.current_block_terminated() {
-                            let preceding = finally_await_groups
-                                .iter()
-                                .take_while(|candidate| {
-                                    candidate.mode_storage != finally_group.mode_storage
-                                })
-                                .map(|candidate| candidate.sites.len())
-                                .sum::<usize>();
-                            let finally_state =
-                                await_sites.len() + catch_resume_blocks.len() + preceding + 1;
-                            self.emit_async_begin_finally(
-                                poll,
-                                frame_type,
-                                frame,
-                                state_pointer,
-                                finally_state as u64,
-                                finally_group,
-                                None,
-                            )?;
-                        }
-                        return Ok(None);
-                    }
-                    if !self.current_block_terminated() {
-                        for statement in finally_body {
-                            self.emit_stmt(statement, poll)?;
-                        }
-                    }
-                    if !self.current_block_terminated() {
-                        self.emit_async_cancelled_exit(poll, cancelled_flag, async_result)?;
-                    }
-                    if !self.current_block_terminated() {
-                        let join = async_try_blocks
-                            .get(&await_site.outer_index)
-                            .copied()
-                            .ok_or_else(|| {
-                                "internal: nested async switch try continuation is missing"
-                                    .to_string()
-                            })?;
-                        self.builder.build_unconditional_branch(join).unwrap();
-                    }
-                    None
-                }
-            }
+            } => self.emit_async_switch_subject_failure(
+                failure,
+                catch_binding,
+                catch_type,
+                catch_body,
+                finally_body,
+            )?,
             AsyncAwaitKind::IfBranch {
                 try_context: Some(context),
                 ..
@@ -573,143 +261,7 @@ impl<'ctx> Codegen<'ctx> {
             | AsyncAwaitKind::IfBothBranches {
                 try_context: Some(context),
                 ..
-            } => {
-                if let Some(group) = catch_await_groups.iter().find(|group| {
-                    group.outer_index == await_site.outer_index
-                        && group.recursive_try_depth.is_none()
-                }) {
-                    let (error_slot, _) =
-                        self.async_frame_slot(&group.storage_name).ok_or_else(|| {
-                            "internal: async catch error has no frame slot".to_string()
-                        })?;
-                    self.push_scope();
-                    self.emit_async_forward_unhandled_rejection(
-                        dependency,
-                        dependency_pointer,
-                        async_result,
-                        &group.catch_type,
-                        &group.finally_body,
-                        self.async_pending_finally(
-                            await_site.outer_index,
-                            None,
-                            await_sites,
-                            catch_await_groups,
-                            finally_await_groups,
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                        ),
-                    )?;
-                    self.emit_async_error_binding(
-                        dependency,
-                        &group.catch_binding,
-                        &group.catch_type,
-                        Some(error_slot),
-                    )?;
-                    self.builder
-                        .build_call(promise_free, &[dependency.into()], "")
-                        .unwrap();
-                    self.builder
-                        .build_store(dependency_pointer, pointer.const_null())
-                        .unwrap();
-                    if !group.finally_body.is_empty() {
-                        self.finally_scopes.push(FinallyScope {
-                            body: group.finally_body.clone(),
-                            catches_throw: true,
-                            loop_depth: self.loop_stack.len(),
-                        });
-                    }
-                    for statement in &group.sites[0].before {
-                        self.emit_stmt(statement, poll)?;
-                    }
-                    if !group.finally_body.is_empty() {
-                        self.finally_scopes.pop();
-                    }
-                    self.pop_scope();
-                    if !self.current_block_terminated() {
-                        let preceding = catch_await_groups
-                            .iter()
-                            .take_while(|candidate| candidate.storage_name != group.storage_name)
-                            .map(|candidate| candidate.sites.len())
-                            .sum::<usize>();
-                        let catch_state = await_sites.len() + preceding + 1;
-                        self.emit_async_suspend_dependency(
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            catch_state as u64,
-                            &group.sites[0].dependency,
-                        )?;
-                    }
-                    return Ok(None);
-                }
-                if !context.finally_body.is_empty() {
-                    self.finally_scopes.push(FinallyScope {
-                        body: context.finally_body.clone(),
-                        catches_throw: true,
-                        loop_depth: self.loop_stack.len(),
-                    });
-                }
-                self.push_scope();
-                self.emit_async_forward_unhandled_rejection(
-                    dependency,
-                    dependency_pointer,
-                    async_result,
-                    &context.catch_type,
-                    &context.finally_body,
-                    self.async_pending_finally(
-                        await_site.outer_index,
-                        None,
-                        await_sites,
-                        catch_await_groups,
-                        finally_await_groups,
-                        poll,
-                        frame_type,
-                        frame,
-                        state_pointer,
-                    ),
-                )?;
-                let error_cleanup = self.emit_async_error_binding(
-                    dependency,
-                    &context.catch_binding,
-                    &context.catch_type,
-                    None,
-                )?;
-                self.builder
-                    .build_call(promise_free, &[dependency.into()], "")
-                    .unwrap();
-                self.builder
-                    .build_store(dependency_pointer, pointer.const_null())
-                    .unwrap();
-                for statement in &context.catch_body {
-                    if matches!(statement.kind(), StmtKind::Return(_)) {
-                        self.emit_async_error_cleanup(&error_cleanup);
-                    }
-                    self.emit_stmt(statement, poll)?;
-                }
-                if !self.current_block_terminated() {
-                    self.emit_async_error_cleanup(&error_cleanup);
-                }
-                self.pop_scope();
-                if !context.finally_body.is_empty() {
-                    self.finally_scopes.pop();
-                }
-                if !self.current_block_terminated() {
-                    let join = match &await_site.kind {
-                        AsyncAwaitKind::IfBothBranches { if_id, .. } => {
-                            async_if_branch_path_blocks.get(if_id).copied()
-                        }
-                        _ => async_if_blocks.get(&await_site.outer_index).copied(),
-                    }
-                    .ok_or_else(|| {
-                        "internal: async if continuation was not initialized".to_string()
-                    })?;
-                    self.builder.build_unconditional_branch(join).unwrap();
-                }
-                None
-            }
+            } => self.emit_async_if_branch_failure(failure, context)?,
             AsyncAwaitKind::Direct { .. }
             | AsyncAwaitKind::Binding { .. }
             | AsyncAwaitKind::Assignment { .. }
@@ -1431,8 +983,7 @@ impl<'ctx> Codegen<'ctx> {
                     .and_then(|promise| {
                         promise_payload_type(transparent_codegen_type(&promise)).cloned()
                     })
-                    .map(|ty| self.resolve_type(&ty))
-                    .unwrap_or(Type::Void);
+                    .map_or(Type::Void, |ty| self.resolve_type(&ty));
                 match &site.action {
                     AsyncNestedAwaitAction::Discard => {
                         let await_ready = self.declare_libc_fn(
@@ -1812,8 +1363,7 @@ impl<'ctx> Codegen<'ctx> {
                     .and_then(|promise| {
                         promise_payload_type(transparent_codegen_type(&promise)).cloned()
                     })
-                    .map(|ty| self.resolve_type(&ty))
-                    .unwrap_or(Type::Void);
+                    .map_or(Type::Void, |ty| self.resolve_type(&ty));
                 match &site.action {
                     AsyncNestedAwaitAction::Discard => {
                         let await_ready = self.declare_libc_fn(
@@ -2556,7 +2106,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: async catch outside a function")?;
         let thrown_tag = self.declare_libc_fn(
             "tyrus_promise_error_thrown_tag",
@@ -2949,7 +2499,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: async catch outside a function")?;
         let thrown_tag = self.declare_libc_fn(
             "tyrus_promise_error_thrown_tag",
@@ -3156,7 +2706,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: async catch outside a function")?;
         let slot = destination.unwrap_or_else(|| {
             self.builder
@@ -3336,7 +2886,7 @@ impl<'ctx> Codegen<'ctx> {
                         .into_struct_value();
                     match &variants {
                         Some(variants) => {
-                            self.store_union_variant(variants, slot, index as u8, shaped.into())?
+                            self.store_union_variant(variants, slot, index as u8, shaped.into())?;
                         }
                         None => {
                             self.builder.build_store(slot, shaped).unwrap();
@@ -3392,7 +2942,7 @@ impl<'ctx> Codegen<'ctx> {
                 let function = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .expect("a caught value is released inside a function");
                 let ty = ty.clone();
                 self.emit_async_drop_value_in_place(function, *slot, &ty)
@@ -3402,7 +2952,7 @@ impl<'ctx> Codegen<'ctx> {
                 let function = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .expect("a caught error is released inside a function");
                 self.emit_async_drop_value_in_place(
                     function,

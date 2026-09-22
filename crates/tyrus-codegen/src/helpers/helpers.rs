@@ -365,58 +365,19 @@ pub(super) fn field_storage_type(field: &Field) -> Type {
 }
 
 pub(super) fn is_integer_type(ty: &Type) -> bool {
-    matches!(
-        transparent_codegen_type(ty),
-        Type::I8
-            | Type::I16
-            | Type::I32
-            | Type::I64
-            | Type::I128
-            | Type::Isize
-            | Type::U8
-            | Type::U16
-            | Type::U32
-            | Type::U64
-            | Type::U128
-            | Type::Usize
-    )
+    tyrus_core::numeric_types::is_integer_type(transparent_codegen_type(ty))
 }
 
 pub(super) fn is_unsigned_int_type(ty: &Type) -> bool {
-    matches!(
-        transparent_codegen_type(ty),
-        Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
-    )
+    tyrus_core::numeric_types::is_unsigned_integer_type(transparent_codegen_type(ty))
 }
 
 pub(super) fn is_float_type(ty: &Type) -> bool {
-    matches!(
-        transparent_codegen_type(ty),
-        Type::F32 | Type::F64 | Type::F128
-    )
+    tyrus_core::numeric_types::is_float_type(transparent_codegen_type(ty))
 }
 
 pub(super) fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {
-    if !matches!(field, "MIN" | "MAX") {
-        return None;
-    }
-    match type_name {
-        "i8" => Some(Type::I8),
-        "i16" => Some(Type::I16),
-        "i32" => Some(Type::I32),
-        "i64" => Some(Type::I64),
-        "i128" => Some(Type::I128),
-        "u8" => Some(Type::U8),
-        "u16" => Some(Type::U16),
-        "u32" => Some(Type::U32),
-        "u64" => Some(Type::U64),
-        "u128" => Some(Type::U128),
-        "f32" => Some(Type::F32),
-        "f64" => Some(Type::F64),
-        "f128" => Some(Type::F128),
-        "decimal" => Some(Type::Decimal),
-        _ => None,
-    }
+    tyrus_core::numeric_types::numeric_constant_type(type_name, field)
 }
 
 pub(super) fn is_functional_array_method(method: &str) -> bool {

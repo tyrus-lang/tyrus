@@ -202,11 +202,10 @@ fn http_no_raw_status_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         let Token::IntLit(status) = status_token.token else {
             continue;
         };
-        let help = http_status_member(status)
-            .map(|member| format!("use `reply.status(HttpStatus.{member})` instead"))
-            .unwrap_or_else(|| {
-                "use a named `HttpStatus` member instead of a raw number".to_string()
-            });
+        let help = http_status_member(status).map_or_else(
+            || "use a named `HttpStatus` member instead of a raw number".to_string(),
+            |member| format!("use `reply.status(HttpStatus.{member})` instead"),
+        );
         diagnostics.push(RuleDiagnostic {
             range: status_token.range.clone(),
             message: format!("avoid raw HTTP status code `{status}`"),
@@ -897,10 +896,10 @@ fn walk_stmt_assignments(statement: &Stmt, names: &mut HashSet<String>) {
             value: Some(value), ..
         } => walk_expr_assignments(value, names),
         StmtKind::ArrayDestructure { value, .. } | StmtKind::ObjectDestructure { value, .. } => {
-            walk_expr_assignments(value, names)
+            walk_expr_assignments(value, names);
         }
         StmtKind::Return(Some(value)) | StmtKind::Throw(value) | StmtKind::Expr(value) => {
-            walk_expr_assignments(value, names)
+            walk_expr_assignments(value, names);
         }
         StmtKind::While { cond, body } | StmtKind::DoWhile { cond, body } => {
             walk_expr_assignments(cond, names);

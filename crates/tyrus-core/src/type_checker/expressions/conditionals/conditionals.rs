@@ -105,7 +105,7 @@ impl TypeChecker {
                 match known_condition {
                     Some(true) => self.restore_array_lengths(&then_lengths),
                     Some(false) if else_block.is_none() => {
-                        self.restore_array_lengths(&initial_lengths)
+                        self.restore_array_lengths(&initial_lengths);
                     }
                     _ => {}
                 }

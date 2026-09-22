@@ -329,8 +329,7 @@ impl LanguageServer for Backend {
                     .import_source
                     .as_deref()
                     .and_then(|module| native_import_detail(module, imported))
-                    .map(str::to_string)
-                    .unwrap_or_else(|| ty.to_string());
+                    .map_or_else(|| ty.to_string(), str::to_string);
                 example = symbol
                     .import_source
                     .as_deref()
@@ -715,7 +714,7 @@ impl LanguageServer for Backend {
         let declared = analysis
             .symbols
             .iter()
-            .map(|symbol| symbol.name.to_string())
+            .map(|symbol| symbol.name.clone())
             .collect::<std::collections::HashSet<_>>();
         let imported = imported_names(&source);
         for export in self.exported_symbols().await {
@@ -2016,8 +2015,7 @@ pub(super) fn optional_presence_comparison_edit(
         .rev()
         .take_while(|(_, character)| character.is_ascii_alphanumeric() || *character == '_')
         .last()
-        .map(|(offset, _)| offset)
-        .unwrap_or(operator_start);
+        .map_or(operator_start, |(offset, _)| offset);
     let left_name = before.get(identifier_start..operator_start)?.trim();
 
     let (range_start, range_end, name) = if !left_name.is_empty() {
@@ -2280,7 +2278,7 @@ fn function_type_annotation_tokens(
                 }
             }
             Token::Colon if depth == 0 && current == argument && colon.is_none() => {
-                colon = Some(position)
+                colon = Some(position);
             }
             _ => {}
         }
@@ -2426,8 +2424,7 @@ fn preceding_chain_modifier(
     let name_end = head.len();
     let name_start = head
         .rfind(|c: char| !c.is_alphanumeric() && c != '_')
-        .map(|index| index + 1)
-        .unwrap_or(0);
+        .map_or(0, |index| index + 1);
     let name = head.get(name_start..name_end)?;
     let modifier = [
         tyrus_core::test::NOT_MODIFIER,

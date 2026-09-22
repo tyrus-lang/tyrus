@@ -210,8 +210,7 @@ fn stop(running: &mut Option<Child>) {
     if !graceful {
         if cfg!(unix) {
             eprintln!(
-                "[Restart] graceful shutdown exceeded {}ms; forcing the previous process",
-                RESTART_GRACE_MILLIS
+                "[Restart] graceful shutdown exceeded {RESTART_GRACE_MILLIS}ms; forcing the previous process"
             );
         }
         let _ = child.kill();
@@ -265,7 +264,7 @@ fn cycle(root: &Path, options: &WatchOptions, running: &mut Option<Child>) {
                             {
                                 Ok(child) => *running = Some(child),
                                 Err(error) => {
-                                    eprintln!("[Run]      could not start `{name}`: {error}")
+                                    eprintln!("[Run]      could not start `{name}`: {error}");
                                 }
                             }
                         }
@@ -285,7 +284,7 @@ fn cycle(root: &Path, options: &WatchOptions, running: &mut Option<Child>) {
         }
         WatchAction::Command(command) => match shell(command).current_dir(root).status() {
             Ok(status) if status.success() => {
-                eprintln!("[Command]  OK ({})", seconds(started))
+                eprintln!("[Command]  OK ({})", seconds(started));
             }
             Ok(status) => eprintln!(
                 "[Command]  exited with {} ({})",
@@ -393,7 +392,10 @@ mod tests {
     use super::*;
 
     fn args(values: &[&str]) -> Vec<String> {
-        values.iter().map(|value| value.to_string()).collect()
+        values
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect()
     }
 
     #[test]

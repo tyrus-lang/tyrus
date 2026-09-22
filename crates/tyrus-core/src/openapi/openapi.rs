@@ -36,7 +36,7 @@ struct Describer<'a> {
     components: BTreeMap<String, Value>,
 }
 
-impl<'a> Describer<'a> {
+impl Describer<'_> {
     fn integer(format: &str) -> Value {
         json!({ "type": "integer", "format": format })
     }
@@ -343,9 +343,9 @@ fn apply_validators(schema: &mut Value, decorators: &[ValidatorDecorator]) {
                 ),
                 None => handled = false,
             },
-            "regex" => match args.first().map(|arg| arg.kind()) {
+            "regex" => match args.first().map(super::ast::Expr::kind) {
                 Some(ExprKind::RegexLit { pattern, flags }) if flags.is_empty() => {
-                    set_keyword(schema, "pattern", json!(pattern), &mut extensions, &display)
+                    set_keyword(schema, "pattern", json!(pattern), &mut extensions, &display);
                 }
                 _ => handled = false,
             },

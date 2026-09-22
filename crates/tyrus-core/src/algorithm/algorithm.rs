@@ -1674,20 +1674,29 @@ fn path_algorithm_export(target: &str, params: Vec<Type>, ret: Type, throws: boo
     }
 }
 
+/// The export table of `tyrus:algorithm`, built once. The two lookups below run
+/// per call expression during code generation, and each used to rebuild the
+/// whole map, every `ExportInfo`, every `Type` and every field list, to answer
+/// one question about one target.
+fn algorithm_builtins_cached() -> &'static HashMap<String, ExportInfo> {
+    static CACHE: std::sync::OnceLock<HashMap<String, ExportInfo>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(algorithm_builtins)
+}
+
 pub fn algorithm_target_return_type(target: &str) -> Option<Type> {
-    algorithm_builtins().into_values().find_map(|info| {
+    algorithm_builtins_cached().values().find_map(|info| {
         if info.target != target {
             return None;
         }
-        match info.ty {
-            Type::Function { ret, .. } => Some(*ret),
+        match &info.ty {
+            Type::Function { ret, .. } => Some((**ret).clone()),
             _ => None,
         }
     })
 }
 
 pub fn is_collection_constructor_target(target: &str) -> bool {
-    algorithm_builtins().iter().any(|(name, info)| {
+    algorithm_builtins_cached().iter().any(|(name, info)| {
         info.target == target
             && matches!(
                 &info.ty,

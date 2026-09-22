@@ -2125,7 +2125,7 @@ impl TypeChecker {
                     let expected_ty = self.check_expr(expected);
                     match &thrown {
                         Some(Type::Str) => {
-                            self.require_assignable(&Type::Str, &expected_ty, method, "E0308")
+                            self.require_assignable(&Type::Str, &expected_ty, method, "E0308");
                         }
                         Some(other) => self.error_on_expr("E0308",
                             format!(

@@ -103,10 +103,16 @@ impl<'ctx> Codegen<'ctx> {
             .as_ref()
             .and_then(|m| m.last())
             .is_some_and(|p| p.rest);
-        let mut compiled_args =
-            Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
-        let mut compiled_arg_values =
-            Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
+        let mut compiled_args = Vec::with_capacity(
+            expected_params
+                .as_ref()
+                .map_or(args.len(), std::vec::Vec::len),
+        );
+        let mut compiled_arg_values = Vec::with_capacity(
+            expected_params
+                .as_ref()
+                .map_or(args.len(), std::vec::Vec::len),
+        );
         let mut async_argument_cleanups = Vec::new();
         let mut borrowed_optional_boxes = Vec::new();
         let mut closure_arg_temporaries: Vec<BasicValueEnum<'ctx>> = Vec::new();
@@ -221,7 +227,7 @@ impl<'ctx> Codegen<'ctx> {
                 compiled_arg_values.push(value);
             }
         } else {
-            for arg in args.iter() {
+            for arg in args {
                 let value = self.emit_expr(arg)?;
                 compiled_args.push(value.into());
                 compiled_arg_values.push(value);

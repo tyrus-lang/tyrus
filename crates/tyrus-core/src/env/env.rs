@@ -116,7 +116,7 @@ pub fn render_env_example(source: &str) -> String {
 pub fn example_path(env_path: &Path) -> PathBuf {
     let mut name = env_path
         .file_name()
-        .map(|name| name.to_os_string())
+        .map(std::ffi::OsStr::to_os_string)
         .unwrap_or_default();
     name.push(".example");
     env_path.with_file_name(name)

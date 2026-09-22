@@ -43,10 +43,10 @@ pub fn resolve_membership_decorator_constants(
     for item in &mut program.items {
         match item {
             Item::InterfaceDecl { fields, .. } => {
-                resolve_membership_field_decorators(fields, &constants, &enums)
+                resolve_membership_field_decorators(fields, &constants, &enums);
             }
             Item::FnDecl { params, .. } => {
-                resolve_membership_param_decorators(params, &constants, &enums)
+                resolve_membership_param_decorators(params, &constants, &enums);
             }
             Item::Stmt(Stmt {
                 kind:

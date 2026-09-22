@@ -117,7 +117,7 @@ fn finish<T>(result: Result<T, InquireError>, prompt: &str) -> T {
 }
 
 fn required_text(value: TyrusString, prompt: &str) -> String {
-    text(&value).unwrap_or_else(|_| cli_panic(format!("error: `{prompt}` requires a `message`")))
+    text(&value).unwrap_or_else(|()| cli_panic(format!("error: `{prompt}` requires a `message`")))
 }
 
 unsafe fn optional_text(value: OptStr) -> Option<String> {

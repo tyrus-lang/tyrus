@@ -271,7 +271,7 @@ fn promise_data(promise: &TyrusPromise) -> MutexGuard<'_, PromiseData> {
     promise
         .data
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn wake_all(waiters: Vec<Waiter>) {
@@ -287,7 +287,7 @@ pub(crate) unsafe fn wait_until_settled(promise: *mut TyrusPromise) -> i32 {
         data = promise
             .settled
             .wait(data)
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
     }
     data.state.code()
 }
@@ -716,17 +716,22 @@ pub(crate) unsafe fn tyrus_promise_take_payload(
 
 pub(crate) unsafe fn promise_error_string(promise: *const TyrusPromise) -> String {
     let data = promise_data(promise_ref(promise));
-    data.error
-        .as_ref()
-        .map(|error| error.message.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Promise rejected without an error message".to_string())
+    data.error.as_ref().map_or_else(
+        || "Promise rejected without an error message".to_string(),
+        |error| error.message.to_string_lossy().into_owned(),
+    )
 }
 
 pub(crate) unsafe fn promise_error_parts(promise: *const TyrusPromise) -> (String, Vec<String>) {
     let data = promise_data(promise_ref(promise));
-    data.error
-        .as_ref()
-        .map(|error| {
+    data.error.as_ref().map_or_else(
+        || {
+            (
+                "Promise rejected without an error message".to_string(),
+                Vec::new(),
+            )
+        },
+        |error| {
             (
                 error.message.to_string_lossy().into_owned(),
                 error
@@ -735,13 +740,8 @@ pub(crate) unsafe fn promise_error_parts(promise: *const TyrusPromise) -> (Strin
                     .map(|message| message.to_string_lossy().into_owned())
                     .collect(),
             )
-        })
-        .unwrap_or_else(|| {
-            (
-                "Promise rejected without an error message".to_string(),
-                Vec::new(),
-            )
-        })
+        },
+    )
 }
 
 #[no_mangle]
@@ -769,8 +769,7 @@ pub unsafe extern "C" fn tyrus_promise_aggregate_error_count(
     promise_data(promise_ref(promise))
         .error
         .as_ref()
-        .map(|error| error.errors.len())
-        .unwrap_or(0)
+        .map_or(0, |error| error.errors.len())
 }
 
 #[no_mangle]

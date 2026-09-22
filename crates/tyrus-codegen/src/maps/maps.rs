@@ -267,7 +267,7 @@ impl<'ctx> Codegen<'ctx> {
         let function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or_else(|| "internal: entries loop outside a function".to_string())?;
         let index_slot = self.builder.build_alloca(usize_type, "entries_i").unwrap();
         self.builder

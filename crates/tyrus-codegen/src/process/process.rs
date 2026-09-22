@@ -1,3 +1,4 @@
+use crate::statements::ThrownValue;
 use crate::Codegen;
 use inkwell::values::BasicValueEnum;
 use tyrus_core::ast::{Expr, ExprKind, Type};
@@ -136,7 +137,7 @@ impl<'ctx> Codegen<'ctx> {
                 let function = self
                     .builder
                     .get_insert_block()
-                    .and_then(|block| block.get_parent())
+                    .and_then(inkwell::basic_block::BasicBlock::get_parent)
                     .ok_or("internal: process exec outside function")?;
                 let absent = self
                     .context
@@ -217,91 +218,6 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn guard_process_runtime_error(&mut self) -> Result<(), String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let taken_ty = self
-            .context
-            .struct_type(&[self.string_abi_type(), self.string_abi_type()], false);
-        let taken_slot = self
-            .builder
-            .build_alloca(taken_ty, "process.error.taken")
-            .unwrap();
-        self.builder
-            .build_store(taken_slot, taken_ty.const_zero())
-            .unwrap();
-        let take = self.declare_libc_fn("tyrus_process_take_error", &[pointer.into()], None);
-        self.builder
-            .build_call(take, &[taken_slot.into()], "")
-            .unwrap();
-        let code_field = self
-            .builder
-            .build_struct_gep(taken_ty, taken_slot, 0, "process.error.code_field")
-            .unwrap();
-        let code = self
-            .builder
-            .build_load(self.string_abi_type(), code_field, "process.error.code")
-            .unwrap()
-            .into_struct_value();
-        let failed = self
-            .builder
-            .build_not(self.string_is_null(code)?, "process.error.present")
-            .map_err(|error| error.to_string())?;
-        let function = self
-            .builder
-            .get_insert_block()
-            .and_then(|block| block.get_parent())
-            .ok_or_else(|| "error: process call is not inside a function".to_string())?;
-        let failure = self.context.append_basic_block(function, "process.error");
-        let success = self.context.append_basic_block(function, "process.ok");
-        self.builder
-            .build_conditional_branch(failed, failure, success)
-            .map_err(|error| error.to_string())?;
-        self.builder.position_at_end(failure);
-        let message_field = self
-            .builder
-            .build_struct_gep(taken_ty, taken_slot, 1, "process.error.message_field")
-            .unwrap();
-        let message = self
-            .builder
-            .build_load(
-                self.string_abi_type(),
-                message_field,
-                "process.error.message",
-            )
-            .unwrap();
-        let error_type = Type::Named("ProcessError".to_string());
-        let error = self
-            .builder
-            .build_insert_value(
-                self.llvm_type(&error_type).into_struct_type().const_zero(),
-                code,
-                0,
-                "process.error.value.code",
-            )
-            .map_err(|error| error.to_string())?;
-        let error = self
-            .builder
-            .build_insert_value(error, message, 1, "process.error.value.message")
-            .map_err(|error| error.to_string())?
-            .into_struct_value();
-        let async_throw = self.async_results.last().copied().map(|promise| {
-            (
-                promise,
-                crate::AsyncRejection::Structured {
-                    code_index: 0,
-                    message_index: 1,
-                },
-            )
-        });
-        self.emit_recoverable_runtime_error_cleanups()?;
-        self.emit_throw_value_in_async(
-            error.into(),
-            crate::ThrownValue::Other,
-            function,
-            async_throw,
-            self.context.bool_type().const_zero(),
-            &error_type,
-        )?;
-        self.builder.position_at_end(success);
-        Ok(())
+        self.guard_module_runtime_error("process", "ProcessError", ThrownValue::Other, true)
     }
 }

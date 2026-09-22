@@ -274,7 +274,7 @@ pub unsafe extern "C" fn tyrus_test_describe_mode(
     let (parent, id) = {
         let mut guard = state()
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let parent = guard.current;
         let id = guard.suites.len();
         guard.suites.push(SuiteNode {
@@ -313,7 +313,7 @@ pub unsafe extern "C" fn tyrus_test_describe_mode(
 
     let mut guard = state()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.current = parent;
     if let Some(error) = callback_error {
         guard.suites[id].setup_error = Some(error);
@@ -347,7 +347,7 @@ pub unsafe extern "C" fn tyrus_test_register(
     };
     let mut guard = state()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let current = guard.current;
     let suite = &mut guard.suites[current];
     match kind {
@@ -570,7 +570,7 @@ pub unsafe fn run_registered_suites() -> bool {
     let state = {
         let mut guard = state()
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         std::mem::replace(&mut *guard, TestState::root())
     };
 
@@ -693,7 +693,7 @@ pub unsafe extern "C" fn tyrus_test_todo(name: TyrusString) {
     };
     let mut guard = state()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let current = guard.current;
     let suite = &mut guard.suites[current];
     suite.entries.push(Entry::Todo(suite.todos.len()));
@@ -715,7 +715,7 @@ fn ancestors(state: &TestState, id: usize) -> Vec<usize> {
     chain
 }
 
-fn each_hooks<'a>(state: &'a TestState, id: usize) -> EachHooks<'a> {
+fn each_hooks(state: &TestState, id: usize) -> EachHooks<'_> {
     let chain = ancestors(state, id);
     let mut before: Vec<&TestClosure> = Vec::new();
     for suite in &chain {

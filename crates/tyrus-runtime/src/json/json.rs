@@ -180,7 +180,7 @@ pub unsafe extern "C" fn tyrus_json_array_parse(
     status: *mut i32,
 ) -> *mut TyrusJsonArray {
     let result = text(&body)
-        .map_err(|_| JSON_INVALID)
+        .map_err(|()| JSON_INVALID)
         .and_then(|body| {
             if body.len() > MAX_JSON_INPUT_BYTES {
                 return Err(JSON_LIMIT_EXCEEDED);
@@ -380,8 +380,9 @@ pub unsafe extern "C" fn tyrus_json_document_unknown_field(
         .object
         .keys()
         .find(|field| !known.contains(field.as_str()))
-        .map(|field| crate::strings::alloc_string(field))
-        .unwrap_or_else(TyrusString::null)
+        .map_or_else(TyrusString::null, |field| {
+            crate::strings::alloc_string(field)
+        })
 }
 
 #[no_mangle]
@@ -534,8 +535,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_i64(
             |number| {
                 number
                     .as_i64()
-                    .map(|value| write_out(out, value))
-                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
             },
         ),
         Ok(None) => JSON_MISSING,
@@ -556,8 +556,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_i32(
                 number
                     .as_i64()
                     .and_then(|value| i32::try_from(value).ok())
-                    .map(|value| write_out(out, value))
-                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
             },
         ),
         Ok(None) => JSON_MISSING,
@@ -577,8 +576,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_u64(
             |number| {
                 number
                     .as_u64()
-                    .map(|value| write_out(out, value))
-                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
             },
         ),
         Ok(None) => JSON_MISSING,
@@ -599,8 +597,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_u32(
                 number
                     .as_u64()
                     .and_then(|value| u32::try_from(value).ok())
-                    .map(|value| write_out(out, value))
-                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
             },
         ),
         Ok(None) => JSON_MISSING,
@@ -621,8 +618,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_f64(
                 number
                     .as_f64()
                     .filter(|value| value.is_finite())
-                    .map(|value| write_out(out, value))
-                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
             },
         ),
         Ok(None) => JSON_MISSING,
@@ -645,8 +641,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_f32(
                     .filter(|value| value.is_finite())
                     .map(|value| value as f32)
                     .filter(|value| value.is_finite())
-                    .map(|value| write_out(out, value))
-                    .unwrap_or(JSON_NUMBER_OUT_OF_RANGE)
+                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
             },
         ),
         Ok(None) => JSON_MISSING,
@@ -733,8 +728,7 @@ pub unsafe extern "C" fn tyrus_json_get_i64(
     match field_value(body, key) {
         Ok(Some(value)) => value
             .as_i64()
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_TYPE_ERROR),
+            .map_or(JSON_TYPE_ERROR, |value| write_out(out, value)),
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -749,8 +743,7 @@ pub unsafe extern "C" fn tyrus_json_get_u64(
     match field_value(body, key) {
         Ok(Some(value)) => value
             .as_u64()
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_TYPE_ERROR),
+            .map_or(JSON_TYPE_ERROR, |value| write_out(out, value)),
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -766,8 +759,7 @@ pub unsafe extern "C" fn tyrus_json_get_f64(
         Ok(Some(value)) => value
             .as_f64()
             .filter(|value| value.is_finite())
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_TYPE_ERROR),
+            .map_or(JSON_TYPE_ERROR, |value| write_out(out, value)),
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -780,9 +772,9 @@ pub unsafe extern "C" fn tyrus_json_get_decimal(
     out: *mut TyrusDecimal,
 ) -> i32 {
     match field_value(body, key) {
-        Ok(Some(value)) => decimal_value(&value)
-            .map(|value| write_out(out, value))
-            .unwrap_or(JSON_TYPE_ERROR),
+        Ok(Some(value)) => {
+            decimal_value(&value).map_or(JSON_TYPE_ERROR, |value| write_out(out, value))
+        }
         Ok(None) => JSON_MISSING,
         Err(code) => code,
     }
@@ -981,9 +973,7 @@ array_builder_add!(tyrus_json_array_builder_add_u64, u64, |value: u64| {
     Value::Number(value.into())
 });
 array_builder_add!(tyrus_json_array_builder_add_f64, f64, |value: f64| {
-    Number::from_f64(value)
-        .map(Value::Number)
-        .unwrap_or(Value::Null)
+    Number::from_f64(value).map_or(Value::Null, Value::Number)
 });
 
 #[no_mangle]
@@ -1029,9 +1019,10 @@ pub unsafe extern "C" fn tyrus_json_array_builder_finish(
     let Some(builder) = builder.as_ref() else {
         return TyrusString::null();
     };
-    serde_json::to_string(&builder.values)
-        .map(|text| crate::strings::alloc_string(&text))
-        .unwrap_or_else(|_| TyrusString::null())
+    serde_json::to_string(&builder.values).map_or_else(
+        |_| TyrusString::null(),
+        |text| crate::strings::alloc_string(&text),
+    )
 }
 
 fn compact_json_with_spaces(text: &str) -> String {
@@ -1079,8 +1070,9 @@ fn json_text(value: Result<String, serde_json::Error>, pretty: bool) -> TyrusStr
                 compact_json_with_spaces(&text)
             }
         })
-        .map(|text| crate::strings::alloc_string(&text))
-        .unwrap_or_else(TyrusString::null)
+        .map_or_else(TyrusString::null, |text| {
+            crate::strings::alloc_string(&text)
+        })
 }
 
 #[no_mangle]

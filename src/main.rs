@@ -68,7 +68,7 @@ Usage:
 fn main() {
     let args: Vec<String> = env::args().collect();
 
-    match args.get(1).map(|s| s.as_str()) {
+    match args.get(1).map(std::string::String::as_str) {
         Some("new") => {
             let target_arg = args
                 .windows(2)
@@ -153,7 +153,7 @@ fn main() {
                     .iter()
                     .skip(2)
                     .filter(|a| !a.starts_with('-'))
-                    .map(|a| a.as_str())
+                    .map(std::string::String::as_str)
                     .collect();
                 cmd_fmt(&dir, &files, check, stdout);
             }
@@ -182,10 +182,10 @@ fn main() {
         Some("explain") => cmd_explain(args.get(2).map(String::as_str)),
         Some("repl") => repl::run(),
         Some("lsp") => tyrus_lsp::run(),
-        Some("--version") | Some("-v") => {
+        Some("--version" | "-v") => {
             println!("tyrus 0.1.0");
         }
-        Some("--help") | Some("-h") | None => usage(),
+        Some("--help" | "-h") | None => usage(),
         Some(other) => {
             eprintln!("error: unknown command `{other}`\nRun `tyrus --help` for usage.");
             process::exit(1);
@@ -853,7 +853,7 @@ fn cmd_lint(dir: &Path, args: &[String]) {
         .and_then(|w| w[1].parse().ok());
 
     if let Some(pos) = explain_pos {
-        let rule_name = args.get(pos + 1).map(|s| s.as_str()).unwrap_or("");
+        let rule_name = args.get(pos + 1).map_or("", std::string::String::as_str);
         let meta = tyrus_lint::config::rule_meta(rule_name);
         match meta {
             Some(meta) => {
@@ -930,7 +930,7 @@ fn cmd_lint(dir: &Path, args: &[String]) {
             }
             !a.starts_with('-')
         })
-        .map(|a| a.as_str())
+        .map(std::string::String::as_str)
         .collect();
 
     let reports = tyrus_lint::lint_paths(dir, &explicit, &config).unwrap_or_else(|e| {
@@ -983,8 +983,7 @@ fn cmd_lint(dir: &Path, args: &[String]) {
             let source = sources
                 .iter()
                 .find(|(path, _)| path == &report.path)
-                .map(|(_, source)| source.as_str())
-                .unwrap_or("");
+                .map_or("", |(_, source)| source.as_str());
             for diagnostic in &report.diagnostics {
                 eprintln!(
                     "{}",
@@ -1104,9 +1103,7 @@ fn cmd_build(
     });
 
     let project_name = &config.project.name;
-    let entry = entry_path
-        .map(|path| dir.join(path))
-        .unwrap_or_else(|| dir.join("src/main.tyr"));
+    let entry = entry_path.map_or_else(|| dir.join("src/main.tyr"), |path| dir.join(path));
 
     if !entry.exists() {
         eprintln!("error: entry file `{}` not found", entry.display());
@@ -1215,7 +1212,7 @@ fn cmd_build(
         }
         eprintln!("  Public seal key → {}", sealed.public_key_path.display());
         Some(codegen::SealedEnvMetadata {
-            project_name: project_name.to_string(),
+            project_name: project_name.clone(),
             fingerprint: sealed.fingerprint,
         })
     } else {
@@ -1231,8 +1228,9 @@ fn cmd_build(
         let stem = relative
             .file_name()
             .and_then(|name| name.to_str())
-            .map(|name| name.trim_end_matches(".tyr").trim_end_matches(".test"))
-            .unwrap_or(project_name.as_str())
+            .map_or(project_name.as_str(), |name| {
+                name.trim_end_matches(".tyr").trim_end_matches(".test")
+            })
             .to_string();
         let test_dir = match relative.parent() {
             Some(parent) => target_dir.join("test/files").join(parent),
@@ -1241,7 +1239,7 @@ fn cmd_build(
         fs::create_dir_all(&test_dir).unwrap();
         (test_dir, stem)
     } else {
-        (target_dir.clone(), project_name.to_string())
+        (target_dir.clone(), project_name.clone())
     };
 
     let ll_stem = artifact_dir.join(&artifact_stem);
@@ -1766,8 +1764,7 @@ fn cmd_test(dir: &Path, args: &[String]) {
 
 fn effective_jobs(files: usize) -> usize {
     std::thread::available_parallelism()
-        .map(|parallelism| parallelism.get())
-        .unwrap_or(1)
+        .map_or(1, std::num::NonZero::get)
         .clamp(1, files.max(1))
 }
 
@@ -2012,7 +2009,7 @@ fn find_wasm_runtime_library() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     fn strings(args: &[&str]) -> Vec<String> {
-        args.iter().map(|arg| arg.to_string()).collect()
+        args.iter().map(std::string::ToString::to_string).collect()
     }
 
     #[test]

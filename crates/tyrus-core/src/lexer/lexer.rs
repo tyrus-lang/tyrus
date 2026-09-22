@@ -240,7 +240,7 @@ fn decode_hex(s: &str) -> i128 {
         .strip_prefix("0x")
         .or_else(|| s.strip_prefix("0X"))
         .unwrap();
-    i128::from_str_radix(s.replace("_", "").as_str(), 16).unwrap_or(0)
+    i128::from_str_radix(s.replace('_', "").as_str(), 16).unwrap_or(0)
 }
 
 fn decode_binary(s: &str) -> i128 {
@@ -248,7 +248,7 @@ fn decode_binary(s: &str) -> i128 {
         .strip_prefix("0b")
         .or_else(|| s.strip_prefix("0B"))
         .unwrap();
-    i128::from_str_radix(s.replace("_", "").as_str(), 2).unwrap_or(0)
+    i128::from_str_radix(s.replace('_', "").as_str(), 2).unwrap_or(0)
 }
 
 fn decode_octal(s: &str) -> i128 {
@@ -256,14 +256,14 @@ fn decode_octal(s: &str) -> i128 {
         .strip_prefix("0o")
         .or_else(|| s.strip_prefix("0O"))
         .unwrap();
-    i128::from_str_radix(s.replace("_", "").as_str(), 8).unwrap_or(0)
+    i128::from_str_radix(s.replace('_', "").as_str(), 8).unwrap_or(0)
 }
 
 fn decode_grouped_decimal(s: &str) -> Result<i128, ()> {
     if !valid_digit_separators(s, 3) {
         return Err(());
     }
-    s.replace("_", "").parse::<i128>().map_err(|_| ())
+    s.replace('_', "").parse::<i128>().map_err(|_| ())
 }
 
 fn normalized_decimal_overflow(s: &str) -> Option<String> {
@@ -276,7 +276,7 @@ fn normalized_decimal_overflow(s: &str) -> Option<String> {
     if !valid_digit_separators(s, 3) {
         return None;
     }
-    let normalized = s.replace("_", "");
+    let normalized = s.replace('_', "");
     let i128_max = i128::MAX.to_string();
     (normalized.len() > i128_max.len()
         || (normalized.len() == i128_max.len() && normalized > i128_max))
@@ -889,7 +889,7 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                 cursor = range.end;
                 tokens.push((token, range));
             }
-            Err(_) => {
+            Err(()) => {
                 if source
                     .get(range.clone())
                     .is_some_and(is_float_literal_shape)

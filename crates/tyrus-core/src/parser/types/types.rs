@@ -151,7 +151,7 @@ impl Parser {
             while matches!(self.peek(), Some(Token::Pipe)) {
                 self.advance();
                 if !matches!(self.peek(), Some(Token::Pipe) | None)
-                    && !matches!(self.peek(), Some(Token::RBrace) | Some(Token::Semicolon))
+                    && !matches!(self.peek(), Some(Token::RBrace | Token::Semicolon))
                 {
                     let next = self.parse_type()?;
                     if let Type::Union(inner) = next {
@@ -187,7 +187,7 @@ impl Parser {
         let mut args = Vec::new();
         while !matches!(
             self.peek(),
-            Some(Token::Gt) | Some(Token::Shr) | Some(Token::UShr) | None
+            Some(Token::Gt | Token::Shr | Token::UShr) | None
         ) {
             args.push(self.parse_type()?);
             if matches!(self.peek(), Some(Token::Comma)) {

@@ -12,14 +12,25 @@ mod body_try;
 mod control_flow_segment;
 #[path = "finally_segment/finally_segment.rs"]
 mod finally_segment;
+#[path = "frame_binding/frame_binding.rs"]
+mod frame_binding;
+use frame_binding::AsyncFrameStorage;
+#[path = "frame_locals/frame_locals.rs"]
+mod frame_locals;
 #[path = "if_both_segment/if_both_segment.rs"]
 mod if_both_segment;
 #[path = "if_branch_segment/if_branch_segment.rs"]
 mod if_branch_segment;
 #[path = "loop_segments/loop_segments.rs"]
 mod loop_segments;
+#[path = "state_machine/state_machine.rs"]
+mod state_machine;
+use state_machine::AsyncStateMachine;
 #[path = "switch_segment/switch_segment.rs"]
 mod switch_segment;
+#[path = "task_wrapper/task_wrapper.rs"]
+mod task_wrapper;
+use task_wrapper::AsyncTaskWrapper;
 #[path = "try_segment/try_segment.rs"]
 mod try_segment;
 use super::*;
@@ -378,8 +389,7 @@ impl<'ctx> Codegen<'ctx> {
             | AsyncAwaitKind::IfCondition { condition, .. } => Some(
                 condition
                     .as_ref()
-                    .map(|condition| condition.payload.clone())
-                    .unwrap_or(Type::Bool),
+                    .map_or(Type::Bool, |condition| condition.payload.clone()),
             ),
             AsyncAwaitKind::WhileBody { action, .. }
             | AsyncAwaitKind::DoWhileBody { action, .. }
@@ -444,8 +454,7 @@ impl<'ctx> Codegen<'ctx> {
                 .and_then(|promise| {
                     promise_payload_type(transparent_codegen_type(&promise)).cloned()
                 })
-                .map(|ty| self.resolve_type(&ty))
-                .unwrap_or_else(|| binding_type.clone());
+                .map_or_else(|| binding_type.clone(), |ty| self.resolve_type(&ty));
             let value = self
                 .builder
                 .build_load(
@@ -1372,8 +1381,7 @@ impl<'ctx> Codegen<'ctx> {
             .map(|clause_index| {
                 clauses
                     .get(clause_index + 1)
-                    .map(|(block, _)| *block)
-                    .unwrap_or(end)
+                    .map_or(end, |(block, _)| *block)
             })
             .collect::<Vec<_>>();
         blocks.switch_blocks.insert(
@@ -1901,8 +1909,7 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let end = await_sites
             .get(segment_index)
-            .map(|site| site.outer_index)
-            .unwrap_or(body.len());
+            .map_or(body.len(), |site| site.outer_index);
         let start = if segment_index == 0 {
             0
         } else {
@@ -2286,259 +2293,7 @@ impl<'ctx> Codegen<'ctx> {
             .chain(catch_await_groups.iter().map(|group| group.outer_index))
             .chain(finally_await_groups.iter().map(|group| group.outer_index))
             .max();
-        {
-            let mut frame_candidates: Vec<(&Stmt, bool)> = Vec::new();
-            let preserved_end = if let Some(last_suspending_outer) = last_suspending_outer {
-                for statement in &body[..=last_suspending_outer] {
-                    frame_candidates.push((statement, false));
-                    let mut nested = Vec::new();
-                    collect_nested_async_statements(statement, &mut nested);
-                    frame_candidates.extend(nested.into_iter().map(|statement| (statement, false)));
-                }
-                last_suspending_outer + 1
-            } else {
-                0
-            };
-            for statement in &body[preserved_end..] {
-                frame_candidates.push((statement, true));
-                let mut nested = Vec::new();
-                collect_nested_async_statements(statement, &mut nested);
-                frame_candidates.extend(nested.into_iter().map(|statement| (statement, true)));
-            }
-            for (stmt, after_last_suspension) in frame_candidates {
-                if let StmtKind::VarDecl {
-                    mutable,
-                    name,
-                    ty,
-                    value,
-                    ..
-                } = stmt.kind()
-                {
-                    let resolved = self.resolve_binding_type(ty, value.as_ref())?;
-                    if after_last_suspension && resolved.is_copy() {
-                        continue;
-                    }
-                    let static_string = !*mutable
-                        && matches!(resolved, Type::Str)
-                        && value
-                            .as_ref()
-                            .is_some_and(|value| matches!(value.kind(), ExprKind::StrLit(_)));
-                    let promise_handle = matches!(
-                        transparent_codegen_type(&resolved),
-                        Type::Apply { name, args }
-                            if matches!(name.as_str(), "Promise" | "JoinHandle") && args.len() == 1
-                    );
-                    let channel_endpoint = tyrus_core::native_handles::is_handle_type(
-                        transparent_codegen_type(&resolved),
-                    );
-                    let borrowed_local = matches!(resolved, Type::Ref(_) | Type::MutRef(_));
-                    let local_storage = if borrowed_local {
-                        AsyncLocalStorage::None
-                    } else if channel_endpoint
-                        || value.as_ref().is_some_and(|value| {
-                            first_await_expression(value).is_some()
-                                && self.async_owned_value_supported(&resolved)
-                        })
-                    {
-                        AsyncLocalStorage::OwnedValue
-                    } else if matches!(transparent_codegen_type(&resolved), Type::Str) {
-                        if *mutable {
-                            AsyncLocalStorage::TrackedString
-                        } else if value
-                            .as_ref()
-                            .is_some_and(|value| self.async_owned_string_expression(value))
-                        {
-                            AsyncLocalStorage::OwnedString
-                        } else {
-                            AsyncLocalStorage::None
-                        }
-                    } else if async_copy_array(&resolved)
-                        && value
-                            .as_ref()
-                            .is_some_and(|value| self.async_owned_copy_array_expression(value))
-                    {
-                        if *mutable {
-                            AsyncLocalStorage::TrackedCopyArray
-                        } else {
-                            AsyncLocalStorage::CopyArray
-                        }
-                    } else if async_string_array(&resolved) {
-                        match value
-                            .as_ref()
-                            .and_then(|value| self.async_string_array_ownership_mode(value))
-                        {
-                            Some(_) if *mutable => AsyncLocalStorage::TrackedStringArray,
-                            Some(1) => AsyncLocalStorage::StaticStringArray,
-                            Some(2) => AsyncLocalStorage::OwnedStringArray,
-                            _ => AsyncLocalStorage::None,
-                        }
-                    } else if !*mutable
-                        && value.as_ref().is_some_and(|value| {
-                            self.async_static_object_expression(&resolved, value)
-                        })
-                    {
-                        AsyncLocalStorage::StaticObject
-                    } else if *mutable
-                        && value.as_ref().is_some_and(|value| {
-                            self.async_copy_object_expression(&resolved, value)
-                        })
-                    {
-                        AsyncLocalStorage::None
-                    } else if ((!*mutable
-                        || async_frame_ownable_shape(transparent_codegen_type(&resolved)))
-                        && value.as_ref().is_some_and(|value| {
-                            self.async_owned_local_expression(&resolved, value)
-                        }))
-                        || (async_frame_ownable_shape(transparent_codegen_type(&resolved))
-                            && self.async_owned_value_supported(&resolved))
-                    {
-                        AsyncLocalStorage::OwnedValue
-                    } else {
-                        AsyncLocalStorage::None
-                    };
-                    let supported_string = static_string
-                        || matches!(
-                            local_storage,
-                            AsyncLocalStorage::OwnedString | AsyncLocalStorage::TrackedString
-                        );
-                    let supported_array = matches!(
-                        local_storage,
-                        AsyncLocalStorage::CopyArray
-                            | AsyncLocalStorage::TrackedCopyArray
-                            | AsyncLocalStorage::StaticStringArray
-                            | AsyncLocalStorage::OwnedStringArray
-                            | AsyncLocalStorage::TrackedStringArray
-                    );
-                    let supported_object = matches!(
-                        local_storage,
-                        AsyncLocalStorage::StaticObject | AsyncLocalStorage::OwnedValue
-                    ) || *mutable
-                        && value.as_ref().is_some_and(|value| {
-                            self.async_copy_object_expression(&resolved, value)
-                        });
-                    if !resolved.is_copy()
-                        && !borrowed_local
-                        && !promise_handle
-                        && !channel_endpoint
-                        && !supported_string
-                        && !supported_array
-                        && !supported_object
-                    {
-                        return Err(format!(
-                            "error: async frame storage for non-Copy local `{name}` of type `{}` is not implemented yet",
-                            resolved
-                        ));
-                    }
-                    if matches!(local_storage, AsyncLocalStorage::TrackedString)
-                        && value.as_ref().is_some_and(|value| {
-                            !matches!(value.kind(), ExprKind::StrLit(_))
-                                && !self.async_owned_string_expression(value)
-                        })
-                    {
-                        return Err(format!(
-                            "error: mutable async string local `{name}` requires an initializer with known ownership"
-                        ));
-                    }
-                    if let Some((_, existing, _)) = frame_locals
-                        .iter()
-                        .find(|(local_name, _, _)| local_name == name)
-                    {
-                        if existing != &resolved {
-                            return Err(format!(
-                                "error: async frame locals named `{name}` have incompatible shadowed types `{existing}` and `{resolved}`"
-                            ));
-                        }
-                    } else {
-                        frame_locals.push((name.clone(), resolved, local_storage));
-                    }
-                }
-                if let StmtKind::ArrayDestructure {
-                    bindings, value, ..
-                } = stmt.kind()
-                {
-                    if let Some(Type::Tuple(elements)) = self
-                        .expr_type_hint(value)
-                        .map(|ty| self.resolve_type(&ty))
-                        .map(|ty| transparent_codegen_type(&ty).clone())
-                    {
-                        for (binding, element_ty) in bindings.iter().zip(elements.iter()) {
-                            let resolved = self.resolve_type(element_ty);
-                            let channel_endpoint = matches!(
-                                transparent_codegen_type(&resolved),
-                                Type::Apply { name, args }
-                                    if matches!(name.as_str(), "Sender" | "Receiver") && args.len() == 1
-                            );
-                            if !resolved.is_copy() && !channel_endpoint {
-                                return Err(format!(
-                                    "error: async frame storage for tuple-destructured local `{}` of type `{resolved}` is not implemented yet",
-                                    binding.name
-                                ));
-                            }
-                            if !frame_locals
-                                .iter()
-                                .any(|(local_name, _, _)| local_name == &binding.name)
-                            {
-                                let storage = if channel_endpoint {
-                                    AsyncLocalStorage::OwnedValue
-                                } else {
-                                    AsyncLocalStorage::None
-                                };
-                                frame_locals.push((binding.name.clone(), resolved, storage));
-                            }
-                        }
-                    }
-                }
-                if let StmtKind::For { init, .. } = stmt.kind() {
-                    if let StmtKind::VarDecl {
-                        name, ty, value, ..
-                    } = init.kind()
-                    {
-                        let resolved = self.resolve_binding_type(ty, value.as_ref())?;
-                        if !resolved.is_copy() {
-                            return Err(format!(
-                                "error: async for initializer `{name}` of type `{resolved}` requires owned frame storage"
-                            ));
-                        }
-                        if !frame_locals
-                            .iter()
-                            .any(|(local_name, _, _)| local_name == name)
-                        {
-                            frame_locals.push((name.clone(), resolved, AsyncLocalStorage::None));
-                        }
-                    }
-                }
-                if let StmtKind::ForOf { name, iterable, .. } = stmt.kind() {
-                    let element_type = self
-                        .expr_type_hint(iterable)
-                        .or_else(|| {
-                            let ExprKind::Ident(iterable_name) = iterable.kind() else {
-                                return None;
-                            };
-                            frame_locals
-                                .iter()
-                                .find(|(local_name, _, _)| local_name == iterable_name)
-                                .map(|(_, ty, _)| ty.clone())
-                        })
-                        .and_then(|ty| match transparent_codegen_type(&ty) {
-                            Type::Array(element) if element.is_copy() => {
-                                Some(self.resolve_type(element))
-                            }
-                            _ => None,
-                        })
-                        .ok_or_else(|| {
-                            format!(
-                                "error: async for...of binding `{name}` requires a Copy array element"
-                            )
-                        })?;
-                    if !frame_locals
-                        .iter()
-                        .any(|(local_name, _, _)| local_name == name)
-                    {
-                        frame_locals.push((name.clone(), element_type, AsyncLocalStorage::None));
-                    }
-                }
-            }
-        }
+        self.collect_async_frame_locals(body, last_suspending_outer, &mut frame_locals)?;
         for site in &await_sites {
             if let AsyncAwaitKind::FinallyCompletion {
                 mode_storage,
@@ -2783,394 +2538,33 @@ impl<'ctx> Codegen<'ctx> {
                 self.context.struct_type(&fields, false)
             });
         if let Some(frame_type) = frame_type {
-            let frame = poll.get_nth_param(0).unwrap().into_pointer_value();
-            for (index, parameter) in frame_params.iter().enumerate() {
-                let slot = self
-                    .builder
-                    .build_struct_gep(
-                        frame_type,
-                        frame,
-                        (index + 2) as u32,
-                        &format!("async.frame.param.{}", parameter.storage_name),
-                    )
-                    .unwrap();
-                self.bind_async_frame_parameter(parameter, slot)?;
-            }
-            let mut frame_slots = HashMap::new();
-            for (index, (local_name, local_type, _)) in frame_locals.iter().enumerate() {
-                let slot = self
-                    .builder
-                    .build_struct_gep(
-                        frame_type,
-                        frame,
-                        (index + frame_params.len() + 2) as u32,
-                        &format!("async.frame.local.{local_name}"),
-                    )
-                    .unwrap();
-                frame_slots.insert(local_name.clone(), (slot, local_type.clone()));
-            }
-            self.async_frame_slots.push(frame_slots);
-            let async_expression_slots = expression_temporaries
-                .iter()
-                .enumerate()
-                .map(|(index, (span, _))| {
-                    let slot = self
-                        .builder
-                        .build_struct_gep(
-                            frame_type,
-                            frame,
-                            (index + frame_params.len() + frame_locals.len() + 2) as u32,
-                            "async.frame.await.value",
-                        )
-                        .unwrap();
-                    (*span, slot)
-                })
-                .collect::<HashMap<_, _>>();
-            let for_of_slot_base =
-                frame_params.len() + frame_locals.len() + expression_temporaries.len() + 2;
-            let async_for_of_slots = for_of_awaits
-                .iter()
-                .enumerate()
-                .map(|(offset, slot_key)| {
-                    let field = for_of_slot_base + offset * 3;
-                    let data = self
-                        .builder
-                        .build_struct_gep(frame_type, frame, field as u32, "async.for_of.data")
-                        .unwrap();
-                    let length = self
-                        .builder
-                        .build_struct_gep(
-                            frame_type,
-                            frame,
-                            (field + 1) as u32,
-                            "async.for_of.length",
-                        )
-                        .unwrap();
-                    let index = self
-                        .builder
-                        .build_struct_gep(
-                            frame_type,
-                            frame,
-                            (field + 2) as u32,
-                            "async.for_of.index",
-                        )
-                        .unwrap();
-                    (*slot_key, (data, length, index))
-                })
-                .collect::<HashMap<_, _>>();
-            let mut string_ownership = HashMap::new();
-            let mut ownership_index = frame_params.len()
-                + frame_locals.len()
-                + expression_temporaries.len()
-                + for_of_awaits.len() * 3
-                + 2;
-            for (local_name, _, storage) in &frame_locals {
-                if !matches!(storage, AsyncLocalStorage::TrackedString) {
-                    continue;
-                }
-                let slot = self
-                    .builder
-                    .build_struct_gep(
-                        frame_type,
-                        frame,
-                        ownership_index as u32,
-                        &format!("async.frame.local.{local_name}.owned"),
-                    )
-                    .unwrap();
-                string_ownership.insert(local_name.clone(), slot);
-                ownership_index += 1;
-            }
-            self.async_frame_string_ownership.push(string_ownership);
-            let mut string_array_ownership = HashMap::new();
-            for (local_name, _, storage) in &frame_locals {
-                if !matches!(storage, AsyncLocalStorage::TrackedStringArray) {
-                    continue;
-                }
-                let slot = self
-                    .builder
-                    .build_struct_gep(
-                        frame_type,
-                        frame,
-                        ownership_index as u32,
-                        &format!("async.frame.local.{local_name}.array.ownership"),
-                    )
-                    .unwrap();
-                string_array_ownership.insert(local_name.clone(), slot);
-                ownership_index += 1;
-            }
-            self.async_frame_string_array_ownership
-                .push(string_array_ownership);
-            let mut owned_initialization = HashMap::new();
-            for (local_name, _, storage) in &frame_locals {
-                if !matches!(storage, AsyncLocalStorage::OwnedValue) {
-                    continue;
-                }
-                let slot = self
-                    .builder
-                    .build_struct_gep(
-                        frame_type,
-                        frame,
-                        ownership_index as u32,
-                        &format!("async.frame.local.{local_name}.initialized"),
-                    )
-                    .unwrap();
-                owned_initialization.insert(local_name.clone(), slot);
-                ownership_index += 1;
-            }
-            self.async_frame_owned_initialization
-                .push(owned_initialization);
-            self.async_frame_tracked_copy_arrays.push(
-                frame_locals
-                    .iter()
-                    .filter(|(_, _, storage)| {
-                        matches!(storage, AsyncLocalStorage::TrackedCopyArray)
-                    })
-                    .map(|(name, _, _)| name.clone())
-                    .collect(),
-            );
-            self.async_frame_owned_values.push(
-                frame_locals
-                    .iter()
-                    .filter(|(_, _, storage)| matches!(storage, AsyncLocalStorage::OwnedValue))
-                    .map(|(name, _, _)| name.clone())
-                    .collect(),
-            );
-            self.async_frame_local_storage.push(
-                frame_locals
-                    .iter()
-                    .map(|(name, _, storage)| (name.clone(), *storage))
-                    .collect(),
-            );
-            let state_pointer = self
-                .builder
-                .build_struct_gep(frame_type, frame, 0, "async.frame.state")
-                .unwrap();
-            let state = self
-                .builder
-                .build_load(
-                    self.context.i32_type(),
-                    state_pointer,
-                    "async.frame.state.load",
-                )
-                .unwrap()
-                .into_int_value();
-            let segments: Vec<_> = (0..=await_sites.len())
-                .map(|index| {
-                    self.context
-                        .append_basic_block(poll, &format!("async.state.{index}"))
-                })
-                .collect();
-            let mut catch_resume_blocks = Vec::new();
-            for group in &catch_await_groups {
-                for index in 0..group.sites.len() {
-                    catch_resume_blocks.push(self.context.append_basic_block(
-                        poll,
-                        &format!("async.catch.{}.state.{index}", group.outer_index),
-                    ));
-                }
-            }
-            let mut finally_resume_blocks = Vec::new();
-            for group in &finally_await_groups {
-                for index in 0..group.sites.len() {
-                    finally_resume_blocks.push(self.context.append_basic_block(
-                        poll,
-                        &format!("async.finally.{}.state.{index}", group.outer_index),
-                    ));
-                }
-            }
-            let resumable_count =
-                await_sites.len() + catch_resume_blocks.len() + finally_resume_blocks.len();
-            let outward_routes = self.assign_async_throw_outward_states(poll, resumable_count + 1);
-            let outward_blocks = outward_routes
-                .iter()
-                .map(|_| self.context.append_basic_block(poll, "async.throw.outward"))
-                .collect::<Vec<_>>();
-            let dispatch_count = resumable_count + outward_routes.len();
-            if dispatch_count == 0 {
-                self.builder
-                    .build_unconditional_branch(segments[0])
-                    .unwrap();
-            }
-            for next_state in 1..=dispatch_count {
-                let matches_state = self
-                    .builder
-                    .build_int_compare(
-                        inkwell::IntPredicate::EQ,
-                        state,
-                        self.context.i32_type().const_int(next_state as u64, false),
-                        &format!("async.is_state.{next_state}"),
-                    )
-                    .unwrap();
-                let destination = if next_state <= await_sites.len() {
-                    segments[next_state]
-                } else if next_state <= await_sites.len() + catch_resume_blocks.len() {
-                    catch_resume_blocks[next_state - await_sites.len() - 1]
-                } else if next_state <= resumable_count {
-                    finally_resume_blocks
-                        [next_state - await_sites.len() - catch_resume_blocks.len() - 1]
-                } else {
-                    outward_blocks[next_state - resumable_count - 1]
-                };
-                let fallback = if next_state == dispatch_count {
-                    segments[0]
-                } else {
-                    self.context
-                        .append_basic_block(poll, &format!("async.dispatch.{next_state}"))
-                };
-                self.builder
-                    .build_conditional_branch(matches_state, destination, fallback)
-                    .unwrap();
-                if next_state != dispatch_count {
-                    self.builder.position_at_end(fallback);
-                }
-            }
-
-            let mut blocks = AsyncBlockRegistry::default();
-            for (site_index, site) in await_sites.iter().enumerate() {
-                let guarded = match &site.kind {
-                    AsyncAwaitKind::WhileCondition {
-                        condition: Some(condition),
-                        ..
-                    }
-                    | AsyncAwaitKind::DoWhileCondition {
-                        condition: Some(condition),
-                        ..
-                    }
-                    | AsyncAwaitKind::ForCondition {
-                        condition: Some(condition),
-                        ..
-                    } => condition.guard.is_some(),
-                    _ => false,
-                };
-                if guarded {
-                    blocks.expression_guard_blocks.insert(
-                        site_index,
-                        self.context
-                            .append_basic_block(poll, "async.loop.guard.after"),
-                    );
-                }
-            }
-            for (segment_index, segment) in segments.iter().enumerate() {
-                self.builder.position_at_end(*segment);
-                if segment_index == 0 {
-                    let collects_parameter_issues =
-                        params.iter().any(|param| !param.decorators.is_empty());
-                    if collects_parameter_issues {
-                        self.emit_validation_issues_begin();
-                    }
-                    for param in params {
-                        let ParamPattern::Name(param_name) = &param.pattern else {
-                            continue;
-                        };
-                        if param.decorators.is_empty() {
-                            continue;
-                        }
-                        let (slot, storage_type) = self.load_var(param_name).ok_or_else(|| {
-                            format!("internal: async parameter `{param_name}` is missing")
-                        })?;
-                        let value = self
-                            .builder
-                            .build_load(self.llvm_type(&storage_type), slot, param_name)
-                            .unwrap();
-                        self.emit_parameter_validator_call(
-                            name,
-                            param_name,
-                            value,
-                            &storage_type,
-                            &param.decorators,
-                        )?;
-                    }
-                    if collects_parameter_issues {
-                        self.emit_validation_issues_finish();
-                    }
-                }
-                if segment_index > 0
-                    && matches!(
-                        self.emit_async_resume_segment(
-                            segment_index,
-                            &await_sites,
-                            &catch_await_groups,
-                            &finally_await_groups,
-                            &catch_resume_blocks,
-                            &mut blocks,
-                            poll,
-                            frame_type,
-                            frame,
-                            state_pointer,
-                            async_result,
-                            &payload_type,
-                            &async_expression_slots,
-                            &async_for_of_slots,
-                        )?,
-                        AsyncSegmentFlow::SkipRest
-                    )
-                {
-                    continue;
-                }
-
-                self.emit_async_segment_body(
-                    segment_index,
-                    body,
-                    &await_sites,
-                    &catch_await_groups,
-                    &finally_await_groups,
-                    &mut blocks,
-                    poll,
-                    frame_type,
-                    frame,
-                    state_pointer,
-                    &async_expression_slots,
-                    &async_for_of_slots,
-                )?;
-            }
-            if (!catch_await_groups.is_empty() || !finally_await_groups.is_empty())
-                && !self.current_block_terminated()
-            {
-                self.emit_owned_closure_cleanups(None)?;
-                if matches!(payload_type, Type::Void) {
-                    self.emit_async_void_ready(async_result);
-                } else {
-                    self.builder.build_unreachable().unwrap();
-                }
-            }
-            self.emit_async_catch_resume(
-                &await_sites,
-                &catch_await_groups,
-                &finally_await_groups,
-                &catch_resume_blocks,
-                &blocks,
+            let AsyncFrameStorage {
+                frame,
+                async_expression_slots,
+                async_for_of_slots,
+            } = self.bind_async_frame_storage(
+                poll,
+                frame_type,
+                &frame_params,
+                &frame_locals,
+                &expression_temporaries,
+                &for_of_awaits,
+            )?;
+            self.emit_async_state_machine(AsyncStateMachine {
+                name,
+                params,
+                body,
+                payload_type: &payload_type,
+                await_sites: &await_sites,
+                catch_await_groups: &catch_await_groups,
+                finally_await_groups: &finally_await_groups,
                 poll,
                 frame_type,
                 frame,
-                state_pointer,
                 async_result,
-            )?;
-            self.emit_async_finally_resume(
-                &await_sites,
-                &catch_await_groups,
-                &finally_await_groups,
-                &catch_resume_blocks,
-                &finally_resume_blocks,
-                &blocks,
-                poll,
-                frame_type,
-                frame,
-                state_pointer,
-                async_result,
-            )?;
-            self.emit_async_throw_outward_routes(
-                &outward_routes,
-                &outward_blocks,
-                &await_sites,
-                &catch_await_groups,
-                &finally_await_groups,
-                &blocks,
-                poll,
-                frame_type,
-                frame,
-                state_pointer,
-                async_result,
-            )?;
+                async_expression_slots: &async_expression_slots,
+                async_for_of_slots: &async_for_of_slots,
+            })?;
         } else {
             self.async_frame_slots.push(HashMap::new());
             self.async_frame_string_ownership.push(HashMap::new());
@@ -3203,147 +2597,17 @@ impl<'ctx> Codegen<'ctx> {
         self.return_types.pop();
         self.pop_throw_frame();
         self.pop_scope();
-        let guarded = guards_throws
-            .then(|| self.end_async_throw_regions())
-            .flatten();
-        let task_poll = match (guarded, frame_type) {
-            (Some(guarded), Some(frame_type)) => {
-                self.emit_async_guarded_poll(name, poll, frame_type, &guarded)?
-            }
-            _ => poll,
-        };
-
-        let function = *self
-            .fns
-            .get(name)
-            .ok_or_else(|| format!("internal: async function `{name}` was not forward-declared"))?;
-        let entry = self
-            .main_continuation(function)
-            .filter(|_| name == "main")
-            .filter(|block| block.get_terminator().is_none())
-            .unwrap_or_else(|| self.context.append_basic_block(function, "entry"));
-        self.builder.position_at_end(entry);
-        if name == "main" {
-            self.emit_env_startup()?;
-        }
-        let pending = self.declare_libc_fn("tyrus_promise_pending", &[], Some(pointer.into()));
-        let promise = self
-            .builder
-            .build_call(pending, &[], "async.main.promise")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_pointer_value();
-        let task_new = self.declare_libc_fn(
-            "tyrus_async_task_new",
-            &[
-                pointer.into(),
-                pointer.into(),
-                pointer.into(),
-                pointer.into(),
-            ],
-            Some(pointer.into()),
-        );
-        let frame = if let Some(frame_type) = frame_type {
-            let (calloc, nmemb, size) = self.declare_calloc(
-                self.context.i64_type().const_int(1, false),
-                frame_type.size_of().unwrap(),
-            );
-            let frame = self
-                .builder
-                .build_call(calloc, &[nmemb.into(), size.into()], "async.frame")
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_pointer_value();
-            let state_pointer = self
-                .builder
-                .build_struct_gep(frame_type, frame, 0, "async.frame.state")
-                .unwrap();
-            self.builder
-                .build_store(state_pointer, self.context.i32_type().const_zero())
-                .unwrap();
-            for (index, parameter) in frame_params.iter().enumerate() {
-                let slot = self
-                    .builder
-                    .build_struct_gep(
-                        frame_type,
-                        frame,
-                        (index + 2) as u32,
-                        "async.frame.param.store",
-                    )
-                    .unwrap();
-                let value = function.get_nth_param(index as u32).unwrap();
-                self.store_async_frame_parameter(function, parameter, slot, value)?;
-            }
-            frame
-        } else {
-            pointer.const_null()
-        };
-        let drop_frame = if let Some(frame_type) = frame_type {
-            let wrapper_block = self.builder.get_insert_block().unwrap();
-            let drop = self.emit_async_frame_drop(
-                name,
-                frame_type,
-                &frame_params,
-                &frame_locals,
-                &expression_temporaries,
-                for_of_awaits.len() * 3,
-            );
-            self.builder.position_at_end(wrapper_block);
-            drop.as_global_value().as_pointer_value()
-        } else {
-            pointer.const_null()
-        };
-        let task = self
-            .builder
-            .build_call(
-                task_new,
-                &[
-                    task_poll.as_global_value().as_pointer_value().into(),
-                    drop_frame.into(),
-                    frame.into(),
-                    promise.into(),
-                ],
-                "async.main.task",
-            )
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_pointer_value();
-        let schedule = self.declare_libc_fn("tyrus_async_task_schedule", &[pointer.into()], None);
-        self.builder
-            .build_call(schedule, &[task.into()], "")
-            .unwrap();
-        let block_on = self.declare_libc_fn(
-            "tyrus_async_block_on",
-            &[pointer.into()],
-            Some(self.context.i32_type().into()),
-        );
-        let task_free = self.declare_libc_fn("tyrus_async_task_free", &[pointer.into()], None);
-        self.builder
-            .build_call(task_free, &[task.into()], "")
-            .unwrap();
-        if name == "main" {
-            let status = self
-                .builder
-                .build_call(block_on, &[promise.into()], "async.main.status")
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap();
-            let promise_free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
-            self.builder
-                .build_call(promise_free, &[promise.into()], "")
-                .unwrap();
-            self.emit_runtime_shutdown();
-            self.builder.build_return(Some(&status)).unwrap();
-        } else {
-            self.builder.build_return(Some(&promise)).unwrap();
-        }
+        self.emit_async_task_wrapper(AsyncTaskWrapper {
+            name,
+            guards_throws,
+            poll,
+            frame_type,
+            pointer,
+            frame_params: &frame_params,
+            frame_locals: &frame_locals,
+            expression_temporaries: &expression_temporaries,
+            for_of_await_count: for_of_awaits.len(),
+        })?;
         Ok(())
     }
 

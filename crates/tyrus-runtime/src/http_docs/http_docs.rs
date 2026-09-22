@@ -57,7 +57,7 @@ fn example_for(schema: &Value, schemas: &Map<String, Value>, depth: usize) -> Op
             let text = match schema.get("format").and_then(Value::as_str) {
                 Some("binary") => return None,
                 Some("email") => "user@example.com".to_string(),
-                Some("uri") | Some("url") => "https://example.com".to_string(),
+                Some("uri" | "url") => "https://example.com".to_string(),
                 Some("uuid") => "00000000-0000-4000-8000-000000000000".to_string(),
                 Some("ipv4") => "192.0.2.1".to_string(),
                 Some("ipv6") => "2001:db8::1".to_string(),

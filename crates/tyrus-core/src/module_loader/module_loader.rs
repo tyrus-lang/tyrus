@@ -1622,7 +1622,7 @@ impl Renamer {
                 self.rename_expr(count);
             }
             ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-                self.rename_expr(object)
+                self.rename_expr(object);
             }
             ExprKind::IndexAccess { object, index } => {
                 self.rename_expr(object);

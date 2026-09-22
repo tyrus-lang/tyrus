@@ -171,7 +171,7 @@ fn http_route_body_limit(fields: &[(String, Expr)]) -> i64 {
     }
 }
 
-fn http_route_rate_limit<'a>(fields: &'a [(String, Expr)]) -> Option<HttpRouteRateLimit<'a>> {
+fn http_route_rate_limit(fields: &[(String, Expr)]) -> Option<HttpRouteRateLimit<'_>> {
     let (
         _,
         Expr {
@@ -1364,7 +1364,7 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let fields: &[(String, Expr)] = match args.first().map(|options| options.kind()) {
+        let fields: &[(String, Expr)] = match args.first().map(tyrus_core::ast::Expr::kind) {
             Some(ExprKind::ObjectLit(fields)) => fields,
             Some(_) => return Err("error: `docs` options must be an object literal".to_string()),
             None => &[],
@@ -1389,16 +1389,17 @@ impl<'ctx> Codegen<'ctx> {
             };
             strings.push(value);
         }
-        let pre_handler_names: Vec<&str> = match field("preHandler").map(|value| value.kind()) {
-            Some(ExprKind::ArrayLit(handlers)) => handlers
-                .iter()
-                .filter_map(|handler| match handler.kind() {
-                    ExprKind::Ident(name) => Some(name.as_str()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        let pre_handler_names: Vec<&str> =
+            match field("preHandler").map(tyrus_core::ast::Expr::kind) {
+                Some(ExprKind::ArrayLit(handlers)) => handlers
+                    .iter()
+                    .filter_map(|handler| match handler.kind() {
+                        ExprKind::Ident(name) => Some(name.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
         let (pre_handlers, pre_handlers_len) =
             self.emit_http_pre_handler_table(&pre_handler_names)?;
         let auth = match field("auth").and_then(tyrus_core::openapi::docs_auth_description) {
@@ -1652,7 +1653,7 @@ impl<'ctx> Codegen<'ctx> {
         let current_function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .expect("HTTP validation response emitted outside function");
         let invalid_bb = self
             .context
@@ -1743,7 +1744,7 @@ impl<'ctx> Codegen<'ctx> {
             .declared_fields_with_index(request_ty)
             .ok_or_else(|| "error: declarative HTTP request must be an object type".to_string())?;
         let mut result = self.llvm_type(request_ty).into_struct_type().get_undef();
-        for (index, field) in fields.iter() {
+        for (index, field) in &fields {
             let Type::Named(schema) = &field.ty else {
                 let value = self.emit_http_shapeless_body(&field.ty, raw_request)?;
                 result = self
@@ -1906,7 +1907,7 @@ impl<'ctx> Codegen<'ctx> {
         let current_function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: native operation outside function")?;
         let error_block = self
             .context
@@ -1959,7 +1960,7 @@ impl<'ctx> Codegen<'ctx> {
         let current_function = self
             .builder
             .get_insert_block()
-            .and_then(|block| block.get_parent())
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
             .ok_or("internal: HTTP status check outside function")?;
         let failed_block = self
             .context

@@ -60,6 +60,8 @@ pub mod module_loader;
 pub mod native_handles;
 #[path = "net/net.rs"]
 pub mod net;
+#[path = "numeric_types/numeric_types.rs"]
+pub mod numeric_types;
 #[path = "openapi/openapi.rs"]
 pub mod openapi;
 #[path = "os/os.rs"]

@@ -270,7 +270,7 @@ mod tests {
         units: &[&str],
         resolve: impl FnMut(&str, &str) -> Option<String>,
     ) -> Transform {
-        let units: Vec<String> = units.iter().map(|s| s.to_string()).collect();
+        let units: Vec<String> = units.iter().map(std::string::ToString::to_string).collect();
         transform_units(&units, resolve)
     }
 

@@ -41,10 +41,10 @@ impl<'ctx> Codegen<'ctx> {
                 for (i, arm) in arms.iter().enumerate() {
                     let body_block = self
                         .context
-                        .append_basic_block(fn_val, &format!("match.arm.{}", i));
+                        .append_basic_block(fn_val, &format!("match.arm.{i}"));
                     let next_block = if i < arms.len() - 1 || default.is_some() {
                         self.context
-                            .append_basic_block(fn_val, &format!("match.next.{}", i))
+                            .append_basic_block(fn_val, &format!("match.next.{i}"))
                     } else {
                         end_block
                     };

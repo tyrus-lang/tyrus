@@ -180,7 +180,7 @@ unsafe fn fulfill_string(promise: *mut promise::TyrusPromise, value: String) {
     let string = crate::strings::alloc_string(&value);
     if string.is_null() {
         let error = LAST_CRYPTO_ERROR
-            .with(|slot| slot.take())
+            .with(std::cell::Cell::take)
             .unwrap_or(c"ERR_CRYPTO_ALLOCATION_FAILED");
         crate::tyrus_promise_reject_pending(
             promise,
@@ -804,7 +804,7 @@ fn start_argon2_hash(
             let _permit = permit;
             let mut salt_bytes = Zeroizing::new([0u8; ARGON2_SALT_LENGTH]);
             fill_system_random(&mut *salt_bytes)
-                .map_err(|_| "ERR_CRYPTO_RANDOM_FAILED".to_string())?;
+                .map_err(|()| "ERR_CRYPTO_RANDOM_FAILED".to_string())?;
             hash_argon2id_with_salt(
                 &password,
                 pepper.as_ref().map(|value| value.as_slice()),
@@ -838,7 +838,7 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_hash(
 ) -> *mut promise::TyrusPromise {
     let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
         Ok(password) => password,
-        Err(_) => {
+        Err(()) => {
             return tyrus_promise_reject(TyrusString::literal(
                 "ERR_CRYPTO_ARGON2_INVALID_PASSWORD",
             ));
@@ -880,7 +880,7 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_hash(
                 }
             };
         }
-    };
+    }
     start_argon2_hash(password, pepper, profile)
 }
 
@@ -948,7 +948,7 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_verify(
     };
     let password = match argon2_input(password_ptr, password_len, MAX_PASSWORD_BYTES) {
         Ok(password) => password,
-        Err(_) => {
+        Err(()) => {
             return tyrus_promise_reject(TyrusString::literal(
                 "ERR_CRYPTO_ARGON2_INVALID_PASSWORD",
             ));
@@ -966,7 +966,7 @@ pub unsafe extern "C" fn tyrus_crypto_argon2_verify(
                 }
             };
         }
-    };
+    }
     start_argon2_verify(hash, password, pepper)
 }
 
@@ -1126,7 +1126,7 @@ unsafe fn optional_ffi_string(value: *const TyrusString) -> Result<Option<String
     };
     cstr_to_string(value.borrow())
         .map(Some)
-        .map_err(|_| c"ERR_CRYPTO_JWT_INVALID_OPTION")
+        .map_err(|()| c"ERR_CRYPTO_JWT_INVALID_OPTION")
 }
 
 unsafe fn ffi_string_array(value: *const TyrusArray) -> Result<Vec<String>, &'static CStr> {
@@ -1139,7 +1139,7 @@ unsafe fn ffi_string_array(value: *const TyrusArray) -> Result<Vec<String>, &'st
     let stored = std::slice::from_raw_parts(value.data.cast::<TyrusString>(), value.length);
     stored
         .iter()
-        .map(|text| cstr_to_string(text.borrow()).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_OPTION"))
+        .map(|text| cstr_to_string(text.borrow()).map_err(|()| c"ERR_CRYPTO_JWT_INVALID_OPTION"))
         .collect()
 }
 
@@ -1993,7 +1993,7 @@ pub unsafe extern "C" fn tyrus_crypto_digest_stream_update(
         DigestStreamInner::Sha256(h) => h.update(data),
         DigestStreamInner::Sha384(h) => h.update(data),
         DigestStreamInner::Sha512(h) => h.update(data),
-    };
+    }
 }
 
 #[no_mangle]
@@ -2023,7 +2023,7 @@ pub unsafe extern "C" fn tyrus_crypto_digest_stream_reset(stream: *mut DigestStr
         DigestStreamInner::Sha256(h) => *h = sha2::Sha256::new(),
         DigestStreamInner::Sha384(h) => *h = sha2::Sha384::new(),
         DigestStreamInner::Sha512(h) => *h = sha2::Sha512::new(),
-    };
+    }
 }
 
 #[no_mangle]
