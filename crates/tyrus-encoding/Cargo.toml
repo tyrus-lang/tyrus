@@ -6,5 +6,5 @@ license.workspace = true
 repository.workspace = true
 description = "Pure canonical codecs shared by the Tyrus runtime: UTF-16, hexadecimal, Base64, Base32, and radix."
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+[lints]
+workspace = true

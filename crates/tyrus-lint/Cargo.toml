@@ -11,3 +11,6 @@ repository.workspace = true
 tyrus-core = { path = "../tyrus-core" }
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

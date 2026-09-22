@@ -19,5 +19,5 @@ serde_json.workspace = true
 
 rustc-hash.workspace = true
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+[lints]
+workspace = true

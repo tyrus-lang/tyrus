@@ -39,6 +39,12 @@ members = [
 exclude = ["editors/zed", "fuzz"]
 resolver = "2"
 
+[workspace.lints.clippy]
+too_many_lines = "warn"
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
@@ -162,3 +168,6 @@ tyrus-runtime = { path = "crates/tyrus-runtime" }
 
 [profile.release]
 opt-level = 3
+
+[lints]
+workspace = true

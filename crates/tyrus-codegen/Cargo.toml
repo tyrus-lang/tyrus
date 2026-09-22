@@ -20,3 +20,6 @@ rustc-hash.workspace = true
 
 [dev-dependencies]
 logos.workspace = true
+
+[lints]
+workspace = true

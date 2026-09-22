@@ -13,3 +13,6 @@ tyrus-lint = { path = "../tyrus-lint" }
 serde_json.workspace = true
 tokio.workspace = true
 tower-lsp.workspace = true
+
+[lints]
+workspace = true

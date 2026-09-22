@@ -35,5 +35,5 @@ serde_json.workspace = true
 jiff.workspace = true
 tyrus-temporal-data = { path = "../tyrus-temporal-data" }
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+[lints]
+workspace = true

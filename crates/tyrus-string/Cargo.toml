@@ -6,8 +6,8 @@ license.workspace = true
 repository.workspace = true
 description = "The native representation of a Tyrus string: an unterminated UTF-8 buffer delimited by the lengths the value carries."
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
-
 [dependencies]
 tyrus-validators = { path = "../tyrus-validators" }
+
+[lints]
+workspace = true
