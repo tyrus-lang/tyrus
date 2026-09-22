@@ -999,6 +999,7 @@ impl Parser {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     fn parse_item(&mut self) -> Result<Item, String> {
         let __stmt_start = self.start_span();
         if matches!(self.peek(), Some(Token::Type)) {

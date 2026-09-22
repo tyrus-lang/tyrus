@@ -1072,6 +1072,7 @@ impl BorrowChecker {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn check_stmt_inner(&mut self, stmt: &Stmt) {
         match stmt.kind() {
             StmtKind::VarDecl {
@@ -1575,6 +1576,7 @@ impl BorrowChecker {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn check_expr_read(&mut self, expr: &Expr) {
         match expr.kind() {
             ExprKind::ObjectLit(fields) => {

@@ -667,6 +667,7 @@ impl Printer {
         self.push("}");
     }
 
+    #[allow(clippy::too_many_lines)]
     fn print_type(&mut self, ty: &Type) {
         match ty {
             Type::Infer => {}

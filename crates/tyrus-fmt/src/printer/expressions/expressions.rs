@@ -1,6 +1,7 @@
 use super::*;
 
 impl Printer {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn print_expr(&mut self, expr: &Expr) {
         match expr.kind() {
             ExprKind::StrLit(s) => self.print_str_lit(expr, s),

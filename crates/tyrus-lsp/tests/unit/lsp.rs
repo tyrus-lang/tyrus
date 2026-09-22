@@ -1640,6 +1640,7 @@ fn builds_relative_module_paths() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn exposes_native_module_signatures() {
     assert_eq!(
         native_import_type("tyrus:fs", "writeFileSync")

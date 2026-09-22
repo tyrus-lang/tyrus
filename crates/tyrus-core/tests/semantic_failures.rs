@@ -172,6 +172,7 @@ fn let_can_be_deferred() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn rejects_semantically_invalid_programs() {
     let cases = [
         ("const value: i32 = \"text\";", "E0308"),

@@ -27,6 +27,7 @@ pub(crate) struct DiagnosticInputs<'a> {
 
 /// Turns one type checker diagnostic into the published one, narrowing the
 /// range and adding related labels and help per diagnostic code.
+#[allow(clippy::too_many_lines)]
 pub(crate) fn push_refined_diagnostic(
     diagnostic: crate::type_checker::CheckDiagnostic,
     diagnostics: &mut Vec<AnalysisDiagnostic>,

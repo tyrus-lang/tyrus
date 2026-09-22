@@ -16,6 +16,7 @@ impl Parser {
         Ok(stmts)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn parse_stmt(&mut self) -> Result<Stmt, String> {
         let __stmt_start = self.start_span();
         let __start = self.start_span();
@@ -561,6 +562,7 @@ impl Parser {
         result
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn parse_match_pattern_inner(&mut self) -> Result<MatchPattern, String> {
         match self.peek() {
             Some(Token::Ident(s)) if s == "_" => {

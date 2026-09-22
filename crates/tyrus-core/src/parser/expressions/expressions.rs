@@ -104,6 +104,7 @@ impl Parser {
         self.parse_postfix()
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn parse_primary(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
         match self.peek().cloned() {

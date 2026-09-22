@@ -1873,6 +1873,7 @@ impl TypeChecker {
         )))
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check_test_assertion_method(
         &mut self,
         method: &str,

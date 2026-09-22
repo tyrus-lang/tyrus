@@ -141,6 +141,7 @@ impl TypeChecker {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check_functional_array_method(
         &mut self,
         object: &Expr,

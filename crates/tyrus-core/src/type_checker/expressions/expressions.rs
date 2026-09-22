@@ -322,6 +322,7 @@ impl TypeChecker {
         result
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check_expr_kind(&mut self, expr: &Expr, expected: Option<&Type>) -> ValueType {
         if let Some(styled) = self.check_style_text(expr) {
             return styled;

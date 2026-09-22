@@ -730,6 +730,7 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn validate_statement(
         &self,
         statement: &Stmt,

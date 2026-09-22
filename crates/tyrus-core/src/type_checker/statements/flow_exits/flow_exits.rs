@@ -1,6 +1,7 @@
 use super::*;
 
 impl TypeChecker {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check_flow_exit_stmt(&mut self, statement: &Stmt) {
         match statement.kind() {
             StmtKind::Return(value) => {

@@ -53,6 +53,7 @@ impl Printer {
         self.push("}");
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn print_stmt(&mut self, stmt: &Stmt, top_level: bool) {
         match stmt.kind() {
             StmtKind::VarDecl {

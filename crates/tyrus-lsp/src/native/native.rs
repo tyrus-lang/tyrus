@@ -2,6 +2,7 @@ use super::*;
 use tyrus_core::ast::{expr_display, lit_display, ExprKind};
 use tyrus_core::doc_comments::DocComment;
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
     if module == "tyrus:crypto"
         || module == "tyrus:encoding"
@@ -616,6 +617,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static str> {
     match (module, name) {
         ("tyrus:fs", "readFileSync") => Some("(path: string, encoding: string) => string"),
@@ -2152,6 +2154,7 @@ pub(super) fn interface_hover_markdown(
     sections.join("\n\n")
 }
 
+#[allow(clippy::too_many_lines)]
 pub(super) fn native_exports() -> Vec<IndexedExport> {
     [
         ("tyrus:fs", "readFileSync"),

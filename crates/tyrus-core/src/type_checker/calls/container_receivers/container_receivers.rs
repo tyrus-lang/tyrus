@@ -1,6 +1,7 @@
 use super::*;
 
 impl TypeChecker {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check_container_receiver_method(
         &mut self,
         object: &Expr,

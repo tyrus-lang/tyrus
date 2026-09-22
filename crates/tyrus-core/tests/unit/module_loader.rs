@@ -1686,6 +1686,7 @@ fn the_golden_ratio_satisfies_its_own_definition() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn exposes_math_functions() {
     let functions = [
         (

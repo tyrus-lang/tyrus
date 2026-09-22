@@ -213,6 +213,7 @@ impl GenericDefs {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn resolve_apply(
         &self,
         name: &str,

@@ -1765,6 +1765,7 @@ impl TypeChecker {
         merge_http_reply_flow_paths(paths)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check_http_reply_method(
         &mut self,
         object_ty: &ValueType,

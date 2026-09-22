@@ -5,6 +5,7 @@ use tyrus_core::analysis::{analyze, DiagnosticSeverity};
 
 const SNAPSHOT: &str = "tests/snapshots/diagnostic-ranges.md";
 
+#[allow(clippy::too_many_lines)]
 fn cases() -> Vec<(&'static str, &'static str)> {
     vec![
         (

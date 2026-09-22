@@ -624,6 +624,10 @@ const RUST_FILE_LINE_EXCEPTIONS: &[(&str, &str)] = &[
         "type checker core and dispatch",
     ),
     (
+        "crates/tyrus-core/src/type_checker/support/support.rs",
+        "type checker shared semantic support",
+    ),
+    (
         "crates/tyrus-core/tests/semantic_success.rs",
         "flat semantic test suite",
     ),

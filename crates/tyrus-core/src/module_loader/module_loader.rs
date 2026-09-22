@@ -640,6 +640,7 @@ impl ModuleLoader<'_> {
         self.resolve_module(&dependency, false)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn resolve_module(
         &mut self,
         path: &Path,

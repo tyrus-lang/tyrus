@@ -413,6 +413,7 @@ pub fn analyze_parsed(
     analyze_parsed_program(source, tokens, program, context, Vec::new())
 }
 
+#[allow(clippy::too_many_lines)]
 fn analyze_parsed_program(
     source: &str,
     tokens: Vec<SpannedToken>,
@@ -1124,6 +1125,7 @@ impl<'a> NodeSpanCollector<'a> {
         range
     }
 
+    #[allow(clippy::too_many_lines)]
     fn expression(&mut self, expr: &Expr) -> Range<usize> {
         let mut start = self.current_start();
         match expr.kind() {
