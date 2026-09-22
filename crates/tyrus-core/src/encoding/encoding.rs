@@ -1,7 +1,7 @@
 use crate::ast::{Expr, ExprKind, Field, Type};
+use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
 use crate::span::Span;
-use std::collections::HashMap;
 
 pub const UTF8_ENCODE_TARGET: &str = "__tyrus_encoding_utf8_encode";
 pub const UTF8_DECODE_TARGET: &str = "__tyrus_encoding_utf8_decode";
@@ -326,7 +326,7 @@ pub fn encoding_namespace_interface_fields() -> Vec<(String, Vec<Field>)> {
 }
 
 pub(crate) fn encoding_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
+    [
         (
             "EncodingError".to_string(),
             ExportInfo {
@@ -423,5 +423,7 @@ pub(crate) fn encoding_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }

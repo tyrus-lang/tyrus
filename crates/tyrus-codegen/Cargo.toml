@@ -16,6 +16,7 @@ libc = "0.2"
 llvm-sys = "221.0.1"
 tyrus-core = { path = "../tyrus-core" }
 tyrus-decimal = { path = "../tyrus-decimal" }
+rustc-hash.workspace = true
 
 [dev-dependencies]
 logos.workspace = true

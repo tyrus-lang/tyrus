@@ -21,19 +21,23 @@ fn fs_error_codes(body: &str) -> Vec<&'static str> {
     );
     let tokens = tyrus_core::lexer::lex(&source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
-    let imports: std::collections::HashMap<String, tyrus_core::ast::Type> =
-        std::collections::HashMap::new();
+    let imports: tyrus_core::collections::HashMap<String, tyrus_core::ast::Type> =
+        tyrus_core::collections::HashMap::default();
     let mut checker = TypeChecker::new();
-    checker.set_import_targets(std::collections::HashMap::from([
-        (
-            "readFileSync".to_string(),
-            "__tyrus_fs_readFileSync".to_string(),
-        ),
-        (
-            "writeFileSync".to_string(),
-            "__tyrus_fs_writeFileSync".to_string(),
-        ),
-    ]));
+    checker.set_import_targets(
+        [
+            (
+                "readFileSync".to_string(),
+                "__tyrus_fs_readFileSync".to_string(),
+            ),
+            (
+                "writeFileSync".to_string(),
+                "__tyrus_fs_writeFileSync".to_string(),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+    );
     let _ = imports;
     checker
         .check_program(&program)
@@ -49,7 +53,7 @@ fn cli_error_codes(body: &str) -> Vec<&'static str> {
     );
     let tokens = tyrus_core::lexer::lex(&source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
-    let mut imports: std::collections::HashMap<String, tyrus_core::ast::Type> =
+    let mut imports: tyrus_core::collections::HashMap<String, tyrus_core::ast::Type> =
         tyrus_core::cli::prompt_builtins()
             .iter()
             .map(|builtin| {
@@ -945,7 +949,7 @@ fn style_text_error_codes(body: &str) -> Vec<&'static str> {
     let source = format!("import {{ styleText }} from \"tyrus:utils\";\n{body}");
     let tokens = tyrus_core::lexer::lex(&source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
-    let mut imports = std::collections::HashMap::new();
+    let mut imports = tyrus_core::collections::HashMap::default();
     imports.insert(
         "styleText".to_string(),
         tyrus_core::ast::Type::Named("__StyleText".to_string()),
@@ -962,7 +966,7 @@ fn figlet_error_codes(body: &str) -> Vec<&'static str> {
     let source = format!("import {{ figlet }} from \"tyrus:utils\";\n{body}");
     let tokens = tyrus_core::lexer::lex(&source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
-    let mut imports = std::collections::HashMap::new();
+    let mut imports = tyrus_core::collections::HashMap::default();
     imports.insert(
         "figlet".to_string(),
         tyrus_core::ast::Type::Named("__Figlet".to_string()),
@@ -2231,20 +2235,25 @@ fn test_module_errors(source: &str) -> Vec<TestModuleError> {
         .unwrap()
         .parse_program()
         .unwrap();
-    let imports: std::collections::HashMap<String, tyrus_core::ast::Type> =
-        std::collections::HashMap::from([
-            ("describe".to_string(), describe_type()),
-            ("test".to_string(), test_type()),
-            ("it".to_string(), test_type()),
-            ("expect".to_string(), expect_type()),
-        ]);
+    let imports: tyrus_core::collections::HashMap<String, tyrus_core::ast::Type> = [
+        ("describe".to_string(), describe_type()),
+        ("test".to_string(), test_type()),
+        ("it".to_string(), test_type()),
+        ("expect".to_string(), expect_type()),
+    ]
+    .into_iter()
+    .collect();
     let mut checker = TypeChecker::new();
-    checker.set_import_targets(std::collections::HashMap::from([
-        ("describe".to_string(), DESCRIBE_TARGET.to_string()),
-        ("test".to_string(), TEST_TARGET.to_string()),
-        ("it".to_string(), IT_TARGET.to_string()),
-        ("expect".to_string(), EXPECT_TARGET.to_string()),
-    ]));
+    checker.set_import_targets(
+        [
+            ("describe".to_string(), DESCRIBE_TARGET.to_string()),
+            ("test".to_string(), TEST_TARGET.to_string()),
+            ("it".to_string(), IT_TARGET.to_string()),
+            ("expect".to_string(), EXPECT_TARGET.to_string()),
+        ]
+        .into_iter()
+        .collect(),
+    );
     checker
         .check_program_with_imports(&program, &imports)
         .into_iter()
@@ -2695,8 +2704,9 @@ fn native_unknown_parameters_still_accept_composite_values() {
         "import { expect } from \"tyrus:test\";\nconst main = (): void => { expect([1, 2]); };";
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
-    let imports =
-        std::collections::HashMap::from([("expect".to_string(), tyrus_core::test::expect_type())]);
+    let imports = [("expect".to_string(), tyrus_core::test::expect_type())]
+        .into_iter()
+        .collect();
     let codes = TypeChecker::new()
         .check_program_with_imports(&program, &imports)
         .into_iter()

@@ -150,7 +150,7 @@ impl TypeChecker {
                     }
                 })
                 .collect::<Vec<_>>();
-            let mut substitutions = HashMap::new();
+            let mut substitutions = HashMap::default();
             for (parameter, explicit) in type_params.iter().zip(type_args) {
                 substitutions.insert(parameter.name.clone(), explicit.clone());
             }
@@ -1298,7 +1298,7 @@ impl TypeChecker {
                     Some(method),
                 );
             }
-            let mut substitutions = HashMap::new();
+            let mut substitutions = HashMap::default();
             for (parameter, explicit) in type_params.iter().zip(type_args) {
                 substitutions.insert(parameter.name.clone(), explicit.clone());
             }

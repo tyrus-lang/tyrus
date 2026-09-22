@@ -1677,8 +1677,8 @@ fn accepts_pipeline_to_console_log() {
     );
 }
 
-fn cli_imports() -> std::collections::HashMap<String, tyrus_core::ast::Type> {
-    let mut imports: std::collections::HashMap<String, tyrus_core::ast::Type> =
+fn cli_imports() -> tyrus_core::collections::HashMap<String, tyrus_core::ast::Type> {
+    let mut imports: tyrus_core::collections::HashMap<String, tyrus_core::ast::Type> =
         tyrus_core::cli::prompt_builtins()
             .iter()
             .map(|builtin| {
@@ -1783,7 +1783,7 @@ fn assert_well_typed_with_style_text(body: &str) {
     let source = format!("import {{ styleText }} from \"tyrus:utils\";\n{body}");
     let tokens = tyrus_core::lexer::lex(&source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
-    let mut imports = std::collections::HashMap::new();
+    let mut imports = tyrus_core::collections::HashMap::default();
     imports.insert(
         "styleText".to_string(),
         tyrus_core::ast::Type::Named("__StyleText".to_string()),
@@ -1800,7 +1800,7 @@ fn assert_well_typed_with_figlet(body: &str) {
     let source = format!("import {{ figlet }} from \"tyrus:utils\";\n{body}");
     let tokens = tyrus_core::lexer::lex(&source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
-    let mut imports = std::collections::HashMap::new();
+    let mut imports = tyrus_core::collections::HashMap::default();
     imports.insert(
         "figlet".to_string(),
         tyrus_core::ast::Type::Named("__Figlet".to_string()),

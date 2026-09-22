@@ -1,6 +1,6 @@
 use crate::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
+use crate::collections::HashSet;
 use crate::type_checker::{CheckDiagnostic, CheckSeverity};
-use std::collections::HashSet;
 
 pub const USE_BEFORE_ASSIGN: &str = "E0381";
 
@@ -63,10 +63,10 @@ impl Analyzer {
     fn new() -> Self {
         Self {
             deferred: Vec::new(),
-            deferred_set: HashSet::new(),
-            excluded: HashSet::new(),
-            ever_assigned: HashSet::new(),
-            reported: HashSet::new(),
+            deferred_set: HashSet::default(),
+            excluded: HashSet::default(),
+            ever_assigned: HashSet::default(),
+            reported: HashSet::default(),
         }
     }
 
@@ -76,7 +76,7 @@ impl Analyzer {
                 collect_assigned_names(closure_body, &mut self.excluded);
             });
         }
-        let mut assigned = HashSet::new();
+        let mut assigned = HashSet::default();
         self.block(body, &mut assigned, out);
 
         for name in &self.deferred {

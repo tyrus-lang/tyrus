@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
+    [
         (
             "readFile".to_string(),
             ExportInfo {
@@ -675,11 +675,13 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }
 
 pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
+    [
         (
             "PI".to_string(),
             ExportInfo {
@@ -1715,5 +1717,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }

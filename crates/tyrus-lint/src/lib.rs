@@ -1,4 +1,3 @@
-use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 use tyrus_core::analysis::{
@@ -6,6 +5,7 @@ use tyrus_core::analysis::{
     DiagnosticSeverity, DocumentAnalysis, SymbolKind,
 };
 use tyrus_core::ast::{ExprKind, Field, Item, Program, StmtKind, Type};
+use tyrus_core::collections::{HashMap, HashSet};
 use tyrus_core::lexer::Token;
 use tyrus_core::parser::Parser;
 
@@ -142,7 +142,7 @@ fn analyze_file_source(
     source: &str,
     env_schema: Option<&tyrus_core::env::EnvSchema>,
 ) -> DocumentAnalysis {
-    analyze_file_source_inner(file, source, env_schema, &mut HashSet::new())
+    analyze_file_source_inner(file, source, env_schema, &mut HashSet::default())
 }
 
 fn analyze_file_source_inner(
@@ -170,11 +170,11 @@ fn analyze_file_source_inner(
             ..AnalyzeContext::default()
         },
     );
-    let mut import_types = HashMap::new();
-    let mut import_interfaces = HashMap::new();
-    let mut import_type_aliases = HashMap::new();
-    let mut import_enums = HashMap::new();
-    let mut reachable_interfaces = HashMap::new();
+    let mut import_types = HashMap::default();
+    let mut import_interfaces = HashMap::default();
+    let mut import_type_aliases = HashMap::default();
+    let mut import_enums = HashMap::default();
+    let mut reachable_interfaces = HashMap::default();
     let mut import_diagnostics = Vec::new();
 
     for import in analysis
@@ -405,7 +405,7 @@ fn add_local_import_info(
         target,
         target_program.as_ref(),
         imported,
-        &mut HashSet::new(),
+        &mut HashSet::default(),
     ) else {
         import_diagnostics.push(AnalysisDiagnostic {
             code: "E0432".to_string(),
@@ -502,7 +502,7 @@ fn add_local_import_info(
             .unwrap_or_else(|| ty.clone());
         let ty = target_program
             .as_ref()
-            .map(|program| expand_local_type(&declared_ty, program, &mut HashSet::new()))
+            .map(|program| expand_local_type(&declared_ty, program, &mut HashSet::default()))
             .unwrap_or(declared_ty);
         import_types.insert(local.to_string(), ty);
     }

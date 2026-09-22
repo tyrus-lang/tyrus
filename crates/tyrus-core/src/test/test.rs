@@ -1,6 +1,6 @@
 use crate::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, TemplatePart, Type};
+use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
-use std::collections::HashMap;
 
 pub const MODULE: &str = "tyrus:test";
 
@@ -538,7 +538,7 @@ fn export(target: &str, ty: Type) -> ExportInfo {
 }
 
 pub(crate) fn test_builtins() -> HashMap<String, ExportInfo> {
-    let mut builtins = HashMap::new();
+    let mut builtins = HashMap::default();
     builtins.insert(
         "describe".to_string(),
         export(DESCRIBE_TARGET, describe_type()),

@@ -4923,6 +4923,7 @@ dependencies = [
  "libc",
  "llvm-sys",
  "logos",
+ "rustc-hash",
  "tyrus-core",
  "tyrus-decimal",
 ]
@@ -4935,6 +4936,7 @@ dependencies = [
  "bytesize",
  "logos",
  "regex",
+ "rustc-hash",
  "serde",
  "serde_json",
  "tyrus-decimal",

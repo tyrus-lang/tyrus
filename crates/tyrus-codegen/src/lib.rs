@@ -15,9 +15,9 @@ use inkwell::values::{
     IntValue, PointerValue, StructValue,
 };
 use inkwell::IntPredicate;
-use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use tyrus_core::ast::*;
+use tyrus_core::collections::{HashMap, HashSet};
 use tyrus_core::env::EnvSchema;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

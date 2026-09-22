@@ -763,7 +763,7 @@ impl TypeChecker {
                     })
             }
             _ => {
-                let mut mutations = HashSet::new();
+                let mut mutations = HashSet::default();
                 walk_stmt_mutations(statement, &mut mutations);
                 !mutations.contains(name)
             }
@@ -1111,7 +1111,7 @@ impl TypeChecker {
                     })
             }
             _ => {
-                let mut mutations = HashSet::new();
+                let mut mutations = HashSet::default();
                 walk_stmt_mutations(statement, &mut mutations);
                 !mutations.contains(name)
             }
@@ -1123,7 +1123,7 @@ impl TypeChecker {
         expression: &Expr,
         name: &str,
     ) -> bool {
-        let mut mutations = HashSet::new();
+        let mut mutations = HashSet::default();
         walk_expr_mutations(expression, &mut mutations);
         !mutations.contains(name)
     }

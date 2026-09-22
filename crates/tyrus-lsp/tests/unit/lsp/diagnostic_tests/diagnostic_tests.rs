@@ -747,10 +747,10 @@ pub(super) fn env_file_missing_diagnostic_anchors_on_the_env_file_value() {
 
 #[test]
 pub(super) fn figlet_diagnostics_point_at_the_erroring_source() {
-    let mut import_types = std::collections::HashMap::new();
+    let mut import_types = tyrus_core::collections::HashMap::default();
     import_types.insert("figlet".to_string(), Type::Named("__Figlet".to_string()));
-    let empty_interfaces = std::collections::HashMap::new();
-    let empty_aliases = std::collections::HashMap::new();
+    let empty_interfaces = tyrus_core::collections::HashMap::default();
+    let empty_aliases = tyrus_core::collections::HashMap::default();
     let range_of = |source: &str, code: &str| -> String {
         let analysis = tyrus_core::analysis::analyze_with_imports(
             source,
@@ -789,13 +789,14 @@ pub(super) fn figlet_diagnostics_point_at_the_erroring_source() {
 
 #[test]
 pub(super) fn test_modifier_diagnostic_publishes_the_member_range_and_help_to_lsp() {
-    use std::collections::HashMap;
     use tyrus_core::analysis::{analyze_with_context, AnalyzeContext};
     use tyrus_core::test::{test_type, TEST_TARGET};
 
     let source = "import { test } from \"tyrus:test\";\n\ntest.wat(\"unknown\", () => {});\ntest(\"later\", () => {});\n";
-    let import_types = HashMap::from([("test".to_string(), test_type())]);
-    let import_targets = HashMap::from([("test".to_string(), TEST_TARGET.to_string())]);
+    let import_types = [("test".to_string(), test_type())].into_iter().collect();
+    let import_targets = [("test".to_string(), TEST_TARGET.to_string())]
+        .into_iter()
+        .collect();
     let analysis = analyze_with_context(
         source,
         AnalyzeContext {

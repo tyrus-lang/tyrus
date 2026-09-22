@@ -1,7 +1,7 @@
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
+use crate::collections::{HashMap, HashSet};
 use crate::span::Span;
-use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
     expr_display, resolve_enum, Expr, Field, FloatLiteral, Item, Param, Program, ResolvedEnum,
@@ -13,7 +13,7 @@ pub fn resolve_membership_decorator_constants(
     imported_enums: &HashMap<String, ResolvedEnum>,
 ) {
     let mut enums = imported_enums.clone();
-    let mut constants = HashMap::new();
+    let mut constants = HashMap::default();
     for item in &program.items {
         match item {
             Item::EnumDecl {
@@ -97,7 +97,7 @@ fn resolve_membership_decorators(
         let Some(argument) = decorator.args.first() else {
             continue;
         };
-        let mut resolving = HashSet::new();
+        let mut resolving = HashSet::default();
         if let Some(resolved) =
             resolve_membership_constant(argument, constants, enums, &mut resolving)
         {

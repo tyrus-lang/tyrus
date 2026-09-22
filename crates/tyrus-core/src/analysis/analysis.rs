@@ -5,12 +5,13 @@ use crate::ast::{
 };
 use crate::ast::{DeferKind, StmtKind};
 use crate::borrow_checker::BorrowChecker;
+use crate::collections::{HashMap, HashSet};
 use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComment};
 use crate::lexer::Token;
 use crate::parser::Parser;
 use crate::span::Span;
 use crate::type_checker::{CheckSeverity, TypeChecker};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -205,7 +206,7 @@ impl DocumentAnalysis {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct SpannedToken {
+pub struct SpannedToken {
     token: Token,
     range: Range<usize>,
 }
@@ -318,26 +319,9 @@ pub fn analyze_with_imports(
 }
 
 pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAnalysis {
-    let empty_types = HashMap::new();
-    let empty_interfaces = HashMap::new();
-    let empty_aliases = HashMap::new();
-    let empty_enums = HashMap::new();
-    let empty_throws = HashMap::new();
-    let import_types = context.import_types.unwrap_or(&empty_types);
-    let import_interfaces = context.import_interfaces.unwrap_or(&empty_interfaces);
-    let empty_behaviors = HashMap::new();
-    let import_behaviors = context.import_behaviors.unwrap_or(&empty_behaviors);
-    let import_type_aliases = context.import_type_aliases.unwrap_or(&empty_aliases);
-    let import_enums = context.import_enums.unwrap_or(&empty_enums);
-    let import_throws = context.import_throws.unwrap_or(&empty_throws);
-    let empty_reachable = HashMap::new();
-    let reachable_interfaces = context.reachable_interfaces.unwrap_or(&empty_reachable);
     let mut diagnostics = Vec::new();
-    let tokens = match crate::lexer::lex_spanned(source) {
-        Ok(tokens) => tokens
-            .into_iter()
-            .map(|(token, range)| SpannedToken { token, range })
-            .collect::<Vec<_>>(),
+    let (parser_tokens, parser_ranges) = match crate::lexer::lex_spanned(source) {
+        Ok(tokens) => tokens.into_iter().unzip(),
         Err(error) => {
             diagnostics.push(AnalysisDiagnostic {
                 code: "E0001".to_string(),
@@ -347,22 +331,18 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 related: Vec::new(),
                 help: Vec::new(),
             });
-            Vec::new()
+            (Vec::new(), Vec::new())
         }
     };
 
-    let parser_tokens = tokens.iter().map(|token| token.token.clone()).collect();
-    let parser_ranges = tokens.iter().map(|token| token.range.clone()).collect();
     let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);
-    let mut program = match parser.parse_program() {
+    let program = match parser.parse_program() {
         Ok(program) => program,
         Err(error) => {
-            let range = error.span.clone().unwrap_or_else(|| {
-                tokens
-                    .get(parser.position())
-                    .map(|token| token.range.clone())
-                    .unwrap_or(0..source.len().min(1))
-            });
+            let range = error
+                .span
+                .clone()
+                .unwrap_or_else(|| parser.position_range().unwrap_or(0..source.len().min(1)));
             diagnostics.push(AnalysisDiagnostic {
                 code: error.code.unwrap_or("E0002").to_string(),
                 range,
@@ -378,11 +358,88 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         }
     };
 
+    // The parser is done with the stream, so the tokens move out instead of
+    // being cloned; the passes below need the same tokens with their ranges.
+    let (parser_tokens, parser_ranges) = parser.into_tokens();
+    let tokens = parser_tokens
+        .into_iter()
+        .zip(parser_ranges)
+        .map(|(token, range)| SpannedToken { token, range })
+        .collect::<Vec<_>>();
+
+    analyze_parsed_program(source, tokens, program, context, diagnostics)
+}
+
+/// Lexes and parses `source` the way `analyze_with_context` does, for a caller
+/// that wants the pieces rather than the analysis. `ModuleLoader` uses it so a
+/// module is read once instead of once here and once in the loader.
+pub fn parse_for_analysis(source: &str) -> Result<(Vec<SpannedToken>, Program), ParseForAnalysis> {
+    let spanned = crate::lexer::lex_spanned(source).map_err(ParseForAnalysis::Lex)?;
+    let (parser_tokens, parser_ranges) = spanned.into_iter().unzip();
+    let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);
+    let program = match parser.parse_program() {
+        Ok(program) => program,
+        Err(error) => {
+            let range = error
+                .span
+                .clone()
+                .or_else(|| parser.position_range())
+                .unwrap_or(0..source.len().min(1));
+            return Err(ParseForAnalysis::Parse(Box::new(error), range));
+        }
+    };
+    let (parser_tokens, parser_ranges) = parser.into_tokens();
+    let tokens = parser_tokens
+        .into_iter()
+        .zip(parser_ranges)
+        .map(|(token, range)| SpannedToken { token, range })
+        .collect::<Vec<_>>();
+    Ok((tokens, program))
+}
+
+/// What `parse_for_analysis` could not do.
+pub enum ParseForAnalysis {
+    Lex(crate::lexer::LexError),
+    Parse(Box<crate::parser::ParseError>, Range<usize>),
+}
+
+/// The analysis itself, on a program that is already lexed and parsed.
+pub fn analyze_parsed(
+    source: &str,
+    tokens: Vec<SpannedToken>,
+    program: Program,
+    context: AnalyzeContext,
+) -> DocumentAnalysis {
+    analyze_parsed_program(source, tokens, program, context, Vec::new())
+}
+
+fn analyze_parsed_program(
+    source: &str,
+    tokens: Vec<SpannedToken>,
+    mut program: Program,
+    context: AnalyzeContext,
+    mut diagnostics: Vec<AnalysisDiagnostic>,
+) -> DocumentAnalysis {
+    let empty_types = HashMap::default();
+    let empty_interfaces = HashMap::default();
+    let empty_aliases = HashMap::default();
+    let empty_enums = HashMap::default();
+    let empty_throws = HashMap::default();
+    let import_types = context.import_types.unwrap_or(&empty_types);
+    let import_interfaces = context.import_interfaces.unwrap_or(&empty_interfaces);
+    let empty_behaviors = HashMap::default();
+    let import_behaviors = context.import_behaviors.unwrap_or(&empty_behaviors);
+    let import_type_aliases = context.import_type_aliases.unwrap_or(&empty_aliases);
+    let import_enums = context.import_enums.unwrap_or(&empty_enums);
+    let import_throws = context.import_throws.unwrap_or(&empty_throws);
+    let empty_reachable = HashMap::default();
+    let reachable_interfaces = context.reachable_interfaces.unwrap_or(&empty_reachable);
+
     crate::module_loader::desugar_namespace_imports(&mut program);
     let resolve_diagnostics =
         crate::type_resolve::normalize_program_with_imports(&mut program, import_type_aliases);
 
-    let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::new();
+    let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::default();
     let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
     let interface_fields = collect_interface_fields(&program);
     collect_program_prototypes(&program, &mut prototypes, &interface_fields);
@@ -396,8 +453,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         .collect::<HashSet<_>>();
     let doc_comments = extract_doc_comments(source);
     let mut symbols = Vec::new();
-    let mut declaration_tokens = HashSet::new();
-    let mut import_tokens = HashSet::new();
+    let mut declaration_tokens = HashSet::default();
+    let mut import_tokens = HashSet::default();
 
     collect_import_symbols(
         &program,
@@ -666,7 +723,10 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         }
     }));
 
-    let mut projected_program = program.clone();
+    // Nothing reads `program` after this point, so the constant folding is
+    // applied in place; copying the whole tree here was the single largest
+    // source of `Expr::clone` in the allocation profile.
+    let mut projected_program = program;
     crate::ctfe::apply_evaluations(&mut projected_program, &ctfe.evaluations);
     let mut checker = BorrowChecker::new();
     let mut interface_fields = crate::builtin_interfaces::builtin_interfaces();

@@ -10,6 +10,7 @@ use crate::async_types::{
     static_string_array_frame_literal,
 };
 use crate::borrow_checker::closure_capture_names;
+use crate::collections::{HashMap, HashSet};
 use crate::numeric_types::{
     integer_type_bounds, is_float_type, is_integer_type, is_unsigned_integer_type,
     numeric_constant_type,
@@ -21,7 +22,6 @@ use crate::validators::{
     validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
 };
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 #[path = "async_checks/async_checks.rs"]
@@ -377,19 +377,19 @@ impl TypeChecker {
     pub fn new() -> Self {
         let interfaces = crate::async_types::error_interfaces();
         Self {
-            exhaustive_matches: HashSet::new(),
+            exhaustive_matches: HashSet::default(),
             confined_closures: crate::escape_analysis::ConfinedClosures::default(),
             item_span: None,
             span_stack: Vec::new(),
-            scopes: vec![HashMap::new()],
-            constant_integers: vec![HashMap::new()],
-            narrowed_paths: vec![HashSet::new()],
-            declaration_depths: vec![HashMap::new()],
-            import_targets: HashMap::new(),
+            scopes: vec![HashMap::default()],
+            constant_integers: vec![HashMap::default()],
+            narrowed_paths: vec![HashSet::default()],
+            declaration_depths: vec![HashMap::default()],
+            import_targets: HashMap::default(),
             entry_point: false,
             pending_entry_point_return_check: None,
             unresolved_namespaces: Vec::new(),
-            validator_facts: vec![HashMap::new()],
+            validator_facts: vec![HashMap::default()],
             for_index_hint: None,
             diagnostics: Vec::new(),
             expected_return: None,
@@ -398,19 +398,19 @@ impl TypeChecker {
             contextual_parameters: Vec::new(),
             onfail_bindings: Vec::new(),
             interfaces,
-            data_interfaces: HashSet::new(),
-            reachable_only_types: HashSet::new(),
-            type_aliases: HashMap::new(),
+            data_interfaces: HashSet::default(),
+            reachable_only_types: HashSet::default(),
+            type_aliases: HashMap::default(),
             generic_defs: crate::type_resolve::GenericDefs::default(),
             type_param_constraints: Vec::new(),
             type_param_names: Vec::new(),
-            enums: HashMap::new(),
-            fn_param_metadata: HashMap::new(),
-            fn_body_metadata: HashMap::new(),
+            enums: HashMap::default(),
+            fn_param_metadata: HashMap::default(),
+            fn_body_metadata: HashMap::default(),
             extension_methods: Vec::new(),
-            behavior_targets: HashMap::new(),
-            fn_throws: HashMap::new(),
-            async_fns: std::collections::HashSet::new(),
+            behavior_targets: HashMap::default(),
+            fn_throws: HashMap::default(),
+            async_fns: std::collections::HashSet::default(),
             current_throws: Vec::new(),
             control_stack: Vec::new(),
             try_catch_type: Vec::new(),
@@ -427,9 +427,9 @@ impl TypeChecker {
             topic_stack: Vec::new(),
             async_depth: 0,
             async_function_stack: Vec::new(),
-            joined_handle_names: vec![HashMap::new()],
-            awaited_promise_names: vec![HashMap::new()],
-            mutex_guard_names: vec![HashSet::new()],
+            joined_handle_names: vec![HashMap::default()],
+            awaited_promise_names: vec![HashMap::default()],
+            mutex_guard_names: vec![HashSet::default()],
         }
     }
 
@@ -539,13 +539,13 @@ impl TypeChecker {
     }
 
     pub fn check_program(self, program: &Program) -> Vec<CheckDiagnostic> {
-        let types = HashMap::new();
-        let interfaces = HashMap::new();
-        let behaviors = HashMap::new();
-        let type_aliases = HashMap::new();
-        let enums = HashMap::new();
-        let throws = HashMap::new();
-        let reachable_interfaces = HashMap::new();
+        let types = HashMap::default();
+        let interfaces = HashMap::default();
+        let behaviors = HashMap::default();
+        let type_aliases = HashMap::default();
+        let enums = HashMap::default();
+        let throws = HashMap::default();
+        let reachable_interfaces = HashMap::default();
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
@@ -566,12 +566,12 @@ impl TypeChecker {
         program: &Program,
         imports: &HashMap<String, Type>,
     ) -> Vec<CheckDiagnostic> {
-        let interfaces = HashMap::new();
-        let behaviors = HashMap::new();
-        let type_aliases = HashMap::new();
-        let enums = HashMap::new();
-        let throws = HashMap::new();
-        let reachable_interfaces = HashMap::new();
+        let interfaces = HashMap::default();
+        let behaviors = HashMap::default();
+        let type_aliases = HashMap::default();
+        let enums = HashMap::default();
+        let throws = HashMap::default();
+        let reachable_interfaces = HashMap::default();
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
@@ -657,7 +657,7 @@ impl TypeChecker {
                 self.data_interfaces.insert(name.clone());
             }
         }
-        let mut behavior_targets: HashMap<String, Vec<Type>> = HashMap::new();
+        let mut behavior_targets: HashMap<String, Vec<Type>> = HashMap::default();
         for (name, behavior) in import_behaviors {
             self.interfaces.entry(name.clone()).or_default();
             behavior_targets.insert(name.clone(), behavior.targets.clone());
@@ -3640,7 +3640,7 @@ impl TypeChecker {
     }
 
     fn invalidate_loop_mutations(&mut self, body: &[Stmt]) {
-        let mut names = HashSet::new();
+        let mut names = HashSet::default();
         walk_block_mutations(body, &mut names);
         for name in names {
             self.invalidate_array_len(&name);
@@ -5026,14 +5026,14 @@ impl TypeChecker {
     }
 
     fn push_scope(&mut self) {
-        self.scopes.push(HashMap::new());
-        self.constant_integers.push(HashMap::new());
-        self.narrowed_paths.push(HashSet::new());
-        self.declaration_depths.push(HashMap::new());
-        self.validator_facts.push(HashMap::new());
-        self.joined_handle_names.push(HashMap::new());
-        self.awaited_promise_names.push(HashMap::new());
-        self.mutex_guard_names.push(HashSet::new());
+        self.scopes.push(HashMap::default());
+        self.constant_integers.push(HashMap::default());
+        self.narrowed_paths.push(HashSet::default());
+        self.declaration_depths.push(HashMap::default());
+        self.validator_facts.push(HashMap::default());
+        self.joined_handle_names.push(HashMap::default());
+        self.awaited_promise_names.push(HashMap::default());
+        self.mutex_guard_names.push(HashSet::default());
         self.finalizer_scopes.push(Vec::new());
     }
 

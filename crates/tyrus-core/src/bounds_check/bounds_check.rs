@@ -1,10 +1,10 @@
 use crate::ast::{
     AssignOp, BinOp, Expr, ExprKind, Item, MatchPattern, Param, Program, Stmt, StmtKind,
 };
+use crate::collections::{HashMap, HashSet};
 use crate::escape_analysis::Subject;
 use crate::escape_analysis::{child_expressions, expression_bodies, leaves_frame, nested_bodies};
 use crate::span::Span;
-use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Default, Clone)]
 pub struct CheckedIndexes {
@@ -39,7 +39,7 @@ pub fn analyze(program: &Program) -> CheckedIndexes {
                 analyze_body(body, &bound, &lengths, &mut checked);
             }
             Item::Stmt(stmt) => {
-                analyze_nested_bodies(stmt, &HashSet::new(), &globals, &mut checked);
+                analyze_nested_bodies(stmt, &HashSet::default(), &globals, &mut checked);
             }
             Item::InterfaceDecl { .. }
             | Item::BehaviorInterfaceDecl { .. }
@@ -56,7 +56,7 @@ pub fn analyze(program: &Program) -> CheckedIndexes {
 
 fn fixed_length_globals(program: &Program) -> HashMap<String, usize> {
     let top_level = top_level_statements(program);
-    let mut lengths = HashMap::new();
+    let mut lengths = HashMap::default();
     for stmt in &top_level {
         let StmtKind::VarDecl {
             mutable: false,
@@ -384,7 +384,7 @@ fn binds_name(body: &[Stmt], name: &str) -> bool {
 }
 
 fn statement_binds_name(stmt: &Stmt, name: &str) -> bool {
-    let mut bound = HashSet::new();
+    let mut bound = HashSet::default();
     statement_own_bindings(stmt, &mut bound);
     bound.contains(name)
         || nested_bodies(stmt)
@@ -396,7 +396,7 @@ fn statement_binds_name(stmt: &Stmt, name: &str) -> bool {
 }
 
 fn names_bound_within(stmt: &Stmt) -> HashSet<String> {
-    let mut bound = HashSet::new();
+    let mut bound = HashSet::default();
     statement_own_bindings(stmt, &mut bound);
     for nested in nested_bodies(stmt) {
         for inner in nested {

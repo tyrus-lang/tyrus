@@ -1,6 +1,6 @@
 use crate::ast::*;
+use crate::collections::{HashMap, HashSet};
 use crate::mentions::{mention_expr, mention_stmt};
-use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone)]
 struct VarState {
@@ -81,19 +81,19 @@ impl Default for BorrowChecker {
 impl BorrowChecker {
     pub fn new() -> Self {
         Self {
-            scopes: vec![HashMap::new()],
+            scopes: vec![HashMap::default()],
             finalizer_scopes: vec![Vec::new()],
             errors: vec![],
             warnings: vec![],
-            external_names: HashSet::new(),
-            data_interface_names: HashSet::new(),
-            enum_namespaces: HashSet::new(),
+            external_names: HashSet::default(),
+            data_interface_names: HashSet::default(),
+            enum_namespaces: HashSet::default(),
             external_prefixes: Vec::new(),
-            consuming_imports: HashSet::new(),
-            replacing_imports: HashSet::new(),
+            consuming_imports: HashSet::default(),
+            replacing_imports: HashSet::default(),
             async_depth: 0,
             in_non_escaping_callback: false,
-            interface_fields: HashMap::new(),
+            interface_fields: HashMap::default(),
         }
     }
 
@@ -102,7 +102,7 @@ impl BorrowChecker {
     }
 
     fn push_scope(&mut self) {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(HashMap::default());
         self.finalizer_scopes.push(Vec::new());
     }
 
@@ -137,7 +137,7 @@ impl BorrowChecker {
     }
 
     fn finalizer_consumptions(&self, body: &[Stmt]) -> HashSet<String> {
-        let mut consumed = HashSet::new();
+        let mut consumed = HashSet::default();
         for statement in body {
             self.collect_finalizer_consumptions(statement, &mut consumed);
         }
@@ -302,7 +302,7 @@ impl BorrowChecker {
     }
 
     fn refresh_persistent_borrows(&mut self) {
-        let mut persistent = HashMap::<String, BorrowState>::new();
+        let mut persistent = HashMap::<String, BorrowState>::default();
         for scope in &self.scopes {
             for var in scope.values() {
                 if var.dead {
@@ -2818,7 +2818,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
         }
     }
 
-    let mut refs = HashSet::new();
+    let mut refs = HashSet::default();
     stmt_refs(body, &mut refs);
     for p in params {
         for name in p.pattern.binding_names() {
@@ -2843,7 +2843,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
 }
 
 fn last_mentions(stmts: &[Stmt]) -> HashMap<String, usize> {
-    let mut last = HashMap::new();
+    let mut last = HashMap::default();
     let mut carriers: Vec<(Vec<String>, Vec<String>)> = Vec::new();
     for (index, stmt) in stmts.iter().enumerate() {
         // `defined` first: a statement that defines nothing never becomes a

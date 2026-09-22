@@ -33,7 +33,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             self.bind_async_frame_parameter(parameter, slot)?;
         }
-        let mut frame_slots = HashMap::new();
+        let mut frame_slots = HashMap::default();
         for (index, (local_name, local_type, _)) in frame_locals.iter().enumerate() {
             let slot = self
                 .builder
@@ -85,7 +85,7 @@ impl<'ctx> Codegen<'ctx> {
                 (*slot_key, (data, length, index))
             })
             .collect::<HashMap<_, _>>();
-        let mut string_ownership = HashMap::new();
+        let mut string_ownership = HashMap::default();
         let mut ownership_index = frame_params.len()
             + frame_locals.len()
             + expression_temporaries.len()
@@ -108,7 +108,7 @@ impl<'ctx> Codegen<'ctx> {
             ownership_index += 1;
         }
         self.async_frame_string_ownership.push(string_ownership);
-        let mut string_array_ownership = HashMap::new();
+        let mut string_array_ownership = HashMap::default();
         for (local_name, _, storage) in frame_locals {
             if !matches!(storage, AsyncLocalStorage::TrackedStringArray) {
                 continue;
@@ -127,7 +127,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.async_frame_string_array_ownership
             .push(string_array_ownership);
-        let mut owned_initialization = HashMap::new();
+        let mut owned_initialization = HashMap::default();
         for (local_name, _, storage) in frame_locals {
             if !matches!(storage, AsyncLocalStorage::OwnedValue) {
                 continue;

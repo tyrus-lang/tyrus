@@ -1,6 +1,6 @@
-use std::collections::HashSet;
 use std::ffi::CString;
 use std::mem::forget;
+use tyrus_core::collections::HashSet;
 
 use super::CompileTarget;
 use inkwell::context::Context;
@@ -97,7 +97,7 @@ impl ReplJitSession {
                 ts_context,
                 jit,
                 main_dylib,
-                known_symbols: HashSet::new(),
+                known_symbols: HashSet::default(),
                 cleanup_symbols: Vec::new(),
                 next_cleanup_id: 0,
             })

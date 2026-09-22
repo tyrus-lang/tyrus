@@ -1,5 +1,6 @@
 pub use tyrus_core::ast;
 pub use tyrus_core::builtin_interfaces;
+pub use tyrus_core::collections;
 pub use tyrus_core::comptime;
 pub use tyrus_core::crypto;
 pub use tyrus_core::encoding;
@@ -11,8 +12,8 @@ pub use tyrus_core::span;
 pub use tyrus_core::task;
 pub use tyrus_core::type_checker;
 
-use std::collections::HashMap;
 use std::fs;
+use tyrus_core::collections::HashMap;
 
 use logos::Logos;
 

@@ -123,23 +123,23 @@ impl<'ctx> Codegen<'ctx> {
         let entry = self.context.append_basic_block(fn_val, "entry");
 
         let outer_block = self.builder.get_insert_block();
-        let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::new()]);
+        let outer_vars = std::mem::replace(&mut self.vars, vec![HashMap::default()]);
         let outer_owned_closures =
-            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
+            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::default()]);
         let outer_owned_closure_drops =
-            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
+            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::default()]);
         let outer_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
+            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::default()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
         let outer_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         let outer_conditionally_owned_vars =
-            std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::new()]);
+            std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::default()]);
         let outer_conditionally_owned_results =
             std::mem::take(&mut self.pending_conditionally_owned_results);
         let outer_mutable_string_ownership =
-            std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::new()]);
+            std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::default()]);
         let outer_string_array_ownership =
-            std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
+            std::mem::replace(&mut self.string_array_ownership, vec![HashMap::default()]);
         let outer_async_results = std::mem::take(&mut self.async_results);
         let outer_deferred_scopes = std::mem::replace(&mut self.deferred_scopes, vec![Vec::new()]);
         self.return_types.push(ret_type.clone());

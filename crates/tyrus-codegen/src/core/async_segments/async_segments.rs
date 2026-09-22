@@ -2254,7 +2254,7 @@ impl<'ctx> Codegen<'ctx> {
         self.push_throw_frame(self.fn_throws.get(name).cloned().unwrap_or_default());
         let async_result = poll.get_nth_param(1).unwrap().into_pointer_value();
         self.async_results.push(async_result);
-        self.async_await_values.push(HashMap::new());
+        self.async_await_values.push(HashMap::default());
         let previous_prescan = std::mem::take(&mut self.async_prescan_types);
         for parameter in &frame_params {
             self.async_prescan_types
@@ -2566,13 +2566,16 @@ impl<'ctx> Codegen<'ctx> {
                 async_for_of_slots: &async_for_of_slots,
             })?;
         } else {
-            self.async_frame_slots.push(HashMap::new());
-            self.async_frame_string_ownership.push(HashMap::new());
-            self.async_frame_tracked_copy_arrays.push(HashSet::new());
-            self.async_frame_string_array_ownership.push(HashMap::new());
-            self.async_frame_owned_values.push(HashSet::new());
-            self.async_frame_owned_initialization.push(HashMap::new());
-            self.async_frame_local_storage.push(HashMap::new());
+            self.async_frame_slots.push(HashMap::default());
+            self.async_frame_string_ownership.push(HashMap::default());
+            self.async_frame_tracked_copy_arrays
+                .push(HashSet::default());
+            self.async_frame_string_array_ownership
+                .push(HashMap::default());
+            self.async_frame_owned_values.push(HashSet::default());
+            self.async_frame_owned_initialization
+                .push(HashMap::default());
+            self.async_frame_local_storage.push(HashMap::default());
             for stmt in body {
                 self.emit_stmt(stmt, poll)?;
             }

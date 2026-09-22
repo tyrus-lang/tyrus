@@ -1,7 +1,7 @@
 use crate::ast::*;
+use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
 use crate::span::Span;
-use std::collections::HashMap;
 
 #[path = "builtins/builtins.rs"]
 mod builtins;

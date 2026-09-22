@@ -1,10 +1,10 @@
 use crate::ast::{Type, Type::*};
 use crate::builtin_interfaces;
+use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
-use std::collections::HashMap;
 
 pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
+    [
         (
             "udpBind".to_string(),
             ExportInfo {
@@ -260,5 +260,7 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }

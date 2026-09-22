@@ -38,8 +38,8 @@
 //! new node can carry an array out of its scope.
 
 use crate::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
+use crate::collections::HashSet;
 use crate::span::Span;
-use std::collections::HashSet;
 
 #[derive(Debug, Default, Clone)]
 pub struct ContainedArrays {
@@ -148,7 +148,7 @@ pub fn closure_assigned_captures(
     params: &[crate::ast::Param],
     body: &[Stmt],
 ) -> Vec<(String, Span)> {
-    let mut declared = HashSet::new();
+    let mut declared = HashSet::default();
     for param in params {
         for name in param.pattern.binding_names() {
             declared.insert(name.to_string());

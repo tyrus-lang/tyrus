@@ -1,6 +1,7 @@
 use super::*;
-use std::collections::HashSet;
 use tyrus_core::ast::{Expr, ExprKind, ParamPattern, ValidatorDecorator};
+use tyrus_core::collections::HashMap;
+use tyrus_core::collections::HashSet;
 use tyrus_core::doc_comments::{
     declaration_doc_anchor, doc_comment_before_decl, extract_doc_comments,
 };
@@ -345,7 +346,7 @@ pub(super) fn member_completion_items(
     offset: usize,
     analysis: &DocumentAnalysis,
 ) -> Option<Vec<CompletionItem>> {
-    member_completion_items_with_behaviors(source, offset, analysis, &HashMap::new())
+    member_completion_items_with_behaviors(source, offset, analysis, &HashMap::default())
 }
 
 pub(super) fn member_completion_items_with_behaviors(
@@ -768,8 +769,8 @@ fn automatic_data_static_completion_items(
     let Ok(program) = parser.parse_program() else {
         return None;
     };
-    let mut interfaces = HashMap::new();
-    let mut data_interfaces = HashSet::new();
+    let mut interfaces = HashMap::default();
+    let mut data_interfaces = HashSet::default();
     for item in &program.items {
         let Item::InterfaceDecl {
             name,
@@ -828,8 +829,8 @@ fn automatic_data_method_completion_items(
     let Ok(program) = parser.parse_program() else {
         return Vec::new();
     };
-    let mut interfaces = HashMap::new();
-    let mut data_interfaces = HashSet::new();
+    let mut interfaces = HashMap::default();
+    let mut data_interfaces = HashSet::default();
     for item in &program.items {
         let Item::InterfaceDecl {
             name,
@@ -923,7 +924,7 @@ fn behavior_member_completion_items(
         .ok()?
         .parse_program()
         .ok()?;
-    let mut behaviors = HashMap::new();
+    let mut behaviors = HashMap::default();
     for item in &program.items {
         if let Item::BehaviorInterfaceDecl { name, .. } = item {
             if let Some(behavior) =
@@ -3575,7 +3576,7 @@ pub(super) fn object_literal_context(
         return None;
     }
 
-    let mut keys = std::collections::HashSet::new();
+    let mut keys = std::collections::HashSet::default();
     let mut depth = 1i32;
     let mut index = open + 1;
     while index < tokens.len() {
@@ -3695,7 +3696,7 @@ fn route_context_at_brace(
 }
 
 fn object_keys(tokens: &[(Token, std::ops::Range<usize>)], open: usize) -> HashSet<String> {
-    let mut keys = HashSet::new();
+    let mut keys = HashSet::default();
     let mut depth = 1_i32;
     for index in open + 1..tokens.len() {
         match &tokens[index].0 {
@@ -4380,7 +4381,7 @@ mod tests {
                 _ => None,
             })
             .expect("behavior interface should parse");
-        let mut imports = HashMap::new();
+        let mut imports = HashMap::default();
         imports.insert("UserMethods".to_string(), behavior);
         let offset = source.rfind("user.").unwrap() + "user.".len();
         let analysis = analyze(source);

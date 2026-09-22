@@ -1,6 +1,6 @@
 use crate::ast::*;
+use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
-use std::collections::HashMap;
 
 #[path = "os_builtins/os_builtins.rs"]
 mod os_builtins;

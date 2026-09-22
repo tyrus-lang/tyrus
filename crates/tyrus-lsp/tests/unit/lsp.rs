@@ -29,13 +29,17 @@ fn synthetic_quickfix_action(title: &str, range: Range, is_preferred: bool) -> C
             ..Diagnostic::default()
         }]),
         edit: Some(WorkspaceEdit {
-            changes: Some(HashMap::from([(
-                Url::parse("file:///workspace/src/main.tyr").unwrap(),
-                vec![TextEdit {
-                    range,
-                    new_text: "fixed".to_string(),
-                }],
-            )])),
+            changes: Some(
+                [(
+                    Url::parse("file:///workspace/src/main.tyr").unwrap(),
+                    vec![TextEdit {
+                        range,
+                        new_text: "fixed".to_string(),
+                    }],
+                )]
+                .into_iter()
+                .collect(),
+            ),
             ..WorkspaceEdit::default()
         }),
         is_preferred: Some(is_preferred),
@@ -530,7 +534,7 @@ fn inferred_type_hints_use_imported_pipeline_function_types() {
         "const ranged = 100 |> range(50);\n",
         "const clamped = 80 |> clamp(30, 100);\n",
     );
-    let mut import_types = std::collections::HashMap::new();
+    let mut import_types = tyrus_core::collections::HashMap::default();
     import_types.insert(
         "double".to_string(),
         Type::Function {
@@ -555,8 +559,8 @@ fn inferred_type_hints_use_imported_pipeline_function_types() {
     let analysis = tyrus_core::analysis::analyze_with_imports(
         source,
         &import_types,
-        &std::collections::HashMap::new(),
-        &std::collections::HashMap::new(),
+        &tyrus_core::collections::HashMap::default(),
+        &tyrus_core::collections::HashMap::default(),
     );
     let hints = inferred_type_hints(source, &analysis);
 
@@ -997,7 +1001,7 @@ fn lint_rules_reuse_resolved_editor_analysis_for_native_imports() {
                       const banner: string = \"Ready\" |> styleText.greenBright.bold;\n\
                       console.log(banner);\n\
                   };\n";
-    let mut import_types = std::collections::HashMap::new();
+    let mut import_types = tyrus_core::collections::HashMap::default();
     import_types.insert(
         "styleText".to_string(),
         Type::Named(tyrus_core::style_text::STYLE_TEXT_MARKER.to_string()),
@@ -1005,8 +1009,8 @@ fn lint_rules_reuse_resolved_editor_analysis_for_native_imports() {
     let analysis = tyrus_core::analysis::analyze_with_imports(
         source,
         &import_types,
-        &std::collections::HashMap::new(),
-        &std::collections::HashMap::new(),
+        &tyrus_core::collections::HashMap::default(),
+        &tyrus_core::collections::HashMap::default(),
     );
     assert!(
         !analysis
@@ -2083,8 +2087,10 @@ fn temporal_object_annotation_needs_interface_fields_to_avoid_e0412() {
             nanoseconds: 0,
         };
     "#;
-    let import_types: HashMap<String, Type> =
-        HashMap::from([("Duration".to_string(), Type::Named("Duration".to_string()))]);
+    let import_types: tyrus_core::collections::HashMap<String, Type> =
+        [("Duration".to_string(), Type::Named("Duration".to_string()))]
+            .into_iter()
+            .collect();
 
     let (_, fields, _) =
         tyrus_core::module_loader::native_export_info("tyrus:temporal", "Duration")
@@ -2094,8 +2100,8 @@ fn temporal_object_annotation_needs_interface_fields_to_avoid_e0412() {
     let without_fields = tyrus_core::analysis::analyze_with_imports(
         source,
         &import_types,
-        &HashMap::new(),
-        &HashMap::new(),
+        &tyrus_core::collections::HashMap::default(),
+        &tyrus_core::collections::HashMap::default(),
     );
     assert!(
         without_fields
@@ -2107,13 +2113,13 @@ fn temporal_object_annotation_needs_interface_fields_to_avoid_e0412() {
         without_fields.diagnostics
     );
 
-    let import_interfaces: HashMap<String, Vec<Field>> =
-        HashMap::from([("Duration".to_string(), fields)]);
+    let import_interfaces: tyrus_core::collections::HashMap<String, Vec<Field>> =
+        [("Duration".to_string(), fields)].into_iter().collect();
     let with_fields = tyrus_core::analysis::analyze_with_imports(
         source,
         &import_types,
         &import_interfaces,
-        &HashMap::new(),
+        &tyrus_core::collections::HashMap::default(),
     );
     assert!(
         !with_fields
@@ -2147,8 +2153,8 @@ fn indexes_native_exports_for_auto_import() {
 fn native_algorithm_study_result_metadata_exposes_fields() {
     let source = "import { BubbleSortInfo, bubbleSortInfo } from \"tyrus:algorithm\";\nconst run = (): void => { const info: BubbleSortInfo = bubbleSortInfo([4, 1, 3, 2]); console.log(info.comparisonCount, info.passCount); };\n";
     let names = ["BubbleSortInfo", "bubbleSortInfo"];
-    let mut types = std::collections::HashMap::new();
-    let mut interfaces = std::collections::HashMap::new();
+    let mut types = tyrus_core::collections::HashMap::default();
+    let mut interfaces = tyrus_core::collections::HashMap::default();
     for name in names {
         types.insert(
             name.to_string(),
@@ -2251,8 +2257,8 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
     }));
 
     let invalid_source = "import { SuffixArrayInfo, suffixArrayInfo } from \"tyrus:algorithm\";\nconst run = (): void => { const info: SuffixArrayInfo = suffixArrayInfo(\"banana\"); console.log(info.unknownMetric); };\n";
-    let mut invalid_types = std::collections::HashMap::new();
-    let mut invalid_interfaces = std::collections::HashMap::new();
+    let mut invalid_types = tyrus_core::collections::HashMap::default();
+    let mut invalid_interfaces = tyrus_core::collections::HashMap::default();
     for name in ["SuffixArrayInfo", "suffixArrayInfo"] {
         invalid_types.insert(
             name.to_string(),
@@ -2454,7 +2460,7 @@ fn style_text_arity_error_points_at_the_call() {
                   console.log(arr);\n\
                   console.log(piped);\n\
                   console.log(text);\n";
-    let mut import_types = std::collections::HashMap::new();
+    let mut import_types = tyrus_core::collections::HashMap::default();
     import_types.insert(
         "styleText".to_string(),
         Type::Named("__StyleText".to_string()),
@@ -2462,8 +2468,8 @@ fn style_text_arity_error_points_at_the_call() {
     let analysis = tyrus_core::analysis::analyze_with_imports(
         source,
         &import_types,
-        &std::collections::HashMap::new(),
-        &std::collections::HashMap::new(),
+        &tyrus_core::collections::HashMap::default(),
+        &tyrus_core::collections::HashMap::default(),
     );
     let diagnostic = analysis
         .diagnostics
@@ -2476,13 +2482,13 @@ fn style_text_arity_error_points_at_the_call() {
 
 #[test]
 fn style_text_non_literal_and_incomplete_pick_the_erroring_call() {
-    let mut import_types = std::collections::HashMap::new();
+    let mut import_types = tyrus_core::collections::HashMap::default();
     import_types.insert(
         "styleText".to_string(),
         Type::Named("__StyleText".to_string()),
     );
-    let empty_interfaces = std::collections::HashMap::new();
-    let empty_aliases = std::collections::HashMap::new();
+    let empty_interfaces = tyrus_core::collections::HashMap::default();
+    let empty_aliases = tyrus_core::collections::HashMap::default();
     let range_of = |source: &str, code: &str| -> String {
         let analysis = tyrus_core::analysis::analyze_with_imports(
             source,
@@ -3067,7 +3073,6 @@ fn inferred_type_hint_keeps_a_signed_for_counter_as_i32() {
 
 #[test]
 fn test_registrar_modifiers_are_valid_with_lsp_import_targets() {
-    use std::collections::HashMap;
     use tyrus_core::analysis::{analyze_with_context, AnalyzeContext};
     use tyrus_core::test::{test_type, IT_TARGET, TEST_TARGET};
 
@@ -3077,14 +3082,18 @@ fn test_registrar_modifiers_are_valid_with_lsp_import_targets() {
         "test.todo(\"unicode initials\");\n",
         "test.each(\"clamps\", [-5, 0, 5], (value: i32) => {});\n",
     );
-    let import_types = HashMap::from([
+    let import_types = [
         ("it".to_string(), test_type()),
         ("test".to_string(), test_type()),
-    ]);
-    let import_targets = HashMap::from([
+    ]
+    .into_iter()
+    .collect();
+    let import_targets = [
         ("it".to_string(), IT_TARGET.to_string()),
         ("test".to_string(), TEST_TARGET.to_string()),
-    ]);
+    ]
+    .into_iter()
+    .collect();
     let analysis = analyze_with_context(
         source,
         AnalyzeContext {

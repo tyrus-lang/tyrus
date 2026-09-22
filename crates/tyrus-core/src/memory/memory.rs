@@ -1,6 +1,6 @@
 use crate::ast::{Type, TypeParam};
+use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
-use std::collections::HashMap;
 
 pub const ZEROIZE_TARGET: &str = "__tyrus_memory_zeroize";
 pub const DROP_TARGET: &str = "__tyrus_memory_drop";
@@ -139,7 +139,7 @@ pub fn supports_drop(ty: &Type) -> bool {
 }
 
 pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
+    [
         (
             "MemoryError".to_string(),
             ExportInfo {
@@ -224,5 +224,7 @@ pub(crate) fn memory_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }

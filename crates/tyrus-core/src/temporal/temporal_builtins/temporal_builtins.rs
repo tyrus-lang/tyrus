@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
+    [
         (
             "TimeZone".to_string(),
             ExportInfo {
@@ -1127,5 +1127,7 @@ pub(crate) fn temporal_builtins() -> HashMap<String, ExportInfo> {
                 throws: vec![Type::Named("TemporalError".to_string())],
             },
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }

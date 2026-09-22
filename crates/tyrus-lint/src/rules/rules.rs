@@ -1,8 +1,8 @@
 use crate::{LintContext, LintFix, RuleDiagnostic, SpannedToken};
-use std::collections::HashSet;
 use std::ops::Range;
 use tyrus_core::analysis::SymbolKind;
 use tyrus_core::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
+use tyrus_core::collections::HashSet;
 use tyrus_core::lexer::Token;
 
 pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
@@ -377,7 +377,7 @@ fn is_used(ctx: &LintContext, declaration: &Range<usize>) -> bool {
 }
 
 fn deferred_var_names(program: &Program) -> HashSet<String> {
-    let mut names = HashSet::new();
+    let mut names = HashSet::default();
     for item in &program.items {
         match item {
             Item::FnDecl { body, .. } => collect_deferred(body, &mut names),
@@ -859,7 +859,7 @@ const MUTATING_METHODS: &[&str] = &[
 ];
 
 fn collect_mutated_names(program: &Program) -> HashSet<String> {
-    let mut names = HashSet::new();
+    let mut names = HashSet::default();
     for item in &program.items {
         match item {
             Item::Stmt(statement) => walk_stmt_assignments(statement, &mut names),
@@ -1091,7 +1091,7 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
 }
 
 fn no_duplicate_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::default();
     let mut diagnostics = Vec::new();
     for (index, spanned) in ctx.tokens.iter().enumerate() {
         if !matches!(spanned.token, Token::From) {
@@ -1400,7 +1400,7 @@ fn collect_match_duplicates(
     diagnostics: &mut Vec<RuleDiagnostic>,
 ) {
     let tokens = ctx.tokens;
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::default();
     let mut index = open + 1;
     while index < close {
         let start = index;
@@ -1467,7 +1467,7 @@ fn collect_duplicates(
     diagnostics: &mut Vec<RuleDiagnostic>,
 ) {
     let tokens = ctx.tokens;
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<String> = HashSet::default();
     let mut depth = 1i32;
     let mut index = open + 1;
     while index < close {
@@ -1627,7 +1627,7 @@ fn no_unnecessary_await(ctx: &LintContext) -> Vec<RuleDiagnostic> {
 
 fn no_string_concat_in_loop(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     let tokens = ctx.tokens;
-    let mut loop_opens: HashSet<usize> = HashSet::new();
+    let mut loop_opens: HashSet<usize> = HashSet::default();
     for (index, spanned) in tokens.iter().enumerate() {
         if matches!(spanned.token, Token::For | Token::While | Token::Do) {
             if let Some((open, _)) = brace_block_after(tokens, index) {

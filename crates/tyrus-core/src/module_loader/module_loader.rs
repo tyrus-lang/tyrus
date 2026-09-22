@@ -1,12 +1,12 @@
-use crate::analysis::{
-    analyze_with_context, render_diagnostic, AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity,
-};
+use crate::analysis::{render_diagnostic, AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity};
 use crate::ast::*;
+use crate::collections::{HashMap, HashSet};
 use crate::env::EnvSchema;
-use crate::parser::{ParseError, Parser};
+use crate::parser::ParseError;
+#[cfg(test)]
+use crate::parser::Parser;
 use crate::project::{resolve_import_path_in_project, ImportMap};
 use crate::span::Span;
-use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -585,7 +585,7 @@ pub(crate) fn desugar_namespace_imports(program: &mut Program) {
     if namespaces.is_empty() {
         return;
     }
-    let mut renamer = Renamer::new(HashMap::new());
+    let mut renamer = Renamer::new(HashMap::default());
     renamer.namespaces = namespaces;
     let items = std::mem::take(&mut program.items);
     program.items = items
@@ -632,6 +632,7 @@ impl ModuleLoader<'_> {
             self.reject_if_sandboxed(source)?;
             Self::reject_test_framework_outside_test_file(importer, source)?;
             return native_builtins(source)
+                .cloned()
                 .ok_or_else(|| format!("error: unsupported native module `{source}`"));
         }
         let dependency =
@@ -670,30 +671,39 @@ impl ModuleLoader<'_> {
         self.visiting.push(path.to_path_buf());
         let source = fs::read_to_string(path)
             .map_err(|error| format!("error: could not read `{}`: {error}", path.display()))?;
-        let mut program = Parser::from_source(&source)
-            .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?
-            .parse_program()
-            .map_err(|error| render_parse_error(path, &source, &error))?;
+        // Lexed and parsed once here, then handed to the analysis below. Doing
+        // it twice, once for the imports and once inside `analyze_with_context`,
+        // was the duplicate work the allocation profile showed.
+        let (tokens, mut program) =
+            crate::analysis::parse_for_analysis(&source).map_err(|error| match error {
+                crate::analysis::ParseForAnalysis::Lex(_) => {
+                    format!("error[lex] in `{}`: invalid token", path.display())
+                }
+                crate::analysis::ParseForAnalysis::Parse(error, _) => {
+                    render_parse_error(path, &source, &error)
+                }
+            })?;
+        let analysis_program = program.clone();
         desugar_namespace_imports(&mut program);
 
         let module_id = self.next_module_id;
         self.next_module_id += 1;
-        let mut symbols = HashMap::new();
-        let mut import_types = HashMap::new();
-        let mut import_interfaces = HashMap::new();
-        let mut import_behaviors = HashMap::new();
-        let mut import_type_aliases = HashMap::new();
-        let mut import_enums = HashMap::new();
-        let mut import_throws = HashMap::new();
-        let mut reachable_interfaces = HashMap::new();
-        let mut occupied = HashSet::new();
+        let mut symbols = HashMap::default();
+        let mut import_types = HashMap::default();
+        let mut import_interfaces = HashMap::default();
+        let mut import_behaviors = HashMap::default();
+        let mut import_type_aliases = HashMap::default();
+        let mut import_enums = HashMap::default();
+        let mut import_throws = HashMap::default();
+        let mut reachable_interfaces = HashMap::default();
+        let mut occupied = HashSet::default();
 
         for import in &program.imports {
             let is_native = import.source.starts_with("tyrus:");
             let imported_symbols = if is_native {
                 self.reject_if_sandboxed(&import.source)?;
                 Self::reject_test_framework_outside_test_file(path, &import.source)?;
-                native_builtins(&import.source).ok_or_else(|| {
+                native_builtins(&import.source).cloned().ok_or_else(|| {
                     format!("error: unsupported native module `{}`", import.source)
                 })?
             } else {
@@ -821,8 +831,10 @@ impl ModuleLoader<'_> {
             }
         }
 
-        let analysis = analyze_with_context(
+        let analysis = crate::analysis::analyze_parsed(
             &source,
+            tokens,
+            analysis_program,
             AnalyzeContext {
                 import_types: Some(&import_types),
                 import_targets: Some(&symbols),
@@ -876,8 +888,8 @@ impl ModuleLoader<'_> {
             symbols.insert(name.to_string(), target);
         }
 
-        let mut inferred_types: HashMap<&str, &Type> = HashMap::new();
-        let mut inferred_scopes: HashMap<&str, usize> = HashMap::new();
+        let mut inferred_types: HashMap<&str, &Type> = HashMap::default();
+        let mut inferred_scopes: HashMap<&str, usize> = HashMap::default();
         for symbol in &analysis.symbols {
             let Some(ty) = &symbol.semantic_type else {
                 continue;
@@ -895,7 +907,7 @@ impl ModuleLoader<'_> {
             }
         }
 
-        let mut declarations = HashMap::new();
+        let mut declarations = HashMap::default();
         for (name, target, item) in local_declarations {
             let Some(mut ty) = item_type(item) else {
                 continue;
@@ -917,7 +929,7 @@ impl ModuleLoader<'_> {
             declarations.insert(name, info);
         }
 
-        let mut exports: HashMap<String, ExportInfo> = HashMap::new();
+        let mut exports: HashMap<String, ExportInfo> = HashMap::default();
         let mut publish = |name: &str, info: ExportInfo| -> Result<(), String> {
             if exports.insert(name.to_string(), info).is_some() {
                 return Err(format!(
@@ -1220,7 +1232,7 @@ impl Renamer {
         Self {
             symbols,
             scopes: Vec::new(),
-            namespaces: HashSet::new(),
+            namespaces: HashSet::default(),
         }
     }
 
@@ -1980,7 +1992,7 @@ impl Renamer {
     }
 
     fn push_scope(&mut self) {
-        self.scopes.push(HashSet::new());
+        self.scopes.push(HashSet::default());
     }
 
     fn pop_scope(&mut self) {

@@ -1,7 +1,7 @@
 use crate::ast::*;
+use crate::collections::HashSet;
 use crate::lexer::Token;
 use crate::span::Span;
-use std::collections::HashSet;
 use std::ops::Range;
 
 type ParsedFunctionParts = (Vec<TypeParam>, Vec<Param>, Type, Vec<Type>, Vec<Stmt>);
@@ -489,6 +489,19 @@ impl Parser {
                 | Token::TyDecimal
                 | Token::If
         )
+    }
+
+    /// Hands the token stream back after parsing, so a caller that needs the
+    /// tokens as well (the analysis pass, for its symbols and ranges) can move
+    /// them out instead of cloning the whole stream to lend it.
+    pub fn into_tokens(self) -> (Vec<Token>, Vec<Range<usize>>) {
+        (self.tokens, self.token_ranges)
+    }
+
+    /// The range of the token the parser stopped at, for an error that carries
+    /// no span of its own.
+    pub fn position_range(&self) -> Option<Range<usize>> {
+        self.token_ranges.get(self.position()).cloned()
     }
 
     pub fn position(&self) -> usize {
@@ -1043,7 +1056,7 @@ impl Parser {
             };
             self.expect(&Token::LBrace)?;
             let mut members = Vec::new();
-            let mut member_names = HashSet::new();
+            let mut member_names = HashSet::default();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
                 let member_span = self.failure_span();
                 let member_name = self.expect_binding_ident(BindingKind::Enum)?;

@@ -1,6 +1,7 @@
 use super::*;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::ast::StmtKind;
+use tyrus_core::collections::HashMap;
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
 
@@ -159,11 +160,11 @@ impl Backend {
     pub(super) fn new(client: Client) -> Self {
         Self {
             client,
-            documents: Arc::new(RwLock::new(HashMap::new())),
+            documents: Arc::new(RwLock::new(std::collections::HashMap::new())),
             workspace_root: Arc::new(RwLock::new(None)),
             env_state: Arc::new(RwLock::new(None)),
             env_config: Arc::new(RwLock::new(None)),
-            published_diagnostics: Arc::new(RwLock::new(HashMap::new())),
+            published_diagnostics: Arc::new(RwLock::new(std::collections::HashMap::new())),
         }
     }
 
@@ -447,14 +448,14 @@ impl Backend {
         HashMap<String, String>,
         HashMap<String, Vec<Field>>,
     ) {
-        let mut reachable_interfaces = HashMap::new();
-        let mut import_types = HashMap::new();
-        let mut import_interfaces = HashMap::new();
-        let mut import_behaviors = HashMap::new();
-        let mut import_type_aliases = HashMap::new();
-        let mut import_enums = HashMap::new();
-        let mut import_throws = HashMap::new();
-        let mut import_targets = HashMap::new();
+        let mut reachable_interfaces = HashMap::default();
+        let mut import_types = HashMap::default();
+        let mut import_interfaces = HashMap::default();
+        let mut import_behaviors = HashMap::default();
+        let mut import_type_aliases = HashMap::default();
+        let mut import_enums = HashMap::default();
+        let mut import_throws = HashMap::default();
+        let mut import_targets = HashMap::default();
         let Ok(document_path) = uri.to_file_path() else {
             return (
                 import_types,

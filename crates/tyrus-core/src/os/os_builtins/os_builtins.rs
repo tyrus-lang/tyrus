@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
+    [
         (
             "EOL".to_string(),
             ExportInfo {
@@ -809,5 +809,7 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }

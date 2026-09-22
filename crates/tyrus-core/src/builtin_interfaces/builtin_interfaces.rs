@@ -29,8 +29,8 @@
 //! field functions below to avoid a second, divergent field list.
 
 use crate::ast::{Expr, ExprKind, Field, ResolvedEnum, Type};
+use crate::collections::HashMap;
 use crate::span::Span;
-use std::collections::HashMap;
 
 fn field(name: &str, ty: Type) -> Field {
     Field {
@@ -1261,7 +1261,7 @@ pub fn cookie_options_abi_fields() -> Vec<Field> {
 }
 
 pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
-    HashMap::from([
+    [
         (
             "ValidationIssue".to_string(),
             vec![
@@ -1308,7 +1308,9 @@ pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
                 readonly_field("system", Type::U64),
             ],
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }
 
 pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
@@ -1474,7 +1476,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
 }
 
 pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
-    HashMap::from([
+    [
         (
             "DirEntryType".to_string(),
             crate::module_loader::dir_entry_type_enum(),
@@ -1498,7 +1500,9 @@ pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
             crate::os::system_capability_enum(),
         ),
         ("TimeZone".to_string(), crate::temporal::time_zone_enum()),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }
 
 #[cfg(test)]

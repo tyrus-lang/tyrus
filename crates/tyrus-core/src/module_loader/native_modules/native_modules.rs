@@ -6,7 +6,7 @@ mod builtin_tables;
 pub(crate) use builtin_tables::{fs_builtins, math_builtins};
 
 pub(crate) fn http_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
+    [
         (
             "createRouter".to_string(),
             ExportInfo {
@@ -412,7 +412,9 @@ pub(crate) fn http_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }
 
 pub(crate) fn stream_builtins() -> HashMap<String, ExportInfo> {
@@ -454,7 +456,7 @@ pub(crate) fn stream_builtins() -> HashMap<String, ExportInfo> {
 }
 
 pub(crate) fn process_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
+    [
         (
             "exec".to_string(),
             ExportInfo {
@@ -497,11 +499,13 @@ pub(crate) fn process_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }
 
 pub(crate) fn utils_builtins() -> HashMap<String, ExportInfo> {
-    HashMap::from([
+    [
         (
             "styleText".to_string(),
             ExportInfo {
@@ -526,7 +530,9 @@ pub(crate) fn utils_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }
 
 pub(crate) fn cli_builtins() -> HashMap<String, ExportInfo> {
@@ -562,7 +568,30 @@ pub(crate) fn cli_builtins() -> HashMap<String, ExportInfo> {
     builtins
 }
 
-pub(crate) fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
+/// The export table of one `tyrus:*` module, built at most once per process.
+///
+/// Every lookup below used to rebuild the whole table: `native_target_return_type`
+/// rebuilt *all sixteen* of them to answer one question about one target, and it
+/// runs per call expression during code generation. The table is immutable and
+/// lives as long as the process, so the built map is leaked deliberately and
+/// handed out by reference. The `match` stays the only place that knows which
+/// sources exist, so a new module cannot be forgotten here.
+pub(crate) fn native_builtins(source: &str) -> Option<&'static HashMap<String, ExportInfo>> {
+    type Cache = std::sync::RwLock<HashMap<String, Option<&'static HashMap<String, ExportInfo>>>>;
+    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Cache::default);
+    if let Some(hit) = cache.read().expect("native builtins cache").get(source) {
+        return *hit;
+    }
+    let built = build_native_builtins(source).map(|table| &*Box::leak(Box::new(table)));
+    cache
+        .write()
+        .expect("native builtins cache")
+        .insert(source.to_string(), built);
+    built
+}
+
+fn build_native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     match source {
         "tyrus:algorithm" => Some(crate::algorithm::algorithm_builtins()),
         "tyrus:fs" => Some(fs_builtins()),
@@ -572,155 +601,159 @@ pub(crate) fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo
         "tyrus:utils" => Some(utils_builtins()),
         "tyrus:cli" => Some(cli_builtins()),
         "tyrus:test" => Some(crate::test::test_builtins()),
-        "tyrus:task" => Some(HashMap::from([
-            (
-                "isCancelled".to_string(),
-                ExportInfo {
-                    target: crate::task::IS_CANCELLED_TARGET.to_string(),
-                    ty: crate::task::is_cancelled_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "cancel".to_string(),
-                ExportInfo {
-                    target: crate::task::CANCEL_TARGET.to_string(),
-                    ty: crate::task::cancel_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "sleep".to_string(),
-                ExportInfo {
-                    target: crate::task::SLEEP_TARGET.to_string(),
-                    ty: crate::task::sleep_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "sleepAsync".to_string(),
-                ExportInfo {
-                    target: crate::task::SLEEP_ASYNC_TARGET.to_string(),
-                    ty: crate::task::sleep_async_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "spawn".to_string(),
-                ExportInfo {
-                    target: crate::task::SPAWN_TARGET.to_string(),
-                    ty: crate::task::spawn_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "channel".to_string(),
-                ExportInfo {
-                    target: crate::task::CHANNEL_TARGET.to_string(),
-                    ty: crate::task::channel_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "Mutex".to_string(),
-                ExportInfo {
-                    target: crate::task::MUTEX_TARGET.to_string(),
-                    ty: crate::task::mutex_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "RwLock".to_string(),
-                ExportInfo {
-                    target: crate::task::RWLOCK_TARGET.to_string(),
-                    ty: crate::task::rwlock_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "Semaphore".to_string(),
-                ExportInfo {
-                    target: crate::task::SEMAPHORE_TARGET.to_string(),
-                    ty: crate::task::semaphore_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "joinAll".to_string(),
-                ExportInfo {
-                    target: crate::task::JOIN_ALL_TARGET.to_string(),
-                    ty: crate::task::join_all_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "race".to_string(),
-                ExportInfo {
-                    target: crate::task::RACE_TARGET.to_string(),
-                    ty: crate::task::race_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            (
-                "timeout".to_string(),
-                ExportInfo {
-                    target: crate::task::TIMEOUT_TARGET.to_string(),
-                    ty: crate::task::timeout_type(),
-                    interface_fields: None,
-                    behavior_info: None,
-                    type_alias_ty: None,
-                    enum_info: None,
-                    throws: Vec::new(),
-                },
-            ),
-            task_handle_type_export("JoinHandle"),
-            task_handle_type_export("Sender"),
-            task_handle_type_export("Receiver"),
-        ])),
+        "tyrus:task" => Some(
+            [
+                (
+                    "isCancelled".to_string(),
+                    ExportInfo {
+                        target: crate::task::IS_CANCELLED_TARGET.to_string(),
+                        ty: crate::task::is_cancelled_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "cancel".to_string(),
+                    ExportInfo {
+                        target: crate::task::CANCEL_TARGET.to_string(),
+                        ty: crate::task::cancel_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "sleep".to_string(),
+                    ExportInfo {
+                        target: crate::task::SLEEP_TARGET.to_string(),
+                        ty: crate::task::sleep_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "sleepAsync".to_string(),
+                    ExportInfo {
+                        target: crate::task::SLEEP_ASYNC_TARGET.to_string(),
+                        ty: crate::task::sleep_async_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "spawn".to_string(),
+                    ExportInfo {
+                        target: crate::task::SPAWN_TARGET.to_string(),
+                        ty: crate::task::spawn_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "channel".to_string(),
+                    ExportInfo {
+                        target: crate::task::CHANNEL_TARGET.to_string(),
+                        ty: crate::task::channel_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "Mutex".to_string(),
+                    ExportInfo {
+                        target: crate::task::MUTEX_TARGET.to_string(),
+                        ty: crate::task::mutex_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "RwLock".to_string(),
+                    ExportInfo {
+                        target: crate::task::RWLOCK_TARGET.to_string(),
+                        ty: crate::task::rwlock_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "Semaphore".to_string(),
+                    ExportInfo {
+                        target: crate::task::SEMAPHORE_TARGET.to_string(),
+                        ty: crate::task::semaphore_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "joinAll".to_string(),
+                    ExportInfo {
+                        target: crate::task::JOIN_ALL_TARGET.to_string(),
+                        ty: crate::task::join_all_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "race".to_string(),
+                    ExportInfo {
+                        target: crate::task::RACE_TARGET.to_string(),
+                        ty: crate::task::race_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                (
+                    "timeout".to_string(),
+                    ExportInfo {
+                        target: crate::task::TIMEOUT_TARGET.to_string(),
+                        ty: crate::task::timeout_type(),
+                        interface_fields: None,
+                        behavior_info: None,
+                        type_alias_ty: None,
+                        enum_info: None,
+                        throws: Vec::new(),
+                    },
+                ),
+                task_handle_type_export("JoinHandle"),
+                task_handle_type_export("Sender"),
+                task_handle_type_export("Receiver"),
+            ]
+            .into_iter()
+            .collect(),
+        ),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
         "tyrus:encoding" => Some(crate::encoding::encoding_builtins()),
         "tyrus:memory" => Some(crate::memory::memory_builtins()),

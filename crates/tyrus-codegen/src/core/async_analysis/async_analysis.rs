@@ -558,7 +558,7 @@ impl Codegen<'_> {
                 })
             })
             .collect::<Vec<_>>();
-        let mut recursive_groups = HashSet::new();
+        let mut recursive_groups = HashSet::default();
         for site in await_sites {
             let Some(contexts) = control_flow_contexts(site) else {
                 continue;
@@ -709,7 +709,7 @@ impl Codegen<'_> {
                 })
             })
             .collect::<Vec<_>>();
-        let mut recursive_groups = HashSet::new();
+        let mut recursive_groups = HashSet::default();
         for site in await_sites {
             let Some(contexts) = control_flow_contexts(site) else {
                 continue;

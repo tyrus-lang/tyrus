@@ -1,7 +1,8 @@
 use crate::ast::{Expr, ExprKind, Field, ResolvedEnum, Type, ValidatorDecorator};
+use crate::collections::HashMap;
 use crate::http_body::{BYTES_BODY, MULTIPART_BODY, STREAM_BODY, TEXT_BODY};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 pub struct SchemaTables<'a> {
     pub interfaces: &'a HashMap<String, Vec<Field>>,
@@ -683,8 +684,8 @@ mod tests {
 
     #[test]
     fn a_multipart_body_describes_its_parts_as_binary() {
-        let interfaces = HashMap::new();
-        let enums = HashMap::new();
+        let interfaces = HashMap::default();
+        let enums = HashMap::default();
         let tables = SchemaTables {
             interfaces: &interfaces,
             enums: &enums,
@@ -726,7 +727,7 @@ mod tests {
 
     #[test]
     fn a_route_is_described_from_its_declared_contract() {
-        let mut interfaces = HashMap::new();
+        let mut interfaces = HashMap::default();
         interfaces.insert(
             "UserParams".to_string(),
             vec![field("id", Type::U64, false)],
@@ -743,7 +744,7 @@ mod tests {
                 field("tags", Type::Array(Box::new(Type::Str)), false),
             ],
         );
-        let mut enums = HashMap::new();
+        let mut enums = HashMap::default();
         enums.insert(
             "Role".to_string(),
             ResolvedEnum {
@@ -814,8 +815,8 @@ mod tests {
 
     #[test]
     fn a_request_body_is_described_by_its_content_type() {
-        let interfaces = HashMap::new();
-        let enums = HashMap::new();
+        let interfaces = HashMap::default();
+        let enums = HashMap::default();
         let tables = SchemaTables {
             interfaces: &interfaces,
             enums: &enums,
@@ -848,7 +849,7 @@ mod tests {
 
     #[test]
     fn a_schema_that_refers_to_itself_ends_at_its_reference() {
-        let mut interfaces = HashMap::new();
+        let mut interfaces = HashMap::default();
         interfaces.insert(
             "Node".to_string(),
             vec![
@@ -860,7 +861,7 @@ mod tests {
                 ),
             ],
         );
-        let enums = HashMap::new();
+        let enums = HashMap::default();
         let tables = SchemaTables {
             interfaces: &interfaces,
             enums: &enums,
@@ -884,12 +885,12 @@ mod tests {
 
     #[test]
     fn a_schema_is_named_as_the_program_wrote_it() {
-        let mut interfaces = HashMap::new();
+        let mut interfaces = HashMap::default();
         interfaces.insert(
             "__tyrus_module_0_UserResponse".to_string(),
             vec![field("name", Type::Str, false)],
         );
-        let enums = HashMap::new();
+        let enums = HashMap::default();
         let tables = SchemaTables {
             interfaces: &interfaces,
             enums: &enums,
@@ -934,7 +935,7 @@ mod tests {
     fn validators_become_json_schema_keywords_or_named_extensions() {
         let int = |value: i128| Expr::synthetic(ExprKind::IntLit(value));
         let text = |value: &str| Expr::synthetic(ExprKind::StrLit(value.to_string()));
-        let mut interfaces = HashMap::new();
+        let mut interfaces = HashMap::default();
         interfaces.insert(
             "CreateUser".to_string(),
             vec![
@@ -982,7 +983,7 @@ mod tests {
                 ),
             ],
         );
-        let enums = HashMap::new();
+        let enums = HashMap::default();
         let tables = SchemaTables {
             interfaces: &interfaces,
             enums: &enums,

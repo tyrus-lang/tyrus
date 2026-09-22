@@ -1,6 +1,6 @@
 use crate::ast::{Expr, ExprKind, Field, Type};
+use crate::collections::HashMap;
 use crate::span::Span;
-use std::collections::HashMap;
 
 fn field(name: &str, ty: Type) -> Field {
     Field {
@@ -14,7 +14,7 @@ fn field(name: &str, ty: Type) -> Field {
 }
 
 pub fn error_interfaces() -> HashMap<String, Vec<Field>> {
-    HashMap::from([
+    [
         (
             "Error".to_string(),
             vec![field("message", Type::Str), field("code", Type::Str)],
@@ -29,7 +29,9 @@ pub fn error_interfaces() -> HashMap<String, Vec<Field>> {
                 ),
             ],
         ),
-    ])
+    ]
+    .into_iter()
+    .collect()
 }
 
 pub fn owned_string_frame_method(method: &str) -> bool {

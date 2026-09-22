@@ -3,12 +3,13 @@ use crate::ast::{
     ExprKind, Field, FloatLiteral, FormatSpec, Item, Param, ParamPattern, Program, ResolvedEnum,
     Stmt, StmtKind, TemplatePart, Type,
 };
+use crate::collections::{HashMap, HashSet};
 use crate::comptime::{
     ComptimeDiagnostic, ComptimeFacts, ComptimeRelatedInformation, CYCLE, DEPTH_LIMIT,
     FORBIDDEN_EFFECT, INVALID_TARGET, NON_CONSTANT, STEP_LIMIT, UNSUPPORTED_VALUE, VALUE_LIMIT,
 };
 use crate::span::Span;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use tyrus_decimal::{Decimal, DecimalError};
 
 pub const DEFAULT_STEP_LIMIT: u64 = 1_000_000;
@@ -381,10 +382,10 @@ struct Evaluator<'a> {
 
 impl<'a> Evaluator<'a> {
     fn new(program: &'a Program, facts: &'a ComptimeFacts, limits: EvaluationLimits) -> Self {
-        let mut functions = HashMap::new();
-        let mut globals = HashMap::new();
-        let mut enums = HashMap::new();
-        let mut interfaces = HashMap::new();
+        let mut functions = HashMap::default();
+        let mut globals = HashMap::default();
+        let mut enums = HashMap::default();
+        let mut interfaces = HashMap::default();
         for item in &program.items {
             match item {
                 Item::FnDecl {
@@ -451,9 +452,9 @@ impl<'a> Evaluator<'a> {
             enums,
             interfaces,
             eligible,
-            global_values: HashMap::new(),
+            global_values: HashMap::default(),
             resolving_globals: Vec::new(),
-            scopes: vec![HashMap::new()],
+            scopes: vec![HashMap::default()],
             call_stack: Vec::new(),
             budget: EvaluationBudget::new(limits),
         }
@@ -1300,7 +1301,7 @@ impl<'a> Evaluator<'a> {
             call_span: span,
             declaration_span: function.declaration_span,
         });
-        self.scopes.push(HashMap::new());
+        self.scopes.push(HashMap::default());
         let result = (|| {
             for (index, param) in function.params.iter().enumerate() {
                 let value = if let Some(value) = values.get(index).cloned() {
@@ -1348,7 +1349,7 @@ impl<'a> Evaluator<'a> {
 
     fn eval_block(&mut self, statements: &[Stmt], scoped: bool) -> Result<Flow, EvalError> {
         if scoped {
-            self.scopes.push(HashMap::new());
+            self.scopes.push(HashMap::default());
         }
         let result = (|| {
             for statement in statements {
@@ -1557,7 +1558,7 @@ impl<'a> Evaluator<'a> {
         update: &Stmt,
         body: &[Stmt],
     ) -> Result<Flow, EvalError> {
-        self.scopes.push(HashMap::new());
+        self.scopes.push(HashMap::default());
         let result = (|| {
             if !matches!(self.eval_stmt(init)?, Flow::Next) {
                 return Err(self.error(
@@ -1617,7 +1618,7 @@ impl<'a> Evaluator<'a> {
             }
         };
         for value in values {
-            self.scopes.push(HashMap::new());
+            self.scopes.push(HashMap::default());
             self.bind_local(name, value, mutable);
             let flow = self.eval_block(body, false);
             self.scopes.pop();
@@ -1640,7 +1641,7 @@ impl<'a> Evaluator<'a> {
             ));
         };
         for key in fields.into_keys() {
-            self.scopes.push(HashMap::new());
+            self.scopes.push(HashMap::default());
             self.bind_local(name, ConstValue::String(key), false);
             let flow = self.eval_block(body, false);
             self.scopes.pop();

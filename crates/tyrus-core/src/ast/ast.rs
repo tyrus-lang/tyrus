@@ -1644,19 +1644,19 @@ impl ExprKind {
     }
 }
 
-pub fn expr_referenced_identifiers(expr: &Expr) -> std::collections::HashSet<String> {
-    let mut names = std::collections::HashSet::new();
+pub fn expr_referenced_identifiers(expr: &Expr) -> crate::collections::HashSet<String> {
+    let mut names = crate::collections::HashSet::default();
     collect_expr_identifiers(expr, &mut names);
     names
 }
 
-pub fn block_referenced_identifiers(body: &[Stmt]) -> std::collections::HashSet<String> {
-    let mut names = std::collections::HashSet::new();
+pub fn block_referenced_identifiers(body: &[Stmt]) -> crate::collections::HashSet<String> {
+    let mut names = crate::collections::HashSet::default();
     collect_block_identifiers(body, &mut names);
     names
 }
 
-fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<String>) {
+fn collect_expr_identifiers(expr: &Expr, names: &mut crate::collections::HashSet<String>) {
     match expr.kind() {
         ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => {
             names.insert(name.clone());
@@ -1792,7 +1792,7 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
     }
 }
 
-fn collect_block_identifiers(body: &[Stmt], names: &mut std::collections::HashSet<String>) {
+fn collect_block_identifiers(body: &[Stmt], names: &mut crate::collections::HashSet<String>) {
     for statement in body {
         match statement.kind() {
             StmtKind::VarDecl { value, .. } => {

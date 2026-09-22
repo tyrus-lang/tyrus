@@ -2,8 +2,8 @@ use crate::ast::StmtKind;
 use crate::ast::{
     Expr, ExprKind, Field, Item, Param, Program, Stmt, TemplatePart, Type, TypeParam,
 };
+use crate::collections::{HashMap, HashSet};
 use crate::span::Span;
-use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone)]
 pub struct ResolveDiag {
@@ -581,7 +581,7 @@ impl GenericDefs {
 
     fn readonly_storage_order(&self, fields: &mut [Field]) {
         fields.sort_by_key(|field| {
-            let mut seen = HashSet::new();
+            let mut seen = HashSet::default();
             let (align, size) = self.readonly_storage_weight(field, &mut seen);
             std::cmp::Reverse((align, size))
         });
@@ -996,7 +996,7 @@ impl GenericDefs {
         depth: usize,
     ) -> Type {
         let bound = self.resolve_depth(bound, diags, depth + 1);
-        let mut bindings = HashMap::new();
+        let mut bindings = HashMap::default();
         if self.type_extends(check, &bound, &mut bindings) {
             let then = substitute(then, &bindings);
             self.resolve_depth(&then, diags, depth + 1)
@@ -1080,7 +1080,7 @@ impl GenericDefs {
         let kept = members
             .into_iter()
             .filter(|member| {
-                let mut bindings = HashMap::new();
+                let mut bindings = HashMap::default();
                 self.type_extends(member, &args[1], &mut bindings) == keep
             })
             .collect();
@@ -1186,7 +1186,7 @@ impl GenericDefs {
             return None;
         }
         let mut fields = Vec::new();
-        self.collect_fields_of(def, &HashMap::new(), &mut fields, diags, 0);
+        self.collect_fields_of(def, &HashMap::default(), &mut fields, diags, 0);
         Some(fields)
     }
 

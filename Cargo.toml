@@ -68,6 +68,7 @@ notify-rust = "4"
 open = "5"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
+rustc-hash = "2"
 regex = "1"
 unicode-normalization = "0.1"
 unicode-segmentation = "1"

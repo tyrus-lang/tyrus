@@ -1,7 +1,7 @@
 use super::*;
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
-    let mut builtins = HashMap::new();
+    let mut builtins = HashMap::default();
     builtins.insert(
         "suffixArray".to_string(),
         ExportInfo {

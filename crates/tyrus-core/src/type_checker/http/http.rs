@@ -20,11 +20,11 @@ impl TypeChecker {
     }
 
     pub(super) fn is_supported_http_schema(&self, name: &str) -> bool {
-        self.is_supported_http_interface(name, HttpSchemaUse::Read, &mut HashSet::new())
+        self.is_supported_http_interface(name, HttpSchemaUse::Read, &mut HashSet::default())
     }
 
     pub(super) fn is_supported_http_response_schema(&self, name: &str) -> bool {
-        self.is_supported_http_interface(name, HttpSchemaUse::Write, &mut HashSet::new())
+        self.is_supported_http_interface(name, HttpSchemaUse::Write, &mut HashSet::default())
     }
 
     pub(super) fn is_supported_http_interface(
@@ -852,7 +852,7 @@ impl TypeChecker {
         path_params: &[String],
         params_schema: Option<&str>,
     ) {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         for param in path_params {
             if !seen.insert(param) {
                 self.error(
@@ -2301,7 +2301,7 @@ impl TypeChecker {
             } else {
                 HttpSchemaUse::Read
             };
-            match self.http_schema_rejection(name, usage, "", &mut HashSet::new()) {
+            match self.http_schema_rejection(name, usage, "", &mut HashSet::default()) {
                 Some((where_, reason)) if !where_.is_empty() => self.error_with_help(
                     "E0308",
                     format!("HTTP route `{field}` schema `{name}` cannot be used: field `{where_}` is not supported"),
@@ -2344,7 +2344,7 @@ impl TypeChecker {
                     );
                 }
                 let mut schemas = Vec::new();
-                let mut seen = HashSet::new();
+                let mut seen = HashSet::default();
                 for (status, schema) in responses {
                     let status_code = match status.parse::<u16>() {
                         Ok(status_code) => status_code,

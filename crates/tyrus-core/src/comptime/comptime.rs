@@ -2,8 +2,9 @@ use crate::ast::{
     place_root_ident, Expr, ExprKind, Item, MatchArm, MatchPattern, Program, Stmt, StmtKind,
     TemplatePart,
 };
+use crate::collections::{HashMap, HashSet};
 use crate::span::Span;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const INVALID_TARGET: &str = "comptime-invalid-target";
 pub const NON_CONSTANT: &str = "comptime-non-constant";
@@ -127,7 +128,7 @@ struct Analyzer<'a> {
 impl<'a> Analyzer<'a> {
     fn new(program: &'a Program, source: &'a str) -> Self {
         let mut top_bindings = BTreeMap::new();
-        let mut enum_names = HashSet::new();
+        let mut enum_names = HashSet::default();
         let mut entities = Vec::new();
         for item in &program.items {
             match item {
@@ -512,7 +513,7 @@ impl<'a> Analyzer<'a> {
             }
             if !eligible[index] && entity.violations.is_empty() && !recursive {
                 if let Some((violation, path)) =
-                    self.transitive_violation(index, &mut HashSet::new())
+                    self.transitive_violation(index, &mut HashSet::default())
                 {
                     let mut related = vec![ComptimeRelatedInformation {
                         span: entity.declaration_span,
@@ -613,7 +614,7 @@ impl<'a> Analyzer<'a> {
                     && binding.value.is_some_and(|value| {
                         self.expression_is_constant(
                             value,
-                            &HashMap::new(),
+                            &HashMap::default(),
                             entity_eligible,
                             &previous,
                         )
@@ -659,7 +660,7 @@ impl<'a> Analyzer<'a> {
                     body,
                     ..
                 } => {
-                    let mut locals = HashMap::new();
+                    let mut locals = HashMap::default();
                     for param in params {
                         for name in param.pattern.binding_names() {
                             locals.insert(
@@ -682,7 +683,7 @@ impl<'a> Analyzer<'a> {
                 Item::Stmt(stmt) => {
                     self.validate_statement(
                         stmt,
-                        &mut HashMap::new(),
+                        &mut HashMap::default(),
                         entity_eligible,
                         const_eligible,
                         diagnostics,
@@ -694,7 +695,7 @@ impl<'a> Analyzer<'a> {
                         if let Some(value) = &member.value {
                             self.validate_expr(
                                 value,
-                                &HashMap::new(),
+                                &HashMap::default(),
                                 entity_eligible,
                                 const_eligible,
                                 diagnostics,
@@ -1229,7 +1230,7 @@ impl<'a> Analyzer<'a> {
             visiting.pop();
             None
         }
-        visit(self, start, &mut Vec::new(), &mut HashSet::new())
+        visit(self, start, &mut Vec::new(), &mut HashSet::default())
     }
 }
 

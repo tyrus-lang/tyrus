@@ -1,7 +1,7 @@
 use crate::ast::*;
+use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
 use crate::span::Span;
-use std::collections::HashMap;
 
 pub const TIMING_SAFE_EQUAL_TARGET: &str = "__tyrus_crypto_timing_safe_equal";
 pub const HMAC_SHA256_TARGET: &str = "__tyrus_crypto_hmac_sha256";
@@ -157,7 +157,7 @@ pub fn digest_stream_method_target(method: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn crypto_builtins() -> HashMap<String, ExportInfo> {
-    let mut builtins = HashMap::new();
+    let mut builtins = HashMap::default();
     for (name, info) in crypto_root_builtins() {
         builtins.insert(name, info);
     }

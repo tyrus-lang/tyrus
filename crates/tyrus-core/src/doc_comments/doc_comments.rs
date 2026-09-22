@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::collections::HashMap;
 use std::ops::Range;
 
 type ParsedDocLines = (
@@ -182,7 +182,7 @@ fn strip_doc_margin(line: &str) -> String {
 
 fn parse_doc_lines(lines: &[String]) -> ParsedDocLines {
     let mut prose = Vec::new();
-    let mut params = HashMap::new();
+    let mut params = HashMap::default();
     let mut returns = None;
     let mut deprecated = None;
     let mut examples = Vec::new();

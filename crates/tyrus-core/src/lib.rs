@@ -20,6 +20,8 @@ pub mod bounds_check;
 pub mod builtin_interfaces;
 #[path = "cli/cli.rs"]
 pub mod cli;
+#[path = "collections/collections.rs"]
+pub mod collections;
 #[path = "completion_common/completion_common.rs"]
 pub mod completion_common;
 #[path = "comptime/comptime.rs"]

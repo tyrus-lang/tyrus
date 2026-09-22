@@ -221,7 +221,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn type_has_validators(&self, ty: &Type) -> bool {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         self.type_has_validators_inner(ty, &mut seen)
     }
 

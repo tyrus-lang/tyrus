@@ -208,15 +208,24 @@ fn md5_security_warning_points_to_the_method_and_explains_safe_alternatives() {
 const legacy: u8[] = digest.md5("data");
 console.log(legacy.length);
 "#;
-    let import_types = HashMap::from([(
+    let import_types = [(
         "digest".to_string(),
         Type::Named("DigestNamespace".to_string()),
-    )]);
-    let import_interfaces = HashMap::from([(
+    )]
+    .into_iter()
+    .collect();
+    let import_interfaces = [(
         "DigestNamespace".to_string(),
         crate::crypto::digest_namespace_fields(),
-    )]);
-    let analysis = analyze_with_imports(source, &import_types, &import_interfaces, &HashMap::new());
+    )]
+    .into_iter()
+    .collect();
+    let analysis = analyze_with_imports(
+        source,
+        &import_types,
+        &import_interfaces,
+        &HashMap::default(),
+    );
     let diagnostic = analysis
         .diagnostics
         .iter()
@@ -558,8 +567,6 @@ fn reports_unused_import_and_unknown_function() {
 
 #[test]
 fn test_registrar_modifier_calls_count_as_import_uses() {
-    use std::collections::HashMap;
-
     let source = concat!(
         "import { it, test } from \"tyrus:test\";\n\n",
         "test.skip(\"later\", () => {});\n",
@@ -570,14 +577,18 @@ fn test_registrar_modifier_calls_count_as_import_uses() {
         params: vec![Type::Str, Type::Unknown],
         ret: Box::new(Type::Void),
     };
-    let import_types = HashMap::from([
+    let import_types = [
         ("it".to_string(), registrar_type.clone()),
         ("test".to_string(), registrar_type),
-    ]);
-    let import_targets = HashMap::from([
+    ]
+    .into_iter()
+    .collect();
+    let import_targets = [
         ("it".to_string(), "__tyrus_test_it".to_string()),
         ("test".to_string(), "__tyrus_test_test".to_string()),
-    ]);
+    ]
+    .into_iter()
+    .collect();
     let analysis = analyze_with_context(
         source,
         AnalyzeContext {
@@ -598,21 +609,23 @@ fn test_registrar_modifier_calls_count_as_import_uses() {
 
 #[test]
 fn assert_throws_calls_count_as_import_uses() {
-    use std::collections::HashMap;
-
     let source = concat!(
         "import { alwaysRejects } from \"./bank\";\n\n",
         "assertThrows(alwaysRejects);\n",
         "assertThrows(alwaysRejects, \"insufficient funds\");\n",
     );
-    let import_types = HashMap::from([(
+    let import_types = [(
         "alwaysRejects".to_string(),
         Type::Function {
             params: Vec::new(),
             ret: Box::new(Type::Void),
         },
-    )]);
-    let import_throws = HashMap::from([("alwaysRejects".to_string(), vec![Type::Str])]);
+    )]
+    .into_iter()
+    .collect();
+    let import_throws = [("alwaysRejects".to_string(), vec![Type::Str])]
+        .into_iter()
+        .collect();
     let analysis = analyze_with_context(
         source,
         AnalyzeContext {
@@ -1376,14 +1389,16 @@ fn checks_calls_using_resolved_import_types() {
         import { add } from "./math";
         add("wrong", 2);
     "#;
-    let imports = HashMap::from([(
+    let imports = [(
         "add".to_string(),
         Type::Function {
             params: vec![Type::I32, Type::I32],
             ret: Box::new(Type::I32),
         },
-    )]);
-    let analysis = analyze_with_imports(source, &imports, &HashMap::new(), &HashMap::new());
+    )]
+    .into_iter()
+    .collect();
+    let analysis = analyze_with_imports(source, &imports, &HashMap::default(), &HashMap::default());
     assert!(analysis
         .diagnostics
         .iter()
@@ -1525,9 +1540,13 @@ console.log(p);
 "#;
     let analysis = analyze_with_imports(
         source,
-        &HashMap::from([("Point".to_string(), Type::Named("Point".to_string()))]),
-        &HashMap::from([("Point".to_string(), interface_fields)]),
-        &HashMap::new(),
+        &[("Point".to_string(), Type::Named("Point".to_string()))]
+            .into_iter()
+            .collect(),
+        &[("Point".to_string(), interface_fields)]
+            .into_iter()
+            .collect(),
+        &HashMap::default(),
     );
     let has_unused_point = analysis
         .diagnostics
@@ -1590,9 +1609,11 @@ console.log(account);
 "#;
     let analysis = analyze_with_imports(
         source,
-        &HashMap::from([("Account".to_string(), Type::Named("Account".to_string()))]),
-        &HashMap::from([("Account".to_string(), fields)]),
-        &HashMap::new(),
+        &[("Account".to_string(), Type::Named("Account".to_string()))]
+            .into_iter()
+            .collect(),
+        &[("Account".to_string(), fields)].into_iter().collect(),
+        &HashMap::default(),
     );
     let errors: Vec<_> = analysis
         .diagnostics
@@ -3184,7 +3205,7 @@ fn invalid_typeof_category_anchors_on_the_literal_with_the_compared_typeof() {
 }
 
 fn encoding_imports() -> (HashMap<String, Type>, HashMap<String, Vec<Field>>) {
-    let types = HashMap::from([
+    let types = [
         ("utf8".to_string(), Type::Named("Utf8Namespace".to_string())),
         (
             "wide".to_string(),
@@ -3198,11 +3219,15 @@ fn encoding_imports() -> (HashMap<String, Type>, HashMap<String, Vec<Field>>) {
             "EncodingError".to_string(),
             Type::Named("EncodingError".to_string()),
         ),
-    ]);
-    let interfaces = HashMap::from([(
+    ]
+    .into_iter()
+    .collect();
+    let interfaces = [(
         "EncodingError".to_string(),
         crate::builtin_interfaces::encoding_error_fields(),
-    )]);
+    )]
+    .into_iter()
+    .collect();
     (types, interfaces)
 }
 
@@ -3225,7 +3250,7 @@ const main = (): void => {
 };
 "#;
     let (types, interfaces) = encoding_imports();
-    let analysis = analyze_with_imports(source, &types, &interfaces, &HashMap::new());
+    let analysis = analyze_with_imports(source, &types, &interfaces, &HashMap::default());
     let unhandled = analysis
         .diagnostics
         .iter()
@@ -3257,7 +3282,7 @@ const main = (): void => {
 fn radix_base_accepts_only_the_supported_literal_bases() {
     let source = "import { radix } from \"tyrus:encoding\";\nconst main = (): void => {\n    const base: i32 = 16;\n    console.log(radix.format(255, 16));\n    console.log(radix.format(255, 3));\n    console.log(radix.format(255, base));\n};\n";
     let (types, interfaces) = encoding_imports();
-    let analysis = analyze_with_imports(source, &types, &interfaces, &HashMap::new());
+    let analysis = analyze_with_imports(source, &types, &interfaces, &HashMap::default());
     let mismatches = analysis
         .diagnostics
         .iter()
@@ -3319,7 +3344,7 @@ fn catch_annotation_naming_an_unknown_type_offers_no_import() {
 fn native_method_argument_mismatch_points_at_the_argument() {
     let source = "import { radix } from \"tyrus:encoding\";\nconst main = (): void => {\n    const base: i32 = 16;\n    console.log(radix.format(255, 3));\n    console.log(radix.format(255, base));\n    console.log(base);\n};\n";
     let (types, interfaces) = encoding_imports();
-    let analysis = analyze_with_imports(source, &types, &interfaces, &HashMap::new());
+    let analysis = analyze_with_imports(source, &types, &interfaces, &HashMap::default());
     let mut ranges = analysis
         .diagnostics
         .iter()
@@ -3360,13 +3385,21 @@ fn reachable_address_context() -> ReachableAddressContext {
         plain_field("name", Type::Str),
         plain_field("address", Type::Named("Address".to_string())),
     ];
-    let import_types = HashMap::from([("Person".to_string(), Type::Named("Person".to_string()))]);
-    let import_interfaces = HashMap::from([("Person".to_string(), person.clone())]);
-    let mut reachable = HashMap::new();
-    let exports = HashMap::from([
+    let import_types = [("Person".to_string(), Type::Named("Person".to_string()))]
+        .into_iter()
+        .collect();
+    let import_interfaces: crate::collections::HashMap<String, Vec<crate::ast::Field>> =
+        [("Person".to_string(), person.clone())]
+            .into_iter()
+            .collect();
+    let mut reachable: crate::collections::HashMap<String, Vec<crate::ast::Field>> =
+        crate::collections::HashMap::default();
+    let exports: crate::collections::HashMap<String, Vec<crate::ast::Field>> = [
         ("Person".to_string(), person.clone()),
         ("Address".to_string(), address),
-    ]);
+    ]
+    .into_iter()
+    .collect();
     collect_reachable_interfaces(
         &[person],
         &|name| exports.get(name).cloned(),

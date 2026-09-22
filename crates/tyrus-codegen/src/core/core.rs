@@ -113,22 +113,22 @@ impl<'ctx> Codegen<'ctx> {
             context,
             module,
             builder: context.create_builder(),
-            vars: vec![HashMap::new()],
-            var_concrete_types: vec![HashMap::new()],
-            non_zero_vars: vec![HashSet::new()],
-            narrowed_paths: vec![HashSet::new()],
-            owned_closure_vars: vec![HashSet::new()],
-            owned_closure_drop_fns: vec![HashMap::new()],
-            owned_native_vars: vec![HashMap::new()],
+            vars: vec![HashMap::default()],
+            var_concrete_types: vec![HashMap::default()],
+            non_zero_vars: vec![HashSet::default()],
+            narrowed_paths: vec![HashSet::default()],
+            owned_closure_vars: vec![HashSet::default()],
+            owned_closure_drop_fns: vec![HashMap::default()],
+            owned_native_vars: vec![HashMap::default()],
             optional_chain_depth: 0,
             for_index_hint: None,
             pending_owned_native_results: Vec::new(),
             async_capture_param_count: 0,
             pending_owned_native_guard: Vec::new(),
             pending_conditionally_owned_results: Vec::new(),
-            conditionally_owned_vars: vec![HashMap::new()],
-            mutable_string_ownership: vec![HashMap::new()],
-            string_array_ownership: vec![HashMap::new()],
+            conditionally_owned_vars: vec![HashMap::default()],
+            mutable_string_ownership: vec![HashMap::default()],
+            string_array_ownership: vec![HashMap::default()],
             pending_closure_drop_fn: None,
             capture_test_assertions: false,
             contained_arrays: tyrus_core::escape_analysis::ContainedArrays::default(),
@@ -139,23 +139,23 @@ impl<'ctx> Codegen<'ctx> {
             closure_env_on_stack: false,
             stack_array_pending: false,
             array_literal_on_stack: false,
-            fns: HashMap::new(),
-            fn_signatures: HashMap::new(),
+            fns: HashMap::default(),
+            fn_signatures: HashMap::default(),
             extension_methods: Vec::new(),
-            behavior_targets: HashMap::new(),
-            fn_owned_returns: HashSet::new(),
+            behavior_targets: HashMap::default(),
+            fn_owned_returns: HashSet::default(),
             for_of_iterable_cleanups: Vec::new(),
-            interned_strings: std::cell::RefCell::new(HashMap::new()),
-            fn_conditionally_owned_returns: HashSet::new(),
-            fn_throws: HashMap::new(),
+            interned_strings: std::cell::RefCell::new(HashMap::default()),
+            fn_conditionally_owned_returns: HashSet::default(),
+            fn_throws: HashMap::default(),
             throw_frames: Vec::new(),
-            error_subtypes: std::collections::HashSet::new(),
+            error_subtypes: std::collections::HashSet::default(),
             catch_error_subtypes: Vec::new(),
             next_assert_throws_id: 0,
-            async_functions: HashSet::new(),
-            fn_param_metadata: HashMap::new(),
-            generic_fns: HashMap::new(),
-            generic_specializations: HashMap::new(),
+            async_functions: HashSet::default(),
+            fn_param_metadata: HashMap::default(),
+            generic_fns: HashMap::default(),
+            generic_specializations: HashMap::default(),
             type_substitutions: Vec::new(),
             return_types: Vec::new(),
             async_results: Vec::new(),
@@ -168,11 +168,11 @@ impl<'ctx> Codegen<'ctx> {
             async_frame_owned_initialization: Vec::new(),
             async_frame_local_storage: Vec::new(),
             async_await_values: Vec::new(),
-            async_prescan_types: HashMap::new(),
-            type_aliases: HashMap::new(),
+            async_prescan_types: HashMap::default(),
+            type_aliases: HashMap::default(),
             native_layout_interfaces: interfaces.keys().cloned().collect(),
             interfaces,
-            declared_interfaces: HashMap::new(),
+            declared_interfaces: HashMap::default(),
             enums: tyrus_core::builtin_interfaces::builtin_enums(),
             arrow_fn_count: 0,
             main_block: None,
@@ -192,7 +192,7 @@ impl<'ctx> Codegen<'ctx> {
             env_startup: None,
             worker_threads: None,
             development_https: false,
-            env_var_types: HashMap::new(),
+            env_var_types: HashMap::default(),
             env_validation_mode: false,
             validation_target_path: Vec::new(),
             topic_values: Vec::new(),
@@ -257,16 +257,16 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn push_scope(&mut self) {
-        self.vars.push(HashMap::new());
-        self.var_concrete_types.push(HashMap::new());
-        self.non_zero_vars.push(HashSet::new());
-        self.narrowed_paths.push(HashSet::new());
-        self.owned_closure_vars.push(HashSet::new());
-        self.owned_closure_drop_fns.push(HashMap::new());
-        self.owned_native_vars.push(HashMap::new());
-        self.conditionally_owned_vars.push(HashMap::new());
-        self.mutable_string_ownership.push(HashMap::new());
-        self.string_array_ownership.push(HashMap::new());
+        self.vars.push(HashMap::default());
+        self.var_concrete_types.push(HashMap::default());
+        self.non_zero_vars.push(HashSet::default());
+        self.narrowed_paths.push(HashSet::default());
+        self.owned_closure_vars.push(HashSet::default());
+        self.owned_closure_drop_fns.push(HashMap::default());
+        self.owned_native_vars.push(HashMap::default());
+        self.conditionally_owned_vars.push(HashMap::default());
+        self.mutable_string_ownership.push(HashMap::default());
+        self.string_array_ownership.push(HashMap::default());
         self.deferred_scopes.push(Vec::new());
     }
     pub(super) fn pop_scope(&mut self) {
@@ -1950,7 +1950,7 @@ impl<'ctx> Codegen<'ctx> {
         if !type_args.is_empty() && type_args.len() != definition.type_params.len() {
             return None;
         }
-        let mut substitutions = HashMap::new();
+        let mut substitutions = HashMap::default();
         for (parameter, concrete) in definition.type_params.iter().zip(type_args) {
             substitutions.insert(parameter.name.clone(), self.resolve_type(concrete));
         }
@@ -2522,7 +2522,7 @@ impl<'ctx> Codegen<'ctx> {
     fn storage_order(&self, fields: &[Field]) -> Vec<Field> {
         let mut stored = fields.to_vec();
         stored.sort_by_key(|field| {
-            let mut seen = HashSet::new();
+            let mut seen = HashSet::default();
             let (align, size) = self.layout_weight(&field_storage_type(field), &mut seen);
             std::cmp::Reverse((align, size))
         });
@@ -3397,7 +3397,7 @@ impl<'ctx> Codegen<'ctx> {
         program.items.extend(native_behavior_items);
         tyrus_core::validators::resolve_membership_decorator_constants(
             &mut program,
-            &std::collections::HashMap::new(),
+            &std::collections::HashMap::default(),
         );
         tyrus_core::array_literal_fusion::fuse(&mut program);
         let program = &program;
@@ -3915,13 +3915,13 @@ impl<'ctx> Codegen<'ctx> {
         let Some(returned) = first_value_return(body) else {
             return Ok(Type::Void);
         };
-        let mut bindings = params
+        let mut bindings: tyrus_core::collections::HashMap<String, Type> = params
             .iter()
             .filter_map(|param| {
                 let name = param.pattern.binding_names().first().copied()?;
                 Some((name.to_string(), param.ty.clone()))
             })
-            .collect::<std::collections::HashMap<_, _>>();
+            .collect();
         for stmt in body {
             if let Stmt {
                 kind: StmtKind::VarDecl {
@@ -4001,7 +4001,7 @@ impl<'ctx> Codegen<'ctx> {
             ));
         }
 
-        let mut substitutions = HashMap::new();
+        let mut substitutions = HashMap::default();
         for (parameter, concrete) in definition.type_params.iter().zip(type_args) {
             substitutions.insert(parameter.name.clone(), self.resolve_type(concrete));
         }
@@ -4048,15 +4048,15 @@ impl<'ctx> Codegen<'ctx> {
         let global_scope = self.vars.first().cloned().unwrap_or_default();
         let previous_vars = std::mem::replace(&mut self.vars, vec![global_scope]);
         let previous_owned_closures =
-            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::new()]);
+            std::mem::replace(&mut self.owned_closure_vars, vec![HashSet::default()]);
         let previous_owned_closure_drops =
-            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
+            std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::default()]);
         let previous_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
+            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::default()]);
         let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
         let previous_for_of_iterables = std::mem::take(&mut self.for_of_iterable_cleanups);
         let previous_non_zero_vars =
-            std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
+            std::mem::replace(&mut self.non_zero_vars, vec![HashSet::default()]);
         self.type_substitutions.push(substitutions);
         self.return_types.push(ret_type.clone());
         self.push_throw_frame(self.fn_throws.get(name).cloned().unwrap_or_default());
@@ -5832,8 +5832,8 @@ fn returns_owned_container_analysis(
         params,
         owned_returning_fns,
         conditionally_owned_returning_fns,
-        HashSet::new(),
-        HashSet::new(),
+        HashSet::default(),
+        HashSet::default(),
         &mut bits,
     )
     .then_some(bits)

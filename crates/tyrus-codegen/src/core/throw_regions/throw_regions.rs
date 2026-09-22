@@ -668,7 +668,7 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
         let done = self.context.append_basic_block(function, "guard.rejected");
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let flattened = candidates
             .iter()
             .map(|candidate| self.resolve_type(candidate))

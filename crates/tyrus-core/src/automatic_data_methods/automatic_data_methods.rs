@@ -1,5 +1,5 @@
 use crate::ast::{Field, Type};
-use std::collections::{HashMap, HashSet};
+use crate::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AutomaticDataMethod {
@@ -48,7 +48,7 @@ pub fn supports_debug(
     interfaces: &HashMap<String, Vec<Field>>,
     data_interfaces: &HashSet<String>,
 ) -> bool {
-    supports_debug_inner(ty, interfaces, data_interfaces, &mut HashSet::new())
+    supports_debug_inner(ty, interfaces, data_interfaces, &mut HashSet::default())
 }
 
 pub fn supports_copy(
@@ -56,7 +56,7 @@ pub fn supports_copy(
     interfaces: &HashMap<String, Vec<Field>>,
     data_interfaces: &HashSet<String>,
 ) -> bool {
-    supports_copy_inner(ty, interfaces, data_interfaces, &mut HashSet::new())
+    supports_copy_inner(ty, interfaces, data_interfaces, &mut HashSet::default())
 }
 
 fn supports_copy_inner(
@@ -99,7 +99,7 @@ pub fn supports_eq(
     interfaces: &HashMap<String, Vec<Field>>,
     data_interfaces: &HashSet<String>,
 ) -> bool {
-    supports_eq_inner(ty, interfaces, data_interfaces, &mut HashSet::new())
+    supports_eq_inner(ty, interfaces, data_interfaces, &mut HashSet::default())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +136,7 @@ fn supports_json_in(
     if !data_interfaces.contains(name) {
         return false;
     }
-    let mut visiting = HashSet::new();
+    let mut visiting = HashSet::default();
     supports_json_named(name, interfaces, data_interfaces, &mut visiting, direction)
 }
 
@@ -413,7 +413,7 @@ fn supports_debug_inner(
 mod tests {
     use super::{supports_debug, AutomaticDataMethod};
     use crate::ast::{Field, Type};
-    use std::collections::{HashMap, HashSet};
+    use crate::collections::HashMap;
 
     #[test]
     fn recognizes_the_public_automatic_method_names() {
@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn accepts_recursive_data_shapes_for_debug() {
-        let mut interfaces = HashMap::new();
+        let mut interfaces = HashMap::default();
         interfaces.insert(
             "User".to_string(),
             vec![Field {
@@ -455,7 +455,7 @@ mod tests {
                 span: crate::span::Span::DUMMY,
             }],
         );
-        let data_interfaces = HashSet::from(["User".to_string()]);
+        let data_interfaces = ["User".to_string()].into_iter().collect();
         assert!(supports_debug(
             &Type::Named("User".to_string()),
             &interfaces,
