@@ -23,6 +23,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(router)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn emit_http_router_method(
         &mut self,
         object: &Expr,

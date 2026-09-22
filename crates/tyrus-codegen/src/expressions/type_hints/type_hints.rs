@@ -17,6 +17,7 @@ impl Codegen<'_> {
         Some(if narrowed { inner } else { declared })
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn declared_expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         if let ExprKind::MethodCall { object, method, .. } = expr.kind() {
             if matches!(object.kind(), ExprKind::Ident(name) if name == "__tyrus_http_fetch")

@@ -266,6 +266,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_async_resume_segment(
         &mut self,
         segment_index: usize,
@@ -2177,6 +2178,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn emit_async_function(
         &mut self,
         name: &str,

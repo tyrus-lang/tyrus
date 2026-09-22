@@ -4,6 +4,7 @@ use super::*;
 mod zoned_calls;
 
 impl<'ctx> Codegen<'ctx> {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_temporal_fn_call(
         &mut self,
         callee: &str,

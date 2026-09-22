@@ -679,6 +679,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_call(free, &[data.into()], "").unwrap();
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_owned_native_value_free(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) {
         if self.async_owned_value_supported(ty) {
             if let Some(function) = self
@@ -3354,6 +3355,7 @@ impl<'ctx> Codegen<'ctx> {
         self.codegen_and_verify_with_repl_cleanup(program, None, &[])
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn codegen_and_verify_with_repl_cleanup(
         mut self,
         program: &Program,
@@ -4550,6 +4552,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)]
     fn begin_recursive_control_path_from(
         &mut self,
         outer_index: usize,

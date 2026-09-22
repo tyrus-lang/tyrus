@@ -599,6 +599,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_automatic_json_decode_type(&Type::Named(type_name.to_string()), input)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_automatic_json_decode_type(
         &mut self,
         value_type: &Type,
@@ -1477,6 +1478,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok((out, status))
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn emit_automatic_json_array_field(
         &mut self,
         document: PointerValue<'ctx>,

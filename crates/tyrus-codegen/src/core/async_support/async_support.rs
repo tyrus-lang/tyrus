@@ -860,6 +860,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)]
     pub(super) fn begin_async_switch_context(
         &mut self,
         outer_index: usize,
@@ -1217,6 +1218,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)]
     pub(super) fn finish_async_switch_context(
         &mut self,
         outer_index: usize,

@@ -602,6 +602,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(phi.as_basic_value())
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_method_call(
         &mut self,
         object: &Expr,

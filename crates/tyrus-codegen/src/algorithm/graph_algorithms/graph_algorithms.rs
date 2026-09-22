@@ -811,6 +811,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_path_algorithm_call(
         &mut self,
         target: &str,

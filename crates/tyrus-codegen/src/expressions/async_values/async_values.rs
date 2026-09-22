@@ -187,6 +187,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(function)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_promise_static_method(
         &mut self,
         object: &Expr,

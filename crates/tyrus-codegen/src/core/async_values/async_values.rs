@@ -1,6 +1,7 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn emit_async_clone_value_into(
         &mut self,
         destination: PointerValue<'ctx>,
@@ -562,6 +563,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(function)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn emit_async_cleanup_source_expression(
         &mut self,
         value: BasicValueEnum<'ctx>,
@@ -1023,6 +1025,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(function)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn emit_async_drop_value_in_place(
         &mut self,
         function: FunctionValue<'ctx>,

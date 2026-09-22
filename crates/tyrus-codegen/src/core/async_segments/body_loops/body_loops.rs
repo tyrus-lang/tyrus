@@ -2,6 +2,7 @@ use super::*;
 
 impl<'ctx> Codegen<'ctx> {
     /// Emitting the body of a loop that awaits inside it: `for`/`of`, `for`, `do`/`while` and `while`.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_async_body_loop(
         &mut self,
         context: AsyncBody<'_, 'ctx>,

@@ -779,6 +779,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_async_catch_resume(
         &mut self,
         await_sites: &[AsyncAwaitSite],
@@ -1202,6 +1203,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_async_finally_resume(
         &mut self,
         await_sites: &[AsyncAwaitSite],

@@ -152,6 +152,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Releases the locals the frame owns, by ownership mode.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_async_frame_drop_locals(&mut self, layout: AsyncFrameDrop<'_, 'ctx>) {
         let AsyncFrameDrop {
             drop,

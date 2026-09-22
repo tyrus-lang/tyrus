@@ -46,6 +46,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn emit_binop(
         &mut self,
         op: &BinOp,

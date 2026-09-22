@@ -245,6 +245,7 @@ function main(): void {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn switch_cases_suspend_resume_fall_through_and_bypass_unselected_awaits() {
     let project = AsyncProject::new(
         r#"async function selectedMode(mode: string): Promise<string> {

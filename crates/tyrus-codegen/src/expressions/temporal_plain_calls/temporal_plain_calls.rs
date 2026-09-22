@@ -4,6 +4,7 @@ use super::*;
 mod plain_time_calls;
 
 impl<'ctx> Codegen<'ctx> {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_temporal_plain_fn_call(
         &mut self,
         callee: &str,

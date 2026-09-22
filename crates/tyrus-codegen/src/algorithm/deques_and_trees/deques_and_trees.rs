@@ -1,6 +1,7 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_deque_tree_call(
         &mut self,
         target: &str,

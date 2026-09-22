@@ -1,6 +1,7 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_native_handle_method(
         &mut self,
         object: &Expr,

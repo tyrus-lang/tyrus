@@ -28,6 +28,7 @@ impl<'ctx> Codegen<'ctx> {
         widened.unwrap()
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_string_method(
         &mut self,
         object: &Expr,

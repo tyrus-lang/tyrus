@@ -1,6 +1,7 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_algorithm_constructor_call(
         &mut self,
         callee: &str,

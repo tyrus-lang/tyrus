@@ -1195,6 +1195,7 @@ impl<'ctx> Codegen<'ctx> {
         })())
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn emit_expr(&mut self, expr: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
         if let Some((slot, ty)) = self
             .async_await_values

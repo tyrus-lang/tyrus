@@ -1,6 +1,7 @@
 use super::*;
 
 impl Codegen<'_> {
+    #[allow(clippy::too_many_lines)]
     pub(super) fn declared_fn_call_type_hint(&self, expr: &Expr) -> Option<Type> {
         match expr.kind() {
             ExprKind::FnCall {
