@@ -1,9 +1,13 @@
 import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const config = readFileSync("../../crates/tyrus-lint/src/config.rs", "utf8");
+const projectDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+const config = readFileSync(resolve(projectDir, "crates/tyrus-lint/src/config/config.rs"), "utf8");
 const rules = parseRules(config);
 
-const schema = JSON.parse(readFileSync("schemas/tyrus-lint.schema.json", "utf8"));
+const schema = JSON.parse(readFileSync(resolve(projectDir, "editors/vscode/schemas/tyrus-lint.schema.json"), "utf8"));
 const properties = schema.properties ?? {};
 const ruleKeys = rules.map((rule) => rule.name);
 const actualKeys = Object.keys(properties);
@@ -22,7 +26,7 @@ for (const key of ruleKeys) {
   assertEqual(actual.description.length > 0, true, `${key}.description not empty`);
 }
 
-const docs = readFileSync("../../TYRUS-LINT.md", "utf8");
+const docs = readFileSync(resolve(projectDir, "TYRUS-LINT.md"), "utf8");
 const documentedKeys = [...docs.matchAll(/^## `([^`]+)`$/gm)].map((match) => match[1]);
 assertArrayEqual(documentedKeys, ruleKeys, "TYRUS-LINT.md section order");
 

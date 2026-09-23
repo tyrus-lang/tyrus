@@ -1,4 +1,8 @@
 import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const projectDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 const expected = {
   array_expand: {
@@ -80,7 +84,7 @@ const expected = {
   },
 };
 
-const schema = JSON.parse(readFileSync("schemas/tyrus-fmt.schema.json", "utf8"));
+const schema = JSON.parse(readFileSync(resolve(projectDir, "editors/vscode/schemas/tyrus-fmt.schema.json"), "utf8"));
 const properties = schema.properties ?? {};
 const expectedKeys = Object.keys(expected);
 const actualKeys = Object.keys(properties);
@@ -109,11 +113,11 @@ for (const key of expectedKeys) {
   }
 }
 
-const docs = readFileSync("../../TYRUS-FMT.md", "utf8");
+const docs = readFileSync(resolve(projectDir, "TYRUS-FMT.md"), "utf8");
 const documentedKeys = [...docs.matchAll(/^## `([^`]+)`$/gm)].map((match) => match[1]);
 assertArrayEqual(documentedKeys, expectedKeys, "TYRUS-FMT.md section order");
 
-const config = readFileSync("../../crates/tyrus-fmt/src/config.rs", "utf8");
+const config = readFileSync(resolve(projectDir, "crates/tyrus-fmt/src/config/config.rs"), "utf8");
 const configFields = extractConfigFields(config);
 assertArrayEqual(configFields, expectedKeys, "Config field order");
 
@@ -135,7 +139,7 @@ function assertArrayEqual(actual, expectedValue, label) {
 function extractConfigFields(source) {
   const match = source.match(/pub struct Config \{([\s\S]*?)\n\}/);
   if (!match) {
-    throw new Error("Could not find Config struct in crates/tyrus-fmt/src/config.rs");
+    throw new Error("Could not find Config struct in crates/tyrus-fmt/src/config/config.rs");
   }
   return [...match[1].matchAll(/pub ([a-z_]+):/g)].map((field) => field[1]);
 }
