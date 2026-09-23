@@ -3955,6 +3955,17 @@ impl TypeChecker {
             };
             return ValueType::Known(property_type);
         }
+        if let ValueType::Object(fields) = &object_ty {
+            if let Some((_, field_ty)) = fields.iter().find(|(name, _)| name == field) {
+                return field_ty.clone();
+            }
+            self.error(
+                "E0609",
+                format!("no field `{field}` on object type"),
+                Some(field),
+            );
+            return ValueType::Error;
+        }
         if let ValueType::Known(Type::Object(fields)) = &object_ty {
             if let Some(field_ty) = fields
                 .iter()

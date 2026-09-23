@@ -79,6 +79,38 @@ impl TypeChecker {
                 );
             }
         }
+        if let Type::Tuple(elements) = transparent_type(&resolved) {
+            let expected_count = elements.len();
+            let mismatch = match expr.kind() {
+                ExprKind::ArrayLit(values) if values.len() != expected_count => Some((
+                    expr.span,
+                    format!(
+                        "fixed-length type requires {expected_count} elements, but this initializer contains {}",
+                        values.len()
+                    ),
+                    format!("provide exactly {expected_count} elements in this initializer"),
+                )),
+                ExprKind::ArrayRepeat { count, .. } => {
+                    let count_span = count.span;
+                    integer_constant_value(count)
+                        .and_then(Result::ok)
+                        .and_then(|count| usize::try_from(count).ok())
+                        .filter(|count| *count != expected_count)
+                        .map(|actual_count| (
+                            count_span,
+                            format!(
+                                "fixed-length type requires {expected_count} elements, but this repetition produces {actual_count}"
+                            ),
+                            format!("change the repeat count to {expected_count}"),
+                        ))
+                }
+                _ => None,
+            };
+            if let Some((span, message, help)) = mismatch {
+                self.error_at_with_help("E0308", message, span, vec![help]);
+                return ValueType::Error;
+            }
+        }
         let resolved_named = match transparent_type(&resolved) {
             Type::Optional(inner) => (**inner).clone(),
             other => other.clone(),

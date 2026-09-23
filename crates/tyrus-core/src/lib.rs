@@ -72,6 +72,8 @@ pub mod os;
 pub mod parser;
 #[path = "project/project.rs"]
 pub mod project;
+#[path = "simd.rs"]
+pub mod simd;
 #[path = "span/span.rs"]
 pub mod span;
 #[path = "style_text/style_text.rs"]

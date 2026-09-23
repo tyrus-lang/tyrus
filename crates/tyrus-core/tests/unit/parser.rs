@@ -550,6 +550,49 @@ fn parses_typescript_style_tuple_types() {
 }
 
 #[test]
+fn parses_fixed_array_types_as_homogeneous_tuples() {
+    let program =
+        parse("const repeated: [i32; 5] = [0; 5]; const values: [i32; 5] = [1, 2, 3, 4, 5];");
+    let types = program
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Stmt(Stmt {
+                kind: StmtKind::VarDecl { ty, .. },
+                ..
+            }) => ty,
+            _ => panic!("expected variable declaration"),
+        })
+        .collect::<Vec<_>>();
+    let expected = Type::Tuple(vec![Type::I32; 5]);
+    assert_eq!(types, vec![&expected, &expected]);
+}
+
+#[test]
+fn parses_empty_tuples_and_rejects_invalid_fixed_array_lengths() {
+    let program = parse("const empty: [] = []; ");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { ty, .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    assert_eq!(ty, &Type::Tuple(Vec::new()));
+
+    for length in ["0", "65537"] {
+        let source = format!("const invalid: [i32; {length}] = []; ");
+        let tokens = crate::lexer::lex(&source).unwrap();
+        let error = Parser::new(tokens).parse_program().unwrap_err();
+        assert!(
+            error.message.contains("fixed array length"),
+            "unexpected parser error for length {length}: {}",
+            error.message
+        );
+    }
+}
+
+#[test]
 fn parses_generic_tuple_optional_and_range_types() {
     let program = parse(
         "const main = (): void => { const pair: Tuple<string, i32> = [\"one\", 1]; const count: Optional<i32> = 1; const span: Range<i32> = 1..4; };",

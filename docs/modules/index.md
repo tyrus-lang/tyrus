@@ -25,6 +25,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | [`tyrus:stream`](./stream/) | Bounded progressive transport with capability-separated reading and writing. |
 | [`tyrus:process`](./process/) | Shell-free subprocesses with bounded standard byte streams. |
 | [`tyrus:math`](./math/) | Mathematical constants and functions. |
+| [`tyrus:simd`](./simd/) | Vectorized addition of equal-length `f32[]` and `f64[]` arrays with recoverable `Result` errors. |
 | [`tyrus:temporal`](./temporal/) | Native instants, calendar values, durations, and IANA time zones. |
 | [`tyrus:test`](./test/) | Test suites, assertions, hooks, and modifiers run by `tyrus test`. |
 

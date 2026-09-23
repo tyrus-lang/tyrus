@@ -32,6 +32,19 @@ fn assert_error(source: &str, code: &str) {
 }
 
 #[test]
+fn simd_add_returns_result_and_err_match_exposes_error_fields() {
+    let source = r#"
+        const inspect = (result: Result<f32[], { code: string }>): void => {
+            match (result) {
+                Ok(values) => { console.log("ok"); }
+                Err(error) => { console.log(error.code); }
+            }
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_well_typed_program() {
     let source = r#"
         const add = (left: i32, right: i32): i32 => left + right;

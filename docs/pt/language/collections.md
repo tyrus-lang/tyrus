@@ -13,6 +13,12 @@ Coleções em Tyrus mantêm sintaxe familiar do TypeScript enquanto usam layouts
 
 Ambas as formas `T[]` e `Array<T>` são aceitas. Leituras e escritas indexadas realizam checagens de limite em tempo de execução. Métodos mutantes exigem um receiver `let`. `length` segue a API do TypeScript, enquanto `capacity` é uma extensão do tyrus somente leitura que expõe o armazenamento nativo reservado.
 
+### Literais de array e valores repetidos
+
+O tipo `[T; N]` declara um array com exatamente `N` elementos. Inicialize-o com uma lista contendo exatamente `N` valores ou com `[valor; N]` para repetir um valor. Literais de array sem anotação de tamanho fixo, como `T[]`, continuam tendo tamanho dinâmico.
+
+<!-- @include: ../../.fragments/language/collections/array-literals.md -->
+
 ### Arrays construídos por uma sequência de `push`
 
 Um array local que começa vazio e é preenchido por uma sequência direta de `push` é compilado como o literal de array equivalente, o que permite que ele viva na pilha em vez do heap:
@@ -424,7 +430,7 @@ Divide o array em dois arrays em um índice dado.
 
 <!-- @include: ../../.fragments/language/collections/functional-splitAt.md -->
 
-`splitAt` sempre retorna dois arrays comuns de tamanho dinâmico (`[T[], T[]]`), nunca um par de tamanho fixo `[T; N]`, tyrus não tem esse tipo. `index` pode ser igual ao comprimento do array, produzindo uma segunda metade vazia, mas um índice maior é erro de compilação quando o comprimento do array é conhecido estaticamente, e abort em tempo de execução caso contrário.
+`splitAt` sempre retorna dois arrays comuns de tamanho dinâmico (`[T[], T[]]`), inclusive quando chamado em um array de tamanho fixo. `index` pode ser igual ao comprimento do array, produzindo uma segunda metade vazia, mas um índice maior é erro de compilação quando o comprimento do array é conhecido estaticamente, e abort em tempo de execução caso contrário.
 
 ### Agregação
 

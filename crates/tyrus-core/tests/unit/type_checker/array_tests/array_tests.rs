@@ -361,6 +361,54 @@ pub(super) fn rejects_assigning_a_readonly_const_binding_to_a_mutable_array() {
 }
 
 #[test]
+pub(super) fn accepts_fixed_array_initializers_with_repeated_or_distinct_values() {
+    let source = r#"
+        const repeated: [i32; 5] = [0; 5];
+        const values: [i32; 5] = [1, 2, 3, 4, 5];
+        console.log(repeated[4]);
+        console.log(values[4]);
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+pub(super) fn rejects_fixed_array_initializers_with_the_wrong_length() {
+    assert_error("const values: [i32; 5] = [1, 2, 3, 4];", "E0308");
+    assert_error("const values: [i32; 5] = [0; 4];", "E0308");
+}
+
+#[test]
+pub(super) fn fixed_array_length_mismatch_points_to_the_initializer_and_suggests_a_fix() {
+    let source = "const values: [i32; 5] = [1, 2, 3, 4];";
+    let diagnostic = spanned_diagnostics(source)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .expect("expected fixed-array length mismatch");
+    let start = source.find("[1, 2, 3, 4]").expect("initializer exists");
+    assert_eq!(diagnostic.span, Some(Span::new(start, source.len() - 1)));
+    assert_eq!(
+        diagnostic.message,
+        "fixed-length type requires 5 elements, but this initializer contains 4"
+    );
+    assert_eq!(
+        diagnostic.help,
+        vec!["provide exactly 5 elements in this initializer"]
+    );
+}
+
+#[test]
+pub(super) fn fixed_array_repeat_length_mismatch_points_to_the_count() {
+    let source = "const values: [i32; 5] = [0; 4];";
+    let diagnostic = spanned_diagnostics(source)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .expect("expected fixed-array repeat mismatch");
+    let start = source.rfind('4').expect("repeat count exists");
+    assert_eq!(diagnostic.span, Some(Span::new(start, start + 1)));
+    assert_eq!(diagnostic.help, vec!["change the repeat count to 5"]);
+}
+
+#[test]
 pub(super) fn accepts_array_repeat_with_literal_count() {
     let source = r#"
         const main = (): void => {

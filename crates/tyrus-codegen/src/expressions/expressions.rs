@@ -171,6 +171,8 @@ mod net_calls;
 mod operators;
 #[path = "os_calls/os_calls.rs"]
 mod os_calls;
+#[path = "simd_calls/simd_calls.rs"]
+mod simd_calls;
 #[path = "task_calls/task_calls.rs"]
 mod task_calls;
 #[path = "temporal_calls/temporal_calls.rs"]

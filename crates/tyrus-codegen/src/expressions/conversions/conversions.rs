@@ -478,6 +478,25 @@ impl<'ctx> Codegen<'ctx> {
             ) => self.emit_array_repeat_literal(value, count, element),
             (
                 Expr {
+                    kind: ExprKind::ArrayRepeat { value, count },
+                    ..
+                },
+                Type::Tuple(elements),
+            ) => {
+                let count_value = tyrus_core::type_checker::integer_constant_value(count)
+                    .and_then(Result::ok)
+                    .and_then(|count| usize::try_from(count).ok());
+                if count_value != Some(elements.len()) {
+                    return Err(format!(
+                        "error: fixed array repeat count does not match its type length of {}",
+                        elements.len()
+                    ));
+                }
+                let repeated = vec![(**value).clone(); elements.len()];
+                self.emit_tuple_literal(&repeated, elements)
+            }
+            (
+                Expr {
                     kind: ExprKind::ArrayLit(values),
                     ..
                 },
@@ -502,6 +521,19 @@ impl<'ctx> Codegen<'ctx> {
                 Type::Readonly(inner),
             ) => match inner.as_ref() {
                 Type::Array(element) => self.emit_array_repeat_literal(value, count, element),
+                Type::Tuple(elements) => {
+                    let count_value = tyrus_core::type_checker::integer_constant_value(count)
+                        .and_then(Result::ok)
+                        .and_then(|count| usize::try_from(count).ok());
+                    if count_value != Some(elements.len()) {
+                        return Err(format!(
+                            "error: fixed array repeat count does not match its type length of {}",
+                            elements.len()
+                        ));
+                    }
+                    let repeated = vec![(**value).clone(); elements.len()];
+                    self.emit_tuple_literal(&repeated, elements)
+                }
                 _ => self.emit_expr_as(expr, inner),
             },
             (

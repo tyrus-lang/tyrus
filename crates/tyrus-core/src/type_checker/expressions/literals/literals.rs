@@ -165,13 +165,14 @@ impl TypeChecker {
                 ValueType::Array(element_types)
             }
             ExprKind::ArrayRepeat { value, count } => {
-                match integer_constant_value(count) {
+                let repeat_count = match integer_constant_value(count) {
                     None => {
                         self.error(
                             "E0308",
                             "Array repeat count must be a constant integer".to_string(),
                             expression_subject(count),
                         );
+                        None
                     }
                     Some(Err(())) => {
                         self.error(
@@ -179,6 +180,7 @@ impl TypeChecker {
                             "Array repeat count overflows".to_string(),
                             expression_subject(count),
                         );
+                        None
                     }
                     Some(Ok(value)) if !(1..=MAX_ARRAY_REPEAT_COUNT as i128).contains(&value) => {
                         self.error(
@@ -188,11 +190,12 @@ impl TypeChecker {
                             ),
                             expression_subject(count),
                         );
+                        None
                     }
-                    Some(Ok(_)) => {}
-                }
+                    Some(Ok(value)) => usize::try_from(value).ok(),
+                };
                 let element_type = self.check_expr(value);
-                ValueType::Array(vec![element_type])
+                ValueType::Array(vec![element_type; repeat_count.unwrap_or(1)])
             }
             _ => unreachable!("internal: not a literal expression"),
         }

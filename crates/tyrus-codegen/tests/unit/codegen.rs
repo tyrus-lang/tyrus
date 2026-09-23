@@ -12,6 +12,8 @@ mod async_tests;
 mod fs_tests;
 #[path = "codegen/http_tests/http_tests.rs"]
 mod http_tests;
+#[path = "codegen/simd_tests/simd_tests.rs"]
+mod simd_tests;
 #[path = "codegen/string_tests/string_tests.rs"]
 mod string_tests;
 

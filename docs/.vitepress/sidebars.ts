@@ -92,6 +92,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     testModifiers: 'Modifiers',
     testRunning: 'Running Tests',
     math: 'tyrus:math',
+    simd: 'tyrus:simd',
     algorithmTypes: 'Types',
     algorithmAlgorithms: 'Algorithms',
     algorithmGraph: 'Graph',
@@ -269,6 +270,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     testModifiers: 'Modificadores',
     testRunning: 'Executando testes',
     math: 'tyrus:math',
+    simd: 'tyrus:simd',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
     algorithmGraph: 'Grafos',
@@ -446,6 +448,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     testModifiers: 'Modificadores',
     testRunning: 'Ejecución de pruebas',
     math: 'tyrus:math',
+    simd: 'tyrus:simd',
     algorithmTypes: 'Tipos',
     algorithmAlgorithms: 'Algoritmos',
     algorithmGraph: 'Grafos',
@@ -926,6 +929,13 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
                 { text: t.mathGeometryAndNumericUtilities, link: withLocale('/modules/math/geometry-and-numeric-utilities') }
               ]
             }
+          ]
+        },
+        {
+          text: t.simd,
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/simd/') }
           ]
         },
         {

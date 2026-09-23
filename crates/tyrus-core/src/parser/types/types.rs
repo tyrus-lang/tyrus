@@ -202,14 +202,34 @@ impl Parser {
 
     pub(super) fn parse_tuple_type(&mut self) -> Result<Type, String> {
         self.expect(&Token::LBracket)?;
-        let mut elements = Vec::new();
-        while !matches!(self.peek(), Some(Token::RBracket) | None) {
-            elements.push(self.parse_type()?);
-            if matches!(self.peek(), Some(Token::Comma)) {
-                self.advance();
-            } else {
+        if matches!(self.peek(), Some(Token::RBracket)) {
+            self.advance();
+            return Ok(Type::Tuple(Vec::new()));
+        }
+        let first = self.parse_type()?;
+        if matches!(self.peek(), Some(Token::Semicolon)) {
+            self.advance();
+            let count = match self.advance() {
+                Some(Token::IntLit(count)) if *count > 0 => usize::try_from(*count).ok(),
+                Some(Token::TypedIntLit((count, _))) if *count > 0 => usize::try_from(*count).ok(),
+                Some(Token::TypedUIntLit((count, _))) if *count > 0 => usize::try_from(*count).ok(),
+                _ => None,
+            }
+            .filter(|count| (1..=65_536).contains(count))
+            .ok_or_else(|| {
+                "fixed array length must be an integer from 1 through 65536".to_string()
+            })?;
+            self.expect(&Token::RBracket)?;
+            return Ok(Type::Tuple(vec![first; count]));
+        }
+
+        let mut elements = vec![first];
+        while matches!(self.peek(), Some(Token::Comma)) {
+            self.advance();
+            if matches!(self.peek(), Some(Token::RBracket)) {
                 break;
             }
+            elements.push(self.parse_type()?);
         }
         self.expect(&Token::RBracket)?;
         Ok(Type::Tuple(elements))

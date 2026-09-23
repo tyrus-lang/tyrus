@@ -25,6 +25,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 | [`tyrus:stream`](./stream/) | Transporte progressivo limitado com capacidades separadas de leitura e escrita. |
 | [`tyrus:process`](./process/) | Subprocessos sem shell com streams padrão de bytes limitados. |
 | [`tyrus:math`](./math/) | Constantes e funções matemáticas. |
+| [`tyrus:simd`](./simd/) | Soma vetorizada de arrays `f32[]` e `f64[]` de mesmo tamanho, com erros recuperáveis em `Result`. |
 | [`tyrus:temporal`](./temporal/) | Instantes nativos, valores de calendário, durações e fusos horários IANA. |
 | [`tyrus:test`](./test/) | Suítes de teste, asserções, hooks e modificadores executados por `tyrus test`. |
 

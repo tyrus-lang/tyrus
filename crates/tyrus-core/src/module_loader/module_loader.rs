@@ -438,6 +438,7 @@ pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:net",
     "tyrus:os",
     "tyrus:process",
+    "tyrus:simd",
     "tyrus:stream",
     "tyrus:task",
 ];
@@ -454,6 +455,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:net",
     "tyrus:os",
     "tyrus:process",
+    "tyrus:simd",
     "tyrus:stream",
     "tyrus:task",
     "tyrus:temporal",

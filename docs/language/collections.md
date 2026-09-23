@@ -13,6 +13,12 @@ Tyrus collections keep TypeScript-like syntax while using native memory layouts 
 
 Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
 
+### Array literals and repeated values
+
+The type `[T; N]` declares an array with exactly `N` elements. Initialize it with a list containing exactly `N` values or with `[value; N]` to repeat one value. Array literals without a fixed-size annotation, such as `T[]`, remain dynamically sized.
+
+<!-- @include: ../.fragments/language/collections/array-literals.md -->
+
 ### Arrays built by a run of `push`
 
 A local array that starts empty and is filled by a straight run of `push` is compiled as the array literal it is equivalent to, which lets it live on the stack instead of the heap:
@@ -424,7 +430,7 @@ Splits the array into two arrays at a given index.
 
 <!-- @include: ../.fragments/language/collections/functional-splitAt.md -->
 
-`splitAt` always returns two ordinary, dynamically-sized arrays (`[T[], T[]]`), never a fixed-size `[T; N]` pair, tyrus has no such type. `index` may equal the array's length, yielding an empty second half, but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
+`splitAt` always returns two ordinary, dynamically sized arrays (`[T[], T[]]`), including when called on a fixed-size array. `index` may equal the array's length, yielding an empty second half, but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
 
 ### Aggregation
 

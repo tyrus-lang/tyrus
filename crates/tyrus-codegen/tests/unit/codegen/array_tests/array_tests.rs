@@ -1994,6 +1994,31 @@ pub(super) fn a_string_array_held_by_an_object_is_released_deeply() {
 }
 
 #[test]
+pub(super) fn emits_fixed_array_initializers_with_both_literal_forms() {
+    let ir = compile_to_ir(
+        r#"
+        function main(): void {
+            const repeated: [i32; 5] = [0; 5];
+            const values: [i32; 5] = [1, 2, 3, 4, 5];
+            console.log(repeated);
+            console.log(values);
+        }
+        "#,
+        "fixed_array_initializers",
+    );
+    assert!(
+        ir.contains("i32 0"),
+        "expected repeated zero elements:\n{ir}"
+    );
+    for value in 1..=5 {
+        assert!(
+            ir.contains(&format!("i32 {value}")),
+            "expected value {value}:\n{ir}"
+        );
+    }
+}
+
+#[test]
 pub(super) fn emits_contained_array_repeat_in_stack_storage() {
     let ir = compile_to_ir(
         r#"

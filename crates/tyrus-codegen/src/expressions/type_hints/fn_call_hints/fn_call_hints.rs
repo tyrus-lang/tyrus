@@ -10,6 +10,24 @@ impl Codegen<'_> {
                 args,
                 ..
             } => crate::cli::cli_prompt_return_type(callee)
+                .or_else(|| {
+                    (callee == tyrus_core::simd::ADD_TARGET)
+                        .then(|| {
+                            type_args.first().cloned().or_else(|| {
+                                args.first()
+                                    .and_then(|array| self.expr_type_hint(array))
+                                    .and_then(|array| match self.resolve_type(&array) {
+                                        Type::Array(element) => Some(*element),
+                                        _ => None,
+                                    })
+                            })
+                        })
+                        .flatten()
+                        .map(|element| Type::Result {
+                            success: Box::new(Type::Array(Box::new(element))),
+                            error: Box::new(Type::Named("SimdError".to_string())),
+                        })
+                })
                 .or_else(|| (callee == tyrus_core::task::CANCEL_TARGET).then_some(Type::Bool))
                 .or_else(|| (callee == tyrus_core::task::IS_CANCELLED_TARGET).then_some(Type::Bool))
                 .or_else(|| (callee == "__tyrus_net_supportsIcmp").then_some(Type::Bool))

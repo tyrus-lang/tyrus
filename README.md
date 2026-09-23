@@ -398,6 +398,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Temporal values**, `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, and typed `TemporalError` failures
 - **String operations**, native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
+- **SIMD array addition**, `tyrus:simd` provides `add` for `f32[]` and `f64[]`, returns `Result<T[], SimdError>`, and reports mismatched lengths or allocation failure without panicking
 - **Array operations**, native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 - **Sorting algorithms**, `tyrus:algorithm` exposes `mergeSort`, `quickSort`, `heapSort`, `countingSort`, `radixSort`, `bucketSort`, `timSort`, `insertionSort`, `shellSort`, `selectionSort`, `bubbleSort`, and `shakerSort` for ascending `i32[]` copies; `bubbleSortInfo` returns independent original/sorted `i32[]` snapshots and deterministic comparison, swap, and pass counts through explicitly imported `BubbleSortInfo`
 - **Search and selection algorithms**, `tyrus:algorithm` exposes `quickselect`, `binarySearch`, `interpolationSearch`, and `exponentialSearch` for integer selection and ordered `i32[]` lookup
@@ -3004,6 +3005,17 @@ const words: string[] = ["native", "Rust", "arrays"];
 console.log(words.join(" "));
 ```
 
+#### Fixed-size array types: `[T; N]`
+
+A fixed-size array type contains exactly the declared number of elements. Initialize it with a list of that length or repeat one value with `[value; count]`:
+
+```typescript
+const zeros: [i32; 5] = [0; 5];
+const values: [i32; 5] = [1, 2, 3, 4, 5];
+```
+
+The initializer length must match the type length. Arrays declared as `T[]` or `Array<T>` remain dynamically sized.
+
 #### Array repeat: `[value; count]`
 
 Create an array where every element is the same value. The count must be a positive constant integer expression from 1 through 65,536:
@@ -3109,7 +3121,7 @@ console.log(numbers.count(value > 3));         // 3
 
 An identifier that already resolves in scope, `let value = 10; numbers.count(value % 2 === 0);`, is not free, so this is not sugar: it is checked as an ordinary `count(value: T)` call, comparing the (constant) `boolean` result against `T`, which is a compile error naming the shadowed identifier. An expression referencing more than one undeclared identifier is also a compile error, since the sugar only ever introduces one implicit parameter.
 
-`splitAt(index)` splits an array into `[T[], T[]]` at `index`: the roadmap describes it in terms of a fixed-size `[T; N]` array type, which tyrus does not have, so it always returns two ordinary, dynamically-sized arrays instead. `index` may equal the array's length (yielding an empty second half), but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
+`splitAt(index)` splits an array into `[T[], T[]]` at `index` and always returns two dynamically sized arrays, including when called on a fixed-size array. `index` may equal the array's length (yielding an empty second half), but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
 
 ```typescript
 const letters: string[] = ["a", "b", "c", "d", "e"];

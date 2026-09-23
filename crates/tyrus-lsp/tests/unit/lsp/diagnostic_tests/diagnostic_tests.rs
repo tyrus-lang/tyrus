@@ -383,6 +383,32 @@ pub(super) fn import_alias_diagnostics_point_to_the_module_specifier_and_manifes
 }
 
 #[test]
+pub(super) fn fixed_array_length_mismatch_publishes_the_initializer_range_and_help() {
+    let source = "const values: [i32; 5] = [1, 2, 3, 4];\nconsole.log(values);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(
+        diagnostic.message,
+        "fixed-length type requires 5 elements, but this initializer contains 4"
+    );
+    assert_eq!(
+        diagnostic.help,
+        ["provide exactly 5 elements in this initializer"]
+    );
+    let uri = Url::parse("file:///fixed-array.tyr").unwrap();
+    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+    let start = source.find("[1, 2, 3, 4]").expect("initializer exists");
+    assert_eq!(
+        lsp.range,
+        byte_range_to_lsp(source, start..start + "[1, 2, 3, 4]".len())
+    );
+}
+
+#[test]
 pub(super) fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
     let source = "async function load(value: i32): Promise<i32> { return await value; }\n";
     let analysis = analyze(source);
