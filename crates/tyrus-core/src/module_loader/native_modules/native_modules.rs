@@ -572,24 +572,27 @@ pub(crate) fn cli_builtins() -> HashMap<String, ExportInfo> {
 /// The export table of one `tyrus:*` module, built at most once per process.
 ///
 /// Every lookup below used to rebuild the whole table: `native_target_return_type`
-/// rebuilt *all sixteen* of them to answer one question about one target, and it
-/// runs per call expression during code generation. The table is immutable and
-/// lives as long as the process, so the built map is leaked deliberately and
-/// handed out by reference. The `match` stays the only place that knows which
-/// sources exist, so a new module cannot be forgotten here.
+/// rebuilt all sixteen of them to answer one question about one target, and it
+/// runs per call expression during code generation. The immutable registry owns
+/// its tables for the process lifetime, so callers can receive stable references
+/// without leaking heap allocations. Building it from `NATIVE_MODULES` also keeps
+/// the registry synchronized when a native module is added.
 pub(crate) fn native_builtins(source: &str) -> Option<&'static HashMap<String, ExportInfo>> {
-    type Cache = std::sync::RwLock<HashMap<String, Option<&'static HashMap<String, ExportInfo>>>>;
-    static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(Cache::default);
-    if let Some(hit) = cache.read().expect("native builtins cache").get(source) {
-        return *hit;
-    }
-    let built = build_native_builtins(source).map(|table| &*Box::leak(Box::new(table)));
-    cache
-        .write()
-        .expect("native builtins cache")
-        .insert(source.to_string(), built);
-    built
+    type Registry = HashMap<&'static str, HashMap<String, ExportInfo>>;
+    static REGISTRY: std::sync::OnceLock<Registry> = std::sync::OnceLock::new();
+    REGISTRY
+        .get_or_init(|| {
+            NATIVE_MODULES
+                .iter()
+                .copied()
+                .map(|module| {
+                    let builtins = build_native_builtins(module)
+                        .expect("every native module must have an export table");
+                    (module, builtins)
+                })
+                .collect()
+        })
+        .get(source)
 }
 
 fn build_native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
