@@ -1072,3 +1072,46 @@ pub(super) fn an_unimported_task_handle_type_offers_its_import_as_a_quick_fix() 
         edit[0].new_text
     );
 }
+
+#[test]
+pub(super) fn an_unimported_stream_error_offers_its_import_as_a_quick_fix() {
+    let source = "function inspect(error: StreamError): void { console.log(error.code); }\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let current_path = std::path::PathBuf::from("/workspace/src/main.tyr");
+    let start = source.find("StreamError").unwrap();
+    let diagnostic = Diagnostic {
+        range: byte_range_to_lsp(source, start..start + "StreamError".len()),
+        code: Some(tower_lsp::lsp_types::NumberOrString::String(
+            "E0412".to_string(),
+        )),
+        message: "cannot find type `StreamError` in this scope".to_string(),
+        ..Diagnostic::default()
+    };
+
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        &current_path,
+        &[],
+        &[],
+        std::slice::from_ref(&diagnostic),
+    );
+    let action = actions
+        .iter()
+        .find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => Some(action),
+            _ => None,
+        })
+        .expect("the missing stream error type offers its import");
+    assert_eq!(action.title, "Import `StreamError` from `tyrus:stream`");
+    let edit = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("the fix edits this file");
+    assert_eq!(edit.len(), 1);
+    assert!(edit[0]
+        .new_text
+        .contains("import { StreamError } from \"tyrus:stream\";"));
+}

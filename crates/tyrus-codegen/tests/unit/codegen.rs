@@ -8975,7 +8975,7 @@ fn uncaught_native_errors_print_their_code_or_message() {
 fn emits_stream_capability_methods_through_the_native_abi() {
     let ir = compile_to_ir(
         r#"
-        import { DuplexStream, ReadableStream, TransformStream, WritableStream } from "tyrus:stream";
+        import { DuplexStream, ReadableStream, StreamError, TransformStream, WritableStream } from "tyrus:stream";
 
         function read(source: ReadableStream<u8[]>): Promise<u8[]?> {
             return source.read();
@@ -9017,6 +9017,23 @@ fn emits_stream_capability_methods_through_the_native_abi() {
             return stream.close();
         }
 
+        async function readOptional(source: ReadableStream<u8[]>): Promise<void> {
+            const chunk: u8[]? = await source.read();
+            if (chunk) { console.log(chunk.length); }
+        }
+
+        async function captureStreamFailure(source: ReadableStream<u8[]>): Promise<void> {
+            try { await source.read(); }
+            catch (error: StreamError) { console.error(error.code, error.message); }
+        }
+
+        async function retainDuplexAcrossAwait(stream: DuplexStream<u8[], string>): Promise<void> {
+            await stream.close();
+        }
+
+        async function retainTransformAcrossAwait(stream: TransformStream<string, u8[]>): Promise<void> {
+            await stream.close();
+        }
 
         function main(): void {}
         "#,
@@ -9034,6 +9051,13 @@ fn emits_stream_capability_methods_through_the_native_abi() {
         "tyrus_transform_stream_readable",
         "tyrus_transform_stream_writable",
         "tyrus_transform_stream_close",
+        "tyrus_readable_stream_free",
+        "tyrus_writable_stream_free",
+        "tyrus_duplex_stream_retain",
+        "tyrus_duplex_stream_free",
+        "tyrus_transform_stream_retain",
+        "tyrus_transform_stream_free",
+        "tyrus_promise_await",
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
     }

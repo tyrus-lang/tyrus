@@ -3,7 +3,48 @@ use crate::ast::ExprKind;
 use crate::ast::StmtKind;
 use crate::module_loader::render_parse_error;
 use crate::parser::ParseError;
+use crate::type_checker::{ImportedProgramSymbols, TypeChecker};
 use std::path::Path;
+
+fn stream_check_diagnostics(source: &str) -> Vec<crate::type_checker::CheckDiagnostic> {
+    let tokens = crate::lexer::lex(source).unwrap();
+    let program = crate::parser::Parser::new(tokens).parse_program().unwrap();
+    let mut types = crate::collections::HashMap::default();
+    let mut interfaces = crate::collections::HashMap::default();
+    for name in [
+        "ReadableStream",
+        "WritableStream",
+        "DuplexStream",
+        "TransformStream",
+        "StreamError",
+    ] {
+        if let Some((ty, fields, _)) = native_export_info("tyrus:stream", name) {
+            types.insert(name.to_string(), ty);
+            if let Some(fields) = fields {
+                interfaces.insert(name.to_string(), fields);
+            }
+        }
+    }
+    let behaviors = crate::collections::HashMap::default();
+    let type_aliases = crate::collections::HashMap::default();
+    let enums = crate::collections::HashMap::default();
+    let throws = crate::collections::HashMap::default();
+    let reachable_interfaces = crate::collections::HashMap::default();
+    TypeChecker::new()
+        .analyze_program_with_imports(
+            &program,
+            ImportedProgramSymbols {
+                types: &types,
+                interfaces: &interfaces,
+                behaviors: &behaviors,
+                type_aliases: &type_aliases,
+                enums: &enums,
+                throws: &throws,
+                reachable_interfaces: &reachable_interfaces,
+            },
+        )
+        .diagnostics
+}
 
 #[test]
 fn resolves_local_and_native_named_imports() {
@@ -657,6 +698,7 @@ fn resolves_public_stream_capability_imports() {
     )
     .unwrap();
 
+    let source = fs::read_to_string(root.join("main.tyr")).unwrap();
     let program = load_program(&root.join("main.tyr"), None).unwrap();
     let aliases = program
         .items
@@ -670,6 +712,60 @@ fn resolves_public_stream_capability_imports() {
     assert!(aliases
         .iter()
         .all(|(_, ty)| matches!(ty, Type::Apply { .. })));
+    let errors = stream_check_diagnostics(&source)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == crate::type_checker::CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(
+        errors.is_empty(),
+        "stream imports should type check: {errors:#?}"
+    );
+
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { ReadableStream, WritableStream } from "tyrus:stream";
+            async function misuse(source: ReadableStream<u8[]>, destination: WritableStream<u8[]>): Promise<void> {
+                await source.write([1]);
+                await destination.read();
+                await destination.write("not bytes");
+                await source.pipeTo(source);
+            }
+        "#,
+    )
+    .unwrap();
+    let invalid_errors = load_program(&root.join("main.tyr"), None)
+        .expect_err("invalid stream methods and payloads must be rejected");
+    assert!(
+        invalid_errors.contains("error[E0599]"),
+        "stream capabilities must reject unavailable methods: {invalid_errors}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn rejects_invalid_stream_generic_arity_after_native_import_resolution() {
+    let root = std::env::temp_dir().join(format!("tyrus-stream-arity-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"import { ReadableStream } from "tyrus:stream"; type Invalid = ReadableStream<u8[], string>;"#,
+    )
+    .unwrap();
+
+    let arity_error = load_program(&root.join("main.tyr"), None)
+        .expect_err("the native stream alias must reject the wrong generic arity");
+    assert!(arity_error.contains("error[E3200]"), "got {arity_error}");
+
+    fs::write(
+        root.join("main.tyr"),
+        "function consume(source: ReadableStream<u8[]>): void {}",
+    )
+    .unwrap();
+    let import_error = load_program(&root.join("main.tyr"), None)
+        .expect_err("stream types must be imported explicitly");
+    assert!(import_error.contains("error[E0412]"), "got {import_error}");
     fs::remove_dir_all(root).unwrap();
 }
 

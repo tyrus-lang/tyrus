@@ -256,12 +256,14 @@ pub unsafe extern "C" fn tyrus_fs_read_file_stream(
     executor().spawn(async move {
         let mut file = file;
         loop {
-            let read = tokio::task::spawn_blocking(move || {
-                let mut chunk = vec![0_u8; FILE_STREAM_CHUNK_BYTES];
-                let result = file.read(&mut chunk);
-                (file, chunk, result)
-            })
-            .await;
+            let read = tokio::select! {
+                () = producer.writable_reader_gone() => return,
+                read = tokio::task::spawn_blocking(move || {
+                    let mut chunk = vec![0_u8; FILE_STREAM_CHUNK_BYTES];
+                    let result = file.read(&mut chunk);
+                    (file, chunk, result)
+                }) => read,
+            };
             let Ok((returned_file, mut chunk, result)) = read else {
                 producer.fail();
                 return;
@@ -274,7 +276,11 @@ pub unsafe extern "C" fn tyrus_fs_read_file_stream(
                 }
                 Ok(length) => {
                     chunk.truncate(length);
-                    if producer.write(chunk).await.is_err() {
+                    let write = tokio::select! {
+                        () = producer.writable_reader_gone() => return,
+                        result = producer.write(chunk) => result,
+                    };
+                    if write.is_err() {
                         return;
                     }
                 }
@@ -1613,6 +1619,41 @@ mod stream_tests {
             crate::stream::tyrus_writable_stream_free(destination);
         }
         assert_eq!(fs::read(piped_path).unwrap(), input);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_file_descriptors_for(path: &std::path::Path) -> usize {
+        fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| fs::read_link(entry.path()).is_ok_and(|target| target == path))
+            .count()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn dropping_a_file_readable_releases_its_owned_descriptor() {
+        let root =
+            std::env::temp_dir().join(format!("tyrus-fs-stream-cancel-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let source_path = root.join("source.bin");
+        fs::write(&source_path, vec![19_u8; 32 * 1024 * 1024]).unwrap();
+        let source_text = source_path.to_string_lossy();
+        let source = unsafe {
+            tyrus_fs_read_file_stream(TyrusString::lend(&source_text).expect("valid source path"))
+        };
+        assert!(!source.is_null());
+        assert_eq!(open_file_descriptors_for(&source_path), 1);
+        unsafe { crate::stream::tyrus_readable_stream_free(source) };
+
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            while open_file_descriptors_for(&source_path) != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("dropping the readable stream must close its owned file descriptor");
         fs::remove_dir_all(root).unwrap();
     }
 
