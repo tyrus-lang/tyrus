@@ -6,15 +6,15 @@
 // not. The body now gets a scope of its own, above the one holding the captures
 // and parameters, exactly as a named function pushes one before its body.
 //
-// The captures stay behind in scope 0, which is what keeps this from becoming a
-// double free: the environment's destructor owns those, and the second closure
-// below captures one while also holding a local of its own.
+// The captures stay behind in the loop scope, which is what keeps this from
+// becoming a double free: the environment's destructor owns those, and the
+// second closure below captures one while also holding a local of its own.
 //
 // Expected output is 1890.
 const main = (): void => {
-    const captured: string = "xy".toUpperCase();
     let total: usize = 0;
     for (let i: i32 = 0; i < 200; i += 1) {
+        const captured: string = "xy".toUpperCase();
         const localOnly = (): usize => {
             const held: string = "ab".toUpperCase();
             const items: string[] = [held, "cd".toUpperCase()];
