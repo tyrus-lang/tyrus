@@ -64,19 +64,30 @@ compare_tree() {
     fi
 }
 
+normalize_run_output() {
+    sed -E \
+        -e 's/^now \{ seconds: [0-9]+, nanoseconds: [0-9]+ \}$/now { seconds: <runtime>, nanoseconds: <runtime> }/' \
+        -e 's/^instantString [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$/instantString <runtime>/' \
+        -e 's/^instantZoned \{ seconds: [0-9]+, nanoseconds: [0-9]+, timeZone: [^}]+ \}$/instantZoned { seconds: <runtime>, nanoseconds: <runtime>, timeZone: <runtime> }/'
+}
+
 for item in "${steps[@]}"; do
     case "${item}" in
         ir|diagnostics|fmt) compare_tree "${item}" ;;
         run)
             compare_tree "ir-project"
             report "run"
-            if diff "${baseline_dir}/run/hello-tyrus.stdout" "${current_dir}/run/hello-tyrus.stdout" > /dev/null \
+            baseline_run="${current_dir}/baseline-run.stdout"
+            current_run="${current_dir}/current-run.stdout"
+            normalize_run_output < "${baseline_dir}/run/hello-tyrus.stdout" > "${baseline_run}"
+            normalize_run_output < "${current_dir}/run/hello-tyrus.stdout" > "${current_run}"
+            if diff "${baseline_run}" "${current_run}" > /dev/null \
                 && [[ "$(cat "${baseline_dir}/run/hello-tyrus.status")" == "$(cat "${current_dir}/run/hello-tyrus.status")" ]]; then
                 echo "identical stdout and exit status"
             else
                 differences=1
                 echo "DIFFERS"
-                diff "${baseline_dir}/run/hello-tyrus.stdout" "${current_dir}/run/hello-tyrus.stdout" | head -40 || true
+                diff "${baseline_run}" "${current_run}" | head -40 || true
             fi
             ;;
         tests)
