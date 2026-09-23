@@ -2,9 +2,11 @@ use super::abi::{CpuUsage, MemoryUsage, ProcessErrorTaken, TyrusArray, TyrusStri
 use super::strings::alloc_string;
 use crate::stream::{self, TyrusReadableStream, TyrusWritableStream};
 use std::ffi::CStr;
-use std::io::{Read, Write};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::process::Stdio;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::Command as TokioCommand;
+use tokio::sync::{mpsc, oneshot, watch};
 use tyrus_string::TyrusString;
 
 const PROCESS_STREAM_CHUNK_BYTES: usize = 64 * 1024;
@@ -15,24 +17,41 @@ pub struct TyrusChildProcess {
     stdin: Arc<TyrusWritableStream>,
     stdout: Arc<TyrusReadableStream>,
     stderr: Arc<TyrusReadableStream>,
-    child: Mutex<Option<Child>>,
-    exit_code: Mutex<Option<i32>>,
+    kill_requests: mpsc::UnboundedSender<ProcessKillRequest>,
+    exit: watch::Receiver<Option<Result<i32, ()>>>,
+}
+
+struct ProcessKillRequest {
+    response: oneshot::Sender<Result<(), ()>>,
+    wait_for_exit: bool,
 }
 
 impl Drop for TyrusChildProcess {
     fn drop(&mut self) {
-        let Ok(mut slot) = self.child.lock() else {
+        if self.exit.borrow().is_some() {
             return;
-        };
-        let Some(mut child) = slot.take() else {
+        }
+        let (response, receiver) = oneshot::channel();
+        if self
+            .kill_requests
+            .send(ProcessKillRequest {
+                response,
+                wait_for_exit: true,
+            })
+            .is_err()
+        {
             return;
-        };
-        let _ = child.kill();
-        if let Ok(status) = child.wait() {
-            *self
-                .exit_code
-                .lock()
-                .expect("process exit code mutex poisoned") = Some(status.code().unwrap_or(-1));
+        }
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| {
+                    let _ = handle.block_on(receiver);
+                });
+            }
+            Ok(_) => {}
+            Err(_) => {
+                let _ = receiver.blocking_recv();
+            }
         }
     }
 }
@@ -94,7 +113,7 @@ fn process_args(args: &TyrusStringArray) -> Option<Vec<String>> {
 
 /// Starts a process without a shell and wires its standard descriptors to the
 /// bounded byte-stream adapters. A null return denotes invalid input or a
-/// spawn failure; the codegen error guard is added with the public module ABI.
+/// spawn failure reported through the process error slot.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_process_exec(
     command: TyrusString,
@@ -114,13 +133,23 @@ pub unsafe extern "C" fn tyrus_process_exec(
         );
         return std::ptr::null();
     };
-    let mut child = match Command::new(unsafe { command.as_str() })
+    let mut command_builder = TokioCommand::new(unsafe { command.as_str() });
+    command_builder
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-    {
+        .kill_on_drop(true);
+    let spawned = if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::spawn(move || {
+            crate::executor::executor().block_on(async move { command_builder.spawn() })
+        })
+        .join()
+        .unwrap_or_else(|_| Err(std::io::Error::other("process spawn worker panicked")))
+    } else {
+        crate::executor::executor().block_on(async { command_builder.spawn() })
+    };
+    let mut child = match spawned {
         Ok(child) => child,
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
             set_process_error(
@@ -155,20 +184,47 @@ pub unsafe extern "C" fn tyrus_process_exec(
     let stdout = unsafe { Arc::from_raw(stdout_stream) };
     let stderr = unsafe { Arc::from_raw(stderr_stream) };
     let stdin = unsafe { Arc::from_raw(stdin_stream) };
+    let pid = child.id().unwrap_or_default();
+    let (kill_requests, mut kill_receiver) = mpsc::unbounded_channel::<ProcessKillRequest>();
+    let (exit_sender, exit) = watch::channel(None);
+    crate::executor::executor().spawn(async move {
+        let mut reap_response: Option<oneshot::Sender<Result<(), ()>>> = None;
+        let result = loop {
+            tokio::select! {
+                status = child.wait() => {
+                    let result = status.map(|status| status.code().unwrap_or(-1)).map_err(|_| ());
+                    if let Some(response) = reap_response.take() {
+                        let _ = response.send(result.map(|_| ()));
+                    }
+                    break result;
+                }
+                request = kill_receiver.recv() => {
+                    match request {
+                        Some(request) => {
+                            let result = child.start_kill().map_err(|_| ());
+                            if request.wait_for_exit && result.is_ok() {
+                                reap_response = Some(request.response);
+                            } else {
+                                let _ = request.response.send(result);
+                            }
+                        }
+                        None => {
+                            let _ = child.start_kill();
+                        }
+                    }
+                }
+            }
+        };
+        let _ = exit_sender.send(Some(result));
+    });
     crate::executor::executor().spawn(async move {
         let mut reader = child_stdout;
         loop {
-            let read = tokio::task::spawn_blocking(move || {
-                let mut chunk = vec![0; PROCESS_STREAM_CHUNK_BYTES];
-                let result = reader.read(&mut chunk);
-                (reader, chunk, result)
-            })
-            .await;
-            let Ok((returned, mut chunk, result)) = read else {
-                stdout_producer.fail();
-                return;
+            let mut chunk = vec![0; PROCESS_STREAM_CHUNK_BYTES];
+            let result = tokio::select! {
+                result = reader.read(&mut chunk) => result,
+                () = stdout_producer.writable_reader_gone() => return,
             };
-            reader = returned;
             match result {
                 Ok(0) => {
                     stdout_producer.close();
@@ -190,17 +246,11 @@ pub unsafe extern "C" fn tyrus_process_exec(
     crate::executor::executor().spawn(async move {
         let mut reader = child_stderr;
         loop {
-            let read = tokio::task::spawn_blocking(move || {
-                let mut chunk = vec![0; PROCESS_STREAM_CHUNK_BYTES];
-                let result = reader.read(&mut chunk);
-                (reader, chunk, result)
-            })
-            .await;
-            let Ok((returned, mut chunk, result)) = read else {
-                stderr_producer.fail();
-                return;
+            let mut chunk = vec![0; PROCESS_STREAM_CHUNK_BYTES];
+            let result = tokio::select! {
+                result = reader.read(&mut chunk) => result,
+                () = stderr_producer.writable_reader_gone() => return,
             };
-            reader = returned;
             match result {
                 Ok(0) => {
                     stderr_producer.close();
@@ -224,24 +274,13 @@ pub unsafe extern "C" fn tyrus_process_exec(
         loop {
             match stdin_consumer.read().await {
                 Ok(Some(chunk)) => {
-                    let written = tokio::task::spawn_blocking(move || {
-                        let result = writer.write_all(&chunk);
-                        (writer, result)
-                    })
-                    .await;
-                    let Ok((returned, result)) = written else {
-                        stdin_consumer.fail();
-                        return;
-                    };
-                    writer = returned;
-                    if result.is_err() {
+                    if writer.write_all(&chunk).await.is_err() {
                         stdin_consumer.fail();
                         return;
                     }
                 }
                 Ok(None) => {
-                    let flushed = tokio::task::spawn_blocking(move || writer.flush()).await;
-                    if !matches!(flushed, Ok(Ok(()))) {
+                    if writer.flush().await.is_err() || writer.shutdown().await.is_err() {
                         stdin_consumer.fail();
                     } else {
                         stdin_consumer.close();
@@ -253,12 +292,12 @@ pub unsafe extern "C" fn tyrus_process_exec(
         }
     });
     Arc::into_raw(Arc::new(TyrusChildProcess {
-        pid: child.id(),
+        pid,
         stdin,
         stdout,
         stderr,
-        child: Mutex::new(Some(child)),
-        exit_code: Mutex::new(None),
+        kill_requests,
+        exit,
     }))
 }
 
@@ -276,52 +315,28 @@ pub unsafe extern "C" fn tyrus_child_process_wait(
     unsafe { crate::tyrus_promise_retain(promise) };
     let promise_address = promise as usize;
     crate::executor::executor().spawn(async move {
-        let outcome = tokio::task::spawn_blocking(move || {
-            if let Some(code) = *child
-                .exit_code
-                .lock()
-                .expect("process exit code mutex poisoned")
-            {
-                return Ok(code);
+        let mut exit = child.exit.clone();
+        let result = loop {
+            if let Some(result) = *exit.borrow() {
+                break result;
             }
-            loop {
-                let status = {
-                    let mut slot = child.child.lock().expect("process child mutex poisoned");
-                    match slot.as_mut() {
-                        Some(process) => process.try_wait().map_err(|_| ())?,
-                        None => return Err(()),
-                    }
-                };
-                if let Some(status) = status {
-                    let code = status.code().unwrap_or(-1);
-                    *child
-                        .exit_code
-                        .lock()
-                        .expect("process exit code mutex poisoned") = Some(code);
-                    return Ok(code);
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+            if exit.changed().await.is_err() {
+                break Err(());
             }
-        })
-        .await;
+        };
         let promise = promise_address as *mut crate::TyrusPromise;
-        match outcome {
-            Ok(Ok(code)) => unsafe {
+        match result {
+            Ok(code) => unsafe {
                 crate::tyrus_promise_fulfill_owned(
                     promise,
                     Box::into_raw(Box::new(code)).cast(),
                     Some(crate::async_payload::tyrus_drop_async_box),
                 );
             },
-            Ok(Err(())) => reject_process_promise(
+            Err(()) => reject_process_promise(
                 promise,
                 "ERR_PROCESS_WAIT_FAILED",
                 "failed to wait for process",
-            ),
-            Err(_) => reject_process_promise(
-                promise,
-                "ERR_PROCESS_WAIT_FAILED",
-                "process wait task failed",
             ),
         }
         unsafe { crate::tyrus_promise_free(promise) };
@@ -340,31 +355,31 @@ pub unsafe extern "C" fn tyrus_child_process_kill(
     }
     let child = std::mem::ManuallyDrop::new(unsafe { Arc::from_raw(child) });
     let child = Arc::clone(&child);
+    let (reply, response) = oneshot::channel();
+    if child
+        .kill_requests
+        .send(ProcessKillRequest {
+            response: reply,
+            wait_for_exit: false,
+        })
+        .is_err()
+    {
+        reject_process_promise(promise, "ERR_PROCESS_CLOSED", "process handle is closed");
+        return promise;
+    }
     unsafe { crate::tyrus_promise_retain(promise) };
     let promise_address = promise as usize;
     crate::executor::executor().spawn(async move {
-        let outcome = tokio::task::spawn_blocking(move || {
-            let mut slot = child.child.lock().expect("process child mutex poisoned");
-            match slot.as_mut() {
-                Some(process) => process.kill().map_err(|_| ()),
-                None => Ok(()),
-            }
-        })
-        .await;
+        let result = response.await.unwrap_or(Err(()));
         let promise = promise_address as *mut crate::TyrusPromise;
-        match outcome {
-            Ok(Ok(())) => unsafe {
+        match result {
+            Ok(()) => unsafe {
                 crate::tyrus_promise_fulfill_owned(promise, std::ptr::null_mut(), None);
             },
-            Ok(Err(())) => reject_process_promise(
+            Err(()) => reject_process_promise(
                 promise,
                 "ERR_PROCESS_KILL_FAILED",
                 "failed to terminate process",
-            ),
-            Err(_) => reject_process_promise(
-                promise,
-                "ERR_PROCESS_KILL_FAILED",
-                "process kill task failed",
             ),
         }
         unsafe { crate::tyrus_promise_free(promise) };
@@ -552,6 +567,7 @@ fn platform_cpu_usage_micros() -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static CANCELLED_STDIN_WRITE_DROPS: AtomicUsize = AtomicUsize::new(0);
@@ -985,6 +1001,38 @@ mod tests {
             assert_eq!(crate::promise::wait_until_settled(kill), 1);
             crate::tyrus_promise_free(kill);
             crate::stream::tyrus_writable_stream_free(stdin);
+            tyrus_child_process_free(child);
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn closing_stdout_releases_the_owned_process_descriptor() {
+        let command = unsafe { TyrusString::lend("yes") }.expect("static command is valid");
+        let child = unsafe {
+            tyrus_process_exec(
+                command,
+                &TyrusStringArray {
+                    data: std::ptr::null(),
+                    length: 0,
+                    capacity: 0,
+                },
+            )
+        };
+        assert!(!child.is_null());
+        let stdout = unsafe { tyrus_child_process_stdout(child) };
+        let close = unsafe { crate::stream::tyrus_readable_stream_close(stdout) };
+        unsafe {
+            assert_eq!(crate::promise::wait_until_settled(close), 1);
+            crate::tyrus_promise_free(close);
+        }
+
+        let wait = unsafe { tyrus_child_process_wait(child) };
+        unsafe {
+            assert_eq!(crate::promise::wait_until_settled(wait), 1);
+            assert_ne!(*crate::tyrus_promise_await(wait).cast::<i32>(), 0);
+            crate::tyrus_promise_free(wait);
+            crate::stream::tyrus_readable_stream_free(stdout);
             tyrus_child_process_free(child);
         }
     }

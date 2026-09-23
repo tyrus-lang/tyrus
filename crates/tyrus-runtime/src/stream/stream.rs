@@ -36,6 +36,10 @@ impl StreamError {
         code: "ERR_STREAM_CONCURRENT_OPERATION",
         message: "another operation is already pending on this stream side",
     };
+    const CANCELLED: Self = Self {
+        code: "ERR_STREAM_CANCELLED",
+        message: "stream operation was cancelled",
+    };
     pub(crate) const SOURCE_FAILED: Self = Self {
         code: "ERR_STREAM_SOURCE_FAILED",
         message: "stream source failed",
@@ -132,6 +136,8 @@ impl<T> SharedStream<T> {
     async fn wait_for_reader_gone(&self) {
         loop {
             let notified = self.writable.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             {
                 let state = self.lock();
                 if state.reader_closed || state.failure.is_some() {
@@ -145,6 +151,8 @@ impl<T> SharedStream<T> {
     async fn wait_for_adapter(&self) -> Result<(), StreamError> {
         loop {
             let notified = self.writable.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if let Some(result) = self.adapter_result() {
                 return result;
             }
@@ -226,10 +234,15 @@ impl CancelSignal {
     }
 
     async fn cancelled(&self) {
-        if self.requested.load(Ordering::Acquire) {
-            return;
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.requested.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
         }
-        self.notify.notified().await;
     }
 }
 
@@ -374,6 +387,8 @@ impl<T> ReadableStreamHandle<T> {
     pub(crate) async fn read(&self) -> Result<Option<T>, StreamError> {
         loop {
             let notified = self.shared.readable.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             if let Some(result) = self.try_read() {
                 return result;
             }
@@ -419,6 +434,8 @@ impl<T> WritableStreamHandle<T> {
         let mut value = Some(value);
         loop {
             let notified = self.shared.writable.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
             match self.try_write(
                 value
                     .take()
@@ -1180,8 +1197,13 @@ pub unsafe extern "C" fn tyrus_readable_stream_pipe_to(
         let promise = promise_address as *mut TyrusPromise;
         unsafe {
             match outcome {
-                Some(Ok(())) | None => {
+                Some(Ok(())) => {
                     tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
+                }
+                None => {
+                    source.inner.shared.fail(StreamError::CANCELLED);
+                    destination.inner.shared.fail(StreamError::CANCELLED);
+                    reject(promise, StreamError::CANCELLED);
                 }
                 Some(Err(error)) => {
                     if error != StreamError::CONCURRENT_OPERATION {
@@ -1466,6 +1488,57 @@ mod tests {
             tyrus_writable_stream_free(pair.writable);
         }
         assert_eq!(ABI_DROPS.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn cancelling_pipe_fails_both_endpoints_and_discards_queued_chunks() {
+        let source = unsafe { new_abi_pair(4) };
+        let destination = unsafe { new_abi_pair(4) };
+        let pipe = unsafe { tyrus_readable_stream_pipe_to(source.readable, destination.writable) };
+        assert_eq!(
+            unsafe {
+                crate::tyrus_promise_request_cancel(
+                    pipe,
+                    TyrusString::literal("cancel stream pipe"),
+                )
+            },
+            1
+        );
+        unsafe { crate::wait_until_settled(pipe) };
+        assert_eq!(
+            unsafe { crate::tyrus_promise_state(pipe) },
+            crate::TYRUS_PROMISE_CANCELLED
+        );
+
+        let write = unsafe {
+            tyrus_writable_stream_write(
+                source.writable,
+                Box::into_raw(Box::new(1_i32)).cast(),
+                4,
+                Some(drop_i32),
+            )
+        };
+        unsafe { crate::wait_until_settled(write) };
+        assert_eq!(
+            unsafe { crate::tyrus_promise_error_code(write).as_str() },
+            "ERR_STREAM_CANCELLED"
+        );
+
+        let read = unsafe { tyrus_readable_stream_read(destination.readable) };
+        unsafe { crate::wait_until_settled(read) };
+        assert_eq!(
+            unsafe { crate::tyrus_promise_error_code(read).as_str() },
+            "ERR_STREAM_CANCELLED"
+        );
+        unsafe {
+            crate::tyrus_promise_free(pipe);
+            crate::tyrus_promise_free(write);
+            crate::tyrus_promise_free(read);
+            tyrus_readable_stream_free(source.readable);
+            tyrus_writable_stream_free(source.writable);
+            tyrus_readable_stream_free(destination.readable);
+            tyrus_writable_stream_free(destination.writable);
+        }
     }
 
     #[test]

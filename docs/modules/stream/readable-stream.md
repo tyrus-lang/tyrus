@@ -23,4 +23,4 @@ description: Receive a bounded sequence of values progressively.
 
 ## Errors
 
-`read()`, `pipeTo()`, and `close()` reject with `StreamError` when the stream has failed or an operation violates its lifecycle. `pipeTo()` preserves a structured error produced by its source or destination.
+`read()`, `pipeTo()`, and `close()` reject with `StreamError` when the stream has failed or an operation violates its lifecycle. `pipeTo()` preserves a structured error produced by its source or destination. Cancelling a pending `pipeTo()` operation fails both endpoints with `ERR_STREAM_CANCELLED` and discards their buffered chunks.

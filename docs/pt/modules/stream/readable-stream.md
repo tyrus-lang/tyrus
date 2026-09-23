@@ -23,4 +23,4 @@ description: Receba uma sequência limitada de valores progressivamente.
 
 ## Erros
 
-`read()`, `pipeTo()` e `close()` rejeitam com `StreamError` quando o stream falha ou uma operação viola seu ciclo de vida. `pipeTo()` preserva o erro estruturado gerado pela origem ou destino.
+`read()`, `pipeTo()` e `close()` rejeitam com `StreamError` quando o stream falha ou uma operação viola seu ciclo de vida. `pipeTo()` preserva o erro estruturado gerado pela origem ou destino. Cancelar uma operação `pipeTo()` pendente faz as duas pontas falharem com `ERR_STREAM_CANCELLED` e descarta os chunks em buffer.

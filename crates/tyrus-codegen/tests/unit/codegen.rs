@@ -8985,6 +8985,14 @@ fn emits_stream_capability_methods_through_the_native_abi() {
             return destination.write(chunk);
         }
 
+        function writeNumbers(destination: WritableStream<i32[]>, chunk: i32[]): Promise<void> {
+            return destination.write(chunk);
+        }
+
+        function writeText(destination: WritableStream<string>, chunk: string): Promise<void> {
+            return destination.write(chunk);
+        }
+
         function pipe(source: ReadableStream<u8[]>, destination: WritableStream<u8[]>): Promise<void> {
             return source.pipeTo(destination);
         }
@@ -9030,8 +9038,12 @@ fn emits_stream_capability_methods_through_the_native_abi() {
         assert!(ir.contains(symbol), "missing `{symbol}` dispatch:\n{ir}");
     }
     assert!(
-        ir.contains("stream.write.bytes"),
-        "byte-array writes must account capacity from the array length:\n{ir}"
+        ir.contains("stream.write.array_bytes") && ir.contains("stream.write.array_length"),
+        "array writes must account capacity from length times element size:\n{ir}"
+    );
+    assert!(
+        ir.contains("str_byte_len"),
+        "string writes must account capacity from their UTF-8 byte length:\n{ir}"
     );
 }
 

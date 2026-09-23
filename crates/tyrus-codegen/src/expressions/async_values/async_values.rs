@@ -1146,17 +1146,46 @@ impl<'ctx> Codegen<'ctx> {
                     };
                     let drop_payload = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
                     let bytes = match transparent_codegen_type(&payload_ty) {
-                        Type::Array(element)
-                            if matches!(transparent_codegen_type(element), Type::U8) =>
-                        {
+                        Type::Str => {
+                            let length = self.string_byte_len(value.into_struct_value())?;
                             self.builder
-                                .build_extract_value(
-                                    value.into_struct_value(),
-                                    1,
-                                    "stream.write.bytes",
+                                .build_int_cast(
+                                    length,
+                                    self.usize_type(),
+                                    "stream.write.string_bytes",
                                 )
-                                .unwrap()
-                                .into_int_value()
+                                .map_err(|error| error.to_string())?
+                        }
+                        Type::Array(element) if element.is_copy() => {
+                            let array = value.into_struct_value();
+                            let length = self
+                                .builder
+                                .build_extract_value(array, 1, "stream.write.array_length")
+                                .map_err(|error| error.to_string())?
+                                .into_int_value();
+                            let length = self
+                                .builder
+                                .build_int_cast(
+                                    length,
+                                    self.usize_type(),
+                                    "stream.write.array_length_native",
+                                )
+                                .map_err(|error| error.to_string())?;
+                            let element_bytes = self
+                                .llvm_type(element)
+                                .size_of()
+                                .unwrap_or_else(|| self.usize_type().const_int(1, false));
+                            let element_bytes = self
+                                .builder
+                                .build_int_cast(
+                                    element_bytes,
+                                    self.usize_type(),
+                                    "stream.write.element_bytes_native",
+                                )
+                                .map_err(|error| error.to_string())?;
+                            self.builder
+                                .build_int_mul(length, element_bytes, "stream.write.array_bytes")
+                                .map_err(|error| error.to_string())?
                         }
                         _ => self
                             .llvm_type(&payload_ty)
@@ -1225,10 +1254,12 @@ impl<'ctx> Codegen<'ctx> {
                 _ => Err(format!("error: unknown {name} method `{method}`")),
             }?;
             if receiver_is_owned {
-                let symbol = if name == "ReadableStream" {
-                    "tyrus_readable_stream_free"
-                } else {
-                    "tyrus_writable_stream_free"
+                let symbol = match name.as_str() {
+                    "ReadableStream" => "tyrus_readable_stream_free",
+                    "WritableStream" => "tyrus_writable_stream_free",
+                    "DuplexStream" => "tyrus_duplex_stream_free",
+                    "TransformStream" => "tyrus_transform_stream_free",
+                    _ => return Err(format!("error: unknown stream handle `{name}`")),
                 };
                 let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
                 self.builder.build_call(free, &[stream.into()], "").unwrap();
