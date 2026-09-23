@@ -575,8 +575,9 @@ pub(crate) fn cli_builtins() -> HashMap<String, ExportInfo> {
 /// rebuilt all sixteen of them to answer one question about one target, and it
 /// runs per call expression during code generation. The immutable registry owns
 /// its tables for the process lifetime, so callers can receive stable references
-/// without leaking heap allocations. Building it from `NATIVE_MODULES` also keeps
-/// the registry synchronized when a native module is added.
+/// without leaking heap allocations. `tyrus:test` is intentionally absent from
+/// `NATIVE_MODULES` so production builds can reject it, but its table still has
+/// to be available while the module loader enforces that rule.
 pub(crate) fn native_builtins(source: &str) -> Option<&'static HashMap<String, ExportInfo>> {
     type Registry = HashMap<&'static str, HashMap<String, ExportInfo>>;
     static REGISTRY: std::sync::OnceLock<Registry> = std::sync::OnceLock::new();
@@ -585,6 +586,7 @@ pub(crate) fn native_builtins(source: &str) -> Option<&'static HashMap<String, E
             NATIVE_MODULES
                 .iter()
                 .copied()
+                .chain(std::iter::once("tyrus:test"))
                 .map(|module| {
                     let builtins = build_native_builtins(module)
                         .expect("every native module must have an export table");
