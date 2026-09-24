@@ -138,11 +138,12 @@ const main = (): void => {
 }
 
 #[test]
-fn signed_vector_and_tail_add_preserve_overflow_panic_semantics() {
-    for (left, right) in [
-        ("[127; 17]", "[1; 17]"),
-        ("[-128; 17]", "[-1; 17]"),
-        ("[127; 1]", "[1; 1]"),
+fn signed_integer_simd_add_wraps_in_vector_lanes_and_scalar_tail() {
+    for (left, right, index, expected) in [
+        ("[120; 17]", "[120; 17]", 0, "-16\n"),
+        ("[120; 17]", "[120; 17]", 16, "-16\n"),
+        ("[120; 1]", "[120; 1]", 0, "-16\n"),
+        ("[127; 17]", "[1; 17]", 16, "-128\n"),
     ] {
         let source = format!(
             r#"
@@ -152,14 +153,17 @@ const main = (): void => {{
     const left: i8[] = {left};
     const right: i8[] = {right};
     const result: Result<i8[], SimdError> = simdAdd(left, right);
-    match (result) {{ Ok(values) => {{ print(values[0]); }} Err(error) => {{ print(error.code); }} }}
+    match (result) {{ Ok(values) => {{ print(values[{index}]); }} Err(error) => {{ printError(error.code, error.message); }} }}
 }};
 "#
         );
-        let project = SimdProject::new(&source);
-        let output = project.build_and_run();
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("integer overflow in `+`"));
+        let output = SimdProject::new(&source).build_and_run();
+        assert!(
+            output.status.success(),
+            "unexpected stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
     }
 }
 
@@ -178,7 +182,7 @@ fn hello_tyrus_simd_example_runs_and_prints_expected_integer_values() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout, "11.0\n22.0\n33.0\n44.0\n55.0\n11\n55\n0\n[17, 26, 35, 44, 53]\n[6.0, 12.0, 20.0, 30.0, 42.0]\n");
+    assert_eq!(stdout, "11.0\n22.0\n33.0\n44.0\n55.0\n11\n55\n0\n[-16, -16, -16, -16, -16]\n[17, 26, 35, 44, 53]\n[6.0, 12.0, 20.0, 30.0, 42.0]\n");
     assert!(String::from_utf8_lossy(&output.stderr).contains("ERR_SIMD_LENGTH_MISMATCH"));
 }
 
@@ -229,12 +233,14 @@ const main = (): void => {
 }
 
 #[test]
-fn signed_subtraction_and_multiplication_preserve_vector_and_tail_overflow_panics() {
-    for (operation, left, right, operator) in [
-        ("simdSub", "[-128; 17]", "[1; 17]", "-"),
-        ("simdSub", "[-128; 1]", "[1; 1]", "-"),
-        ("simdMul", "[50; 17]", "[3; 17]", "*"),
-        ("simdMul", "[50; 1]", "[3; 1]", "*"),
+fn signed_integer_simd_sub_and_mul_wrap_in_vector_lanes_and_scalar_tail() {
+    for (operation, left, right, index, expected) in [
+        ("simdSub", "[-128; 17]", "[1; 17]", 0, "127\n"),
+        ("simdSub", "[-128; 17]", "[1; 17]", 16, "127\n"),
+        ("simdSub", "[-128; 1]", "[1; 1]", 0, "127\n"),
+        ("simdMul", "[50; 17]", "[3; 17]", 0, "-106\n"),
+        ("simdMul", "[50; 17]", "[3; 17]", 16, "-106\n"),
+        ("simdMul", "[50; 1]", "[3; 1]", 0, "-106\n"),
     ] {
         let source = format!(
             r#"
@@ -244,17 +250,16 @@ const main = (): void => {{
     const left: i8[] = {left};
     const right: i8[] = {right};
     const result: Result<i8[], SimdError> = {operation}(left, right);
-    match (result) {{ Ok(values) => {{ print(values[0]); }} Err(error) => {{ printError(error.code, error.message); }} }}
+    match (result) {{ Ok(values) => {{ print(values[{index}]); }} Err(error) => {{ printError(error.code, error.message); }} }}
 }};
 "#
         );
         let output = SimdProject::new(&source).build_and_run();
-        assert!(!output.status.success());
         assert!(
-            String::from_utf8_lossy(&output.stderr)
-                .contains(&format!("integer overflow in `{operator}`")),
+            output.status.success(),
             "unexpected stderr: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
     }
 }

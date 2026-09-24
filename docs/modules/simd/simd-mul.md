@@ -11,7 +11,7 @@ description: Element-wise vectorized multiplication for equal-length numeric arr
 
 <!-- @include: ../../.fragments/modules/simd/mul.md -->
 
-The supported element types are `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, and `f64`. Signed integer overflow follows Tyrus overflow checks, while unsigned arithmetic uses wrapping by default: multiplying `255` by `2` as `u8` produces `254`. Input length mismatch and result allocation failure return `SimdError` values.
+The supported element types are `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, and `f64`. Signed and unsigned integer multiplication wraps by default at the element width; for example, multiplying `255` by `2` as `u8` produces `254`. Integer literals must still fit their declared element type at compile time. Input length mismatch and result allocation failure return `SimdError` values.
 
 ## Errors
 

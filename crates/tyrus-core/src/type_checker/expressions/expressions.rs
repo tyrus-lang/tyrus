@@ -994,6 +994,41 @@ impl TypeChecker {
 
     pub(super) fn require_integer_literal_fits(&mut self, expected: &Type, value: &Expr) {
         let expected = transparent_type(expected).clone();
+        match (&expected, value.kind()) {
+            (Type::Array(element), ExprKind::ArrayLit(values)) => {
+                let element = element.as_ref().clone();
+                for value in values {
+                    if let ExprKind::Spread(inner) = value.kind() {
+                        self.require_integer_literal_fits(
+                            &Type::Array(Box::new(element.clone())),
+                            inner,
+                        );
+                    } else {
+                        self.require_integer_literal_fits(&element, value);
+                    }
+                }
+                return;
+            }
+            (Type::Array(element), ExprKind::ArrayRepeat { value, .. }) => {
+                self.require_integer_literal_fits(element, value);
+                return;
+            }
+            (Type::Tuple(elements), ExprKind::ArrayLit(values))
+                if elements.len() == values.len() =>
+            {
+                for (element, value) in elements.iter().zip(values) {
+                    self.require_integer_literal_fits(element, value);
+                }
+                return;
+            }
+            (Type::Tuple(elements), ExprKind::ArrayRepeat { value, .. }) => {
+                if let Some(element) = elements.first() {
+                    self.require_integer_literal_fits(element, value);
+                }
+                return;
+            }
+            _ => {}
+        }
         if let ExprKind::ObjectLit(fields) = value.kind() {
             let declared = match &expected {
                 Type::Object(fields) => Some(fields.clone()),

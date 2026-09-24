@@ -2783,6 +2783,24 @@ fn constant_integer_overflow_publishes_the_operation_range_and_widens_the_annota
 }
 
 #[test]
+fn out_of_range_literal_in_array_repeat_publishes_the_literal_range() {
+    let source = "const unsignedLeft: i8[] = [255; 5];";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let literal = source.find("255").unwrap();
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, literal..literal + "255".len())
+    );
+}
+
+#[test]
 fn crypto_method_signature_help_preserves_aliases_and_parameter_names() {
     let source = r#"import { jwt as tokens } from "tyrus:crypto";
 interface Claims { sub: string; }

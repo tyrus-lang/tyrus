@@ -15,7 +15,7 @@ match (result) {
 }
 ```
 
-The same operation accepts integer arrays. Unsigned addition wraps at the element width:
+The same operation accepts integer arrays. Signed and unsigned integer addition wraps at the element width by default, while the declared element type is still checked for literal range at compile time:
 
 ```tyrus
 const unsignedLeft: u8[] = [255; 5];
@@ -31,3 +31,23 @@ match (unsignedResult) {
     }
 }
 ```
+
+Signed integer values wrap too. Here `120 + 120` is reduced to the `i8` range and produces `-16` without a runtime overflow error:
+
+```tyrus
+import { simdAdd, SimdError } from "tyrus:simd";
+
+const signedLeft: i8[] = [120; 5];
+const signedRight: i8[] = [120; 5];
+const signedResult: Result<i8[], SimdError> = simdAdd(signedLeft, signedRight);
+
+match (signedResult) {
+    Ok(values) => {
+        print(values); // [-16, -16, -16, -16, -16]
+    }
+    Err(error) => {
+        printError(error.code, error.message);
+    }
+}
+```
+

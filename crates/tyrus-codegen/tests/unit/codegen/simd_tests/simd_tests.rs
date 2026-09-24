@@ -85,9 +85,8 @@ fn emits_vector_subtraction_and_multiplication_for_integer_and_float_arrays() {
     assert!(ir.contains("mul <4 x i32>"));
     assert!(ir.contains("fsub <4 x float>"));
     assert!(ir.contains("fmul <4 x float>"));
-    assert!(ir.contains("<4 x i64>"));
-    assert!(ir.contains("simd.mul.overflow_lanes"));
-    assert!(ir.contains("simd.operand_signs_match"));
+    assert!(!ir.contains("simd.mul.overflow_lanes"));
+    assert!(!ir.contains("simd.operand_signs_match"));
     assert!(ir.contains("simdSub could not allocate its result array"));
     assert!(ir.contains("simdMul could not allocate its result array"));
 }

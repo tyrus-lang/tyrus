@@ -1564,6 +1564,13 @@ fn rejects_integer_literal_that_does_not_fit_its_annotation() {
 }
 
 #[test]
+fn rejects_out_of_range_integer_literals_in_typed_arrays() {
+    assert_error("const values: i8[] = [255; 5];", "E0706");
+    assert_error("const values: i8[] = [120, 128];", "E0706");
+    assert_error("const values: [i8; 5] = [255; 5];", "E0706");
+}
+
+#[test]
 fn rejects_out_of_range_literal_for_pointer_sized_integers() {
     assert_error("const size: usize = 18446744073709551616;", "E0706");
     assert_error("const offset: isize = 9223372036854775808;", "E0706");
