@@ -10,7 +10,7 @@ match (result) {
         print(values); // [11.0, 22.0, 33.0, 44.0, 55.0]
     }
     Err(error) => {
-        printError(error.code, error.message); // ERR_SIMD_OUT_OF_MEMORY simdAdd could not allocate its result array
+        printError(error.code, error.message);
     }
 }
 ```
@@ -27,7 +27,7 @@ match (unsignedResult) {
         print(values); // [0, 0, 0, 0, 0]
     }
     Err(error) => {
-        printError(error.code, error.message); // ERR_SIMD_OUT_OF_MEMORY simdAdd could not allocate its result array
+        printError(error.code, error.message);
     }
 }
 ```

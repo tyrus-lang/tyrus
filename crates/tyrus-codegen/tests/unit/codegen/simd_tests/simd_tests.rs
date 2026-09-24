@@ -91,3 +91,21 @@ fn emits_vector_subtraction_and_multiplication_for_integer_and_float_arrays() {
     assert!(ir.contains("simdSub could not allocate its result array"));
     assert!(ir.contains("simdMul could not allocate its result array"));
 }
+
+#[test]
+fn accepts_inferred_array_bindings_as_simd_operands() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { simdAdd, SimdError } from "tyrus:simd";
+
+        function addInferredArrays(): Result<i32[], SimdError> {
+            const left = [1, 2, 3, 4, 5, 6, 7, 8];
+            const right = [8, 7, 6, 5, 4, 3, 2, 1];
+            return simdAdd(left, right);
+        }
+        "#,
+        "simd-inferred-arrays",
+    );
+
+    assert!(ir.contains("add <4 x i32>"));
+}

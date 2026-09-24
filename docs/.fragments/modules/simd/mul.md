@@ -10,7 +10,7 @@ match (result) {
         print(values); // [6.0, 12.0, 20.0, 30.0, 42.0]
     }
     Err(error) => {
-        printError(error.code, error.message); // ERR_SIMD_OUT_OF_MEMORY simdMul could not allocate its result array
+        printError(error.code, error.message);
     }
 }
 ```

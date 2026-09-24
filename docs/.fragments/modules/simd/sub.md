@@ -10,7 +10,7 @@ match (result) {
         print(values); // [17, 26, 35, 44, 53]
     }
     Err(error) => {
-        printError(error.code, error.message); // ERR_SIMD_OUT_OF_MEMORY simdSub could not allocate its result array
+        printError(error.code, error.message);
     }
 }
 ```
