@@ -620,7 +620,7 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
 #[allow(clippy::too_many_lines)]
 pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static str> {
     match (module, name) {
-        ("tyrus:simd", "simdAdd" | "simdSub" | "simdMul") => {
+        ("tyrus:simd", "simdAdd" | "simdSub" | "simdMul" | "simdDiv") => {
             Some("<T>(left: T[], right: T[]) => Result<T[], SimdError>")
         }
         ("tyrus:fs", "readFileSync") => Some("(path: string, encoding: string) => string"),
@@ -1314,7 +1314,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
 
 pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<String>> {
     let parameters = match (module, name) {
-        ("tyrus:simd", "simdAdd" | "simdSub" | "simdMul") => &["left", "right"][..],
+        ("tyrus:simd", "simdAdd" | "simdSub" | "simdMul" | "simdDiv") => &["left", "right"][..],
         ("tyrus:fs", "readFileSync") => &["path", "encoding"][..],
         ("tyrus:fs", "writeFileSync") => &["path", "data", "encoding"][..],
         ("tyrus:http", "createRouter") => &[][..],
@@ -1560,6 +1560,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:simd", "simdMul") => Some(format!(
             "const result: Result<i32[], SimdError> = {local}([2, 3], [4, 5]);"
+        )),
+        ("tyrus:simd", "simdDiv") => Some(format!(
+            "const result: Result<i32[], SimdError> = {local}([8, 9], [2, 3]);"
         )),
         ("tyrus:fs", "readFileSync") => Some(format!(
             "const content: string = {local}(\"file.txt\", \"utf8\");"
@@ -2232,6 +2235,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:simd", "simdAdd"),
         ("tyrus:simd", "simdSub"),
         ("tyrus:simd", "simdMul"),
+        ("tyrus:simd", "simdDiv"),
         ("tyrus:crypto", "timingSafeEqual"),
         ("tyrus:crypto", "digest"),
         ("tyrus:crypto", "hmac"),

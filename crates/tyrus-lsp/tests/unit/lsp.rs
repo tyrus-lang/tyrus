@@ -1637,6 +1637,11 @@ fn simd_native_metadata_exposes_generic_signatures_parameters_and_examples() {
             "mul",
             "const result: Result<i32[], SimdError> = mul([2, 3], [4, 5]);",
         ),
+        (
+            "simdDiv",
+            "div",
+            "const result: Result<i32[], SimdError> = div([8, 9], [2, 3]);",
+        ),
     ] {
         assert_eq!(
             crate::native::native_import_detail("tyrus:simd", name),

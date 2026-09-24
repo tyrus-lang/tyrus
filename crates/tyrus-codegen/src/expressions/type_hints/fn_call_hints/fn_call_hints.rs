@@ -13,7 +13,8 @@ impl Codegen<'_> {
                 .or_else(|| {
                     (callee == tyrus_core::simd::ADD_TARGET
                         || callee == tyrus_core::simd::SUB_TARGET
-                        || callee == tyrus_core::simd::MUL_TARGET)
+                        || callee == tyrus_core::simd::MUL_TARGET
+                        || callee == tyrus_core::simd::DIV_TARGET)
                         .then(|| {
                             type_args.first().cloned().or_else(|| {
                                 args.first()

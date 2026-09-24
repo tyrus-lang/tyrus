@@ -331,8 +331,61 @@ fn hello_tyrus_simd_example_runs_and_prints_expected_integer_values() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout, "11.0\n22.0\n33.0\n44.0\n55.0\n11\n55\n0\n[-16, -16, -16, -16, -16]\n[17, 26, 35, 44, 53]\n[6.0, 12.0, 20.0, 30.0, 42.0]\n[11, 22, 33, 44, 55]\n[-9, -18, -27, -36, -45]\n[10, 40, 90, 160, 250]\n");
+    assert_eq!(stdout, "11.0\n22.0\n33.0\n44.0\n55.0\n11\n55\n0\n[-16, -16, -16, -16, -16]\n[17, 26, 35, 44, 53]\n[6.0, 12.0, 20.0, 30.0, 42.0]\n[11, 22, 33, 44, 55]\n[-9, -18, -27, -36, -45]\n[10, 40, 90, 160, 250]\n[10, 9, 9, 11, 7]\n");
     assert!(String::from_utf8_lossy(&output.stderr).contains("ERR_SIMD_LENGTH_MISMATCH"));
+}
+
+#[test]
+fn simd_integer_division_vectorizes_and_checks_all_lanes_before_dividing() {
+    let project = SimdProject::new(
+        r#"
+import { simdDiv, SimdError } from "tyrus:simd";
+
+const main = (): void => {
+    const left: i32[] = [20, 40, 60, 80, 100];
+    const right: i32[] = [2, 4, 5, 8, 10];
+    const result: Result<i32[], SimdError> = simdDiv(left, right);
+    match (result) { Ok(values) => { print(values); } Err(error) => { printError(error.code, error.message); } }
+
+    const fixedLeft: [i32; 5] = [100, 81, 72, 55, 42];
+    const fixedRight: [i32; 5] = [10, 9, 8, 5, 6];
+    const fixedResult: Result<i32[], SimdError> = simdDiv(fixedLeft, fixedRight);
+    match (fixedResult) { Ok(values) => { print(values); } Err(error) => { printError(error.code, error.message); } }
+
+    const zeroInVector: Result<i32[], SimdError> = simdDiv([8; 5], [2, 2, 0, 2, 2]);
+    match (zeroInVector) { Ok(values) => { print(values); } Err(error) => { print(error.code); } }
+
+    const zeroInTail: Result<i32[], SimdError> = simdDiv([8; 5], [2, 2, 2, 2, 0]);
+    match (zeroInTail) { Ok(values) => { print(values); } Err(error) => { print(error.code); } }
+
+    const unsignedLeft: u8[] = [255; 5];
+    const unsignedRight: u8[] = [5; 5];
+    const unsigned: Result<u8[], SimdError> = simdDiv(unsignedLeft, unsignedRight);
+    match (unsigned) { Ok(values) => { print(values); } Err(error) => { printError(error.code, error.message); } }
+
+    const overflowLeft: i8[] = [-128; 1];
+    const overflowRight: i8[] = [-1; 1];
+    const overflow: Result<i8[], SimdError> = simdDiv(overflowLeft, overflowRight);
+    match (overflow) { Ok(values) => { print(values); } Err(error) => { print(error.code); } }
+
+    const floatLeft: f32[] = [1.0, -1.0, 0.0];
+    const floatRight: f32[] = [0.0; 3];
+    const floats: Result<f32[], SimdError> = simdDiv(floatLeft, floatRight);
+    match (floats) { Ok(values) => { print(values[0] > 100.0); print(values[1] < -100.0); print(values[2] === values[2]); } Err(error) => { printError(error.code, error.message); } }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[10, 10, 12, 10, 10]\n[10, 9, 9, 11, 7]\nERR_SIMD_DIVISION_BY_ZERO\nERR_SIMD_DIVISION_BY_ZERO\n[51, 51, 51, 51, 51]\nERR_SIMD_INTEGER_OVERFLOW\ntrue\ntrue\nfalse\n"
+    );
 }
 
 #[test]

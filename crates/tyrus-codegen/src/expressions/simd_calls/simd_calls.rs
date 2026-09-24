@@ -6,6 +6,7 @@ enum SimdOperation {
     Add,
     Sub,
     Mul,
+    Div,
 }
 
 impl SimdOperation {
@@ -14,6 +15,7 @@ impl SimdOperation {
             Self::Add => "simdAdd",
             Self::Sub => "simdSub",
             Self::Mul => "simdMul",
+            Self::Div => "simdDiv",
         }
     }
 }
@@ -29,6 +31,7 @@ impl<'ctx> Codegen<'ctx> {
             tyrus_core::simd::ADD_TARGET => SimdOperation::Add,
             tyrus_core::simd::SUB_TARGET => SimdOperation::Sub,
             tyrus_core::simd::MUL_TARGET => SimdOperation::Mul,
+            tyrus_core::simd::DIV_TARGET => SimdOperation::Div,
             _ => return Ok(None),
         };
         if args.len() != 2 {
@@ -110,6 +113,40 @@ impl<'ctx> Codegen<'ctx> {
             .context
             .append_basic_block(function, "simd.add.tail_done");
         let merge = self.context.append_basic_block(function, "simd.add.merge");
+        let validates_integer_division = matches!(operation, SimdOperation::Div) && !is_float;
+        let signed_division = validates_integer_division && is_signed_integer(&element);
+        let div_validate_check = validates_integer_division.then(|| {
+            self.context
+                .append_basic_block(function, "simd.div.validate.check")
+        });
+        let div_validate_body = validates_integer_division.then(|| {
+            self.context
+                .append_basic_block(function, "simd.div.validate.body")
+        });
+        let div_zero_error = validates_integer_division.then(|| {
+            self.context
+                .append_basic_block(function, "simd.div.zero_error")
+        });
+        let div_overflow_check = signed_division.then(|| {
+            self.context
+                .append_basic_block(function, "simd.div.overflow_check")
+        });
+        let div_overflow_error = signed_division.then(|| {
+            self.context
+                .append_basic_block(function, "simd.div.overflow_error")
+        });
+        let div_validate_next = validates_integer_division.then(|| {
+            self.context
+                .append_basic_block(function, "simd.div.validate.next")
+        });
+        let div_validate_done = validates_integer_division.then(|| {
+            self.context
+                .append_basic_block(function, "simd.div.validate.done")
+        });
+        let length_check_block = self
+            .builder
+            .get_insert_block()
+            .ok_or_else(|| format!("internal: `{}` outside a basic block", operation.name()))?;
         let same_length = self
             .builder
             .build_int_compare(
@@ -120,7 +157,11 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|error| error.to_string())?;
         self.builder
-            .build_conditional_branch(same_length, allocate, mismatch)
+            .build_conditional_branch(
+                same_length,
+                div_validate_check.unwrap_or(allocate),
+                mismatch,
+            )
             .map_err(|error| error.to_string())?;
 
         let variants = vec![array_type.clone(), Type::Named("SimdError".to_string())];
@@ -137,6 +178,178 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_unconditional_branch(merge)
             .map_err(|error| error.to_string())?;
+
+        if validates_integer_division {
+            let validate_check = div_validate_check.unwrap();
+            let validate_body = div_validate_body.unwrap();
+            let zero_error = div_zero_error.unwrap();
+            let validate_next = div_validate_next.unwrap();
+            let validate_done = div_validate_done.unwrap();
+            self.builder.position_at_end(validate_check);
+            let index = self
+                .builder
+                .build_phi(self.usize_type(), "simd.div.validate.index")
+                .map_err(|error| error.to_string())?;
+            let zero = self.usize_type().const_zero();
+            index.add_incoming(&[(&zero, length_check_block)]);
+            let index_value = index.as_basic_value().into_int_value();
+            let has_more = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::ULT,
+                    index_value,
+                    left_length,
+                    "simd.div.validate.has_more",
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_conditional_branch(has_more, validate_body, validate_done)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(validate_body);
+            let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
+            let left_ptr = self
+                .builder
+                .build_pointer_cast(left_data, pointer_type, "simd.div.validate.left")
+                .map_err(|error| error.to_string())?;
+            let right_ptr = self
+                .builder
+                .build_pointer_cast(right_data, pointer_type, "simd.div.validate.right")
+                .map_err(|error| error.to_string())?;
+            let left_element = unsafe {
+                self.builder.build_gep(
+                    self.llvm_type(&element),
+                    left_ptr,
+                    &[index_value],
+                    "simd.div.validate.left.ptr",
+                )
+            }
+            .map_err(|error| error.to_string())?;
+            let right_element = unsafe {
+                self.builder.build_gep(
+                    self.llvm_type(&element),
+                    right_ptr,
+                    &[index_value],
+                    "simd.div.validate.right.ptr",
+                )
+            }
+            .map_err(|error| error.to_string())?;
+            let left_value = self
+                .builder
+                .build_load(
+                    self.llvm_type(&element),
+                    left_element,
+                    "simd.div.validate.left.value",
+                )
+                .map_err(|error| error.to_string())?
+                .into_int_value();
+            let right_value = self
+                .builder
+                .build_load(
+                    self.llvm_type(&element),
+                    right_element,
+                    "simd.div.validate.right.value",
+                )
+                .map_err(|error| error.to_string())?
+                .into_int_value();
+            let divisor_is_zero = self
+                .builder
+                .build_int_compare(
+                    inkwell::IntPredicate::EQ,
+                    right_value,
+                    right_value.get_type().const_zero(),
+                    "simd.div.validate.divisor_is_zero",
+                )
+                .map_err(|error| error.to_string())?;
+            let valid_divisor = if signed_division {
+                div_overflow_check.unwrap()
+            } else {
+                validate_next
+            };
+            self.builder
+                .build_conditional_branch(divisor_is_zero, zero_error, valid_divisor)
+                .map_err(|error| error.to_string())?;
+
+            if signed_division {
+                let overflow_check = div_overflow_check.unwrap();
+                let overflow_error = div_overflow_error.unwrap();
+                self.builder.position_at_end(overflow_check);
+                let int_type = right_value.get_type();
+                let min_value = int_type.const_int(1u64 << (int_type.get_bit_width() - 1), false);
+                let minus_one = int_type.const_all_ones();
+                let is_min = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::EQ,
+                        left_value,
+                        min_value,
+                        "simd.div.validate.left_is_min",
+                    )
+                    .map_err(|error| error.to_string())?;
+                let is_minus_one = self
+                    .builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::EQ,
+                        right_value,
+                        minus_one,
+                        "simd.div.validate.right_is_minus_one",
+                    )
+                    .map_err(|error| error.to_string())?;
+                let signed_overflow = self
+                    .builder
+                    .build_and(is_min, is_minus_one, "simd.div.validate.signed_overflow")
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_conditional_branch(signed_overflow, overflow_error, validate_next)
+                    .map_err(|error| error.to_string())?;
+
+                self.builder.position_at_end(overflow_error);
+                self.emit_simd_error_result(
+                    result_slot,
+                    &variants,
+                    1,
+                    "ERR_SIMD_INTEGER_OVERFLOW",
+                    "simdDiv cannot represent the signed minimum divided by -1",
+                )?;
+                self.builder
+                    .build_unconditional_branch(merge)
+                    .map_err(|error| error.to_string())?;
+            }
+
+            self.builder.position_at_end(zero_error);
+            self.emit_simd_error_result(
+                result_slot,
+                &variants,
+                1,
+                "ERR_SIMD_DIVISION_BY_ZERO",
+                "simdDiv cannot divide an integer lane by zero",
+            )?;
+            self.builder
+                .build_unconditional_branch(merge)
+                .map_err(|error| error.to_string())?;
+
+            self.builder.position_at_end(validate_next);
+            let next_index = self
+                .builder
+                .build_int_add(
+                    index_value,
+                    self.usize_type().const_int(1, false),
+                    "simd.div.validate.next_index",
+                )
+                .map_err(|error| error.to_string())?;
+            let validate_next_end = self
+                .builder
+                .get_insert_block()
+                .ok_or("internal: missing SIMD division validation block")?;
+            self.builder
+                .build_unconditional_branch(validate_check)
+                .map_err(|error| error.to_string())?;
+            index.add_incoming(&[(&next_index, validate_next_end)]);
+            self.builder.position_at_end(validate_done);
+            self.builder
+                .build_unconditional_branch(allocate)
+                .map_err(|error| error.to_string())?;
+        }
 
         self.builder.position_at_end(allocate);
         let output_slot = self.entry_alloca(self.llvm_type(&array_type), "simd.add.output")?;
@@ -337,9 +550,14 @@ impl<'ctx> Codegen<'ctx> {
             (true, SimdOperation::Add) => inkwell::values::InstructionOpcode::FAdd,
             (true, SimdOperation::Sub) => inkwell::values::InstructionOpcode::FSub,
             (true, SimdOperation::Mul) => inkwell::values::InstructionOpcode::FMul,
+            (true, SimdOperation::Div) => inkwell::values::InstructionOpcode::FDiv,
             (false, SimdOperation::Add) => inkwell::values::InstructionOpcode::Add,
             (false, SimdOperation::Sub) => inkwell::values::InstructionOpcode::Sub,
             (false, SimdOperation::Mul) => inkwell::values::InstructionOpcode::Mul,
+            (false, SimdOperation::Div) if is_signed_integer(&element) => {
+                inkwell::values::InstructionOpcode::SDiv
+            }
+            (false, SimdOperation::Div) => inkwell::values::InstructionOpcode::UDiv,
         };
         let vector_result = self
             .builder
@@ -453,6 +671,10 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_float_mul(left_float, right_float, "simd.tail.mul")
                 }
+                SimdOperation::Div => {
+                    self.builder
+                        .build_float_div(left_float, right_float, "simd.tail.div")
+                }
             }
             .map_err(|error| error.to_string())?
             .into()
@@ -472,6 +694,14 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_int_mul(left_integer, right_integer, "simd.tail.mul")
                 }
+                SimdOperation::Div if is_signed_integer(&element) => self
+                    .builder
+                    .build_int_signed_div(left_integer, right_integer, "simd.tail.div"),
+                SimdOperation::Div => self.builder.build_int_unsigned_div(
+                    left_integer,
+                    right_integer,
+                    "simd.tail.div",
+                ),
             }
             .map_err(|error| error.to_string())?;
             result.into()
@@ -634,4 +864,8 @@ impl<'ctx> Codegen<'ctx> {
         self.store_union_variant(variants, result_slot, error_index, error.into())?;
         Ok(())
     }
+}
+
+fn is_signed_integer(ty: &Type) -> bool {
+    matches!(ty, Type::I8 | Type::I16 | Type::I32 | Type::I64)
 }

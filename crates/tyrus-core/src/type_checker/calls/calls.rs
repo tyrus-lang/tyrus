@@ -153,7 +153,12 @@ impl TypeChecker {
                 .collect::<Vec<_>>();
             let is_simd_call = matches!(
                 self.import_targets.get(callee).map(String::as_str),
-                Some(crate::simd::ADD_TARGET | crate::simd::SUB_TARGET | crate::simd::MUL_TARGET)
+                Some(
+                    crate::simd::ADD_TARGET
+                        | crate::simd::SUB_TARGET
+                        | crate::simd::MUL_TARGET
+                        | crate::simd::DIV_TARGET
+                )
             );
             let mut substitutions = HashMap::default();
             for (parameter, explicit) in type_params.iter().zip(type_args) {

@@ -5,6 +5,7 @@ use crate::module_loader::ExportInfo;
 pub const ADD_TARGET: &str = "__tyrus_simd_add";
 pub const SUB_TARGET: &str = "__tyrus_simd_sub";
 pub const MUL_TARGET: &str = "__tyrus_simd_mul";
+pub const DIV_TARGET: &str = "__tyrus_simd_div";
 
 pub(crate) fn simd_builtins() -> HashMap<String, ExportInfo> {
     let number = Type::Union(vec![
@@ -23,6 +24,7 @@ pub(crate) fn simd_builtins() -> HashMap<String, ExportInfo> {
         ("simdAdd", ADD_TARGET),
         ("simdSub", SUB_TARGET),
         ("simdMul", MUL_TARGET),
+        ("simdDiv", DIV_TARGET),
     ]
     .into_iter()
     .map(|(name, target)| {

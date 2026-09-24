@@ -939,6 +939,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'simdAdd', link: withLocale('/modules/simd/simd-add') },
             { text: 'simdSub', link: withLocale('/modules/simd/simd-sub') },
             { text: 'simdMul', link: withLocale('/modules/simd/simd-mul') },
+            { text: 'simdDiv', link: withLocale('/modules/simd/simd-div') },
             { text: 'SimdError', link: withLocale('/modules/simd/simd-error') }
           ]
         },

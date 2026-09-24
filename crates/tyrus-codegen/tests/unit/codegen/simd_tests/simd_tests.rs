@@ -108,3 +108,24 @@ fn accepts_inferred_array_bindings_as_simd_operands() {
 
     assert!(ir.contains("add <4 x i32>"));
 }
+
+#[test]
+fn emits_vector_division_and_prevalidates_integer_lanes() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { simdDiv, SimdError } from "tyrus:simd";
+
+        function divideI32(left: i32[], right: i32[]): Result<i32[], SimdError> { return simdDiv(left, right); }
+        function divideU32(left: u32[], right: u32[]): Result<u32[], SimdError> { return simdDiv(left, right); }
+        function divideF32(left: f32[], right: f32[]): Result<f32[], SimdError> { return simdDiv(left, right); }
+        "#,
+        "simd-array-div",
+    );
+
+    assert!(ir.contains("sdiv <4 x i32>"));
+    assert!(ir.contains("udiv <4 x i32>"));
+    assert!(ir.contains("fdiv <4 x float>"));
+    assert!(ir.contains("ERR_SIMD_DIVISION_BY_ZERO"));
+    assert!(ir.contains("ERR_SIMD_INTEGER_OVERFLOW"));
+    assert!(ir.contains("simd.div.validate.has_more"));
+}
