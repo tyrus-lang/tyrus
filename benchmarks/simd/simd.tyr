@@ -1,0 +1,17 @@
+import { simdAdd, SimdError } from "tyrus:simd";
+
+const main = (): void => {
+    const left: i32[] = [1; 4096];
+    const right: i32[] = [2; 4096];
+    let checksum: i32 = 0;
+    let round: i32 = 0;
+    while (round < 1024) {
+        const computed: Result<i32[], SimdError> = simdAdd(left, right);
+        match (computed) {
+            Ok(result) => { checksum += result[4095]; }
+            Err(error) => { printError(error.code, error.message); }
+        }
+        round += 1;
+    }
+    print(checksum); // 3072
+};

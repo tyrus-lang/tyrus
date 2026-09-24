@@ -289,6 +289,12 @@ impl<'ctx> Codegen<'ctx> {
         let zero = self.usize_type().const_zero();
         vector_index.add_incoming(&[(&zero, allocate)]);
         let vector_index_value = vector_index.as_basic_value().into_int_value();
+        let vector_block_index = self
+            .builder
+            .build_phi(self.usize_type(), "simd.add.vector.block_index")
+            .map_err(|error| error.to_string())?;
+        vector_block_index.add_incoming(&[(&zero, allocate)]);
+        let vector_block_index_value = vector_block_index.as_basic_value().into_int_value();
         let remaining = self
             .builder
             .build_int_sub(left_length, vector_index_value, "simd.add.remaining")
@@ -311,7 +317,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_gep(
                 vector_type,
                 vector_left,
-                &[vector_index_value],
+                &[vector_block_index_value],
                 "simd.add.vector.left.ptr",
             )
         }
@@ -320,7 +326,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_gep(
                 vector_type,
                 vector_right,
-                &[vector_index_value],
+                &[vector_block_index_value],
                 "simd.add.vector.right.ptr",
             )
         }
@@ -329,7 +335,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_gep(
                 vector_type,
                 vector_output,
-                &[vector_index_value],
+                &[vector_block_index_value],
                 "simd.add.vector.output.ptr",
             )
         }
@@ -380,6 +386,14 @@ impl<'ctx> Codegen<'ctx> {
                 "simd.add.vector.next",
             )
             .map_err(|error| error.to_string())?;
+        let vector_block_next = self
+            .builder
+            .build_int_add(
+                vector_block_index_value,
+                self.usize_type().const_int(1, false),
+                "simd.add.vector.block_next",
+            )
+            .map_err(|error| error.to_string())?;
         let vector_body_end = self
             .builder
             .get_insert_block()
@@ -388,6 +402,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_unconditional_branch(loop_check)
             .map_err(|error| error.to_string())?;
         vector_index.add_incoming(&[(&vector_next, vector_body_end)]);
+        vector_block_index.add_incoming(&[(&vector_block_next, vector_body_end)]);
 
         self.builder.position_at_end(vector_done);
         let tail_index = self

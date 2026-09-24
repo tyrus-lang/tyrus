@@ -35,12 +35,16 @@ impl SimdProject {
         Self { root, name }
     }
 
-    fn build_and_run(&self) -> Output {
-        let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+    fn build(&self) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_tyrus"))
             .arg("build")
             .current_dir(&self.root)
             .output()
-            .unwrap();
+            .unwrap()
+    }
+
+    fn build_and_run(&self) -> Output {
+        let build = self.build();
         assert!(
             build.status.success(),
             "build failed:\nstdout:\n{}\nstderr:\n{}",
@@ -165,6 +169,126 @@ const main = (): void => {{
         );
         assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
     }
+}
+
+#[test]
+fn fixed_size_arrays_convert_to_dynamic_arrays() {
+    let project = SimdProject::new(
+        r#"
+import { simdAdd, SimdError } from "tyrus:simd";
+
+const main = (): void => {
+    const fixed: [i32; 5] = [1, 2, 3, 4, 5];
+    const otherFixed: [i32; 5] = [10, 20, 30, 40, 50];
+    const dynamic: i32[] = fixed;
+    const otherDynamic: i32[] = otherFixed;
+    print(dynamic);
+    const result: Result<i32[], SimdError> = simdAdd(dynamic, otherDynamic);
+    match (result) { Ok(values) => { print(values); } Err(error) => { printError(error.code, error.message); } }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[1, 2, 3, 4, 5]\n[11, 22, 33, 44, 55]\n"
+    );
+}
+
+#[test]
+fn fixed_size_arrays_are_rejected_as_direct_simd_arguments() {
+    for call in ["simdAdd(left, right)", "simdAdd<i32>(left, right)"] {
+        let source = format!(
+            r#"
+import {{ simdAdd, SimdError }} from "tyrus:simd";
+
+const main = (): void => {{
+    const left: [i32; 5] = [1, 2, 3, 4, 5];
+    const right: [i32; 5] = [10, 20, 30, 40, 50];
+    const result: Result<i32[], SimdError> = {call};
+}};
+"#
+        );
+        let build = SimdProject::new(&source).build();
+        assert!(
+            !build.status.success(),
+            "fixed-size SIMD arguments must fail at compile time"
+        );
+        let stderr = String::from_utf8_lossy(&build.stderr);
+        assert!(
+            stderr.contains("error[E0308]"),
+            "unexpected diagnostic: {stderr}"
+        );
+        assert!(
+            stderr.contains("requires a dynamic array (`T[]`)"),
+            "unexpected diagnostic: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn simd_length_mismatch_returns_error_and_empty_arrays_succeed() {
+    let project = SimdProject::new(
+        r#"
+import { simdAdd, SimdError } from "tyrus:simd";
+
+const main = (): void => {
+    const emptyLeft: i32[] = [];
+    const emptyRight: i32[] = [];
+    const emptyResult: Result<i32[], SimdError> = simdAdd(emptyLeft, emptyRight);
+    match (emptyResult) { Ok(values) => { print(values); } Err(error) => { printError(error.code, error.message); } }
+
+    const left: i32[] = [1; 2];
+    const right: i32[] = [3; 3];
+    const mismatch: Result<i32[], SimdError> = simdAdd(left, right);
+    match (mismatch) { Ok(values) => { print(values); } Err(error) => { print(error.code); } }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[]\nERR_SIMD_LENGTH_MISMATCH\n"
+    );
+}
+
+#[test]
+fn simd_full_vector_blocks_write_contiguous_results() {
+    let project = SimdProject::new(
+        r#"
+import { simdAdd, SimdError } from "tyrus:simd";
+
+const main = (): void => {
+    const left: i32[] = [1; 8];
+    const right: i32[] = [2; 8];
+    const result: Result<i32[], SimdError> = simdAdd(left, right);
+    match (result) { Ok(values) => { print(values); } Err(error) => { printError(error.code, error.message); } }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[3, 3, 3, 3, 3, 3, 3, 3]\n"
+    );
 }
 
 #[test]

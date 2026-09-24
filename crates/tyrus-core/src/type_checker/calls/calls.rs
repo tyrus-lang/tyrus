@@ -151,6 +151,10 @@ impl TypeChecker {
                     }
                 })
                 .collect::<Vec<_>>();
+            let is_simd_call = matches!(
+                self.import_targets.get(callee).map(String::as_str),
+                Some(crate::simd::ADD_TARGET | crate::simd::SUB_TARGET | crate::simd::MUL_TARGET)
+            );
             let mut substitutions = HashMap::default();
             for (parameter, explicit) in type_params.iter().zip(type_args) {
                 substitutions.insert(parameter.name.clone(), explicit.clone());
@@ -183,6 +187,24 @@ impl TypeChecker {
             }
             for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
                 let expected = substitute_generics(expected, &substitutions);
+                if is_simd_call
+                    && matches!(actual, ValueType::Known(ty) if matches!(transparent_type(ty), Type::Tuple(_)))
+                {
+                    if let Some(argument) = args.get(index) {
+                        self.error_at_with_help(
+                            "E0308",
+                            format!(
+                                "argument {} of `{callee}` requires a dynamic array (`T[]`); convert the fixed-size array to a dynamic array before the call",
+                                index + 1
+                            ),
+                            argument.span,
+                            vec![
+                                "bind the fixed-size array to a `T[]` variable before calling the SIMD function".to_string(),
+                            ],
+                        );
+                    }
+                    continue;
+                }
                 if !self.is_assignable(&expected, actual) {
                     self.error("E0308", format!("type mismatch for argument {} of `{callee}`: expected `{expected}`, found `{}`", index + 1, actual.display()), Some(callee));
                 }

@@ -2673,6 +2673,11 @@ pub(super) fn infer_generic_types(
         | (Type::Optional(expected), Some(Type::Optional(actual))) => {
             infer_generic_types(expected, &ValueType::Known(*actual), substitutions);
         }
+        (Type::Array(expected), Some(Type::Tuple(actual))) => {
+            for actual in actual {
+                infer_generic_types(expected, &ValueType::Known(actual), substitutions);
+            }
+        }
         (Type::Tuple(expected), Some(Type::Tuple(actual))) if expected.len() == actual.len() => {
             for (expected, actual) in expected.iter().zip(actual) {
                 infer_generic_types(expected, &ValueType::Known(actual.clone()), substitutions);

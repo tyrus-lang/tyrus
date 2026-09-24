@@ -1,0 +1,17 @@
+const main = (): void => {
+    const left: i32[] = [1; 4096];
+    const right: i32[] = [2; 4096];
+    let checksum: i32 = 0;
+    let round: i32 = 0;
+    while (round < 1024) {
+        let result: i32[] = Array.withCapacity(4096);
+        let index: usize = 0;
+        while (index < left.length) {
+            result.push(left[index] + right[index]);
+            index += 1;
+        }
+        checksum += result[4095];
+        round += 1;
+    }
+    print(checksum); // 3072
+};

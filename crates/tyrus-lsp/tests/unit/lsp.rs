@@ -1531,6 +1531,59 @@ fn promise_calls_expose_native_signature_help_metadata() {
 }
 
 #[test]
+fn direct_fixed_array_simd_argument_publishes_the_argument_range_and_help() {
+    let source = "import { simdAdd, SimdError } from \"tyrus:simd\";\n\
+const main = (): void => {\n\
+    const left: [i32; 5] = [1, 2, 3, 4, 5];\n\
+    const right: [i32; 5] = [10, 20, 30, 40, 50];\n\
+    const result: Result<i32[], SimdError> = simdAdd<i32>(left, right);\n\
+};\n";
+    let mut types = tyrus_core::collections::HashMap::default();
+    let mut interfaces = tyrus_core::collections::HashMap::default();
+    let mut targets = tyrus_core::collections::HashMap::default();
+    for name in ["simdAdd", "SimdError"] {
+        let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:simd", name)
+            .expect("SIMD native export metadata");
+        types.insert(name.to_string(), ty);
+        if let Some(fields) = fields {
+            interfaces.insert(name.to_string(), fields);
+        }
+        if let Some(target) = tyrus_core::module_loader::native_export_target("tyrus:simd", name) {
+            targets.insert(name.to_string(), target);
+        }
+    }
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("dynamic array")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let argument_start = source.rfind("left, right").unwrap();
+    assert_eq!(
+        diagnostic.range,
+        argument_start..argument_start + "left".len()
+    );
+    assert!(!diagnostic.help.is_empty());
+
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let published = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert_eq!(
+        published.range,
+        byte_range_to_lsp(source, argument_start..argument_start + "left".len())
+    );
+}
+
+#[test]
 fn simd_native_metadata_exposes_generic_signatures_parameters_and_examples() {
     for (name, local, example) in [
         (
