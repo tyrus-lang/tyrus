@@ -849,3 +849,29 @@ pub(super) fn test_modifier_diagnostic_publishes_the_member_range_and_help_to_ls
         ["the available modifiers are `test.skip`, `test.only`, `test.todo` or `test.each`"]
     );
 }
+
+#[test]
+pub(super) fn custom_validator_diagnostics_point_to_the_signature_or_decorator() {
+    let source = "validator function missingParameter(): boolean { return true; }\nvalidator function textOnly(value: string): boolean { return true; }\ninterface Account { @textOnly amount: i32; }\n";
+    let analysis = analyze(source);
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    for (code, expected) in [
+        (
+            "E3168",
+            "validator function missingParameter(): boolean { return true; }",
+        ),
+        ("E3169", "@textOnly"),
+    ] {
+        let diagnostic = analysis
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == code)
+            .unwrap_or_else(|| panic!("expected {code}"));
+        assert_eq!(&source[diagnostic.range.clone()], expected);
+        let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
+        let start = position_to_byte_offset(source, lsp.range.start);
+        let end = position_to_byte_offset(source, lsp.range.end);
+        assert_eq!(&source[start..end], expected);
+        assert!(!diagnostic.help.is_empty());
+    }
+}

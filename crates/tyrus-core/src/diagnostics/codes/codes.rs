@@ -270,6 +270,8 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3165", "Validator decoration cannot hold", Validation),
     diagnostic!("E3166", "Impossible validator condition", Validation),
     diagnostic!("E3167", "Redundant validator condition", Validation),
+    diagnostic!("E3168", "Invalid custom validator function", Validation),
+    diagnostic!("E3169", "Invalid custom validator application", Validation),
     diagnostic!("E3200", "Wrong number of type arguments", Type),
     diagnostic!("E3201", "Missing type arguments", Type),
     diagnostic!("E3202", "Unknown generic type", Name),

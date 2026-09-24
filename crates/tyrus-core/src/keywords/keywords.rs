@@ -76,6 +76,7 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "u8",
     "unknown",
     "usize",
+    "validator",
     "void",
     "while",
 ];

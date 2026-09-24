@@ -229,6 +229,11 @@ impl<'ctx> Codegen<'ctx> {
         }
         let decorators = normalize_decorator_set(decorators);
         for decorator in &decorators {
+            if self.user_validator_names.contains(&decorator.name) {
+                let invalid = self.user_validator_invalid_condition(value, &resolved, decorator)?;
+                self.emit_validator_failure_if(invalid, decorator, target);
+                continue;
+            }
             self.emit_membership_validator_check(value, &resolved, decorator, target)?;
             self.emit_boolean_validator_check(value, &resolved, decorator, target)?;
             self.emit_numeric_validator_check(value, &resolved, decorator, target)?;
@@ -307,6 +312,11 @@ impl<'ctx> Codegen<'ctx> {
         }
         let decorators = normalize_decorator_set(decorators);
         for decorator in &decorators {
+            if self.user_validator_names.contains(&decorator.name) {
+                let invalid = self.user_validator_invalid_condition(value, &resolved, decorator)?;
+                self.emit_issue_and_return_false_if(invalid, decorator, target);
+                continue;
+            }
             if let Some(invalid) =
                 self.membership_validator_invalid_condition(value, &resolved, decorator)?
             {
@@ -397,6 +407,84 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    fn user_validator_invalid_condition(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        source_type: &Type,
+        decorator: &ValidatorDecorator,
+    ) -> Result<IntValue<'ctx>, String> {
+        let function = self.fns.get(&decorator.name).copied().ok_or_else(|| {
+            format!(
+                "internal: custom validator `{}` was not declared",
+                decorator.name
+            )
+        })?;
+        let (params, ret) = self
+            .fn_signatures
+            .get(&decorator.name)
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "internal: custom validator `{}` has no signature",
+                    decorator.name
+                )
+            })?;
+        let Some(parameter_type) = params.first() else {
+            return Err(format!(
+                "internal: custom validator `{}` has no parameter",
+                decorator.name
+            ));
+        };
+        if !matches!(transparent_codegen_type(&ret), Type::Bool) {
+            return Err(format!(
+                "internal: custom validator `{}` does not return boolean",
+                decorator.name
+            ));
+        }
+        let argument = self.coerce_value_with_source(
+            &Expr::synthetic(ExprKind::Null),
+            value,
+            Some(source_type),
+            parameter_type,
+        )?;
+        let result = self
+            .builder
+            .build_call(function, &[argument.into()], "validator.custom.result")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or_else(|| {
+                format!(
+                    "internal: custom validator `{}` returned no value",
+                    decorator.name
+                )
+            })?
+            .into_int_value();
+        Ok(self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                result,
+                result.get_type().const_zero(),
+                "validator.custom.invalid",
+            )
+            .unwrap())
+    }
+
+    fn custom_validator_message(decorator: &ValidatorDecorator) -> String {
+        validator_message(decorator)
+            .or_else(|| {
+                decorator
+                    .args
+                    .first()
+                    .and_then(|argument| match argument.kind() {
+                        ExprKind::StrLit(value) => Some(value.clone()),
+                        _ => None,
+                    })
+            })
+            .unwrap_or_else(|| "value is invalid".to_string())
+    }
+
     fn emit_issue_and_return_false_if(
         &self,
         invalid: IntValue<'ctx>,
@@ -404,7 +492,7 @@ impl<'ctx> Codegen<'ctx> {
         target: &str,
     ) {
         let validator = validator_display(decorator);
-        let detail = validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string());
+        let detail = Self::custom_validator_message(decorator);
         let current_function = self
             .builder
             .get_insert_block()
@@ -1606,7 +1694,7 @@ impl<'ctx> Codegen<'ctx> {
         target: &str,
     ) {
         let validator = validator_display(decorator);
-        let detail = validator_message(decorator).unwrap_or_else(|| "value is invalid".to_string());
+        let detail = Self::custom_validator_message(decorator);
         let message =
             format!("tyrus validation error: `{validator}` failed for `{target}`: {detail}");
         self.emit_validation_failure_if(invalid, target, &validator, &detail, &message);

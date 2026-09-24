@@ -166,7 +166,23 @@ impl TypeChecker {
                 .copied()
                 .unwrap_or("parameter")
                 .to_string();
-            self.validate_decorators_for_target(&name, &param.decorators, &param.ty);
+            let mut built_in = Vec::new();
+            for decorator in &param.decorators {
+                if self.user_validators.contains_key(&decorator.name) {
+                    self.error_at_with_help(
+                        "E3169",
+                        format!(
+                            "custom validator `@{}` is currently supported only on interface fields",
+                            decorator.display_name
+                        ),
+                        decorator.span,
+                        vec![format!("move `@{}` to a field of an interface", decorator.display_name)],
+                    );
+                } else {
+                    built_in.push(decorator.clone());
+                }
+            }
+            self.validate_decorators_for_target(&name, &built_in, &param.ty);
         }
     }
 
@@ -177,6 +193,12 @@ impl TypeChecker {
         ty: &Type,
     ) {
         for (index, decorator) in decorators.iter().enumerate() {
+            if let Some(Type::Function { params, ret }) =
+                self.user_validators.get(&decorator.name).cloned()
+            {
+                self.validate_user_validator_application(target, decorator, ty, &params, &ret);
+                continue;
+            }
             let occurrence = decorators[..=index]
                 .iter()
                 .filter(|other| other.name == decorator.name)
@@ -205,6 +227,100 @@ impl TypeChecker {
                 diagnostic.subject = Some(format!("{target}\u{1f}{subject}"));
             }
             self.push_validator_diagnostic(diagnostic);
+        }
+    }
+
+    pub(super) fn validate_user_validator_signature(
+        &mut self,
+        name: &str,
+        is_async: bool,
+        is_comptime: bool,
+        type_params: &[crate::ast::TypeParam],
+        params: &[Param],
+        ret_type: &Type,
+        throws: &[Type],
+        span: Span,
+    ) {
+        let issue = if is_async {
+            Some((span, "must be synchronous"))
+        } else if is_comptime {
+            Some((span, "cannot be a compile-time function"))
+        } else if !type_params.is_empty() {
+            Some((span, "cannot declare type parameters in the first version"))
+        } else if params.len() != 1 {
+            Some((span, "must declare exactly one parameter"))
+        } else if matches!(params[0].ty, Type::Infer) {
+            Some((
+                params[0].span,
+                "must declare an explicit type for its parameter",
+            ))
+        } else if params[0].optional || params[0].rest || params[0].default_value.is_some() {
+            Some((
+                params[0].span,
+                "must take the decorated value as a required parameter",
+            ))
+        } else if !params[0].decorators.is_empty() {
+            Some((params[0].span, "cannot decorate its own parameter"))
+        } else if !matches!(ret_type, Type::Bool) {
+            Some((span, "must return `boolean`"))
+        } else if !throws.is_empty() {
+            Some((span, "cannot declare `throws` effects"))
+        } else {
+            None
+        };
+        if let Some((span, reason)) = issue {
+            self.error_at_with_help(
+                "E3168",
+                format!("validator function `{name}` {reason}"),
+                span,
+                vec![format!("declare `validator function {name}(value: <type>): boolean` with one required, explicitly typed parameter and no effects")],
+            );
+        }
+    }
+
+    fn validate_user_validator_application(
+        &mut self,
+        target: &str,
+        decorator: &ValidatorDecorator,
+        target_ty: &Type,
+        params: &[Type],
+        ret: &Type,
+    ) {
+        if params.len() != 1 || !matches!(ret, Type::Bool) {
+            return;
+        }
+        if decorator.args.len() > 1
+            || decorator
+                .args
+                .first()
+                .is_some_and(|arg| !matches!(arg.kind(), ExprKind::StrLit(_)))
+        {
+            self.error_at_with_help(
+                "E3169",
+                format!(
+                    "custom validator `@{}` accepts at most one literal string message",
+                    decorator.display_name
+                ),
+                decorator.span,
+                vec![format!(
+                    "write `@{}(\"message\")` or omit the message argument",
+                    decorator.display_name
+                )],
+            );
+            return;
+        }
+        let resolved_target = self.resolve_type_query(target_ty);
+        let value_ty = match resolved_target {
+            Type::Optional(inner) => *inner,
+            other => other,
+        };
+        if !self.is_assignable(&params[0], &ValueType::Known(value_ty.clone())) {
+            self.error_at_with_help(
+                "E3169",
+                format!("custom validator `@{}` expects `{}`, but `{target}` has type `{value_ty}`", decorator.display_name, params[0]),
+                decorator.span,
+                vec![format!("change the first parameter of `{}` to accept `{value_ty}`, or use a compatible validator", decorator.display_name)],
+            );
         }
     }
 

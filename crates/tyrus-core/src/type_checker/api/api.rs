@@ -13,6 +13,7 @@ impl TypeChecker {
             narrowed_paths: vec![HashSet::default()],
             declaration_depths: vec![HashMap::default()],
             import_targets: HashMap::default(),
+            user_validators: HashMap::default(),
             entry_point: false,
             pending_entry_point_return_check: None,
             unresolved_namespaces: Vec::new(),
@@ -80,6 +81,7 @@ impl TypeChecker {
         let enums = HashMap::default();
         let throws = HashMap::default();
         let reachable_interfaces = HashMap::default();
+        let validators = HashMap::default();
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
@@ -89,6 +91,7 @@ impl TypeChecker {
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                validators: &validators,
                 reachable_interfaces: &reachable_interfaces,
             },
         )
@@ -106,6 +109,7 @@ impl TypeChecker {
         let enums = HashMap::default();
         let throws = HashMap::default();
         let reachable_interfaces = HashMap::default();
+        let validators = HashMap::default();
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
@@ -115,6 +119,7 @@ impl TypeChecker {
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                validators: &validators,
                 reachable_interfaces: &reachable_interfaces,
             },
         )
@@ -134,8 +139,28 @@ impl TypeChecker {
             enums: import_enums,
             throws: import_throws,
             reachable_interfaces: import_reachable_interfaces,
+            validators: import_validators,
         } = imports;
         let mut program = program.clone();
+        self.user_validators.extend(import_validators.clone());
+        for item in &program.items {
+            if let Item::FnDecl {
+                name,
+                is_validator: true,
+                params,
+                ret_type,
+                ..
+            } = item
+            {
+                self.user_validators.insert(
+                    name.clone(),
+                    Type::Function {
+                        params: params.iter().map(|param| param.ty.clone()).collect(),
+                        ret: Box::new(ret_type.clone()),
+                    },
+                );
+            }
+        }
         crate::validators::resolve_membership_decorator_constants(&mut program, import_enums);
         let program = &program;
         self.confined_closures = crate::escape_analysis::analyze_confined_closures(program);

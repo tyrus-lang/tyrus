@@ -100,6 +100,7 @@ pub struct ImportedProgramSymbols<'a> {
     pub type_aliases: &'a HashMap<String, Type>,
     pub enums: &'a HashMap<String, ResolvedEnum>,
     pub throws: &'a HashMap<String, Vec<Type>>,
+    pub validators: &'a HashMap<String, Type>,
     pub reachable_interfaces: &'a HashMap<String, Vec<Field>>,
 }
 
@@ -306,6 +307,7 @@ pub struct TypeChecker {
     narrowed_paths: Vec<HashSet<String>>,
     declaration_depths: Vec<HashMap<String, usize>>,
     import_targets: HashMap<String, String>,
+    user_validators: HashMap<String, Type>,
     entry_point: bool,
     pending_entry_point_return_check: Option<(bool, Span)>,
     unresolved_namespaces: Vec<String>,
@@ -529,6 +531,7 @@ impl TypeChecker {
                             name: format!("__tyrus_at_{name}_{}_{target_index}", method.name),
                             is_async: false,
                             is_comptime: false,
+                            is_validator: false,
                             type_params: method.type_params.clone(),
                             params: specialize_extension_receiver(&method.params, target),
                             ret_type: method.ret_type.clone(),
@@ -579,13 +582,28 @@ impl TypeChecker {
             Item::FnDecl {
                 name,
                 is_async,
+                is_comptime,
                 type_params,
                 params,
                 ret_type,
                 throws,
                 body,
+                is_validator,
+                span,
                 ..
             } => {
+                if *is_validator {
+                    self.validate_user_validator_signature(
+                        name,
+                        *is_async,
+                        *is_comptime,
+                        type_params,
+                        params,
+                        ret_type,
+                        throws,
+                        *span,
+                    );
+                }
                 self.push_type_param_constraints(type_params);
                 if name == "main" && !throws.is_empty() {
                     self.error(

@@ -918,6 +918,7 @@ mod tests {
     fn decorator(name: &str, args: Vec<Expr>) -> ValidatorDecorator {
         ValidatorDecorator {
             name: name.to_string(),
+            display_name: name.to_string(),
             args,
             argument_ranges: Vec::new(),
             span: Span::DUMMY,

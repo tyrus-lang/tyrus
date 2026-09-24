@@ -229,6 +229,7 @@ pub struct AnalyzeContext<'a> {
     pub import_type_aliases: Option<&'a HashMap<String, Type>>,
     pub import_enums: Option<&'a HashMap<String, crate::ast::ResolvedEnum>>,
     pub import_throws: Option<&'a HashMap<String, Vec<Type>>>,
+    pub import_validators: Option<&'a HashMap<String, Type>>,
     pub reachable_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
     pub env_schema: Option<&'a crate::env::EnvSchema>,
 }
@@ -312,6 +313,7 @@ pub fn analyze_with_imports(
             import_type_aliases: Some(import_type_aliases),
             import_enums: None,
             import_throws: None,
+            import_validators: None,
             reachable_interfaces: None,
             env_schema: None,
         },
@@ -581,6 +583,7 @@ fn analyze_parsed_program(
         checker.set_import_targets(targets.clone());
     }
     checker.set_entry_point(context.entry_point);
+    let empty_import_validators = HashMap::default();
     let mut check_result = checker.analyze_program_with_imports(
         &program,
         crate::type_checker::ImportedProgramSymbols {
@@ -590,6 +593,9 @@ fn analyze_parsed_program(
             type_aliases: import_type_aliases,
             enums: import_enums,
             throws: import_throws,
+            validators: context
+                .import_validators
+                .unwrap_or(&empty_import_validators),
             reachable_interfaces,
         },
     );

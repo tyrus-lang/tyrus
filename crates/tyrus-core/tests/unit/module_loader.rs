@@ -40,6 +40,7 @@ fn stream_check_diagnostics(source: &str) -> Vec<crate::type_checker::CheckDiagn
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                validators: &HashMap::default(),
                 reachable_interfaces: &reachable_interfaces,
             },
         )
@@ -2446,4 +2447,51 @@ fn an_aliased_native_import_may_leave_out_its_trailing_optional_arguments() {
     let result = load_program(&root.join("main.tyr"), None);
     fs::remove_dir_all(&root).unwrap();
     result.expect("an alias accepts the call its export accepts");
+}
+
+#[test]
+fn resolves_exported_custom_validator_through_import_alias() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-validator-module-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("validators.tyr"),
+        r#"export validator function noSpaces(value: string): boolean { return !value.includes(" "); }"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"import { noSpaces as usernameRule } from "./validators"; interface Account { @usernameRule username: string; }"#,
+    )
+    .unwrap();
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let validator_name = program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::FnDecl {
+                name,
+                is_validator: true,
+                ..
+            } => Some(name.clone()),
+            _ => None,
+        })
+        .expect("expected the imported validator declaration");
+    let field = program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::InterfaceDecl { name, fields, .. }
+                if crate::module_loader::original_global_name(name) == "Account" =>
+            {
+                fields.first()
+            }
+            _ => None,
+        })
+        .expect("expected the imported validator target field");
+    assert_eq!(field.decorators[0].name, validator_name);
+    let _ = fs::remove_dir_all(&root);
 }

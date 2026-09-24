@@ -355,3 +355,111 @@ const main = (): void => {
 
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn custom_interface_validators_run_in_order_and_collect_issues() {
+    let suffix = format!(
+        "{}-{}-{}",
+        std::process::id(),
+        PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let root = std::env::temp_dir().join(format!("tyrus-custom-validator-{suffix}"));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        r#"{
+  "project": {
+    "name": "custom-validator-test",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "Custom interface field validators"
+  },
+  "dependencies": {}
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/validators.tyr"),
+        r#"export validator function startsWithUser(value: string): boolean {
+    return value.startsWith("user_");
+}
+
+export validator function hasNoSpaces(value: string): boolean {
+    return !value.includes(" ");
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"import {
+    hasNoSpaces as noSpaces,
+    startsWithUser as hasUserPrefix,
+} from "./validators";
+
+interface Account {
+    @hasUserPrefix("Username must start with the user_ prefix")
+    @noSpaces("Username cannot contain spaces")
+    username: string;
+    @noSpaces("Display name cannot contain spaces")
+    displayName?: string;
+}
+
+const readValidUsername = (): string => "user_ada";
+const readInvalidUsername = (): string => "guest user";
+
+const main = (): void => {
+    try {
+        const validName: string = readValidUsername();
+        const valid: Account = { username: validName, displayName: "Ada" };
+        print(valid.username);
+    } catch (_error: ValidationError) {
+        printError("unexpected validation failure");
+    }
+
+    try {
+        const invalidName: string = readInvalidUsername();
+        const invalid: Account = { username: invalidName };
+        print(invalid.username);
+    } catch (error: ValidationError) {
+        print(error.issues.length);
+        print(error.issues[0].target);
+        print(error.issues[0].validator);
+        print(error.issues[0].message);
+        print(error.issues[1].validator);
+        print(error.issues[1].message);
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    let output = Command::new(root.join("target/custom-validator-test"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "user_ada\n2\nusername\n@hasUserPrefix(\"Username must start with the user_ prefix\")\nUsername must start with the user_ prefix\n@noSpaces(\"Username cannot contain spaces\")\nUsername cannot contain spaces\n"
+    );
+    assert!(output.stderr.is_empty());
+
+    fs::remove_dir_all(root).unwrap();
+}

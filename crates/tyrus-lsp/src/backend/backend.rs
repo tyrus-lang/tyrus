@@ -337,6 +337,7 @@ impl Backend {
             import_type_aliases,
             import_enums,
             import_throws,
+            import_validators,
             import_targets,
             reachable_interfaces,
         ) = self
@@ -348,6 +349,7 @@ impl Backend {
             || !import_type_aliases.is_empty()
             || !import_enums.is_empty()
             || !import_throws.is_empty()
+            || !import_validators.is_empty()
             || !import_targets.is_empty()
         {
             let import_diagnostics = analysis
@@ -367,6 +369,7 @@ impl Backend {
                     import_type_aliases: Some(&import_type_aliases),
                     import_enums: Some(&import_enums),
                     import_throws: Some(&import_throws),
+                    import_validators: Some(&import_validators),
                     reachable_interfaces: Some(&reachable_interfaces),
                     env_schema: env_schema.as_ref(),
                 },
@@ -445,6 +448,7 @@ impl Backend {
         HashMap<String, Type>,
         HashMap<String, tyrus_core::ast::ResolvedEnum>,
         HashMap<String, Vec<Type>>,
+        HashMap<String, Type>,
         HashMap<String, String>,
         HashMap<String, Vec<Field>>,
     ) {
@@ -455,6 +459,7 @@ impl Backend {
         let mut import_type_aliases = HashMap::default();
         let mut import_enums = HashMap::default();
         let mut import_throws = HashMap::default();
+        let mut import_validators = HashMap::default();
         let mut import_targets = HashMap::default();
         let Ok(document_path) = uri.to_file_path() else {
             return (
@@ -464,6 +469,7 @@ impl Backend {
                 import_type_aliases,
                 import_enums,
                 import_throws,
+                import_validators,
                 import_targets,
                 reachable_interfaces,
             );
@@ -661,6 +667,20 @@ impl Backend {
                         }
                     }
                 }
+                if let Some(ty) = target.semantic_type.as_ref() {
+                    let is_validator = Parser::from_source(&target_source)
+                        .ok()
+                        .and_then(|mut parser| parser.parse_program().ok())
+                        .is_some_and(|program| {
+                            program.items.iter().any(|item| matches!(
+                                item,
+                                Item::FnDecl { name, is_validator: true, .. } if name == imported
+                            ))
+                        });
+                    if is_validator {
+                        import_validators.insert(import.name.clone(), ty.clone());
+                    }
+                }
                 if let Some(effects) = function_throws_from_source(&target_source, imported) {
                     if !effects.is_empty() {
                         import_throws.insert(import.name.clone(), effects);
@@ -684,6 +704,7 @@ impl Backend {
             import_type_aliases,
             import_enums,
             import_throws,
+            import_validators,
             import_targets,
             reachable_interfaces,
         )

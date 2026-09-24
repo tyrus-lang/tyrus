@@ -171,6 +171,8 @@
 | `E3165` | Validator decoration cannot hold | Validation |
 | `E3166` | Impossible validator condition | Validation |
 | `E3167` | Redundant validator condition | Validation |
+| `E3168` | Invalid custom validator function | Validation |
+| `E3169` | Invalid custom validator application | Validation |
 | `E3200` | Wrong number of type arguments | Type checking |
 | `E3201` | Missing type arguments | Type checking |
 | `E3202` | Unknown generic type | Name resolution |

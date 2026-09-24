@@ -378,6 +378,7 @@ fn token_style(
         | Token::From
         | Token::As
         | Token::Function
+        | Token::Validator
         | Token::Comptime
         | Token::Async => Style::new().fg(CONTROL_KEYWORD_COLOR),
         Token::Const | Token::Let | Token::Interface | Token::Enum | Token::Type | Token::Arrow => {

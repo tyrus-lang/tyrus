@@ -13,6 +13,12 @@ Validator Decorations son anotaciones nativas de validación de tyrus. Pueden ad
 
 La validación en tiempo de compilación corre cuando el compilador ve un valor literal. La validación en runtime se emite para valores dinámicos en parámetros decorados, literales de objeto y updates de objeto.
 
+## Validators personalizados
+
+Un validator personalizado es una `validator function` síncrona, con un parámetro obligatorio de tipo explícito y resultado `boolean`. Aplíquelo a un campo de interfaz como un validator integrado. En runtime, `true` acepta el valor y `false` agrega un `ValidationIssue`; un mensaje literal en el decorator sustituye el mensaje predeterminado `value is invalid`. El valor en sí nunca se incluye en el mensaje del issue.
+
+<!-- @include: ../../.fragments/language/validators/custom-example.md -->
+
 ## Mensajes de error
 
 Todo validator tiene un mensaje de error default. Puedes sobrescribirlo pasando tu propio mensaje string literal como el último argumento aceptado por ese validator.

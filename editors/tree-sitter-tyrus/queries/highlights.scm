@@ -69,5 +69,6 @@
   "try"
   "type"
   "typeof"
+  "validator"
   "while"
 ] @keyword

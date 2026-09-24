@@ -156,6 +156,7 @@ pub struct TypeParam {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValidatorDecorator {
     pub name: String,
+    pub display_name: String,
     pub args: Vec<Expr>,
     pub argument_ranges: Vec<Range<usize>>,
     pub span: Span,
@@ -1286,6 +1287,7 @@ pub enum Item {
         name: String,
         is_async: bool,
         is_comptime: bool,
+        is_validator: bool,
         type_params: Vec<TypeParam>,
         params: Vec<Param>,
         ret_type: Type,

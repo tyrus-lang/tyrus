@@ -46,7 +46,8 @@ impl Printer {
             .get(span.start..)
             .map(str::trim_start)
             .is_some_and(|rest| {
-                rest.starts_with("function")
+                rest.starts_with("validator function")
+                    || rest.starts_with("function")
                     || rest.starts_with("async")
                     || rest.starts_with("comptime function")
             })
@@ -497,6 +498,7 @@ impl Printer {
                 name,
                 is_async,
                 is_comptime,
+                is_validator,
                 type_params,
                 params,
                 ret_type,
@@ -504,8 +506,9 @@ impl Printer {
                 body,
                 span,
             } => {
-                let as_arrow = self.config.prefer_arrow_function
-                    || !self.fn_decl_written_as_function_keyword(*span);
+                let as_arrow = !*is_validator
+                    && (self.config.prefer_arrow_function
+                        || !self.fn_decl_written_as_function_keyword(*span));
                 if as_arrow {
                     if *is_comptime {
                         self.push("comptime ");
@@ -531,6 +534,9 @@ impl Printer {
                     self.push("}");
                     self.push(";");
                 } else {
+                    if *is_validator {
+                        self.push("validator ");
+                    }
                     if *is_async {
                         self.push("async ");
                     }
@@ -2009,6 +2015,22 @@ mod tests {
     fn formats_fn_decl_written_as_function_keyword() {
         let result = fmt("function main(): void { return 1; }");
         assert_eq!(result, "function main(): void {\n    return 1;\n}\n");
+    }
+
+    #[test]
+    fn preserves_validator_function_declarations_even_when_arrow_style_is_preferred() {
+        let config = Config {
+            prefer_arrow_function: true,
+            ..Config::default()
+        };
+        let result = fmt_with_config(
+            "validator function check(value:string):boolean{return true;}",
+            config,
+        );
+        assert_eq!(
+            result,
+            "validator function check(value: string): boolean {\n    return true;\n}\n"
+        );
     }
 
     #[test]

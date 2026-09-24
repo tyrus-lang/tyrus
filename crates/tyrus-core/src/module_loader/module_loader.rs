@@ -529,6 +529,7 @@ struct ModuleLoader<'a> {
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
     next_module_id: usize,
+    validator_targets: HashSet<String>,
 
     env_schema: Option<&'a EnvSchema>,
     sandbox: ModuleRestriction,
@@ -698,6 +699,8 @@ impl ModuleLoader<'_> {
         let mut import_type_aliases = HashMap::default();
         let mut import_enums = HashMap::default();
         let mut import_throws = HashMap::default();
+        let mut import_validators = HashMap::default();
+        let mut validator_bindings = HashSet::default();
         let mut reachable_interfaces = HashMap::default();
         let mut occupied = HashSet::default();
 
@@ -731,6 +734,10 @@ impl ModuleLoader<'_> {
                     for (name, target) in &imported_symbols {
                         let local = namespace_member_binding(&specifier.local, name);
                         symbols.insert(local.clone(), target.target.clone());
+                        if self.validator_targets.contains(&target.target) {
+                            import_validators.insert(local.clone(), target.ty.clone());
+                            validator_bindings.insert(local.clone());
+                        }
                         let ty = if target.enum_info.is_some() {
                             Type::Named(local.clone())
                         } else {
@@ -772,6 +779,10 @@ impl ModuleLoader<'_> {
                 })?;
                 if specifier.kind != ImportKind::Type {
                     symbols.insert(specifier.local.clone(), target.target.clone());
+                    if self.validator_targets.contains(&target.target) {
+                        import_validators.insert(specifier.local.clone(), target.ty.clone());
+                        validator_bindings.insert(specifier.local.clone());
+                    }
                 }
                 let ty = if target.enum_info.is_some() {
                     Type::Named(specifier.local.clone())
@@ -847,6 +858,7 @@ impl ModuleLoader<'_> {
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
                 import_throws: Some(&import_throws),
+                import_validators: Some(&import_validators),
                 reachable_interfaces: Some(&reachable_interfaces),
                 env_schema: self.env_schema,
             },
@@ -887,6 +899,16 @@ impl ModuleLoader<'_> {
             } else {
                 module_symbol(module_id, name)
             };
+            if matches!(
+                item,
+                Item::FnDecl {
+                    is_validator: true,
+                    ..
+                }
+            ) {
+                validator_bindings.insert(name.to_string());
+                self.validator_targets.insert(target.clone());
+            }
             local_declarations.push((name.to_string(), target.clone(), item));
             symbols.insert(name.to_string(), target);
         }
@@ -1028,6 +1050,7 @@ impl ModuleLoader<'_> {
             });
         }
         let mut renamer = Renamer::new(symbols);
+        renamer.validator_bindings = validator_bindings;
         renamer.namespaces = namespace_locals(&program);
         self.items.extend(
             program
@@ -1228,6 +1251,7 @@ struct Renamer {
     symbols: HashMap<String, String>,
     scopes: Vec<HashSet<String>>,
     namespaces: HashSet<String>,
+    validator_bindings: HashSet<String>,
 }
 
 impl Renamer {
@@ -1236,6 +1260,7 @@ impl Renamer {
             symbols,
             scopes: Vec::new(),
             namespaces: HashSet::default(),
+            validator_bindings: HashSet::default(),
         }
     }
 
@@ -1294,6 +1319,7 @@ impl Renamer {
                 }
                 for field in &mut fields {
                     self.rename_type(&mut field.ty);
+                    self.rename_decorators(&mut field.decorators);
                 }
                 Item::InterfaceDecl {
                     name: self.rename_global(&name),
@@ -1324,6 +1350,7 @@ impl Renamer {
                     self.rename_type_param_constraints(&mut method.type_params);
                     for param in &mut method.params {
                         self.rename_type(&mut param.ty);
+                        self.rename_decorators(&mut param.decorators);
                     }
                     self.rename_type(&mut method.ret_type);
                     for ty in &mut method.throws {
@@ -1362,6 +1389,7 @@ impl Renamer {
                 self.rename_type(&mut ty);
                 for field in &mut merged_fields {
                     self.rename_type(&mut field.ty);
+                    self.rename_decorators(&mut field.decorators);
                 }
                 Item::TypeAlias {
                     name: self.rename_global(&name),
@@ -1389,6 +1417,7 @@ impl Renamer {
                 name,
                 is_async,
                 is_comptime,
+                is_validator,
                 mut type_params,
                 mut params,
                 mut ret_type,
@@ -1400,6 +1429,7 @@ impl Renamer {
                 self.rename_type_param_constraints(&mut type_params);
                 for param in &mut params {
                     self.rename_type(&mut param.ty);
+                    self.rename_decorators(&mut param.decorators);
                 }
                 self.rename_type(&mut ret_type);
                 for ty in &mut throws {
@@ -1417,6 +1447,7 @@ impl Renamer {
                     name: renamed,
                     is_async,
                     is_comptime,
+                    is_validator,
                     type_params,
                     params,
                     ret_type,
@@ -1830,6 +1861,16 @@ impl Renamer {
         }
     }
 
+    fn rename_decorators(&self, decorators: &mut [crate::ast::ValidatorDecorator]) {
+        for decorator in decorators {
+            if self.validator_bindings.contains(&decorator.name) {
+                if let Some(target) = self.symbols.get(&decorator.name) {
+                    decorator.name = target.clone();
+                }
+            }
+        }
+    }
+
     fn rename_type(&mut self, ty: &mut Type) {
         match ty {
             Type::Named(name) => {
@@ -1896,6 +1937,7 @@ impl Renamer {
             Type::Object(fields) => {
                 for field in fields {
                     self.rename_type(&mut field.ty);
+                    self.rename_decorators(&mut field.decorators);
                 }
             }
             Type::Apply { name, args } => {

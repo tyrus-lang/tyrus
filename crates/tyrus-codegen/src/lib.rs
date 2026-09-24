@@ -204,6 +204,7 @@ pub struct Codegen<'ctx> {
     array_literal_on_stack: bool,
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    user_validator_names: HashSet<String>,
     extension_methods: Vec<ExtensionMethod>,
     behavior_targets: HashMap<String, Vec<Type>>,
     fn_owned_returns: HashSet<String>,

@@ -3215,3 +3215,53 @@ fn a_function_type_that_declares_throws_requires_handling_its_call() {
     "#;
     assert_error(unhandled, "E3011");
 }
+
+#[test]
+fn checks_custom_validator_signatures_and_applications() {
+    assert_eq!(
+        diagnostics(
+            r#"
+            validator function usernameWithoutSpaces(value: string): boolean {
+                return !value.includes(" ");
+            }
+            interface Account {
+                @usernameWithoutSpaces("Username cannot contain spaces")
+                username: string;
+            }
+            "#,
+        ),
+        Vec::<CheckDiagnostic>::new()
+    );
+    assert_error(
+        "validator function invalid(): boolean { return true; }",
+        "E3168",
+    );
+    assert_error(
+        "validator function invalid(value): boolean { return true; }",
+        "E3168",
+    );
+    assert_error(
+        "validator function invalid(value: string): string { return value; }",
+        "E3168",
+    );
+    assert_error(
+        "validator function invalid<T>(value: T): boolean { return true; }",
+        "E3168",
+    );
+    assert_error(
+        "validator function username(value: string): boolean { return true; } interface Account { @username username: i32; }",
+        "E3169",
+    );
+    assert_error(
+        "validator function username(value: string): boolean { return true; } interface Account { @username(1) username: string; }",
+        "E3169",
+    );
+    assert_error(
+        "function ordinary(value: string): boolean { return true; } interface Account { @ordinary username: string; }",
+        "E3160",
+    );
+    assert_error(
+        "validator function username(value: string): boolean { return true; } function register(@username value: string): void {}",
+        "E3169",
+    );
+}

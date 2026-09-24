@@ -406,6 +406,9 @@ pub enum Token {
     #[token("function")]
     Function,
 
+    #[token("validator")]
+    Validator,
+
     #[token("async")]
     Async,
 

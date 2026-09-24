@@ -936,6 +936,10 @@
               "members": [
                 {
                   "type": "STRING",
+                  "value": "validator"
+                },
+                {
+                  "type": "STRING",
                   "value": "async"
                 },
                 {

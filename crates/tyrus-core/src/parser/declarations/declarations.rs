@@ -23,6 +23,7 @@ impl Parser {
                 (Vec::new(), Vec::new())
             };
             decorators.push(ValidatorDecorator {
+                display_name: name.clone(),
                 name,
                 args,
                 argument_ranges,

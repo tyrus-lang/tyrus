@@ -171,6 +171,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::Catch => "catch",
         Token::Finally => "finally",
         Token::Function => "function",
+        Token::Validator => "validator",
         Token::Async => "async",
         Token::Typeof => "typeof",
         Token::Case => "case",
@@ -905,6 +906,7 @@ impl Parser {
                     self.peek(),
                     Some(
                         Token::Function
+                            | Token::Validator
                             | Token::Const
                             | Token::Let
                             | Token::Async
@@ -943,6 +945,7 @@ impl Parser {
                         name: local.clone(),
                         is_async: false,
                         is_comptime: false,
+                        is_validator: false,
                         type_params,
                         params,
                         ret_type,
@@ -1259,13 +1262,31 @@ impl Parser {
                 span: self.finish_span(__stmt_start),
             });
         }
+        let is_validator = matches!(self.peek(), Some(Token::Validator));
+        if is_validator {
+            self.advance();
+            if !matches!(self.peek(), Some(Token::Function)) {
+                return Err(
+                    "`validator` must be followed by a named `function` declaration".to_string(),
+                );
+            }
+        }
         let comptime_function = matches!(
             (self.peek(), self.peek2()),
             (Some(Token::Comptime), Some(Token::Function))
         );
-        if matches!(self.peek(), Some(Token::Async | Token::Function)) || comptime_function {
+        if matches!(self.peek(), Some(Token::Async | Token::Function))
+            || comptime_function
+            || is_validator
+        {
             let is_async = matches!(self.peek(), Some(Token::Async));
             let is_comptime = matches!(self.peek(), Some(Token::Comptime));
+            if is_validator && (is_async || is_comptime) {
+                return Err(
+                    "`validator function` cannot be combined with `async` or `comptime`"
+                        .to_string(),
+                );
+            }
             if matches!(self.peek(), Some(Token::Async)) {
                 self.advance();
             }
@@ -1281,6 +1302,7 @@ impl Parser {
                     name,
                     is_async,
                     is_comptime,
+                    is_validator,
                     type_params,
                     params,
                     ret_type,
@@ -1340,6 +1362,7 @@ impl Parser {
                     name,
                     is_async: false,
                     is_comptime,
+                    is_validator: false,
                     type_params,
                     params,
                     ret_type,
@@ -1369,6 +1392,7 @@ impl Parser {
                         name,
                         is_async,
                         is_comptime,
+                        is_validator: false,
                         type_params,
                         params,
                         ret_type,
@@ -1383,6 +1407,7 @@ impl Parser {
                     name,
                     is_async,
                     is_comptime,
+                    is_validator: false,
                     type_params,
                     params,
                     ret_type,

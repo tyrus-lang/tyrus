@@ -17,6 +17,47 @@ mod simd_tests;
 #[path = "codegen/string_tests/string_tests.rs"]
 mod string_tests;
 
+#[test]
+fn emits_custom_validator_calls_for_interface_fields() {
+    let source = r#"
+        validator function startsWithUser(value: string): boolean {
+            return value.startsWith("user_");
+        }
+
+        validator function hasNoSpaces(value: string): boolean {
+            return !value.includes(" ");
+        }
+
+        interface Account {
+            @startsWithUser("username must start with user_")
+            @hasNoSpaces("username cannot contain spaces")
+            username: string;
+            @hasNoSpaces("display name cannot contain spaces")
+            displayName?: string;
+        }
+
+        const getUsername = (): string => "guest user";
+
+        const main = (): void => {
+            try {
+                const username: string = getUsername();
+                const account: Account = { username };
+                print(account.username);
+            } catch (error: ValidationError) {
+                print(error.issues.length);
+                print(error.issues[0].target);
+                print(error.issues[0].validator);
+                print(error.issues[0].message);
+                print(error.issues[1].validator);
+                print(error.issues[1].message);
+            }
+        };
+    "#;
+    let ir = compile_to_ir(source, "custom-validator-field");
+    assert!(ir.contains("call i1 @startsWithUser"));
+    assert!(ir.contains("call i1 @hasNoSpaces"));
+}
+
 fn compile_error(source: &str) -> String {
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();

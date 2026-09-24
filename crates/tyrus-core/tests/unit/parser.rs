@@ -3076,3 +3076,41 @@ fn a_function_type_can_declare_what_it_throws() {
         "(string) => string throws FsError | StreamError"
     );
 }
+
+#[test]
+fn parses_validator_function_keyword_and_preserves_identifier_prefixes() {
+    let program = parse(
+        r#"validator function usernameWithoutSpaces(value: string): boolean { return !value.includes(" "); } const validatorValue: string = "ok";"#,
+    );
+    assert!(matches!(
+        &program.items[0],
+        Item::FnDecl {
+            name,
+            is_validator: true,
+            ..
+        } if name == "usernameWithoutSpaces"
+    ));
+    assert!(matches!(
+        &program.items[1],
+        Item::Stmt(Stmt {
+            kind: StmtKind::VarDecl { name, .. },
+            ..
+        }) if name == "validatorValue"
+    ));
+}
+
+#[test]
+fn rejects_validator_modifier_without_function_declaration() {
+    let tokens = crate::lexer::lex("validator const rule = true;").unwrap();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(error
+        .message
+        .contains("validator` must be followed by a named `function"));
+}
+
+#[test]
+fn keyword_validator_remains_available_as_a_member_name() {
+    let program =
+        parse("const readRule = (error: ValidationError): string => error.issues[0].validator;");
+    assert_eq!(program.items.len(), 1);
+}

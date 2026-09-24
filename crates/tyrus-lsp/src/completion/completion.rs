@@ -2601,6 +2601,7 @@ fn validator_decorator_from_tokens(
     ) {
         return Some(ValidatorDecorator {
             name: name.to_string(),
+            display_name: name.to_string(),
             args,
             argument_ranges,
             span: Span::DUMMY,
@@ -2625,6 +2626,7 @@ fn validator_decorator_from_tokens(
     }
     Some(ValidatorDecorator {
         name: name.to_string(),
+        display_name: name.to_string(),
         args,
         argument_ranges,
         span: Span::DUMMY,

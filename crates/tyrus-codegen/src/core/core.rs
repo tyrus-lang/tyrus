@@ -141,6 +141,7 @@ impl<'ctx> Codegen<'ctx> {
             array_literal_on_stack: false,
             fns: HashMap::default(),
             fn_signatures: HashMap::default(),
+            user_validator_names: HashSet::default(),
             extension_methods: Vec::new(),
             behavior_targets: HashMap::default(),
             fn_owned_returns: HashSet::default(),
@@ -3402,6 +3403,15 @@ impl<'ctx> Codegen<'ctx> {
             &std::collections::HashMap::default(),
         );
         tyrus_core::array_literal_fusion::fuse(&mut program);
+        self.user_validator_names
+            .extend(program.items.iter().filter_map(|item| match item {
+                Item::FnDecl {
+                    name,
+                    is_validator: true,
+                    ..
+                } => Some(name.clone()),
+                _ => None,
+            }));
         let program = &program;
         self.contained_arrays = tyrus_core::escape_analysis::analyze(program);
         self.constant_global_arrays =
@@ -4255,6 +4265,7 @@ impl<'ctx> Codegen<'ctx> {
                             name: format!("__tyrus_at_{}_{}_{}", name, method.name, target_index),
                             is_async: false,
                             is_comptime: false,
+                            is_validator: false,
                             type_params: method.type_params.clone(),
                             params: specialize_extension_receiver(&method.params, target),
                             ret_type: method.ret_type.clone(),

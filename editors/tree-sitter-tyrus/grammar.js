@@ -183,7 +183,7 @@ module.exports = grammar({
 
     function_declaration: $ =>
       seq(
-        optional(choice('async', 'comptime')),
+        optional(choice('validator', 'async', 'comptime')),
         'function',
         field('name', $.identifier),
         optional($.type_parameters),

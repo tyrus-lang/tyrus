@@ -526,7 +526,7 @@ pub fn validator_message(decorator: &ValidatorDecorator) -> Option<String> {
 
 pub fn validator_display(decorator: &ValidatorDecorator) -> String {
     if decorator.args.is_empty() {
-        return format!("@{}()", decorator.name);
+        return format!("@{}()", decorator.display_name);
     }
     let args = decorator
         .args
@@ -534,7 +534,7 @@ pub fn validator_display(decorator: &ValidatorDecorator) -> String {
         .map(validator_arg_display)
         .collect::<Vec<_>>()
         .join(", ");
-    format!("@{}({args})", decorator.name)
+    format!("@{}({args})", decorator.display_name)
 }
 
 pub fn validate_literal_value(
@@ -1592,6 +1592,7 @@ mod tests {
     fn validator_message_uses_default_when_custom_message_is_absent() {
         let decorator = ValidatorDecorator {
             name: "email".to_string(),
+            display_name: "email".to_string(),
             args: Vec::new(),
             argument_ranges: Vec::new(),
             span: Span::DUMMY,
@@ -1606,6 +1607,7 @@ mod tests {
     fn validator_message_includes_known_validator_arguments() {
         let decorator = ValidatorDecorator {
             name: "min".to_string(),
+            display_name: "min".to_string(),
             args: vec![Expr::synthetic(ExprKind::IntLit(5))],
             argument_ranges: Vec::new(),
             span: Span::DUMMY,
@@ -1617,6 +1619,7 @@ mod tests {
 
         let decorator = ValidatorDecorator {
             name: "range".to_string(),
+            display_name: "range".to_string(),
             args: vec![
                 Expr::synthetic(ExprKind::IntLit(1)),
                 Expr::synthetic(ExprKind::IntLit(10)),
@@ -1634,6 +1637,7 @@ mod tests {
     fn validator_message_prefers_custom_message() {
         let decorator = ValidatorDecorator {
             name: "minLength".to_string(),
+            display_name: "minLength".to_string(),
             args: vec![
                 Expr::synthetic(ExprKind::IntLit(3)),
                 Expr::synthetic(ExprKind::StrLit(
@@ -1661,6 +1665,7 @@ mod tests {
     fn status_code_accepts_valid_http_codes_and_rejects_others() {
         let decorator = ValidatorDecorator {
             name: "statusCode".to_string(),
+            display_name: "statusCode".to_string(),
             args: Vec::new(),
             argument_ranges: Vec::new(),
             span: Span::DUMMY,
@@ -1681,6 +1686,7 @@ mod tests {
     fn validator_message_ignores_invalid_validator_arguments() {
         let decorator = ValidatorDecorator {
             name: "minLength".to_string(),
+            display_name: "minLength".to_string(),
             args: vec![Expr::synthetic(ExprKind::StrLit("3".to_string()))],
             argument_ranges: Vec::new(),
             span: Span::DUMMY,
