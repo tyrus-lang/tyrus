@@ -1,5 +1,32 @@
 use super::*;
+use std::num::NonZeroU32;
+
 use tyrus_core::ast::Expr;
+
+#[derive(Clone, Copy)]
+enum SimdOperation {
+    Add,
+    Sub,
+    Mul,
+}
+
+impl SimdOperation {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Add => "simdAdd",
+            Self::Sub => "simdSub",
+            Self::Mul => "simdMul",
+        }
+    }
+
+    fn symbol(self) -> &'static str {
+        match self {
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Mul => "*",
+        }
+    }
+}
 
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_simd_call(
@@ -8,12 +35,16 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
-        if callee != tyrus_core::simd::ADD_TARGET {
-            return Ok(None);
-        }
+        let operation = match callee {
+            tyrus_core::simd::ADD_TARGET => SimdOperation::Add,
+            tyrus_core::simd::SUB_TARGET => SimdOperation::Sub,
+            tyrus_core::simd::MUL_TARGET => SimdOperation::Mul,
+            _ => return Ok(None),
+        };
         if args.len() != 2 {
             return Err(format!(
-                "error: `simdAdd` expects 2 arguments, found {}",
+                "error: `{}` expects 2 arguments, found {}",
+                operation.name(),
                 args.len()
             ));
         }
@@ -27,7 +58,12 @@ impl<'ctx> Codegen<'ctx> {
                         _ => None,
                     })
             })
-            .ok_or_else(|| "internal: `simdAdd` element type was not resolved".to_string())?;
+            .ok_or_else(|| {
+                format!(
+                    "internal: `{}` element type was not resolved",
+                    operation.name()
+                )
+            })?;
         let element = self.resolve_type(&element);
         if !matches!(
             &element,
@@ -43,7 +79,8 @@ impl<'ctx> Codegen<'ctx> {
                 | Type::F64
         ) {
             return Err(format!(
-                "internal: `simdAdd` does not support element type `{element}`"
+                "internal: `{}` does not support element type `{element}`",
+                operation.name()
             ));
         }
         let is_float = matches!(&element, Type::F32 | Type::F64);
@@ -81,7 +118,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .get_insert_block()
             .and_then(inkwell::basic_block::BasicBlock::get_parent)
-            .ok_or("internal: `simdAdd` outside function")?;
+            .ok_or_else(|| format!("internal: `{}` outside function", operation.name()))?;
         let mismatch = self
             .context
             .append_basic_block(function, "simd.add.mismatch");
@@ -129,7 +166,7 @@ impl<'ctx> Codegen<'ctx> {
             &variants,
             1,
             "ERR_SIMD_LENGTH_MISMATCH",
-            "simdAdd requires arrays of equal length",
+            &format!("{} requires arrays of equal length", operation.name()),
         )?;
         self.builder
             .build_unconditional_branch(merge)
@@ -232,7 +269,7 @@ impl<'ctx> Codegen<'ctx> {
             &variants,
             1,
             "ERR_SIMD_OUT_OF_MEMORY",
-            "simdAdd could not allocate its result array",
+            &format!("{} could not allocate its result array", operation.name()),
         )?;
         self.builder
             .build_unconditional_branch(merge)
@@ -324,30 +361,42 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or("internal: SIMD vector load did not produce an instruction")?
             .set_alignment(1)
             .map_err(|error| format!("SIMD vector load alignment: {error}"))?;
-        let vector_opcode = if is_float {
-            inkwell::values::InstructionOpcode::FAdd
-        } else {
-            inkwell::values::InstructionOpcode::Add
+        let vector_opcode = match (is_float, operation) {
+            (true, SimdOperation::Add) => inkwell::values::InstructionOpcode::FAdd,
+            (true, SimdOperation::Sub) => inkwell::values::InstructionOpcode::FSub,
+            (true, SimdOperation::Mul) => inkwell::values::InstructionOpcode::FMul,
+            (false, SimdOperation::Add) => inkwell::values::InstructionOpcode::Add,
+            (false, SimdOperation::Sub) => inkwell::values::InstructionOpcode::Sub,
+            (false, SimdOperation::Mul) => inkwell::values::InstructionOpcode::Mul,
         };
-        let vector_sum = self
+        let vector_result = self
             .builder
             .build_binop(
                 vector_opcode,
                 vector_left_value,
                 vector_right_value,
-                "simd.add.vector.sum",
+                "simd.binary.vector.result",
             )
             .map_err(|error| error.to_string())?;
         if is_signed_integer {
-            self.emit_simd_signed_overflow_check(
-                vector_left_value.into_vector_value(),
-                vector_right_value.into_vector_value(),
-                vector_sum.into_vector_value(),
-                lanes,
-            )?;
+            match operation {
+                SimdOperation::Add | SimdOperation::Sub => self.emit_simd_signed_overflow_check(
+                    vector_left_value.into_vector_value(),
+                    vector_right_value.into_vector_value(),
+                    vector_result.into_vector_value(),
+                    lanes,
+                    operation,
+                )?,
+                SimdOperation::Mul => self.emit_simd_signed_mul_overflow_check(
+                    vector_left_value.into_vector_value(),
+                    vector_right_value.into_vector_value(),
+                    vector_result.into_vector_value(),
+                    lanes,
+                )?,
+            }
         }
         self.builder
-            .build_store(vector_output_ptr, vector_sum)
+            .build_store(vector_output_ptr, vector_result)
             .map_err(|error| error.to_string())?
             .set_alignment(1)
             .map_err(|error| format!("SIMD vector store alignment: {error}"))?;
@@ -362,7 +411,7 @@ impl<'ctx> Codegen<'ctx> {
         let vector_body_end = self
             .builder
             .get_insert_block()
-            .ok_or("internal: missing `simdAdd` vector body")?;
+            .ok_or("internal: missing SIMD vector body")?;
         self.builder
             .build_unconditional_branch(loop_check)
             .map_err(|error| error.to_string())?;
@@ -424,29 +473,70 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(scalar_type, right_element_ptr, "simd.add.tail.right")
             .map_err(|error| error.to_string())?;
-        let tail_sum: BasicValueEnum<'ctx> = if is_float {
-            self.builder
-                .build_float_add(
-                    left_value.into_float_value(),
-                    right_value.into_float_value(),
-                    "simd.add.tail.sum",
-                )
-                .map_err(|error| error.to_string())?
-                .into()
+        let tail_result: BasicValueEnum<'ctx> = if is_float {
+            let left_float = left_value.into_float_value();
+            let right_float = right_value.into_float_value();
+            match operation {
+                SimdOperation::Add => {
+                    self.builder
+                        .build_float_add(left_float, right_float, "simd.tail.add")
+                }
+                SimdOperation::Sub => {
+                    self.builder
+                        .build_float_sub(left_float, right_float, "simd.tail.sub")
+                }
+                SimdOperation::Mul => {
+                    self.builder
+                        .build_float_mul(left_float, right_float, "simd.tail.mul")
+                }
+            }
+            .map_err(|error| error.to_string())?
+            .into()
         } else {
             let left_integer = left_value.into_int_value();
             let right_integer = right_value.into_int_value();
-            let sum = self
-                .builder
-                .build_int_add(left_integer, right_integer, "simd.add.tail.sum")
-                .map_err(|error| error.to_string())?;
-            if is_signed_integer {
-                self.emit_signed_overflow_check(left_integer, right_integer, sum, true, "+");
+            let result = match operation {
+                SimdOperation::Add => {
+                    self.builder
+                        .build_int_add(left_integer, right_integer, "simd.tail.add")
+                }
+                SimdOperation::Sub => {
+                    self.builder
+                        .build_int_sub(left_integer, right_integer, "simd.tail.sub")
+                }
+                SimdOperation::Mul => {
+                    self.builder
+                        .build_int_mul(left_integer, right_integer, "simd.tail.mul")
+                }
             }
-            sum.into()
+            .map_err(|error| error.to_string())?;
+            if is_signed_integer {
+                match operation {
+                    SimdOperation::Add => self.emit_signed_overflow_check(
+                        left_integer,
+                        right_integer,
+                        result,
+                        true,
+                        "+",
+                    ),
+                    SimdOperation::Sub => self.emit_signed_overflow_check(
+                        left_integer,
+                        right_integer,
+                        result,
+                        false,
+                        "-",
+                    ),
+                    SimdOperation::Mul => self.emit_simd_signed_scalar_mul_overflow_check(
+                        left_integer,
+                        right_integer,
+                        result,
+                    )?,
+                }
+            }
+            result.into()
         };
         self.builder
-            .build_store(output_element_ptr, tail_sum)
+            .build_store(output_element_ptr, tail_result)
             .map_err(|error| error.to_string())?;
         let tail_next = self
             .builder
@@ -498,8 +588,9 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         left: inkwell::values::VectorValue<'ctx>,
         right: inkwell::values::VectorValue<'ctx>,
-        sum: inkwell::values::VectorValue<'ctx>,
+        result: inkwell::values::VectorValue<'ctx>,
         lanes: u64,
+        operation: SimdOperation,
     ) -> Result<(), String> {
         use inkwell::IntPredicate;
 
@@ -512,32 +603,163 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_compare(IntPredicate::SLT, right, zero, "simd.add.right.negative")
             .map_err(|error| error.to_string())?;
-        let sum_negative = self
+        let result_negative = self
             .builder
-            .build_int_compare(IntPredicate::SLT, sum, zero, "simd.add.sum.negative")
+            .build_int_compare(IntPredicate::SLT, result, zero, "simd.result.negative")
             .map_err(|error| error.to_string())?;
-        let same_sign = self
+        let operand_signs_match = self
             .builder
             .build_int_compare(
-                IntPredicate::EQ,
+                if matches!(operation, SimdOperation::Add) {
+                    IntPredicate::EQ
+                } else {
+                    IntPredicate::NE
+                },
                 left_negative,
                 right_negative,
-                "simd.add.same_sign",
+                "simd.operand_signs_match",
             )
             .map_err(|error| error.to_string())?;
-        let changed_sign = self
+        let result_sign_changed = self
             .builder
             .build_int_compare(
                 IntPredicate::NE,
                 left_negative,
-                sum_negative,
-                "simd.add.changed_sign",
+                result_negative,
+                "simd.result_sign_changed",
             )
             .map_err(|error| error.to_string())?;
         let overflow_lanes = self
             .builder
-            .build_and(same_sign, changed_sign, "simd.add.overflow_lanes")
+            .build_and(
+                operand_signs_match,
+                result_sign_changed,
+                "simd.overflow_lanes",
+            )
             .map_err(|error| error.to_string())?;
+        self.emit_simd_lane_overflow_panic(overflow_lanes, lanes, operation.symbol())?;
+        Ok(())
+    }
+
+    fn emit_simd_signed_mul_overflow_check(
+        &mut self,
+        left: inkwell::values::VectorValue<'ctx>,
+        right: inkwell::values::VectorValue<'ctx>,
+        wrapped_product: inkwell::values::VectorValue<'ctx>,
+        lanes: u64,
+    ) -> Result<(), String> {
+        use inkwell::IntPredicate;
+
+        let element_bits = left
+            .get_type()
+            .get_element_type()
+            .into_int_type()
+            .get_bit_width();
+        let wide_bits = NonZeroU32::new(element_bits * 2)
+            .ok_or("internal: SIMD integer width cannot be zero")?;
+        let wide_element = self
+            .context
+            .custom_width_int_type(wide_bits)
+            .map_err(str::to_string)?;
+        let wide_vector = wide_element.vec_type(lanes as u32);
+        let wide_left = self
+            .builder
+            .build_int_cast_sign_flag(left, wide_vector, true, "simd.mul.left.wide")
+            .map_err(|error| error.to_string())?;
+        let wide_right = self
+            .builder
+            .build_int_cast_sign_flag(right, wide_vector, true, "simd.mul.right.wide")
+            .map_err(|error| error.to_string())?;
+        let full_product = self
+            .builder
+            .build_int_mul(wide_left, wide_right, "simd.mul.full_product")
+            .map_err(|error| error.to_string())?;
+        let wide_wrapped = self
+            .builder
+            .build_int_cast_sign_flag(wrapped_product, wide_vector, true, "simd.mul.wrapped.wide")
+            .map_err(|error| error.to_string())?;
+        let overflow_lanes = self
+            .builder
+            .build_int_compare(
+                IntPredicate::NE,
+                full_product,
+                wide_wrapped,
+                "simd.mul.overflow_lanes",
+            )
+            .map_err(|error| error.to_string())?;
+        self.emit_simd_lane_overflow_panic(overflow_lanes, lanes, "*")
+    }
+
+    fn emit_simd_signed_scalar_mul_overflow_check(
+        &mut self,
+        left: inkwell::values::IntValue<'ctx>,
+        right: inkwell::values::IntValue<'ctx>,
+        wrapped_product: inkwell::values::IntValue<'ctx>,
+    ) -> Result<(), String> {
+        use inkwell::IntPredicate;
+
+        let wide_bits = NonZeroU32::new(left.get_type().get_bit_width() * 2)
+            .ok_or("internal: SIMD integer width cannot be zero")?;
+        let wide_type = self
+            .context
+            .custom_width_int_type(wide_bits)
+            .map_err(str::to_string)?;
+        let wide_left = self
+            .builder
+            .build_int_cast_sign_flag(left, wide_type, true, "simd.mul.tail.left.wide")
+            .map_err(|error| error.to_string())?;
+        let wide_right = self
+            .builder
+            .build_int_cast_sign_flag(right, wide_type, true, "simd.mul.tail.right.wide")
+            .map_err(|error| error.to_string())?;
+        let full_product = self
+            .builder
+            .build_int_mul(wide_left, wide_right, "simd.mul.tail.full_product")
+            .map_err(|error| error.to_string())?;
+        let wide_wrapped = self
+            .builder
+            .build_int_cast_sign_flag(
+                wrapped_product,
+                wide_type,
+                true,
+                "simd.mul.tail.wrapped.wide",
+            )
+            .map_err(|error| error.to_string())?;
+        let overflow = self
+            .builder
+            .build_int_compare(
+                IntPredicate::NE,
+                full_product,
+                wide_wrapped,
+                "simd.mul.tail.overflow",
+            )
+            .map_err(|error| error.to_string())?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: signed SIMD multiplication overflow check outside function")?;
+        let overflow_block = self
+            .context
+            .append_basic_block(function, "simd.mul.tail.overflow_error");
+        let ok_block = self
+            .context
+            .append_basic_block(function, "simd.mul.tail.overflow_ok");
+        self.builder
+            .build_conditional_branch(overflow, overflow_block, ok_block)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(overflow_block);
+        self.emit_runtime_panic("tyrus runtime error: integer overflow in `*`");
+        self.builder.position_at_end(ok_block);
+        Ok(())
+    }
+
+    fn emit_simd_lane_overflow_panic(
+        &mut self,
+        overflow_lanes: inkwell::values::VectorValue<'ctx>,
+        lanes: u64,
+        operator: &str,
+    ) -> Result<(), String> {
         let mut any_overflow = self.context.bool_type().const_zero();
         for lane in 0..lanes {
             let lane_overflow = self
@@ -545,16 +767,15 @@ impl<'ctx> Codegen<'ctx> {
                 .build_extract_element(
                     overflow_lanes,
                     self.context.i32_type().const_int(lane, false),
-                    "simd.add.lane_overflow",
+                    "simd.lane_overflow",
                 )
                 .map_err(|error| error.to_string())?
                 .into_int_value();
             any_overflow = self
                 .builder
-                .build_or(any_overflow, lane_overflow, "simd.add.any_overflow")
+                .build_or(any_overflow, lane_overflow, "simd.any_overflow")
                 .map_err(|error| error.to_string())?;
         }
-
         let function = self
             .builder
             .get_insert_block()
@@ -562,15 +783,17 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or("internal: signed SIMD overflow check outside function")?;
         let overflow_block = self
             .context
-            .append_basic_block(function, "simd.add.signed_overflow");
+            .append_basic_block(function, "simd.signed_overflow");
         let ok_block = self
             .context
-            .append_basic_block(function, "simd.add.signed_overflow_ok");
+            .append_basic_block(function, "simd.signed_overflow_ok");
         self.builder
             .build_conditional_branch(any_overflow, overflow_block, ok_block)
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(overflow_block);
-        self.emit_runtime_panic("tyrus runtime error: integer overflow in `+`");
+        self.emit_runtime_panic(&format!(
+            "tyrus runtime error: integer overflow in `{operator}`"
+        ));
         self.builder.position_at_end(ok_block);
         Ok(())
     }

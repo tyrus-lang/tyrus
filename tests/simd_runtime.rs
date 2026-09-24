@@ -178,6 +178,83 @@ fn hello_tyrus_simd_example_runs_and_prints_expected_integer_values() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout, "11.0\n22.0\n33.0\n44.0\n55.0\n11\n55\n0\n");
+    assert_eq!(stdout, "11.0\n22.0\n33.0\n44.0\n55.0\n11\n55\n0\n[17, 26, 35, 44, 53]\n[6.0, 12.0, 20.0, 30.0, 42.0]\n");
     assert!(String::from_utf8_lossy(&output.stderr).contains("ERR_SIMD_LENGTH_MISMATCH"));
+}
+
+#[test]
+fn simd_subtraction_and_multiplication_support_numeric_vectors_and_tails() {
+    let project = SimdProject::new(
+        r#"
+import { simdSub, simdMul, SimdError } from "tyrus:simd";
+
+const main = (): void => {
+    const i32Sub: Result<i32[], SimdError> = simdSub([20; 5], [3; 5]);
+    const i32Mul: Result<i32[], SimdError> = simdMul([3; 5], [4; 5]);
+    const f32Left: f32[] = [6.5; 5];
+    const f32Right: f32[] = [1.5; 5];
+    const f32MulLeft: f32[] = [2.0; 5];
+    const f32MulRight: f32[] = [3.0; 5];
+    const u8Left: u8[] = [0; 17];
+    const u8Right: u8[] = [1; 17];
+    const u8MulLeft: u8[] = [255; 17];
+    const u8MulRight: u8[] = [2; 17];
+    const i64Left: i64[] = [4; 3];
+    const i64Right: i64[] = [5; 3];
+    const f32Sub: Result<f32[], SimdError> = simdSub(f32Left, f32Right);
+    const f32Mul: Result<f32[], SimdError> = simdMul(f32MulLeft, f32MulRight);
+    const u8Sub: Result<u8[], SimdError> = simdSub(u8Left, u8Right);
+    const u8Mul: Result<u8[], SimdError> = simdMul(u8MulLeft, u8MulRight);
+    const i64Mul: Result<i64[], SimdError> = simdMul(i64Left, i64Right);
+    match (i32Sub) { Ok(values) => { print(values[4]); } Err(error) => { printError(error.code, error.message); } }
+    match (i32Mul) { Ok(values) => { print(values[4]); } Err(error) => { printError(error.code, error.message); } }
+    match (f32Sub) { Ok(values) => { print(values[4]); } Err(error) => { printError(error.code, error.message); } }
+    match (f32Mul) { Ok(values) => { print(values[4]); } Err(error) => { printError(error.code, error.message); } }
+    match (u8Sub) { Ok(values) => { print(values[16]); } Err(error) => { printError(error.code, error.message); } }
+    match (u8Mul) { Ok(values) => { print(values[16]); } Err(error) => { printError(error.code, error.message); } }
+    match (i64Mul) { Ok(values) => { print(values[2]); } Err(error) => { printError(error.code, error.message); } }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "17\n12\n5.0\n6.0\n255\n254\n20\n"
+    );
+}
+
+#[test]
+fn signed_subtraction_and_multiplication_preserve_vector_and_tail_overflow_panics() {
+    for (operation, left, right, operator) in [
+        ("simdSub", "[-128; 17]", "[1; 17]", "-"),
+        ("simdSub", "[-128; 1]", "[1; 1]", "-"),
+        ("simdMul", "[50; 17]", "[3; 17]", "*"),
+        ("simdMul", "[50; 1]", "[3; 1]", "*"),
+    ] {
+        let source = format!(
+            r#"
+import {{ simdSub, simdMul, SimdError }} from "tyrus:simd";
+
+const main = (): void => {{
+    const left: i8[] = {left};
+    const right: i8[] = {right};
+    const result: Result<i8[], SimdError> = {operation}(left, right);
+    match (result) {{ Ok(values) => {{ print(values[0]); }} Err(error) => {{ printError(error.code, error.message); }} }}
+}};
+"#
+        );
+        let output = SimdProject::new(&source).build_and_run();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains(&format!("integer overflow in `{operator}`")),
+            "unexpected stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

@@ -66,3 +66,28 @@ fn emits_vector_add_with_scalar_tail_and_recoverable_errors() {
     assert!(ir.contains("ERR_SIMD_LENGTH_MISMATCH"));
     assert!(ir.contains("ERR_SIMD_OUT_OF_MEMORY"));
 }
+
+#[test]
+fn emits_vector_subtraction_and_multiplication_for_integer_and_float_arrays() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { simdSub, simdMul, SimdError } from "tyrus:simd";
+
+        function subtractI32(left: i32[], right: i32[]): Result<i32[], SimdError> { return simdSub(left, right); }
+        function multiplyI32(left: i32[], right: i32[]): Result<i32[], SimdError> { return simdMul(left, right); }
+        function subtractF32(left: f32[], right: f32[]): Result<f32[], SimdError> { return simdSub(left, right); }
+        function multiplyF32(left: f32[], right: f32[]): Result<f32[], SimdError> { return simdMul(left, right); }
+        "#,
+        "simd-array-sub-mul",
+    );
+
+    assert!(ir.contains("sub <4 x i32>"));
+    assert!(ir.contains("mul <4 x i32>"));
+    assert!(ir.contains("fsub <4 x float>"));
+    assert!(ir.contains("fmul <4 x float>"));
+    assert!(ir.contains("<4 x i64>"));
+    assert!(ir.contains("simd.mul.overflow_lanes"));
+    assert!(ir.contains("simd.operand_signs_match"));
+    assert!(ir.contains("simdSub could not allocate its result array"));
+    assert!(ir.contains("simdMul could not allocate its result array"));
+}

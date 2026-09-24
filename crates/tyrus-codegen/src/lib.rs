@@ -20,6 +20,9 @@ use tyrus_core::ast::*;
 use tyrus_core::collections::{HashMap, HashSet};
 use tyrus_core::env::EnvSchema;
 
+#[cfg(kani)]
+mod kani_proofs;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompileTarget {
     Native,
