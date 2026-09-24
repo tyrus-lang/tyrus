@@ -1565,6 +1565,11 @@ fn simd_native_metadata_exposes_generic_signatures_parameters_and_examples() {
             crate::native::native_import_type("tyrus:simd", name),
             Some(tyrus_core::ast::Type::GenericFunction { .. })
         ));
+        assert!(crate::native::native_exports().iter().any(|export| {
+            export.name == name
+                && export.kind == SymbolKind::Function
+                && export.uri.as_str() == "tyrus:simd"
+        }));
     }
 }
 
