@@ -620,6 +620,9 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
 #[allow(clippy::too_many_lines)]
 pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static str> {
     match (module, name) {
+        ("tyrus:simd", "simdAdd" | "simdSub" | "simdMul") => {
+            Some("<T>(left: T[], right: T[]) => Result<T[], SimdError>")
+        }
         ("tyrus:fs", "readFileSync") => Some("(path: string, encoding: string) => string"),
         ("tyrus:fs", "writeFileSync") => {
             Some("(path: string, data: string, encoding: string) => void")
@@ -1311,6 +1314,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
 
 pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<String>> {
     let parameters = match (module, name) {
+        ("tyrus:simd", "simdAdd" | "simdSub" | "simdMul") => &["left", "right"][..],
         ("tyrus:fs", "readFileSync") => &["path", "encoding"][..],
         ("tyrus:fs", "writeFileSync") => &["path", "data", "encoding"][..],
         ("tyrus:http", "createRouter") => &[][..],
@@ -1548,6 +1552,15 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
 
 pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -> Option<String> {
     match (module, imported) {
+        ("tyrus:simd", "simdAdd") => Some(format!(
+            "const result: Result<i32[], SimdError> = {local}([1, 2], [3, 4]);"
+        )),
+        ("tyrus:simd", "simdSub") => Some(format!(
+            "const result: Result<i32[], SimdError> = {local}([4, 3], [1, 2]);"
+        )),
+        ("tyrus:simd", "simdMul") => Some(format!(
+            "const result: Result<i32[], SimdError> = {local}([2, 3], [4, 5]);"
+        )),
         ("tyrus:fs", "readFileSync") => Some(format!(
             "const content: string = {local}(\"file.txt\", \"utf8\");"
         )),

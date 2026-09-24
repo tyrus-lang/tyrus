@@ -1531,6 +1531,44 @@ fn promise_calls_expose_native_signature_help_metadata() {
 }
 
 #[test]
+fn simd_native_metadata_exposes_generic_signatures_parameters_and_examples() {
+    for (name, local, example) in [
+        (
+            "simdAdd",
+            "add",
+            "const result: Result<i32[], SimdError> = add([1, 2], [3, 4]);",
+        ),
+        (
+            "simdSub",
+            "sub",
+            "const result: Result<i32[], SimdError> = sub([4, 3], [1, 2]);",
+        ),
+        (
+            "simdMul",
+            "mul",
+            "const result: Result<i32[], SimdError> = mul([2, 3], [4, 5]);",
+        ),
+    ] {
+        assert_eq!(
+            crate::native::native_import_detail("tyrus:simd", name),
+            Some("<T>(left: T[], right: T[]) => Result<T[], SimdError>")
+        );
+        assert_eq!(
+            crate::native::native_parameter_names("tyrus:simd", name),
+            Some(vec!["left".to_string(), "right".to_string()])
+        );
+        assert_eq!(
+            crate::native::native_import_example("tyrus:simd", name, local),
+            Some(example.to_string())
+        );
+        assert!(matches!(
+            crate::native::native_import_type("tyrus:simd", name),
+            Some(tyrus_core::ast::Type::GenericFunction { .. })
+        ));
+    }
+}
+
+#[test]
 fn task_sleep_native_metadata_exposes_synchronous_signature() {
     assert_eq!(
         crate::native::native_import_detail("tyrus:task", "sleep"),
