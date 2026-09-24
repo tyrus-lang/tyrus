@@ -11,7 +11,7 @@ description: Resta vectorizada elemento a elemento de arrays numéricos del mism
 
 <!-- @include: ../../../.fragments/modules/simd/sub.md -->
 
-Los tipos aceptados son `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` y `f64`. El desbordamiento de enteros con signo sigue las comprobaciones del runtime del lenguaje; la resta sin signo hace wrap. Las diferencias de longitud y los fallos al asignar el resultado devuelven valores `SimdError`.
+Los tipos aceptados son `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` y `f64`. El desbordamiento de enteros con signo sigue las comprobaciones de Tyrus; la aritmética sin signo usa wrap por defecto: restar `1` a `0` como `u8` produce `255`. Las diferencias de longitud y los fallos al asignar el resultado devuelven valores `SimdError`.
 
 ## Errores
 
