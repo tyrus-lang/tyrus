@@ -745,14 +745,16 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
 
         self.builder.position_at_end(merge);
-        self.builder
+        let result = self
+            .builder
             .build_load(
                 self.union_llvm_type(&variants),
                 result_slot,
                 "simd.add.result.value",
             )
-            .map(Some)
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, Type::Union(variants));
+        Ok(Some(result))
     }
 
     fn emit_simd_input(

@@ -129,3 +129,20 @@ fn emits_vector_division_and_prevalidates_integer_lanes() {
     assert!(ir.contains("ERR_SIMD_INTEGER_OVERFLOW"));
     assert!(ir.contains("simd.div.validate.has_more"));
 }
+
+#[test]
+fn simd_result_arrays_are_released_when_the_result_binding_leaves_scope() {
+    let ir = compile_module_to_ir(
+        r#"
+        import { simdAdd, SimdError } from "tyrus:simd";
+
+        function discardSimdResult(left: i32[], right: i32[]): void {
+            const result: Result<i32[], SimdError> = simdAdd(left, right);
+        }
+        "#,
+        "simd-result-array-cleanup",
+    );
+
+    assert!(ir.contains("simd.add.result.value"));
+    assert!(ir.contains("call void @free"));
+}
