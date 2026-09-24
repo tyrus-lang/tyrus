@@ -1531,12 +1531,53 @@ fn promise_calls_expose_native_signature_help_metadata() {
 }
 
 #[test]
-fn direct_fixed_array_simd_argument_publishes_the_argument_range_and_help() {
+fn direct_fixed_array_simd_arguments_have_no_dynamic_array_diagnostic() {
     let source = "import { simdAdd, SimdError } from \"tyrus:simd\";\n\
 const main = (): void => {\n\
     const left: [i32; 5] = [1, 2, 3, 4, 5];\n\
     const right: [i32; 5] = [10, 20, 30, 40, 50];\n\
-    const result: Result<i32[], SimdError> = simdAdd<i32>(left, right);\n\
+    const result: Result<i32[], SimdError> = simdAdd(left, right);\n\
+};\n";
+    let mut types = tyrus_core::collections::HashMap::default();
+    let mut interfaces = tyrus_core::collections::HashMap::default();
+    let mut targets = tyrus_core::collections::HashMap::default();
+    for name in ["simdAdd", "SimdError"] {
+        let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:simd", name)
+            .expect("SIMD native export metadata");
+        types.insert(name.to_string(), ty);
+        if let Some(fields) = fields {
+            interfaces.insert(name.to_string(), fields);
+        }
+        if let Some(target) = tyrus_core::module_loader::native_export_target("tyrus:simd", name) {
+            targets.insert(name.to_string(), target);
+        }
+    }
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    assert!(
+        analysis.diagnostics.iter().all(|diagnostic| {
+            !diagnostic.code.eq("E0308") || !diagnostic.message.contains("dynamic array")
+        }),
+        "fixed-size SIMD arguments should not publish a dynamic-array diagnostic: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn fixed_size_simd_length_mismatch_publishes_the_second_argument_range_and_help() {
+    let source = "import { simdAdd, SimdError } from \"tyrus:simd\";\n\
+const main = (): void => {\n\
+    const left: [i32; 5] = [1, 2, 3, 4, 5];\n\
+    const right: [i32; 4] = [10, 20, 30, 40];\n\
+    const result: Result<i32[], SimdError> = simdAdd(left, right);\n\
+    print(right);\n\
 };\n";
     let mut types = tyrus_core::collections::HashMap::default();
     let mut interfaces = tyrus_core::collections::HashMap::default();
@@ -1565,22 +1606,17 @@ const main = (): void => {\n\
         .diagnostics
         .iter()
         .find(|diagnostic| {
-            diagnostic.code == "E0308" && diagnostic.message.contains("dynamic array")
+            diagnostic.code == "E0308" && diagnostic.message.contains("fixed length")
         })
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let argument_start = source.rfind("left, right").unwrap();
-    assert_eq!(
-        diagnostic.range,
-        argument_start..argument_start + "left".len()
-    );
+    let argument_start = source.rfind("left, right").unwrap() + "left, ".len();
+    let argument_range = argument_start..argument_start + "right".len();
+    assert_eq!(diagnostic.range, argument_range);
     assert!(!diagnostic.help.is_empty());
 
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
     let published = diagnostic_to_lsp(&uri, source, diagnostic);
-    assert_eq!(
-        published.range,
-        byte_range_to_lsp(source, argument_start..argument_start + "left".len())
-    );
+    assert_eq!(published.range, byte_range_to_lsp(source, argument_range));
 }
 
 #[test]

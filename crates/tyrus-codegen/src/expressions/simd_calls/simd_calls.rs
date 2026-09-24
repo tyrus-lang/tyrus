@@ -45,6 +45,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.expr_type_hint(&args[0])
                     .and_then(|ty| match self.resolve_type(&ty) {
                         Type::Array(element) => Some(*element),
+                        Type::Tuple(elements) => elements.first().cloned(),
                         _ => None,
                     })
             })
@@ -76,32 +77,8 @@ impl<'ctx> Codegen<'ctx> {
         let is_float = matches!(&element, Type::F32 | Type::F64);
 
         let array_type = Type::Array(Box::new(element.clone()));
-        let left = self
-            .emit_expr_as(&args[0], &array_type)?
-            .into_struct_value();
-        let right = self
-            .emit_expr_as(&args[1], &array_type)?
-            .into_struct_value();
-        let left_data = self
-            .builder
-            .build_extract_value(left, 0, "simd.left.data")
-            .map_err(|error| error.to_string())?
-            .into_pointer_value();
-        let left_length = self
-            .builder
-            .build_extract_value(left, 1, "simd.left.length")
-            .map_err(|error| error.to_string())?
-            .into_int_value();
-        let right_data = self
-            .builder
-            .build_extract_value(right, 0, "simd.right.data")
-            .map_err(|error| error.to_string())?
-            .into_pointer_value();
-        let right_length = self
-            .builder
-            .build_extract_value(right, 1, "simd.right.length")
-            .map_err(|error| error.to_string())?
-            .into_int_value();
+        let (left_data, left_length) = self.emit_simd_input(&args[0], &element, "left")?;
+        let (right_data, right_length) = self.emit_simd_input(&args[1], &element, "right")?;
 
         let function = self
             .builder
@@ -546,6 +523,83 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map(Some)
             .map_err(|error| error.to_string())
+    }
+
+    fn emit_simd_input(
+        &mut self,
+        expr: &Expr,
+        element: &Type,
+        label: &str,
+    ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
+        let hint = self
+            .expr_type_hint(expr)
+            .map(|ty| self.resolve_type(&ty))
+            .ok_or_else(|| format!("internal: SIMD {label} argument type was not resolved"))?;
+        match hint {
+            Type::Array(_) => {
+                let value = self
+                    .emit_expr_as(expr, &Type::Array(Box::new(element.clone())))?
+                    .into_struct_value();
+                let data = self
+                    .builder
+                    .build_extract_value(value, 0, &format!("simd.{label}.data"))
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let length = self
+                    .builder
+                    .build_extract_value(value, 1, &format!("simd.{label}.length"))
+                    .map_err(|error| error.to_string())?
+                    .into_int_value();
+                Ok((data, length))
+            }
+            Type::Tuple(elements) => {
+                if elements.iter().any(|ty| self.resolve_type(ty) != *element) {
+                    return Err(format!(
+                        "internal: SIMD {label} fixed array has heterogeneous element types"
+                    ));
+                }
+                let tuple = self.emit_expr(expr)?.into_struct_value();
+                let llvm_element = self.llvm_type(element);
+                let llvm_array = llvm_element.array_type(elements.len() as u32);
+                let storage = self.entry_alloca(llvm_array, &format!("simd.{label}.fixed"))?;
+                for index in 0..elements.len() {
+                    let item = self
+                        .builder
+                        .build_extract_value(tuple, index as u32, "simd.fixed.element")
+                        .map_err(|error| error.to_string())?;
+                    let pointer = unsafe {
+                        self.builder.build_gep(
+                            llvm_array,
+                            storage,
+                            &[
+                                self.usize_type().const_zero(),
+                                self.usize_type().const_int(index as u64, false),
+                            ],
+                            "simd.fixed.element.ptr",
+                        )
+                    }
+                    .map_err(|error| error.to_string())?;
+                    self.builder
+                        .build_store(pointer, item)
+                        .map_err(|error| error.to_string())?;
+                }
+                let data = self
+                    .builder
+                    .build_pointer_cast(
+                        storage,
+                        self.context.ptr_type(inkwell::AddressSpace::default()),
+                        &format!("simd.{label}.fixed.data"),
+                    )
+                    .map_err(|error| error.to_string())?;
+                Ok((
+                    data,
+                    self.usize_type().const_int(elements.len() as u64, false),
+                ))
+            }
+            other => Err(format!(
+                "internal: SIMD {label} argument has unsupported type `{other}`"
+            )),
+        }
     }
 
     fn emit_simd_error_result(

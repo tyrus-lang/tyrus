@@ -20,6 +20,7 @@ impl Codegen<'_> {
                                     .and_then(|array| self.expr_type_hint(array))
                                     .and_then(|array| match self.resolve_type(&array) {
                                         Type::Array(element) => Some(*element),
+                                        Type::Tuple(elements) => elements.first().cloned(),
                                         _ => None,
                                     })
                             })

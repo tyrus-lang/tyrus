@@ -202,34 +202,59 @@ const main = (): void => {
 }
 
 #[test]
-fn fixed_size_arrays_are_rejected_as_direct_simd_arguments() {
-    for call in ["simdAdd(left, right)", "simdAdd<i32>(left, right)"] {
-        let source = format!(
-            r#"
-import {{ simdAdd, SimdError }} from "tyrus:simd";
+fn fixed_size_arrays_work_as_direct_simd_arguments() {
+    let project = SimdProject::new(
+        r#"
+import { simdAdd, SimdError } from "tyrus:simd";
 
-const main = (): void => {{
+const main = (): void => {
     const left: [i32; 5] = [1, 2, 3, 4, 5];
     const right: [i32; 5] = [10, 20, 30, 40, 50];
-    const result: Result<i32[], SimdError> = {call};
-}};
-"#
-        );
-        let build = SimdProject::new(&source).build();
-        assert!(
-            !build.status.success(),
-            "fixed-size SIMD arguments must fail at compile time"
-        );
-        let stderr = String::from_utf8_lossy(&build.stderr);
-        assert!(
-            stderr.contains("error[E0308]"),
-            "unexpected diagnostic: {stderr}"
-        );
-        assert!(
-            stderr.contains("requires a dynamic array (`T[]`)"),
-            "unexpected diagnostic: {stderr}"
-        );
-    }
+    const result: Result<i32[], SimdError> = simdAdd(left, right);
+    match (result) { Ok(values) => { print(values); } Err(error) => { printError(error.code, error.message); } }
+    const explicit: Result<i32[], SimdError> = simdAdd<i32>(left, right);
+    match (explicit) { Ok(values) => { print(values); } Err(error) => { printError(error.code, error.message); } }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(
+        output.status.success(),
+        "program failed with status {:?}:\nstdout:\n{}\nstderr:\n{}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[11, 22, 33, 44, 55]\n[11, 22, 33, 44, 55]\n"
+    );
+}
+
+#[test]
+fn fixed_size_simd_arrays_with_different_lengths_fail_at_compile_time() {
+    let source = r#"
+import { simdAdd, SimdError } from "tyrus:simd";
+
+const main = (): void => {
+    const left: [i32; 5] = [1, 2, 3, 4, 5];
+    const right: [i32; 4] = [10, 20, 30, 40];
+    const result: Result<i32[], SimdError> = simdAdd(left, right);
+};
+"#;
+    let build = SimdProject::new(source).build();
+    assert!(!build.status.success(), "different fixed lengths must fail");
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("error[E0308]"),
+        "unexpected diagnostic: {stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "argument 2 of `simdAdd` has fixed length 4, but argument 1 has fixed length 5"
+        ),
+        "unexpected diagnostic: {stderr}"
+    );
 }
 
 #[test]
@@ -306,7 +331,7 @@ fn hello_tyrus_simd_example_runs_and_prints_expected_integer_values() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout, "11.0\n22.0\n33.0\n44.0\n55.0\n11\n55\n0\n[-16, -16, -16, -16, -16]\n[17, 26, 35, 44, 53]\n[6.0, 12.0, 20.0, 30.0, 42.0]\n");
+    assert_eq!(stdout, "11.0\n22.0\n33.0\n44.0\n55.0\n11\n55\n0\n[-16, -16, -16, -16, -16]\n[17, 26, 35, 44, 53]\n[6.0, 12.0, 20.0, 30.0, 42.0]\n[11, 22, 33, 44, 55]\n[-9, -18, -27, -36, -45]\n[10, 40, 90, 160, 250]\n");
     assert!(String::from_utf8_lossy(&output.stderr).contains("ERR_SIMD_LENGTH_MISMATCH"));
 }
 

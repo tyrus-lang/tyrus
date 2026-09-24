@@ -7,4 +7,4 @@ description: Explicit vectorized operations over numeric arrays.
 
 `tyrus:simd` provides explicit vectorized operations over numeric arrays. See [`simdAdd`](./simd-add.md), [`simdSub`](./simd-sub.md), [`simdMul`](./simd-mul.md), and [`SimdError`](./simd-error.md).
 
-`tyrus:simd` operations accept dynamic arrays (`T[]`). Convert a fixed-size array such as `[i32; 5]` to `i32[]` in a binding before passing it to a SIMD function.
+`tyrus:simd` accepts dynamic arrays (`T[]`) and fixed-size arrays such as `[i32; 5]` directly. Fixed-size inputs use their compile-time length and do not need a conversion binding.

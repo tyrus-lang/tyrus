@@ -185,26 +185,37 @@ impl TypeChecker {
                     }
                 }
             }
-            for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
-                let expected = substitute_generics(expected, &substitutions);
-                if is_simd_call
-                    && matches!(actual, ValueType::Known(ty) if matches!(transparent_type(ty), Type::Tuple(_)))
+            if is_simd_call && actuals.len() >= 2 {
+                let fixed_lengths = actuals
+                    .iter()
+                    .take(2)
+                    .map(|actual| match actual {
+                        ValueType::Known(ty) => match transparent_type(ty) {
+                            Type::Tuple(elements) => Some(elements.len()),
+                            _ => None,
+                        },
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                if let ([Some(left_length), Some(right_length)], Some(argument)) =
+                    (fixed_lengths.as_slice(), args.get(1))
                 {
-                    if let Some(argument) = args.get(index) {
+                    if left_length != right_length {
                         self.error_at_with_help(
                             "E0308",
                             format!(
-                                "argument {} of `{callee}` requires a dynamic array (`T[]`); convert the fixed-size array to a dynamic array before the call",
-                                index + 1
+                                "argument 2 of `{callee}` has fixed length {right_length}, but argument 1 has fixed length {left_length}"
                             ),
                             argument.span,
                             vec![
-                                "bind the fixed-size array to a `T[]` variable before calling the SIMD function".to_string(),
+                                "use fixed-size arrays with equal lengths, or use dynamic arrays when lengths are only known at runtime".to_string(),
                             ],
                         );
                     }
-                    continue;
                 }
+            }
+            for (index, (expected, actual)) in params.iter().zip(&actuals).enumerate() {
+                let expected = substitute_generics(expected, &substitutions);
                 if !self.is_assignable(&expected, actual) {
                     self.error("E0308", format!("type mismatch for argument {} of `{callee}`: expected `{expected}`, found `{}`", index + 1, actual.display()), Some(callee));
                 }

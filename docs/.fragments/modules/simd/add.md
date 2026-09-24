@@ -15,6 +15,23 @@ match (result) {
 }
 ```
 
+Fixed-size arrays can be passed directly as well. Their length is known at compile time, and no dynamic input array is allocated:
+
+```tyrus
+const fixedLeft: [i32; 5] = [1, 2, 3, 4, 5];
+const fixedRight: [i32; 5] = [10, 20, 30, 40, 50];
+const fixedResult: Result<i32[], SimdError> = simdAdd(fixedLeft, fixedRight);
+
+match (fixedResult) {
+    Ok(values) => {
+        print(values); // [11, 22, 33, 44, 55]
+    }
+    Err(error) => {
+        printError(error.code, error.message);
+    }
+}
+```
+
 The same operation accepts integer arrays. Signed and unsigned integer addition wraps at the element width by default, while the declared element type is still checked for literal range at compile time:
 
 ```tyrus
