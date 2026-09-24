@@ -43,7 +43,6 @@ fn simd_add_returns_result_and_err_match_exposes_error_fields() {
     "#;
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }
-
 #[test]
 fn accepts_well_typed_program() {
     let source = r#"

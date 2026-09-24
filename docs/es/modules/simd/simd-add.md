@@ -1,0 +1,14 @@
+---
+title: simdAdd
+description: Suma vectorizada elemento a elemento de arrays numéricos del mismo tamaño.
+---
+
+# simdAdd
+
+`simdAdd` suma los elementos correspondientes de dos arrays del mismo tamaño y devuelve un array nuevo dentro de `Result<T[], SimdError>`.
+
+<SignatureBlock>simdAdd&lt;T&gt;(left: T[], right: T[]): Result&lt;T[], SimdError&gt;</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/simd/add.md -->
+
+Si los tamaños son distintos, `simdAdd` devuelve `Err` con el código `ERR_SIMD_LENGTH_MISMATCH`. Si no se puede asignar el array de resultado, devuelve `ERR_SIMD_OUT_OF_MEMORY`. Estos errores recuperables no provocan panic. El desbordamiento de enteros con signo sigue las comprobaciones del runtime del lenguaje; la suma sin signo hace wrap. Los tipos aceptados son `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` y `f64`; `i128`, `u128`, `f128`, `isize`, `usize` y `decimal` no están aceptados. El compilador elige los anchos vectoriales y maneja con seguridad los elementos restantes; la API no promete una aceleración fija entre objetivos.

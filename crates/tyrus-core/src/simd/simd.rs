@@ -20,7 +20,7 @@ pub(crate) fn simd_builtins() -> HashMap<String, ExportInfo> {
     let generic = Type::Generic("T".to_string());
     [
         (
-            "add".to_string(),
+            "simdAdd".to_string(),
             ExportInfo {
                 target: ADD_TARGET.to_string(),
                 ty: Type::GenericFunction {

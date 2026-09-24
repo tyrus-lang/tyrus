@@ -13,7 +13,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         if args.len() != 2 {
             return Err(format!(
-                "error: `simd.add` expects 2 arguments, found {}",
+                "error: `simdAdd` expects 2 arguments, found {}",
                 args.len()
             ));
         }
@@ -27,7 +27,7 @@ impl<'ctx> Codegen<'ctx> {
                         _ => None,
                     })
             })
-            .ok_or_else(|| "internal: `simd.add` element type was not resolved".to_string())?;
+            .ok_or_else(|| "internal: `simdAdd` element type was not resolved".to_string())?;
         let element = self.resolve_type(&element);
         if !matches!(
             &element,
@@ -43,7 +43,7 @@ impl<'ctx> Codegen<'ctx> {
                 | Type::F64
         ) {
             return Err(format!(
-                "internal: `simd.add` does not support element type `{element}`"
+                "internal: `simdAdd` does not support element type `{element}`"
             ));
         }
         let is_float = matches!(&element, Type::F32 | Type::F64);
@@ -81,7 +81,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .get_insert_block()
             .and_then(inkwell::basic_block::BasicBlock::get_parent)
-            .ok_or("internal: `simd.add` outside function")?;
+            .ok_or("internal: `simdAdd` outside function")?;
         let mismatch = self
             .context
             .append_basic_block(function, "simd.add.mismatch");
@@ -129,7 +129,7 @@ impl<'ctx> Codegen<'ctx> {
             &variants,
             1,
             "ERR_SIMD_LENGTH_MISMATCH",
-            "simd.add requires arrays of equal length",
+            "simdAdd requires arrays of equal length",
         )?;
         self.builder
             .build_unconditional_branch(merge)
@@ -232,7 +232,7 @@ impl<'ctx> Codegen<'ctx> {
             &variants,
             1,
             "ERR_SIMD_OUT_OF_MEMORY",
-            "simd.add could not allocate its result array",
+            "simdAdd could not allocate its result array",
         )?;
         self.builder
             .build_unconditional_branch(merge)
@@ -362,7 +362,7 @@ impl<'ctx> Codegen<'ctx> {
         let vector_body_end = self
             .builder
             .get_insert_block()
-            .ok_or("internal: missing `simd.add` vector body")?;
+            .ok_or("internal: missing `simdAdd` vector body")?;
         self.builder
             .build_unconditional_branch(loop_check)
             .map_err(|error| error.to_string())?;
@@ -459,7 +459,7 @@ impl<'ctx> Codegen<'ctx> {
         let tail_body_end = self
             .builder
             .get_insert_block()
-            .ok_or("internal: missing `simd.add` tail body")?;
+            .ok_or("internal: missing `simdAdd` tail body")?;
         self.builder
             .build_unconditional_branch(vector_done)
             .map_err(|error| error.to_string())?;

@@ -4,25 +4,24 @@ use super::*;
 fn emits_vector_add_with_scalar_tail_and_recoverable_errors() {
     let ir = compile_module_to_ir(
         r#"
-        import * as simd from "tyrus:simd";
-        import { SimdError } from "tyrus:simd";
+        import { simdAdd, SimdError } from "tyrus:simd";
 
         function addValues(left: f32[], right: f32[]): Result<f32[], SimdError> {
-            return simd.add(left, right);
+            return simdAdd(left, right);
         }
 
         function addDoubleValues(left: f64[], right: f64[]): Result<f64[], SimdError> {
-            return simd.add(left, right);
+            return simdAdd(left, right);
         }
 
-        function addI8(left: i8[], right: i8[]): Result<i8[], SimdError> { return simd.add(left, right); }
-        function addI16(left: i16[], right: i16[]): Result<i16[], SimdError> { return simd.add(left, right); }
-        function addI32(left: i32[], right: i32[]): Result<i32[], SimdError> { return simd.add(left, right); }
-        function addI64(left: i64[], right: i64[]): Result<i64[], SimdError> { return simd.add(left, right); }
-        function addU8(left: u8[], right: u8[]): Result<u8[], SimdError> { return simd.add(left, right); }
-        function addU16(left: u16[], right: u16[]): Result<u16[], SimdError> { return simd.add(left, right); }
-        function addU32(left: u32[], right: u32[]): Result<u32[], SimdError> { return simd.add(left, right); }
-        function addU64(left: u64[], right: u64[]): Result<u64[], SimdError> { return simd.add(left, right); }
+        function addI8(left: i8[], right: i8[]): Result<i8[], SimdError> { return simdAdd(left, right); }
+        function addI16(left: i16[], right: i16[]): Result<i16[], SimdError> { return simdAdd(left, right); }
+        function addI32(left: i32[], right: i32[]): Result<i32[], SimdError> { return simdAdd(left, right); }
+        function addI64(left: i64[], right: i64[]): Result<i64[], SimdError> { return simdAdd(left, right); }
+        function addU8(left: u8[], right: u8[]): Result<u8[], SimdError> { return simdAdd(left, right); }
+        function addU16(left: u16[], right: u16[]): Result<u16[], SimdError> { return simdAdd(left, right); }
+        function addU32(left: u32[], right: u32[]): Result<u32[], SimdError> { return simdAdd(left, right); }
+        function addU64(left: u64[], right: u64[]): Result<u64[], SimdError> { return simdAdd(left, right); }
         "#,
         "simd-array-add",
     );
