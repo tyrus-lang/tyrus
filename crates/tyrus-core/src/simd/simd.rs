@@ -5,7 +5,18 @@ use crate::module_loader::ExportInfo;
 pub const ADD_TARGET: &str = "__tyrus_simd_add";
 
 pub(crate) fn simd_builtins() -> HashMap<String, ExportInfo> {
-    let number = Type::Union(vec![Type::F32, Type::F64]);
+    let number = Type::Union(vec![
+        Type::I8,
+        Type::I16,
+        Type::I32,
+        Type::I64,
+        Type::U8,
+        Type::U16,
+        Type::U32,
+        Type::U64,
+        Type::F32,
+        Type::F64,
+    ]);
     let generic = Type::Generic("T".to_string());
     [
         (

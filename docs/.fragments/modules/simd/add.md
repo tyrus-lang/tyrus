@@ -11,3 +11,16 @@ match (result) {
     Err(error) => { console.error(error.code, error.message); }
 }
 ```
+
+The same operation accepts integer arrays. Unsigned addition wraps at the element width:
+
+```tyrus
+const unsignedLeft: u8[] = [255; 5];
+const unsignedRight: u8[] = [1; 5];
+const unsignedResult: Result<u8[], SimdError> = simd.add(unsignedLeft, unsignedRight);
+
+match (unsignedResult) {
+    Ok(values) => { console.log(values); }
+    Err(error) => { console.error(error.code, error.message); }
+}
+```
