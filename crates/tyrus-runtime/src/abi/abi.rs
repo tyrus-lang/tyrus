@@ -42,6 +42,12 @@ pub struct OsErrorTaken {
 }
 
 #[repr(C)]
+pub struct DbErrorTaken {
+    pub code: TyrusString,
+    pub message: TyrusString,
+}
+
+#[repr(C)]
 pub struct HttpErrorTaken {
     pub code: TyrusString,
     pub message: TyrusString,

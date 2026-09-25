@@ -30,6 +30,8 @@ pub mod comptime;
 pub mod crypto;
 #[path = "ctfe/ctfe.rs"]
 pub mod ctfe;
+#[path = "db/db.rs"]
+pub mod db;
 #[path = "definite_assignment/definite_assignment.rs"]
 pub mod definite_assignment;
 #[path = "diagnostics/diagnostics.rs"]

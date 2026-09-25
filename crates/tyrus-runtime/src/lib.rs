@@ -78,6 +78,8 @@ pub mod crypto_bench;
 #[cfg(feature = "fuzzing")]
 #[path = "crypto_fuzz/crypto_fuzz.rs"]
 pub mod crypto_fuzz;
+#[path = "db/db.rs"]
+mod db;
 #[path = "decimal/decimal.rs"]
 mod decimal;
 #[path = "deque/deque.rs"]

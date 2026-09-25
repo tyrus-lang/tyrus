@@ -432,6 +432,7 @@ impl ModuleRestriction {
 pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:cli",
     "tyrus:crypto",
+    "tyrus:db",
     "tyrus:encoding",
     "tyrus:fs",
     "tyrus:http",
@@ -447,6 +448,7 @@ pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:algorithm",
     "tyrus:cli",
     "tyrus:crypto",
+    "tyrus:db",
     "tyrus:encoding",
     "tyrus:fs",
     "tyrus:http",

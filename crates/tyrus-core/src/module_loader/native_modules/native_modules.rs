@@ -761,6 +761,7 @@ fn build_native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             .collect(),
         ),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
+        "tyrus:db" => Some(crate::db::db_builtins()),
         "tyrus:encoding" => Some(crate::encoding::encoding_builtins()),
         "tyrus:memory" => Some(crate::memory::memory_builtins()),
         "tyrus:math" => Some(math_builtins()),

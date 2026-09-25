@@ -2495,3 +2495,52 @@ fn resolves_exported_custom_validator_through_import_alias() {
     assert_eq!(field.decorators[0].name, validator_name);
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn db_error_is_an_import_only_native_interface() {
+    let (ty, fields, alias) = native_export_info("tyrus:db", "DbError").unwrap();
+    assert_eq!(ty, Type::Named("DbError".to_string()));
+    let fields = fields.unwrap();
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| (field.name.as_str(), field.ty.clone(), field.readonly))
+            .collect::<Vec<_>>(),
+        vec![("code", Type::Str, true), ("message", Type::Str, true),]
+    );
+    assert_eq!(fields, crate::builtin_interfaces::db_error_fields());
+    assert_eq!(
+        crate::builtin_interfaces::builtin_interfaces().get("DbError"),
+        Some(&fields)
+    );
+    assert!(alias.is_none());
+    assert!(native_export_info("tyrus:db", "queryOne").is_none());
+
+    let root = std::env::temp_dir().join(format!("tyrus-db-error-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { DbError as DatabaseError } from "tyrus:db";
+            function errorCode(error: DatabaseError): string {
+                return error.code;
+            }
+        "#,
+    )
+    .unwrap();
+    load_program(&root.join("main.tyr"), None).unwrap();
+
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            function errorCode(error: DbError): string {
+                return error.code;
+            }
+        "#,
+    )
+    .unwrap();
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(error.contains("DbError"), "unexpected diagnostics: {error}");
+    let _ = fs::remove_dir_all(root);
+}
