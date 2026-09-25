@@ -18,6 +18,7 @@ Los módulos nativos exponen funcionalidades de runtime mediante rutas de import
 | [`tyrus:cli`](./cli/) | Helpers interactivos de prompt de terminal. |
 | [`tyrus:utils`](./utils/) | Helpers nativos de texto como estilo ANSI y banners FIGlet. |
 | [`tyrus:algorithm`](./algorithm/) | Estructuras de datos y algoritmos nativos para ordenación, búsqueda, grafos, árboles y colecciones. |
+| [`tyrus:db`](./db/) | Snapshots versionados de schema SQLite, comprobaciones de solo lectura y contrato de errores de la base. |
 | [`tyrus:crypto`](./crypto/) | Primitivas criptográficas: digest, HMAC, AES-256-GCM, Argon2, JWT y aleatorio seguro. |
 | [`tyrus:encoding`](./encoding/) | Conversión explícita de UTF-8, UTF-16, hexadecimal, Base64, Base32 y radix. |
 | [`tyrus:memory`](./memory/) | Ownership explícito, borrado seguro y consultas de layout en tiempo de compilación. |

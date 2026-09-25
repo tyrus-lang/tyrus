@@ -58,7 +58,7 @@ Without a path, `tyrus run` continues to compile and execute `src/main.tyr`.
 
 Configure a project-relative SQLite path in `tyrus.json`. The configuration has no credential fields, and database and snapshot paths must resolve inside the project directory.
 
-<!-- @include: ../../.fragments/tooling/cli/db-config.md -->
+<!-- @include: ../.fragments/tooling/cli/db-config.md -->
 
 Run `tyrus db introspect` when the database schema changes to create or refresh the versioned snapshot. Builds and the Language Server remain offline; they do not connect to the database. Run `tyrus db check` in CI or before a build to detect a missing or stale snapshot. It opens the database read-only and never applies migrations or writes schema changes.
 

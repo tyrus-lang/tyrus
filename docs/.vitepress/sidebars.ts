@@ -868,6 +868,14 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:db',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/db/') },
+            { text: 'DbError', link: withLocale('/modules/db/#dberror') }
+          ]
+        },
+        {
           text: 'tyrus:crypto',
           collapsed: true,
           items: [

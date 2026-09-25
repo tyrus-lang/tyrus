@@ -6,10 +6,16 @@ use crate::module_loader::ExportInfo;
 mod config;
 #[path = "schema.rs"]
 mod schema;
+#[path = "sql.rs"]
+mod sql;
 pub use config::{DatabaseBackend, DatabaseConfig};
 pub use schema::{
     DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache, DbSchemaSnapshot,
     DbTableSchema, DB_SCHEMA_FORMAT_VERSION,
+};
+pub use sql::{
+    parse_select_sql, tokenize_sql, validate_select_against_snapshot, SqlOrder, SqlParseError,
+    SqlPredicate, SqlProjection, SqlSelect, SqlToken, SqlTokenKind, ValidatedSqlSelect,
 };
 
 pub fn db_error_fields() -> Vec<Field> {
