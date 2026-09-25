@@ -9,6 +9,7 @@ use tyrus_core::{diagnostics, env as tyrus_env, module_loader, project};
 
 #[path = "compile/compile.rs"]
 mod compile;
+mod db;
 #[path = "repl/repl.rs"]
 mod repl;
 #[path = "repl_transform/repl_transform.rs"]
@@ -27,6 +28,8 @@ Usage:
                            Create a new tyrus project (prompts for name/target when omitted)
   tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
   tyrus info                Show project metadata
+  tyrus db introspect       Create or refresh the SQLite schema snapshot
+  tyrus db check            Compare the SQLite schema with its snapshot
    tyrus build [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
                [--pgo-generate | --pgo-use]
                             Compile the project in the current directory
@@ -111,6 +114,10 @@ fn main() {
         Some("test") => {
             let dir = env::current_dir().unwrap();
             cmd_test(&dir, &args[2..]);
+        }
+        Some("db") => {
+            let dir = env::current_dir().unwrap();
+            db::run(&dir, &args[2..]);
         }
         Some("info") => {
             let dir = env::current_dir().unwrap();

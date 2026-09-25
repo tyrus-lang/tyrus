@@ -608,6 +608,8 @@ So switching `security.envFile` to another name (e.g. `.env.test`) needs no `.gi
 tyrus new <name> [--target script|cli|api]
                    # scaffold a new project for a script, CLI app, or HTTP API
 tyrus info          # show name, version, description, and authors
+tyrus db introspect # write a versioned snapshot of the configured SQLite schema
+tyrus db check      # compare SQLite schema with the snapshot, read-only
 tyrus build [--rotate-seal-key]
                    # compile the project; rotate the sealed-env key when requested
 tyrus run [<path>] [--rotate-seal-key]
@@ -624,6 +626,22 @@ tyrus lsp           # start the Language Server over stdio (used by editors)
 tyrus --version     # print compiler version
 tyrus --help        # print usage
 ```
+
+### Database schema commands
+
+Set a project-relative SQLite path in `tyrus.json`; database configuration contains no credentials and paths are confined to the project directory:
+
+```json
+{
+  "database": {
+    "backend": "sqlite",
+    "path": "./data/app.db",
+    "schema": "tyrus-db-schema.json"
+  }
+}
+```
+
+`tyrus db introspect` reads the database in read-only mode and atomically writes a deterministic, versioned schema snapshot. `tyrus db check` compares the current schema with that snapshot and reports missing or stale metadata without changing the database. Builds and the Language Server do not connect to the database.
 
 Public compiler diagnostics use stable `E####` codes. Run `tyrus explain <error-code>` for a terminal reference, or see [Errors and Diagnostics](docs/language/errors.md#error-codes) for the complete generated table.
 

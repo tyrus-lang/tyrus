@@ -277,6 +277,8 @@ pub struct ProjectConfig {
     pub runtime: RuntimeConfig,
     #[serde(default)]
     pub development: DevelopmentConfig,
+    #[serde(default)]
+    pub database: Option<crate::db::DatabaseConfig>,
 }
 
 #[derive(Deserialize, Serialize, Debug)]
@@ -335,7 +337,12 @@ pub fn load_project(dir: &Path) -> Result<ProjectConfig, String> {
     let content = fs::read_to_string(&config_path)
         .map_err(|e| format!("error: could not read tyrus.json: {e}"))?;
 
-    serde_json::from_str(&content).map_err(|e| format!("error: invalid tyrus.json: {e}"))
+    let config: ProjectConfig =
+        serde_json::from_str(&content).map_err(|e| format!("error: invalid tyrus.json: {e}"))?;
+    if let Some(database) = &config.database {
+        database.validate()?;
+    }
+    Ok(config)
 }
 
 pub fn default_project_config_json(project_name: &str) -> String {

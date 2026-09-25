@@ -1,0 +1,342 @@
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process;
+
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{Connection, Row, SqliteConnection};
+use tyrus_core::db::{
+    DatabaseBackend, DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaSnapshot,
+    DbTableSchema,
+};
+use tyrus_core::project;
+
+pub fn run(project_root: &Path, args: &[String]) {
+    let Some(command) = args.first().map(String::as_str) else {
+        usage();
+    };
+    let result = match command {
+        "introspect" if args.len() == 1 => introspect(project_root),
+        "check" if args.len() == 1 => check(project_root),
+        _ => Err("usage: tyrus db <introspect|check>".to_string()),
+    };
+    if let Err(error) = result {
+        eprintln!("error: {error}");
+        process::exit(1);
+    }
+}
+
+fn usage() -> ! {
+    eprintln!("usage: tyrus db <introspect|check>");
+    process::exit(1);
+}
+
+fn introspect(project_root: &Path) -> Result<(), String> {
+    let (config, database_path, snapshot_path) = resolve_config(project_root)?;
+    let snapshot = inspect_sqlite(&database_path, config.path.clone())?;
+    snapshot.write_atomic(&snapshot_path)?;
+    println!(
+        "Updated database schema snapshot: {}",
+        snapshot_path.display()
+    );
+    Ok(())
+}
+
+fn check(project_root: &Path) -> Result<(), String> {
+    let (config, database_path, snapshot_path) = resolve_config(project_root)?;
+    let expected = DbSchemaSnapshot::load(&snapshot_path).map_err(|error| {
+        if !snapshot_path.exists() {
+            format!("database schema snapshot is missing; run `tyrus db introspect` first")
+        } else {
+            error
+        }
+    })?;
+    let actual = inspect_sqlite(&database_path, config.path)?;
+    if expected != actual {
+        return Err("database schema drift detected; run `tyrus db introspect` to review and update the snapshot".to_string());
+    }
+    println!("Database schema matches the snapshot.");
+    Ok(())
+}
+
+fn resolve_config(
+    project_root: &Path,
+) -> Result<
+    (
+        tyrus_core::db::DatabaseConfig,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ),
+    String,
+> {
+    let project = project::load_project(project_root)
+        .map_err(|_| "could not load tyrus.json database configuration".to_string())?;
+    let config = project
+        .database
+        .ok_or_else(|| "tyrus.json has no `database` configuration".to_string())?;
+    if config.backend != DatabaseBackend::Sqlite {
+        return Err("unsupported database backend".to_string());
+    }
+    let database = config.resolve_database_path(project_root)?;
+    let snapshot = config.resolve_schema_path(project_root)?;
+    Ok((config, database, snapshot))
+}
+
+fn inspect_sqlite(database_path: &Path, source: String) -> Result<DbSchemaSnapshot, String> {
+    let options = SqliteConnectOptions::new()
+        .filename(database_path)
+        .read_only(true)
+        .create_if_missing(false);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "could not initialize SQLite inspection".to_string())?;
+    runtime.block_on(async move {
+        let mut connection = SqliteConnection::connect_with(&options)
+            .await
+            .map_err(|_| "could not open SQLite database in read-only mode".to_string())?;
+        inspect_connection(&mut connection, source).await
+    })
+}
+
+async fn inspect_connection(
+    connection: &mut SqliteConnection,
+    source: String,
+) -> Result<DbSchemaSnapshot, String> {
+    let version: i64 = sqlx::query_scalar("PRAGMA schema_version")
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(|_| "could not read SQLite schema version".to_string())?;
+    let table_rows = sqlx::query("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|_| "could not list SQLite tables".to_string())?;
+    let mut tables = Vec::with_capacity(table_rows.len());
+    for row in table_rows {
+        let name: String = row
+            .try_get("name")
+            .map_err(|_| "could not read SQLite table name".to_string())?;
+        tables.push(inspect_table(connection, name).await?);
+    }
+    tables.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(DbSchemaSnapshot::new(source, version, tables))
+}
+
+async fn inspect_table(
+    connection: &mut SqliteConnection,
+    name: String,
+) -> Result<DbTableSchema, String> {
+    let quoted = quote_identifier(&name);
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_xinfo({quoted})")))
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|_| "could not inspect SQLite table columns".to_string())?;
+    let mut columns = Vec::new();
+    let mut primary = BTreeMap::new();
+    for row in rows {
+        let hidden: i64 = row
+            .try_get("hidden")
+            .map_err(|_| "could not read SQLite column metadata".to_string())?;
+        if hidden == 1 {
+            continue;
+        }
+        let ordinal: i64 = row
+            .try_get("cid")
+            .map_err(|_| "could not read SQLite column ordinal".to_string())?;
+        let column_name: String = row
+            .try_get("name")
+            .map_err(|_| "could not read SQLite column name".to_string())?;
+        let declared_type: String = row
+            .try_get("type")
+            .map_err(|_| "could not read SQLite column type".to_string())?;
+        let not_null: i64 = row
+            .try_get("notnull")
+            .map_err(|_| "could not read SQLite nullability".to_string())?;
+        let pk: i64 = row
+            .try_get("pk")
+            .map_err(|_| "could not read SQLite primary key".to_string())?;
+        if pk > 0 {
+            primary.insert(pk, column_name.clone());
+        }
+        columns.push(DbColumnSchema {
+            name: column_name,
+            logical_type: sqlite_logical_type(&declared_type),
+            nullable: not_null == 0 && pk == 0,
+            ordinal: u32::try_from(ordinal)
+                .map_err(|_| "SQLite column ordinal is out of range".to_string())?,
+        });
+    }
+    columns.sort_by_key(|column| column.ordinal);
+    let primary_key = primary.into_values().collect::<Vec<_>>();
+    let mut foreign_groups: BTreeMap<i64, Vec<(i64, DbForeignKeySchema)>> = BTreeMap::new();
+    let mut referenced_primary_keys: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for row in sqlx::query(sqlx::AssertSqlSafe(format!(
+        "PRAGMA foreign_key_list({quoted})"
+    )))
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(|_| "could not inspect SQLite foreign keys".to_string())?
+    {
+        let id: i64 = row
+            .try_get("id")
+            .map_err(|_| "could not read SQLite foreign key".to_string())?;
+        let seq: i64 = row
+            .try_get("seq")
+            .map_err(|_| "could not read SQLite foreign key order".to_string())?;
+        let referenced_table: String = row
+            .try_get("table")
+            .map_err(|_| "could not read SQLite referenced table".to_string())?;
+        let from: String = row
+            .try_get("from")
+            .map_err(|_| "could not read SQLite foreign key column".to_string())?;
+        let to: Option<String> = row
+            .try_get("to")
+            .map_err(|_| "could not read SQLite referenced column".to_string())?;
+        let referenced_column = if let Some(column) = to {
+            column
+        } else {
+            if !referenced_primary_keys.contains_key(&referenced_table) {
+                let target_quoted = quote_identifier(&referenced_table);
+                let target_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "PRAGMA table_xinfo({target_quoted})"
+                )))
+                .fetch_all(&mut *connection)
+                .await
+                .map_err(|_| "could not inspect SQLite referenced primary key".to_string())?;
+                let mut target_key = BTreeMap::new();
+                for target_row in target_rows {
+                    let ordinal: i64 = target_row
+                        .try_get("pk")
+                        .map_err(|_| "could not read SQLite referenced primary key".to_string())?;
+                    if ordinal > 0 {
+                        let column: String = target_row.try_get("name").map_err(|_| {
+                            "could not read SQLite referenced primary key column".to_string()
+                        })?;
+                        target_key.insert(ordinal, column);
+                    }
+                }
+                referenced_primary_keys
+                    .insert(referenced_table.clone(), target_key.into_values().collect());
+            }
+            let seq_index = usize::try_from(seq)
+                .map_err(|_| "SQLite foreign key order is out of range".to_string())?;
+            referenced_primary_keys
+                .get(&referenced_table)
+                .and_then(|columns| columns.get(seq_index))
+                .cloned()
+                .ok_or_else(|| {
+                    "SQLite foreign key does not match the referenced primary key".to_string()
+                })?
+        };
+        let on_update: String = row
+            .try_get("on_update")
+            .map_err(|_| "could not read SQLite foreign key action".to_string())?;
+        let on_delete: String = row
+            .try_get("on_delete")
+            .map_err(|_| "could not read SQLite foreign key action".to_string())?;
+        foreign_groups.entry(id).or_default().push((
+            seq,
+            DbForeignKeySchema {
+                columns: vec![from],
+                referenced_table,
+                referenced_columns: vec![referenced_column],
+                on_update,
+                on_delete,
+            },
+        ));
+    }
+    let foreign_keys = foreign_groups
+        .into_values()
+        .map(|mut group| {
+            group.sort_by_key(|(seq, _)| *seq);
+            let mut fk = group[0].1.clone();
+            fk.columns = group.iter().map(|(_, fk)| fk.columns[0].clone()).collect();
+            fk.referenced_columns = group
+                .iter()
+                .map(|(_, fk)| fk.referenced_columns[0].clone())
+                .collect();
+            fk
+        })
+        .collect();
+    let mut indexes = Vec::new();
+    let mut unique = Vec::new();
+    for row in sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA index_list({quoted})")))
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|_| "could not inspect SQLite indexes".to_string())?
+    {
+        let index_name: String = row
+            .try_get("name")
+            .map_err(|_| "could not read SQLite index name".to_string())?;
+        let is_unique: i64 = row
+            .try_get("unique")
+            .map_err(|_| "could not read SQLite index uniqueness".to_string())?;
+        let origin: String = row
+            .try_get("origin")
+            .map_err(|_| "could not read SQLite index origin".to_string())?;
+        if origin == "pk" {
+            continue;
+        }
+        let partial: i64 = row
+            .try_get("partial")
+            .map_err(|_| "could not read SQLite index metadata".to_string())?;
+        let index_quoted = quote_identifier(&index_name);
+        let mut index_columns = Vec::new();
+        let mut expression = false;
+        for item in sqlx::query(sqlx::AssertSqlSafe(format!(
+            "PRAGMA index_info({index_quoted})"
+        )))
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|_| "could not inspect SQLite index columns".to_string())?
+        {
+            let column: Option<String> = item
+                .try_get("name")
+                .map_err(|_| "could not read SQLite index column".to_string())?;
+            if let Some(column) = column {
+                index_columns.push(column);
+            } else {
+                expression = true;
+            }
+        }
+        if is_unique != 0 && !index_columns.is_empty() {
+            unique.push(index_columns.clone());
+        }
+        indexes.push(DbIndexSchema {
+            name: index_name,
+            columns: index_columns,
+            unique: is_unique != 0,
+            partial: partial != 0,
+            expression,
+        });
+    }
+    unique.sort();
+    indexes.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(DbTableSchema {
+        name,
+        columns,
+        primary_key,
+        unique,
+        foreign_keys,
+        indexes,
+    })
+}
+
+fn quote_identifier(identifier: &str) -> String {
+    format!("\"{}\"", identifier.replace('"', "\"\""))
+}
+
+fn sqlite_logical_type(declared: &str) -> String {
+    let upper = declared.to_ascii_uppercase();
+    if upper.contains("INT") {
+        "i64".to_string()
+    } else if ["REAL", "FLOA", "DOUB"]
+        .iter()
+        .any(|part| upper.contains(part))
+    {
+        "f64".to_string()
+    } else if upper.contains("BLOB") || upper.is_empty() {
+        "bytes".to_string()
+    } else {
+        "string".to_string()
+    }
+}

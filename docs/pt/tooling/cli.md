@@ -41,6 +41,8 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus test [<path>]` | Executa todos os arquivos `*.test.tyr` e reporta os resultados. |
 | `tyrus watch [--run\|--test\|--command <cmd>] [--debounce <ms>] [--clear]` | Compila de novo sempre que um arquivo `.tyr` ou o `tyrus.json` muda; `--run` inicia o programa depois de cada build bem-sucedido, `--test` executa os testes e `--command` executa um comando de shell no lugar. |
 | `tyrus dev [--debounce <ms>] [--clear]` | Compila de novo e reinicia o projeto depois de cada mudança de fonte usando o mesmo watcher e a mesma substituição graciosa de processo de `tyrus watch --run`. |
+| `tyrus db introspect` | Lê o banco SQLite configurado em modo somente leitura e grava atomicamente `tyrus-db-schema.json`. |
+| `tyrus db check` | Compara o schema SQLite atual com o snapshot sem alterar o banco. |
 
 Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem alterar `src/main.tyr`. Isso é útil para experimentos rápidos e exemplos que contêm statements de topo:
 
@@ -51,6 +53,14 @@ Sem um caminho, `tyrus run` continua compilando e executando `src/main.tyr`.
 `tyrus watch` observa `src/` (e `tests/` com `--test`) e espera `--debounce` milissegundos, 300 por padrão, para que um save que toca vários arquivos inicie um único ciclo. Um build que falha imprime seus diagnósticos e continua observando. Com `--run`, o programa do ciclo anterior é encerrado antes do próximo build, então um servidor libera sua porta. `target/` e `.git` são sempre ignorados; liste outros caminhos num arquivo `.tyrusignore` na raiz do projeto, um por linha, onde `src/generated` ignora esse diretório e um nome solto como `fixtures` ignora qualquer diretório com esse nome. As linhas de status vão para o stderr, então a saída do programa ou do comando continua no stdout.
 
 `tyrus dev` é o atalho focado em desenvolvimento para `tyrus watch --run`: aceita apenas `--debounce` e `--clear`, recompila depois de mudanças em `src/` ou no `tyrus.json`, encerra o programa anterior antes de iniciar a substituição e mantém o status do watcher no stderr.
+
+## Comandos de schema do banco
+
+Configure um caminho SQLite relativo ao projeto em `tyrus.json`. A configuração não possui campos de credenciais, e os caminhos do banco e do snapshot precisam permanecer dentro do diretório do projeto.
+
+<!-- @include: ../../.fragments/tooling/cli/db-config.md -->
+
+Execute `tyrus db introspect` quando o schema do banco mudar para criar ou atualizar o snapshot versionado. Builds e o Language Server permanecem offline e não se conectam ao banco. Execute `tyrus db check` na CI ou antes de um build para detectar snapshot ausente ou desatualizado. O comando abre o banco em modo somente leitura e nunca aplica migrations nem grava alterações no schema.
 
 ## Comandos de tooling
 

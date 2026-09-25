@@ -2,6 +2,9 @@ use super::abi::DbErrorTaken;
 use std::ffi::CStr;
 use tyrus_string::TyrusString;
 
+#[path = "sqlite.rs"]
+mod sqlite;
+
 /// Writes a recoverable database error into the current call's ABI output.
 /// The code and message must be static UTF-8 C string literals.
 ///

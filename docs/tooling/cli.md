@@ -41,6 +41,8 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus test [<path>]` | Runs every `*.test.tyr` file and reports the results. |
 | `tyrus watch [--run\|--test\|--command <cmd>] [--debounce <ms>] [--clear]` | Builds again whenever a `.tyr` file or `tyrus.json` changes; `--run` starts the program after each successful build, `--test` runs the tests, and `--command` runs a shell command instead. |
 | `tyrus dev [--debounce <ms>] [--clear]` | Rebuilds and restarts the project after every source change using the same watcher and graceful process replacement as `tyrus watch --run`. |
+| `tyrus db introspect` | Reads the configured SQLite database in read-only mode and atomically writes `tyrus-db-schema.json`. |
+| `tyrus db check` | Compares the live SQLite schema with the snapshot without changing the database. |
 
 Pass a source path to `tyrus run` to execute a separate file without changing `src/main.tyr`. This is useful for quick experiments and examples that contain top-level statements:
 
@@ -51,6 +53,14 @@ Without a path, `tyrus run` continues to compile and execute `src/main.tyr`.
 `tyrus watch` observes `src/` (and `tests/` with `--test`) and waits `--debounce` milliseconds, 300 by default, so a save that touches several files starts one cycle. A failed build prints its diagnostics and keeps watching. With `--run`, the program from the previous cycle is stopped before the next build, so a server releases its port. `target/` and `.git` are always ignored; list further paths in a `.tyrusignore` file at the project root, one per line, where `src/generated` ignores that directory and a bare name such as `fixtures` ignores any directory with that name. Status lines go to stderr, so the output of the program or command stays on stdout.
 
 `tyrus dev` is the focused development shortcut for `tyrus watch --run`: it accepts only `--debounce` and `--clear`, rebuilds after changes under `src/` or `tyrus.json`, stops the previous program before starting the replacement, and keeps watcher status on stderr.
+
+## Database Schema Commands
+
+Configure a project-relative SQLite path in `tyrus.json`. The configuration has no credential fields, and database and snapshot paths must resolve inside the project directory.
+
+<!-- @include: ../../.fragments/tooling/cli/db-config.md -->
+
+Run `tyrus db introspect` when the database schema changes to create or refresh the versioned snapshot. Builds and the Language Server remain offline; they do not connect to the database. Run `tyrus db check` in CI or before a build to detect a missing or stale snapshot. It opens the database read-only and never applies migrations or writes schema changes.
 
 ## Tooling Commands
 

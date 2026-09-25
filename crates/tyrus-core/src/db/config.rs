@@ -1,0 +1,195 @@
+use serde::{Deserialize, Serialize};
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DatabaseBackend {
+    Sqlite,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseConfig {
+    pub backend: DatabaseBackend,
+    pub path: String,
+    #[serde(default = "default_schema_path")]
+    pub schema: String,
+}
+
+impl DatabaseConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        validate_project_relative_path(&self.path, true, "database.path")?;
+        validate_project_relative_path(&self.schema, false, "database.schema")?;
+        Ok(())
+    }
+
+    pub fn resolve_database_path(&self, project_root: &Path) -> Result<PathBuf, String> {
+        self.validate()?;
+        if self.path == ":memory:" {
+            return Ok(PathBuf::from(":memory:"));
+        }
+        resolve_confined_path(project_root, Path::new(&self.path), "database.path")
+    }
+
+    pub fn resolve_schema_path(&self, project_root: &Path) -> Result<PathBuf, String> {
+        self.validate()?;
+        resolve_confined_path(project_root, Path::new(&self.schema), "database.schema")
+    }
+}
+
+pub fn validate_project_relative_path(
+    value: &str,
+    allow_memory: bool,
+    field: &str,
+) -> Result<(), String> {
+    if allow_memory && value == ":memory:" {
+        return Ok(());
+    }
+    if value.is_empty()
+        || value.contains('\\')
+        || value.contains('?')
+        || value.contains('#')
+        || value.contains("://")
+        || value.starts_with("//")
+        || Path::new(value).is_absolute()
+        || Path::new(value).components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(format!(
+            "invalid tyrus.json: `{field}` must be a project-relative path without parent traversal or URL credentials"
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_confined_path(root: &Path, relative: &Path, field: &str) -> Result<PathBuf, String> {
+    let canonical_root = root.canonicalize().map_err(|_| {
+        format!("could not resolve `{field}` because the project root is unavailable")
+    })?;
+    let candidate = canonical_root.join(relative);
+    let canonical_candidate = if candidate.exists() {
+        candidate
+            .canonicalize()
+            .map_err(|_| format!("could not resolve `{field}` inside the project"))?
+    } else {
+        let parent = candidate.parent().unwrap_or(&canonical_root);
+        let canonical_parent = parent
+            .canonicalize()
+            .map_err(|_| format!("could not resolve `{field}` inside the project"))?;
+        let file_name = candidate
+            .file_name()
+            .ok_or_else(|| format!("invalid `{field}` path"))?;
+        canonical_parent.join(file_name)
+    };
+    if !canonical_candidate.starts_with(&canonical_root) {
+        return Err(format!("`{field}` resolves outside the project root"));
+    }
+    Ok(canonical_candidate)
+}
+
+fn default_schema_path() -> String {
+    "tyrus-db-schema.json".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_root() -> PathBuf {
+        let id = NEXT_ROOT.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("tyrus-db-config-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn deserializes_sqlite_configuration_without_credentials() {
+        let config: DatabaseConfig =
+            serde_json::from_str(r#"{"backend":"sqlite","path":"./data/app.db"}"#).unwrap();
+        assert_eq!(config.schema, "tyrus-db-schema.json");
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn rejects_credential_fields_without_echoing_secret_values() {
+        let raw = r#"{"backend":"sqlite","path":"./app.db","password":"ultra-secret"}"#;
+        let error = serde_json::from_str::<DatabaseConfig>(raw)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unknown field `password`"));
+        assert!(!error.contains("ultra-secret"));
+    }
+
+    #[test]
+    fn rejects_absolute_url_and_parent_paths_without_echoing_the_path() {
+        for path in [
+            "/etc/passwd",
+            "../outside.db",
+            "sqlite://user:secret@host/db",
+        ] {
+            let error = DatabaseConfig {
+                backend: DatabaseBackend::Sqlite,
+                path: path.to_string(),
+                schema: "tyrus-db-schema.json".to_string(),
+            }
+            .validate()
+            .unwrap_err();
+            assert!(error.contains("database.path"));
+            assert!(!error.contains(path));
+            assert!(!error.contains("secret"));
+        }
+    }
+
+    #[test]
+    fn resolves_only_paths_confined_to_the_project_even_through_symlinks() {
+        let root = temp_root();
+        fs::create_dir(root.join("data")).unwrap();
+        let config = DatabaseConfig {
+            backend: DatabaseBackend::Sqlite,
+            path: "data/app.db".to_string(),
+            schema: "tyrus-db-schema.json".to_string(),
+        };
+        assert_eq!(
+            config.resolve_database_path(&root).unwrap(),
+            root.canonicalize().unwrap().join("data/app.db")
+        );
+        assert!(config.resolve_schema_path(&root).is_ok());
+
+        let outside = root.with_extension("outside");
+        fs::create_dir_all(&outside).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
+            let escaping = DatabaseConfig {
+                path: "escape/app.db".to_string(),
+                ..config
+            };
+            assert!(escaping.resolve_database_path(&root).is_err());
+        }
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn allows_the_explicit_in_memory_database() {
+        let config = DatabaseConfig {
+            backend: DatabaseBackend::Sqlite,
+            path: ":memory:".to_string(),
+            schema: "tyrus-db-schema.json".to_string(),
+        };
+        assert_eq!(
+            config.resolve_database_path(Path::new(".")).unwrap(),
+            PathBuf::from(":memory:")
+        );
+    }
+}

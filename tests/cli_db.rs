@@ -1,0 +1,135 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
+use sqlx::Connection;
+
+static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
+
+struct TestProject(PathBuf);
+
+impl TestProject {
+    fn new() -> Self {
+        let id = NEXT_ROOT.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("tyrus-db-cli-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("tyrus.json"),
+            r#"{"project":{"name":"db-test","version":"0.1.0"},"database":{"backend":"sqlite","path":"data.sqlite"}}"#,
+        )
+        .unwrap();
+        Self(root)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn database(&self) -> PathBuf {
+        self.0.join("data.sqlite")
+    }
+
+    fn command(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_tyrus"))
+            .args(args)
+            .current_dir(self.path())
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for TestProject {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn create_database(path: &Path, schema: &str) {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true);
+    let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(schema.to_owned()))
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    connection.close().await.unwrap();
+}
+
+#[test]
+fn introspect_writes_snapshot_and_check_confirms_it_without_mutating_database() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE); CREATE INDEX users_email_idx ON users(email); CREATE TABLE posts (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users);",
+    ));
+
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
+    let snapshot = fs::read(project.path().join("tyrus-db-schema.json")).unwrap();
+    let before = fs::read(project.database()).unwrap();
+
+    let check = project.command(&["db", "check"]);
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    assert_eq!(fs::read(project.database()).unwrap(), before);
+    let snapshot_text = String::from_utf8_lossy(&snapshot);
+    assert!(snapshot_text.contains("\"schemaHash\""));
+    let snapshot_json: serde_json::Value = serde_json::from_str(&snapshot_text).unwrap();
+    let referenced = &snapshot_json["tables"][0]["foreignKeys"][0]["referencedColumns"][0];
+    assert_eq!(referenced, "id");
+}
+
+#[test]
+fn check_reports_drift_and_does_not_modify_the_database() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    runtime.block_on(create_database(
+        &project.database(),
+        "ALTER TABLE users ADD COLUMN display_name TEXT;",
+    ));
+    let before = fs::read(project.database()).unwrap();
+
+    let check = project.command(&["db", "check"]);
+    assert!(!check.status.success());
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(stderr.contains("schema drift detected"), "{stderr}");
+    assert_eq!(fs::read(project.database()).unwrap(), before);
+}
+
+#[test]
+fn check_requires_a_snapshot_without_leaking_configuration_values() {
+    let project = TestProject::new();
+    fs::write(
+        project.path().join("tyrus.json"),
+        r#"{"project":{"name":"db-test","version":"0.1.0"},"database":{"backend":"sqlite","path":"private-secret.db","password":"dont-print-this"}}"#,
+    )
+    .unwrap();
+    let output = project.command(&["db", "check"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("private-secret"));
+    assert!(!stderr.contains("dont-print-this"));
+}

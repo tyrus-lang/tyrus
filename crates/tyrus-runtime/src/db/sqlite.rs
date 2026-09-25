@@ -1,0 +1,585 @@
+#![allow(
+    dead_code,
+    reason = "SQLite runtime backend is introduced before its language API in phase 4"
+)]
+
+use super::{DbRow, DbStatement, DbValue};
+use sqlx::sqlite::{
+    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+};
+use sqlx::{AssertSqlSafe, Row, Sqlite, Transaction, TypeInfo, ValueRef};
+use std::str::FromStr;
+use std::time::Duration;
+
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SqliteDbError {
+    pub(crate) code: &'static str,
+    pub(crate) message: &'static str,
+}
+
+#[derive(Debug)]
+pub(crate) struct SqliteExecResult {
+    pub(crate) rows_affected: u64,
+    pub(crate) last_insert_rowid: i64,
+}
+
+pub(crate) struct SqliteDatabase {
+    pool: SqlitePool,
+}
+
+impl SqliteDatabase {
+    pub(crate) async fn open(path: &str) -> Result<Self, SqliteDbError> {
+        Self::open_with_busy_timeout(path, BUSY_TIMEOUT).await
+    }
+
+    async fn open_with_busy_timeout(
+        path: &str,
+        busy_timeout: Duration,
+    ) -> Result<Self, SqliteDbError> {
+        let in_memory = path == ":memory:";
+        let options = if in_memory {
+            SqliteConnectOptions::from_str("sqlite::memory:")
+                .map_err(|_| SqliteDbError::connection())?
+        } else {
+            SqliteConnectOptions::new()
+                .filename(path)
+                .create_if_missing(true)
+        }
+        .foreign_keys(true)
+        .busy_timeout(busy_timeout)
+        .synchronous(SqliteSynchronous::Full)
+        .journal_mode(if in_memory {
+            SqliteJournalMode::Memory
+        } else {
+            SqliteJournalMode::Wal
+        })
+        .statement_cache_capacity(100);
+
+        let pool = SqlitePoolOptions::new()
+            .min_connections(1)
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .map_err(|error| map_sqlite_error(&error, SqliteOperation::Connect))?;
+
+        Ok(Self { pool })
+    }
+
+    pub(crate) async fn close(self) {
+        self.pool.close().await;
+    }
+
+    pub(crate) async fn execute(
+        &self,
+        statement: &DbStatement,
+    ) -> Result<SqliteExecResult, SqliteDbError> {
+        let (sql, params) = statement.parts();
+        let result = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
+            .execute(&self.pool)
+            .await
+            .map_err(|error| map_sqlite_error(&error, SqliteOperation::Execute))?;
+        Ok(SqliteExecResult {
+            rows_affected: result.rows_affected(),
+            last_insert_rowid: result.last_insert_rowid(),
+        })
+    }
+
+    pub(crate) async fn query_many(
+        &self,
+        statement: &DbStatement,
+    ) -> Result<Vec<DbRow>, SqliteDbError> {
+        let (sql, params) = statement.parts();
+        let rows = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|error| map_sqlite_error(&error, SqliteOperation::Query))?;
+        rows.iter().map(decode_row).collect::<Result<Vec<_>, _>>()
+    }
+
+    pub(crate) async fn query_one(
+        &self,
+        statement: &DbStatement,
+    ) -> Result<Option<DbRow>, SqliteDbError> {
+        let (sql, params) = statement.parts();
+        let row = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|error| map_sqlite_error(&error, SqliteOperation::Query))?;
+        row.as_ref().map(decode_row).transpose()
+    }
+
+    pub(crate) async fn begin(&self) -> Result<Transaction<'static, Sqlite>, SqliteDbError> {
+        self.pool
+            .begin()
+            .await
+            .map_err(|error| map_sqlite_error(&error, SqliteOperation::Transaction))
+    }
+
+    pub(crate) async fn execute_in(
+        &self,
+        transaction: &mut Transaction<'static, Sqlite>,
+        statement: &DbStatement,
+    ) -> Result<SqliteExecResult, SqliteDbError> {
+        let (sql, params) = statement.parts();
+        let result = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
+            .execute(&mut **transaction)
+            .await
+            .map_err(|error| map_sqlite_error(&error, SqliteOperation::Execute))?;
+        Ok(SqliteExecResult {
+            rows_affected: result.rows_affected(),
+            last_insert_rowid: result.last_insert_rowid(),
+        })
+    }
+
+    pub(crate) async fn query_many_in(
+        &self,
+        transaction: &mut Transaction<'static, Sqlite>,
+        statement: &DbStatement,
+    ) -> Result<Vec<DbRow>, SqliteDbError> {
+        let (sql, params) = statement.parts();
+        let rows = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
+            .fetch_all(&mut **transaction)
+            .await
+            .map_err(|error| map_sqlite_error(&error, SqliteOperation::Query))?;
+        rows.iter().map(decode_row).collect::<Result<Vec<_>, _>>()
+    }
+
+    pub(crate) async fn commit(
+        transaction: Transaction<'static, Sqlite>,
+    ) -> Result<(), SqliteDbError> {
+        transaction
+            .commit()
+            .await
+            .map_err(|error| map_sqlite_error(&error, SqliteOperation::Transaction))
+    }
+
+    pub(crate) async fn rollback(
+        transaction: Transaction<'static, Sqlite>,
+    ) -> Result<(), SqliteDbError> {
+        transaction
+            .rollback()
+            .await
+            .map_err(|error| map_sqlite_error(&error, SqliteOperation::Transaction))
+    }
+}
+
+fn bind_params(
+    mut query: sqlx::query::Query<'static, Sqlite, sqlx::sqlite::SqliteArguments>,
+    values: &[DbValue],
+) -> Result<sqlx::query::Query<'static, Sqlite, sqlx::sqlite::SqliteArguments>, SqliteDbError> {
+    for value in values {
+        query = match value {
+            DbValue::Null => query.bind(Option::<String>::None),
+            DbValue::Bool(value) => query.bind(i64::from(*value)),
+            DbValue::Signed(value) => query.bind(*value),
+            DbValue::Unsigned(value) => {
+                query.bind(i64::try_from(*value).map_err(|_| SqliteDbError {
+                    code: "ERR_DB_VALUE_OUT_OF_RANGE",
+                    message: "Unsigned integer is outside the SQLite integer range",
+                })?)
+            }
+            DbValue::Real(value) => query.bind(*value),
+            DbValue::Text(value) => query.bind(value.clone()),
+            DbValue::Blob(value) => query.bind(value.clone()),
+        };
+    }
+    Ok(query)
+}
+
+fn checked_sqlite_integer(value: u64) -> Option<i64> {
+    i64::try_from(value).ok()
+}
+
+fn decode_row(row: &sqlx::sqlite::SqliteRow) -> Result<DbRow, SqliteDbError> {
+    let mut values = Vec::with_capacity(row.len());
+    for index in 0..row.len() {
+        let raw = row
+            .try_get_raw(index)
+            .map_err(|_| SqliteDbError::decode())?;
+        let value = if raw.is_null() {
+            DbValue::Null
+        } else {
+            match raw.type_info().name() {
+                "INTEGER" => DbValue::Signed(
+                    row.try_get::<i64, _>(index)
+                        .map_err(|_| SqliteDbError::decode())?,
+                ),
+                "REAL" => DbValue::Real(
+                    row.try_get::<f64, _>(index)
+                        .map_err(|_| SqliteDbError::decode())?,
+                ),
+                "TEXT" => DbValue::Text(
+                    row.try_get::<String, _>(index)
+                        .map_err(|_| SqliteDbError::decode())?,
+                ),
+                "BLOB" => DbValue::Blob(
+                    row.try_get::<Vec<u8>, _>(index)
+                        .map_err(|_| SqliteDbError::decode())?,
+                ),
+                _ => return Err(SqliteDbError::decode()),
+            }
+        };
+        values.push(value);
+    }
+    Ok(DbRow::new(values))
+}
+
+#[derive(Clone, Copy)]
+enum SqliteOperation {
+    Connect,
+    Execute,
+    Query,
+    Transaction,
+}
+
+fn map_sqlite_error(error: &sqlx::Error, operation: SqliteOperation) -> SqliteDbError {
+    if let sqlx::Error::Database(database_error) = error {
+        if matches!(
+            database_error.kind(),
+            sqlx::error::ErrorKind::UniqueViolation
+                | sqlx::error::ErrorKind::ForeignKeyViolation
+                | sqlx::error::ErrorKind::NotNullViolation
+                | sqlx::error::ErrorKind::CheckViolation
+        ) {
+            return SqliteDbError {
+                code: "ERR_DB_SQLITE_CONSTRAINT",
+                message: "SQLite constraint failed",
+            };
+        }
+        let is_busy = database_error
+            .code()
+            .and_then(|code| code.parse::<u32>().ok())
+            .is_some_and(|code| matches!(code & 0xff, 5 | 6));
+        if is_busy {
+            return SqliteDbError {
+                code: "ERR_DB_SQLITE_BUSY",
+                message: "SQLite database is busy",
+            };
+        }
+    }
+
+    match operation {
+        SqliteOperation::Connect => SqliteDbError::connection(),
+        SqliteOperation::Execute => SqliteDbError {
+            code: "ERR_DB_EXECUTE_FAILED",
+            message: "SQLite execute failed",
+        },
+        SqliteOperation::Query => SqliteDbError {
+            code: "ERR_DB_QUERY_FAILED",
+            message: "SQLite query failed",
+        },
+        SqliteOperation::Transaction => SqliteDbError {
+            code: "ERR_DB_TRANSACTION_FAILED",
+            message: "SQLite transaction failed",
+        },
+    }
+}
+
+impl SqliteDbError {
+    fn connection() -> Self {
+        Self {
+            code: "ERR_DB_CONNECTION_FAILED",
+            message: "SQLite connection failed",
+        }
+    }
+
+    fn decode() -> Self {
+        Self {
+            code: "ERR_DB_DECODE_FAILED",
+            message: "SQLite returned an unsupported value",
+        }
+    }
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::checked_sqlite_integer;
+
+    #[kani::proof]
+    fn sqlite_unsigned_integer_conversion_is_exact_or_rejected() {
+        let value: u64 = kani::any();
+        match checked_sqlite_integer(value) {
+            Some(converted) => {
+                assert!(converted >= 0);
+                assert!(converted as u64 == value);
+            }
+            None => assert!(value > i64::MAX as u64),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_database_path() -> String {
+        let id = NEXT_DATABASE.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir()
+            .join(format!("tyrus-db-{}-{id}.sqlite", std::process::id()))
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn statement(sql: &str, params: Vec<DbValue>) -> DbStatement {
+        DbStatement::new(sql.into(), params)
+    }
+
+    #[tokio::test]
+    async fn sqlite_opens_with_explicit_defaults_and_executes_parameterized_values() {
+        let db = SqliteDatabase::open(":memory:").await.unwrap();
+        db.execute(&statement(
+            "CREATE TABLE sample (id INTEGER PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER, serial INTEGER, payload BLOB, note TEXT)",
+            vec![],
+        ))
+        .await
+        .unwrap();
+        let inserted = db
+            .execute(&statement(
+                "INSERT INTO sample (name, enabled, serial, payload, note) VALUES (?, ?, ?, ?, ?)",
+                vec![
+                    DbValue::Text("Tyrus".to_string()),
+                    DbValue::Bool(true),
+                    DbValue::Unsigned(23),
+                    DbValue::Blob(vec![0, 1, 255]),
+                    DbValue::Null,
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(inserted.rows_affected, 1);
+        assert_eq!(inserted.last_insert_rowid, 1);
+
+        let rows = db
+            .query_many(&statement(
+                "SELECT id, name, enabled, serial, payload, note FROM sample WHERE id = ?",
+                vec![DbValue::Signed(1)],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].values(),
+            &[
+                DbValue::Signed(1),
+                DbValue::Text("Tyrus".to_string()),
+                DbValue::Signed(1),
+                DbValue::Signed(23),
+                DbValue::Blob(vec![0, 1, 255]),
+                DbValue::Null,
+            ]
+        );
+        for (pragma, expected) in [
+            ("PRAGMA foreign_keys", DbValue::Signed(1)),
+            ("PRAGMA busy_timeout", DbValue::Signed(5000)),
+            ("PRAGMA journal_mode", DbValue::Text("memory".to_string())),
+            ("PRAGMA synchronous", DbValue::Signed(2)),
+        ] {
+            let rows = db.query_many(&statement(pragma, vec![])).await.unwrap();
+            assert_eq!(rows[0].values(), &[expected]);
+        }
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_query_one_returns_none_for_no_match_and_first_row_for_match() {
+        let db = SqliteDatabase::open(":memory:").await.unwrap();
+        db.execute(&statement("CREATE TABLE sample (value REAL)", vec![]))
+            .await
+            .unwrap();
+        assert!(db
+            .query_one(&statement("SELECT value FROM sample", vec![]))
+            .await
+            .unwrap()
+            .is_none());
+        db.execute(&statement(
+            "INSERT INTO sample VALUES (?)",
+            vec![DbValue::Real(2.5)],
+        ))
+        .await
+        .unwrap();
+        assert_eq!(
+            db.query_one(&statement("SELECT value FROM sample", vec![]))
+                .await
+                .unwrap()
+                .unwrap()
+                .values(),
+            &[DbValue::Real(2.5)]
+        );
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_constraints_return_a_stable_recoverable_error() {
+        let db = SqliteDatabase::open(":memory:").await.unwrap();
+        db.execute(&statement(
+            "CREATE TABLE sample (id INTEGER PRIMARY KEY, name TEXT UNIQUE)",
+            vec![],
+        ))
+        .await
+        .unwrap();
+        db.execute(&statement(
+            "INSERT INTO sample (name) VALUES (?)",
+            vec![DbValue::Text("same".to_string())],
+        ))
+        .await
+        .unwrap();
+        let error = db
+            .execute(&statement(
+                "INSERT INTO sample (name) VALUES (?)",
+                vec![DbValue::Text("same".to_string())],
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "ERR_DB_SQLITE_CONSTRAINT");
+        assert_eq!(error.message, "SQLite constraint failed");
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_transaction_commits_and_rolls_back_explicitly() {
+        let db = SqliteDatabase::open(":memory:").await.unwrap();
+        db.execute(&statement("CREATE TABLE sample (value INTEGER)", vec![]))
+            .await
+            .unwrap();
+        let mut transaction = db.begin().await.unwrap();
+        db.execute_in(
+            &mut transaction,
+            &statement("INSERT INTO sample VALUES (?)", vec![DbValue::Signed(1)]),
+        )
+        .await
+        .unwrap();
+        SqliteDatabase::commit(transaction).await.unwrap();
+
+        let transaction = db.begin().await.unwrap();
+        let mut transaction = transaction;
+        db.execute_in(
+            &mut transaction,
+            &statement("INSERT INTO sample VALUES (?)", vec![DbValue::Signed(2)]),
+        )
+        .await
+        .unwrap();
+        SqliteDatabase::rollback(transaction).await.unwrap();
+
+        let rows = db
+            .query_many(&statement("SELECT value FROM sample", vec![]))
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].values(), &[DbValue::Signed(1)]);
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_file_connections_enable_wal() {
+        let path = temp_database_path();
+        let db = SqliteDatabase::open(&path).await.unwrap();
+        let rows = db
+            .query_many(&statement("PRAGMA journal_mode", vec![]))
+            .await
+            .unwrap();
+        assert_eq!(rows[0].values(), &[DbValue::Text("wal".to_string())]);
+        db.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_busy_timeout_maps_to_a_stable_error_code() {
+        let path = temp_database_path();
+        let first = SqliteDatabase::open_with_busy_timeout(&path, Duration::from_millis(25))
+            .await
+            .unwrap();
+        let second = SqliteDatabase::open_with_busy_timeout(&path, Duration::from_millis(25))
+            .await
+            .unwrap();
+        first
+            .execute(&statement("CREATE TABLE sample (value INTEGER)", vec![]))
+            .await
+            .unwrap();
+        let transaction = first.begin().await.unwrap();
+        let mut transaction = transaction;
+        first
+            .execute_in(
+                &mut transaction,
+                &statement("INSERT INTO sample VALUES (1)", vec![]),
+            )
+            .await
+            .unwrap();
+        let error = second
+            .execute(&statement("INSERT INTO sample VALUES (2)", vec![]))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "ERR_DB_SQLITE_BUSY");
+        SqliteDatabase::rollback(transaction).await.unwrap();
+        first.close().await;
+        second.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+    #[tokio::test]
+    async fn sqlite_rejects_unsigned_values_outside_its_integer_range() {
+        let db = SqliteDatabase::open(":memory:").await.unwrap();
+        let error = db
+            .execute(&statement("SELECT ?", vec![DbValue::Unsigned(u64::MAX)]))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "ERR_DB_VALUE_OUT_OF_RANGE");
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_open_errors_are_stable_and_redact_the_database_path() {
+        let path = format!("{}/missing/database.sqlite", temp_database_path());
+        let error = SqliteDatabase::open(&path).await.err().unwrap();
+        assert_eq!(error.code, "ERR_DB_CONNECTION_FAILED");
+        assert!(!error.message.contains(&path));
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_busy_write_does_not_poison_the_connection_pool() {
+        let path = temp_database_path();
+        let first = SqliteDatabase::open_with_busy_timeout(&path, Duration::from_secs(1))
+            .await
+            .unwrap();
+        let second = SqliteDatabase::open_with_busy_timeout(&path, Duration::from_secs(1))
+            .await
+            .unwrap();
+        first
+            .execute(&statement("CREATE TABLE sample (value INTEGER)", vec![]))
+            .await
+            .unwrap();
+        let transaction = first.begin().await.unwrap();
+        let mut transaction = transaction;
+        first
+            .execute_in(
+                &mut transaction,
+                &statement("INSERT INTO sample VALUES (1)", vec![]),
+            )
+            .await
+            .unwrap();
+
+        let pending = tokio::spawn(async move {
+            second
+                .execute(&statement("INSERT INTO sample VALUES (2)", vec![]))
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        pending.abort();
+        assert!(pending.await.unwrap_err().is_cancelled());
+        SqliteDatabase::rollback(transaction).await.unwrap();
+
+        first.close().await;
+        let result = SqliteDatabase::open_with_busy_timeout(&path, Duration::from_secs(1))
+            .await
+            .unwrap();
+        result
+            .execute(&statement("INSERT INTO sample VALUES (3)", vec![]))
+            .await
+            .unwrap();
+        result.close().await;
+        let _ = std::fs::remove_file(path);
+    }
+}

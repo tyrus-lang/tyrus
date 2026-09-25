@@ -2,6 +2,16 @@ use crate::ast::{Field, Type};
 use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
 
+#[path = "config.rs"]
+mod config;
+#[path = "schema.rs"]
+mod schema;
+pub use config::{DatabaseBackend, DatabaseConfig};
+pub use schema::{
+    DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache, DbSchemaSnapshot,
+    DbTableSchema, DB_SCHEMA_FORMAT_VERSION,
+};
+
 pub fn db_error_fields() -> Vec<Field> {
     crate::builtin_interfaces::db_error_fields()
 }
