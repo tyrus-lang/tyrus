@@ -1,4 +1,5 @@
 use crate::ctfe::{EvaluationBudget, EvaluationLimits};
+use crate::db::CapturedSqlCall;
 use crate::span::Span;
 
 #[kani::proof]
@@ -55,4 +56,15 @@ fn accepted_ctfe_temporary_allocation_never_exceeds_the_budget() {
     let accepted = budget.reserve_temporary(requested);
 
     assert!(!accepted || budget.temporary_bytes() <= limit);
+}
+
+#[kani::proof]
+fn sql_call_source_ranges_stay_within_the_source_literal() {
+    let start: usize = kani::any();
+    let end: usize = kani::any();
+    let call = CapturedSqlCall::kani_range_fixture();
+    let range = call.source_range_for_sql(start..end);
+    assert!(range.start >= 20);
+    assert!(range.end <= 25);
+    assert!(range.start <= range.end);
 }

@@ -455,9 +455,29 @@ impl SqlParser {
 }
 
 fn is_clause_keyword(text: &str) -> bool {
-    ["WHERE", "ORDER", "LIMIT", "OFFSET", "AND", "ASC", "DESC"]
-        .iter()
-        .any(|keyword| text.eq_ignore_ascii_case(keyword))
+    [
+        "WHERE",
+        "ORDER",
+        "LIMIT",
+        "OFFSET",
+        "AND",
+        "ASC",
+        "DESC",
+        "JOIN",
+        "INNER",
+        "LEFT",
+        "RIGHT",
+        "FULL",
+        "CROSS",
+        "ON",
+        "GROUP",
+        "HAVING",
+        "UNION",
+        "EXCEPT",
+        "INTERSECT",
+    ]
+    .iter()
+    .any(|keyword| text.eq_ignore_ascii_case(keyword))
 }
 
 fn sql_error(message: &str, span: Range<usize>) -> SqlParseError {

@@ -2,12 +2,15 @@ use crate::ast::{Field, Type};
 use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
 
+#[path = "call.rs"]
+mod call;
 #[path = "config.rs"]
 mod config;
 #[path = "schema.rs"]
 mod schema;
 #[path = "sql.rs"]
 mod sql;
+pub use call::{CapturedSqlCall, SqlCallCaptureError};
 pub use config::{DatabaseBackend, DatabaseConfig};
 pub use schema::{
     DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache, DbSchemaSnapshot,
