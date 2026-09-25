@@ -6,12 +6,17 @@ use crate::module_loader::ExportInfo;
 mod call;
 #[path = "config.rs"]
 mod config;
+#[path = "exec_sql.rs"]
+mod exec_sql;
 #[path = "schema.rs"]
 mod schema;
 #[path = "sql.rs"]
 mod sql;
 pub use call::{CapturedSqlCall, SqlCallCaptureError};
 pub use config::{DatabaseBackend, DatabaseConfig};
+pub use exec_sql::{
+    parse_exec_sql, validate_exec_against_snapshot, SqlExec, SqlExecBinding, SqlExecKind,
+};
 pub use schema::{
     DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache, DbSchemaSnapshot,
     DbTableSchema, DB_SCHEMA_FORMAT_VERSION,

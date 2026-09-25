@@ -1,7 +1,11 @@
-use crate::ast::{Expr, ExprKind};
+use crate::ast::{Expr, ExprKind, Field, Type};
 use std::ops::Range;
 
-use super::{parse_select_sql, SqlParseError, SqlSelect};
+use super::{
+    parse_exec_sql, parse_select_sql, validate_exec_against_snapshot,
+    validate_select_against_snapshot, DbSchemaSnapshot, SqlExec, SqlParseError, SqlSelect,
+    ValidatedSqlSelect,
+};
 
 #[derive(Clone, Debug)]
 pub struct CapturedSqlCall {
@@ -69,13 +73,59 @@ impl CapturedSqlCall {
     }
 
     pub fn parse_select_at_source(&self) -> Result<SqlSelect, SqlCallCaptureError> {
-        self.parse_select().map_err(|error| {
-            let span = self.source_range_for_parse_error(&error);
-            SqlCallCaptureError {
-                message: error.message,
-                span,
-            }
+        self.parse_select()
+            .map_err(|error| self.map_parse_error(error))
+    }
+
+    pub fn validate_select_at_source(
+        &self,
+        snapshot: &DbSchemaSnapshot,
+        result_fields: &[Field],
+        parameter_types: &[Type],
+    ) -> Result<ValidatedSqlSelect, SqlCallCaptureError> {
+        let query = self.parse_select_at_source()?;
+        self.reject_extra_parameters(query.parameter_count, parameter_types.len())?;
+        validate_select_against_snapshot(snapshot, &query, result_fields, parameter_types)
+            .map_err(|error| self.map_parse_error(error))
+    }
+
+    pub fn validate_exec_at_source(
+        &self,
+        snapshot: &DbSchemaSnapshot,
+        parameter_types: &[Type],
+    ) -> Result<SqlExec, SqlCallCaptureError> {
+        let statement = parse_exec_sql(&self.sql).map_err(|error| self.map_parse_error(error))?;
+        self.reject_extra_parameters(statement.bindings.len(), parameter_types.len())?;
+        validate_exec_against_snapshot(snapshot, &statement, parameter_types)
+            .map_err(|error| self.map_parse_error(error))?;
+        Ok(statement)
+    }
+
+    fn reject_extra_parameters(
+        &self,
+        placeholder_count: usize,
+        parameter_count: usize,
+    ) -> Result<(), SqlCallCaptureError> {
+        if parameter_count <= placeholder_count {
+            return Ok(());
+        }
+        Err(SqlCallCaptureError {
+            message: format!(
+                "query has {placeholder_count} placeholder(s), but {parameter_count} parameter value(s) were provided"
+            ),
+            span: self
+                .parameter_spans
+                .get(placeholder_count)
+                .cloned()
+                .unwrap_or_else(|| self.sql_literal_span.clone()),
         })
+    }
+
+    fn map_parse_error(&self, error: SqlParseError) -> SqlCallCaptureError {
+        SqlCallCaptureError {
+            span: self.source_range_for_parse_error(&error),
+            message: error.message,
+        }
     }
 
     pub fn source_range_for_sql(&self, sql_range: Range<usize>) -> Range<usize> {
@@ -200,6 +250,91 @@ mod tests {
             error.message,
             "unsupported SQL syntax after the supported SELECT clauses"
         );
+    }
+
+    #[test]
+    fn exec_validation_maps_snapshot_errors_to_the_sql_literal() {
+        use crate::db::{DbColumnSchema, DbSchemaSnapshot, DbTableSchema};
+
+        let source = "db.exec(\"DELETE FROM users WHERE missing = ?\", [userId]);";
+        let sql_expression = string_expression(
+            source,
+            "\"DELETE FROM users WHERE missing = ?\"",
+            "DELETE FROM users WHERE missing = ?",
+        );
+        let parameters_expression = array_expression(source, "userId");
+        let captured =
+            CapturedSqlCall::capture(source, &sql_expression, &parameters_expression).unwrap();
+        let snapshot = DbSchemaSnapshot::new(
+            "./app.db".to_string(),
+            1,
+            vec![DbTableSchema {
+                name: "users".to_string(),
+                columns: vec![DbColumnSchema {
+                    name: "id".to_string(),
+                    logical_type: "i64".to_string(),
+                    nullable: false,
+                    ordinal: 0,
+                }],
+                primary_key: vec!["id".to_string()],
+                unique: Vec::new(),
+                foreign_keys: Vec::new(),
+                indexes: Vec::new(),
+            }],
+        );
+        let error = captured
+            .validate_exec_at_source(&snapshot, &[Type::I64])
+            .unwrap_err();
+        assert_eq!(&source[error.span], "missing");
+    }
+
+    #[test]
+    fn extra_exec_parameter_points_to_the_extra_array_element() {
+        use crate::db::{DbColumnSchema, DbSchemaSnapshot, DbTableSchema};
+
+        let source = "db.exec(\"DELETE FROM users WHERE id = ?\", [id, extra]);";
+        let sql_expression = string_expression(
+            source,
+            "\"DELETE FROM users WHERE id = ?\"",
+            "DELETE FROM users WHERE id = ?",
+        );
+        let array_start = source.find("[id, extra]").unwrap();
+        let parameters_expression = Expr::new(
+            ExprKind::ArrayLit(vec![
+                Expr::new(
+                    ExprKind::Ident("id".to_string()),
+                    Span::new(array_start + 1, array_start + 3),
+                ),
+                Expr::new(
+                    ExprKind::Ident("extra".to_string()),
+                    Span::new(array_start + 5, array_start + 10),
+                ),
+            ]),
+            Span::new(array_start, array_start + "[id, extra]".len()),
+        );
+        let captured =
+            CapturedSqlCall::capture(source, &sql_expression, &parameters_expression).unwrap();
+        let snapshot = DbSchemaSnapshot::new(
+            "./app.db".to_string(),
+            1,
+            vec![DbTableSchema {
+                name: "users".to_string(),
+                columns: vec![DbColumnSchema {
+                    name: "id".to_string(),
+                    logical_type: "i64".to_string(),
+                    nullable: false,
+                    ordinal: 0,
+                }],
+                primary_key: vec!["id".to_string()],
+                unique: Vec::new(),
+                foreign_keys: Vec::new(),
+                indexes: Vec::new(),
+            }],
+        );
+        let error = captured
+            .validate_exec_at_source(&snapshot, &[Type::I64, Type::I64])
+            .unwrap_err();
+        assert_eq!(&source[error.span], "extra");
     }
 
     #[test]
