@@ -36,6 +36,7 @@ pub struct SqlPredicate {
     pub column: String,
     pub operator: String,
     pub placeholder: Option<usize>,
+    pub placeholder_span: Option<Range<usize>>,
     pub span: Range<usize>,
 }
 
@@ -323,15 +324,24 @@ impl SqlParser {
             SqlTokenKind::Operator,
             "expected a comparison operator in WHERE",
         )?;
-        let placeholder = if self
+        if !matches!(
+            operator.text.as_str(),
+            "=" | "!=" | "<>" | "<" | "<=" | ">" | ">="
+        ) {
+            return Err(sql_error(
+                "unsupported comparison operator in WHERE",
+                operator.span,
+            ));
+        }
+        let (placeholder, placeholder_span) = if self
             .peek()
             .is_some_and(|token| token.kind == SqlTokenKind::Placeholder)
         {
             let token = self.advance().expect("peeked placeholder exists");
             let index = self.parameter_count;
             self.parameter_count += 1;
-            self.parameter_spans.push(token.span);
-            Some(index)
+            self.parameter_spans.push(token.span.clone());
+            (Some(index), Some(token.span))
         } else {
             let value = self.peek().cloned().ok_or_else(|| {
                 sql_error(
@@ -346,7 +356,7 @@ impl SqlParser {
                 ));
             }
             self.advance();
-            None
+            (None, None)
         };
         let end = self
             .tokens
@@ -356,6 +366,7 @@ impl SqlParser {
             column: column.text,
             operator: operator.text,
             placeholder,
+            placeholder_span,
             span: column.span.start..end,
         })
     }
@@ -631,7 +642,10 @@ pub fn validate_select_against_snapshot(
                         index + 1,
                         column.name
                     ),
-                    predicate.span.clone(),
+                    predicate
+                        .placeholder_span
+                        .clone()
+                        .unwrap_or_else(|| predicate.span.clone()),
                 ));
             }
         }
@@ -795,6 +809,9 @@ mod tests {
         assert!(
             parse_select_sql("SELECT * FROM users JOIN roles ON users.role_id = roles.id").is_err()
         );
+        let unsupported_operator = "SELECT id FROM users WHERE id => ?";
+        let error = parse_select_sql(unsupported_operator).unwrap_err();
+        assert_eq!(&unsupported_operator[error.span], "=>");
     }
 
     #[test]
@@ -858,6 +875,13 @@ mod tests {
         assert_eq!(result.decoder_fields[1].result_ordinal, 1);
         assert!(
             validate_select_against_snapshot(&snapshot, &parsed, &fields, &[Type::Str]).is_err()
+        );
+        let wrong_parameter =
+            validate_select_against_snapshot(&snapshot, &parsed, &fields, &[Type::Str])
+                .unwrap_err();
+        assert_eq!(
+            &"SELECT id, name FROM users WHERE id = ?"[wrong_parameter.span],
+            "?"
         );
 
         let aliased_sql = "SELECT name AS displayName, id FROM users WHERE id = ?";
