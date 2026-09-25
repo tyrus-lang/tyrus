@@ -872,7 +872,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/db/') },
-            { text: 'DbError', link: withLocale('/modules/db/#dberror') }
+            { text: 'DbError', link: withLocale('/modules/db/errors') }
           ]
         },
         {

@@ -28,6 +28,7 @@ pub struct SqlProjection {
     pub name: String,
     pub alias: Option<String>,
     pub span: Range<usize>,
+    pub alias_span: Option<Range<usize>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -57,6 +58,7 @@ pub struct SqlSelect {
     pub offset_placeholder: Option<usize>,
     pub parameter_count: usize,
     pub parameter_spans: Vec<Range<usize>>,
+    pub source_len: usize,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -282,6 +284,7 @@ impl SqlParser {
             offset_placeholder,
             parameter_count: self.parameter_count,
             parameter_spans: std::mem::take(&mut self.parameter_spans),
+            source_len: self.source_len,
         })
     }
 
@@ -293,14 +296,19 @@ impl SqlParser {
         loop {
             let name = self.expect_word("expected a column name in SELECT")?;
             let alias = if self.consume_keyword("AS") {
-                Some(self.expect_word("expected a column alias after AS")?.text)
+                let alias_token = self.expect_word("expected a column alias after AS")?;
+                Some((alias_token.text, alias_token.span))
             } else {
                 None
             };
+            let (alias, alias_span) = alias
+                .map(|(alias, span)| (Some(alias), Some(span)))
+                .unwrap_or((None, None));
             projections.push(SqlProjection {
                 name: name.text,
                 alias,
                 span: name.span,
+                alias_span,
             });
             if !self.consume_kind(SqlTokenKind::Comma) {
                 break;
@@ -449,10 +457,19 @@ fn sql_error(message: &str, span: Range<usize>) -> SqlParseError {
 }
 
 #[derive(Clone, Debug)]
+pub struct SqlDecoderField {
+    pub field_name: String,
+    pub field_type: Type,
+    pub column_name: String,
+    pub result_ordinal: u32,
+}
+
+#[derive(Clone, Debug)]
 pub struct ValidatedSqlSelect {
     pub table: String,
     pub output_fields: Vec<Field>,
     pub selected_columns: Vec<super::schema::DbColumnSchema>,
+    pub decoder_fields: Vec<SqlDecoderField>,
 }
 
 pub fn validate_select_against_snapshot(
@@ -472,16 +489,22 @@ pub fn validate_select_against_snapshot(
             )
         })?;
     if query.parameter_count != parameter_types.len() {
+        let span = query
+            .parameter_spans
+            .get(parameter_types.len())
+            .cloned()
+            .unwrap_or(query.source_len..query.source_len);
         return Err(sql_error(
             &format!(
                 "query has {} placeholder(s), but {} parameter value(s) were provided",
                 query.parameter_count,
                 parameter_types.len()
             ),
-            0..0,
+            span,
         ));
     }
     let mut selected = Vec::new();
+    let mut selected_output_names = crate::collections::HashSet::default();
     if query.select_all {
         for field in result_fields {
             let column = find_column(table, &field.name).ok_or_else(|| {
@@ -490,7 +513,7 @@ pub fn validate_select_against_snapshot(
                         "result field `{}` has no matching column in `{}`",
                         field.name, table.name
                     ),
-                    0..0,
+                    query.table_span.clone(),
                 )
             })?;
             selected.push(column.clone());
@@ -498,6 +521,15 @@ pub fn validate_select_against_snapshot(
     } else {
         for projection in &query.projections {
             let output_name = projection.alias.as_deref().unwrap_or(&projection.name);
+            if !selected_output_names.insert(output_name.to_string()) {
+                return Err(sql_error(
+                    &format!("selected column name `{output_name}` is ambiguous"),
+                    projection
+                        .alias_span
+                        .clone()
+                        .unwrap_or_else(|| projection.span.clone()),
+                ));
+            }
             if result_fields.iter().all(|field| field.name != output_name) {
                 return Err(sql_error(
                     &format!("selected column `{output_name}` is not present in the result type"),
@@ -513,25 +545,64 @@ pub fn validate_select_against_snapshot(
             selected.push(column.clone());
         }
     }
+    let mut decoder_fields = Vec::with_capacity(result_fields.len());
     for field in result_fields {
-        let column = selected
+        let selected_entry = selected
             .iter()
-            .find(|column| {
-                let output_name = query
-                    .projections
-                    .iter()
-                    .find(|projection| projection.name == column.name)
-                    .and_then(|projection| projection.alias.as_deref())
-                    .unwrap_or(&column.name);
+            .enumerate()
+            .find(|(index, column)| {
+                let output_name = if query.select_all {
+                    column.name.as_str()
+                } else {
+                    query.projections[*index]
+                        .alias
+                        .as_deref()
+                        .unwrap_or(&query.projections[*index].name)
+                };
                 output_name == field.name
             })
             .ok_or_else(|| {
+                let span = query.projections.last().map_or_else(
+                    || query.table_span.clone(),
+                    |projection| projection.span.clone(),
+                );
                 sql_error(
                     &format!("result field `{}` is not selected by the query", field.name),
-                    0..0,
+                    span,
                 )
             })?;
-        validate_column_type(column, &field.ty)?;
+        let (selected_ordinal, column) = selected_entry;
+        let span = if query.select_all {
+            query.table_span.clone()
+        } else {
+            query
+                .projections
+                .iter()
+                .find(|projection| {
+                    projection.alias.as_deref().unwrap_or(&projection.name) == field.name
+                })
+                .map_or_else(
+                    || query.table_span.clone(),
+                    |projection| projection.span.clone(),
+                )
+        };
+        validate_column_type(column, &field.ty, span)?;
+        let result_ordinal = if query.select_all {
+            column.ordinal
+        } else {
+            u32::try_from(selected_ordinal).map_err(|_| {
+                sql_error(
+                    "selected column ordinal exceeds the supported range",
+                    column_span(query, selected_ordinal),
+                )
+            })?
+        };
+        decoder_fields.push(SqlDecoderField {
+            field_name: field.name.clone(),
+            field_type: field.ty.clone(),
+            column_name: column.name.clone(),
+            result_ordinal,
+        });
     }
     for predicate in &query.predicates {
         let column = find_column(table, &predicate.column).ok_or_else(|| {
@@ -544,7 +615,15 @@ pub fn validate_select_against_snapshot(
             let actual = parameter_types
                 .get(index)
                 .expect("parameter count was validated");
-            let expected = logical_type(&column.logical_type);
+            let expected = logical_type(&column.logical_type).ok_or_else(|| {
+                sql_error(
+                    &format!(
+                        "unsupported logical type `{}` for column `{}`",
+                        column.logical_type, column.name
+                    ),
+                    predicate.span.clone(),
+                )
+            })?;
             if !types_compatible(&expected, actual) {
                 return Err(sql_error(
                     &format!(
@@ -586,7 +665,15 @@ pub fn validate_select_against_snapshot(
         table: query.table.clone(),
         output_fields: result_fields.to_vec(),
         selected_columns: selected,
+        decoder_fields,
     })
+}
+
+fn column_span(query: &SqlSelect, ordinal: usize) -> Range<usize> {
+    query.projections.get(ordinal).map_or_else(
+        || query.table_span.clone(),
+        |projection| projection.span.clone(),
+    )
 }
 
 fn find_column<'a>(
@@ -599,8 +686,17 @@ fn find_column<'a>(
 fn validate_column_type(
     column: &super::schema::DbColumnSchema,
     target: &Type,
+    span: Range<usize>,
 ) -> Result<(), SqlParseError> {
-    let expected = logical_type(&column.logical_type);
+    let expected = logical_type(&column.logical_type).ok_or_else(|| {
+        sql_error(
+            &format!(
+                "unsupported logical type `{}` for column `{}`",
+                column.logical_type, column.name
+            ),
+            span.clone(),
+        )
+    })?;
     let target_base = match target {
         Type::Optional(inner) => inner.as_ref(),
         other => other,
@@ -611,7 +707,7 @@ fn validate_column_type(
                 "column `{}` has type `{expected}` but the result field expects `{target}`",
                 column.name
             ),
-            0..0,
+            span.clone(),
         ));
     }
     if column.nullable && !matches!(target, Type::Optional(_)) {
@@ -620,20 +716,21 @@ fn validate_column_type(
                 "nullable column `{}` requires an optional result field",
                 column.name
             ),
-            0..0,
+            span,
         ));
     }
     Ok(())
 }
 
-fn logical_type(name: &str) -> Type {
+fn logical_type(name: &str) -> Option<Type> {
     match name {
-        "i64" => Type::I64,
-        "u64" => Type::U64,
-        "f64" => Type::F64,
-        "boolean" => Type::Bool,
-        "bytes" => Type::Array(Box::new(Type::U8)),
-        _ => Type::Str,
+        "i64" => Some(Type::I64),
+        "u64" => Some(Type::U64),
+        "f64" => Some(Type::F64),
+        "boolean" => Some(Type::Bool),
+        "bytes" => Some(Type::Array(Box::new(Type::U8))),
+        "string" => Some(Type::Str),
+        _ => None,
     }
 }
 
@@ -728,6 +825,25 @@ mod tests {
             }],
         );
         let parsed = parse_select_sql("SELECT id, name FROM users WHERE id = ?").unwrap();
+        let mut unsupported_snapshot = snapshot.clone();
+        unsupported_snapshot.tables[0].columns[0].logical_type = "jsonb".to_string();
+        let unsupported_error = validate_select_against_snapshot(
+            &unsupported_snapshot,
+            &parsed,
+            &[
+                field("id", Type::I64),
+                field("name", Type::Optional(Box::new(Type::Str))),
+            ],
+            &[Type::I64],
+        )
+        .unwrap_err();
+        assert!(unsupported_error
+            .message
+            .contains("unsupported logical type `jsonb`"));
+        assert_eq!(
+            &"SELECT id, name FROM users WHERE id = ?"[unsupported_error.span],
+            "id"
+        );
         let fields = vec![
             field("id", Type::I64),
             field("name", Type::Optional(Box::new(Type::Str))),
@@ -735,13 +851,75 @@ mod tests {
         let result =
             validate_select_against_snapshot(&snapshot, &parsed, &fields, &[Type::I64]).unwrap();
         assert_eq!(result.selected_columns.len(), 2);
+        assert_eq!(result.decoder_fields[0].field_name, "id");
+        assert_eq!(result.decoder_fields[0].column_name, "id");
+        assert_eq!(result.decoder_fields[0].result_ordinal, 0);
+        assert_eq!(result.decoder_fields[1].field_name, "name");
+        assert_eq!(result.decoder_fields[1].result_ordinal, 1);
         assert!(
             validate_select_against_snapshot(&snapshot, &parsed, &fields, &[Type::Str]).is_err()
         );
+
+        let aliased_sql = "SELECT name AS displayName, id FROM users WHERE id = ?";
+        let aliased_query = parse_select_sql(aliased_sql).unwrap();
+        let aliased_fields = vec![
+            field("id", Type::I64),
+            field("displayName", Type::Optional(Box::new(Type::Str))),
+        ];
+        let aliased = validate_select_against_snapshot(
+            &snapshot,
+            &aliased_query,
+            &aliased_fields,
+            &[Type::I64],
+        )
+        .unwrap();
+        assert_eq!(aliased.decoder_fields[0].column_name, "id");
+        assert_eq!(aliased.decoder_fields[0].result_ordinal, 1);
+        assert_eq!(aliased.decoder_fields[1].column_name, "name");
+        assert_eq!(aliased.decoder_fields[1].result_ordinal, 0);
+
+        let duplicate_sql = "SELECT id AS value, name AS value FROM users";
+        let duplicate = parse_select_sql(duplicate_sql).unwrap();
+        let duplicate_error = validate_select_against_snapshot(
+            &snapshot,
+            &duplicate,
+            &[field("value", Type::I64)],
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(&duplicate_sql[duplicate_error.span], "value");
         let non_optional = vec![field("id", Type::I64), field("name", Type::Str)];
-        assert!(
+        let nullable_error =
             validate_select_against_snapshot(&snapshot, &parsed, &non_optional, &[Type::I64])
-                .is_err()
+                .unwrap_err();
+        assert_eq!(
+            &"SELECT id, name FROM users WHERE id = ?"[nullable_error.span],
+            "name"
+        );
+
+        let wrong_type = vec![
+            field("id", Type::Str),
+            field("name", Type::Optional(Box::new(Type::Str))),
+        ];
+        let type_error =
+            validate_select_against_snapshot(&snapshot, &parsed, &wrong_type, &[Type::I64])
+                .unwrap_err();
+        assert_eq!(
+            &"SELECT id, name FROM users WHERE id = ?"[type_error.span],
+            "id"
+        );
+
+        let too_many = parse_select_sql("SELECT * FROM users WHERE id = ?").unwrap();
+        let count_error =
+            validate_select_against_snapshot(&snapshot, &too_many, &[field("id", Type::I64)], &[])
+                .unwrap_err();
+        assert_eq!(&"SELECT * FROM users WHERE id = ?"[count_error.span], "?");
+
+        let count_error =
+            validate_select_against_snapshot(&snapshot, &parsed, &fields, &[]).unwrap_err();
+        assert_eq!(
+            &"SELECT id, name FROM users WHERE id = ?"[count_error.span],
+            "?"
         );
     }
 }

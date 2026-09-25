@@ -14,8 +14,9 @@ pub use schema::{
     DbTableSchema, DB_SCHEMA_FORMAT_VERSION,
 };
 pub use sql::{
-    parse_select_sql, tokenize_sql, validate_select_against_snapshot, SqlOrder, SqlParseError,
-    SqlPredicate, SqlProjection, SqlSelect, SqlToken, SqlTokenKind, ValidatedSqlSelect,
+    parse_select_sql, tokenize_sql, validate_select_against_snapshot, SqlDecoderField, SqlOrder,
+    SqlParseError, SqlPredicate, SqlProjection, SqlSelect, SqlToken, SqlTokenKind,
+    ValidatedSqlSelect,
 };
 
 pub fn db_error_fields() -> Vec<Field> {

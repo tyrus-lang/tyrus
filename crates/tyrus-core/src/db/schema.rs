@@ -8,6 +8,13 @@ use std::sync::Arc;
 
 pub const DB_SCHEMA_FORMAT_VERSION: u32 = 1;
 
+fn is_supported_logical_type(logical_type: &str) -> bool {
+    matches!(
+        logical_type,
+        "boolean" | "bytes" | "f64" | "i64" | "string" | "u64"
+    )
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DbSchemaSnapshot {
@@ -181,11 +188,11 @@ impl DbSchemaSnapshot {
                             .to_string(),
                     );
                 }
-                if column.logical_type.is_empty() {
-                    return Err(
-                        "database schema snapshot contains a column without a logical type"
-                            .to_string(),
-                    );
+                if !is_supported_logical_type(&column.logical_type) {
+                    return Err(format!(
+                        "database schema snapshot contains unsupported logical type `{}`",
+                        column.logical_type
+                    ));
                 }
             }
             let mut ordinals = table
@@ -401,6 +408,18 @@ mod tests {
         snapshot.tables[0].primary_key = vec!["missing".to_string()];
         snapshot.schema_hash = snapshot.computed_hash();
         assert!(snapshot.validate().unwrap_err().contains("unknown column"));
+    }
+
+    #[test]
+    fn rejects_unknown_logical_column_types() {
+        let mut snapshot =
+            DbSchemaSnapshot::new("./app.db".to_string(), 1, vec![table("users", "id")]);
+        snapshot.tables[0].columns[0].logical_type = "jsonb".to_string();
+        snapshot.schema_hash = snapshot.computed_hash();
+        assert!(snapshot
+            .validate()
+            .unwrap_err()
+            .contains("unsupported logical type `jsonb`"));
     }
 
     #[test]
