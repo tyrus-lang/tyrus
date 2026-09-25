@@ -5,8 +5,8 @@ use std::process;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
 use tyrus_core::db::{
-    DatabaseBackend, DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaSnapshot,
-    DbTableSchema,
+    DatabaseBackend, DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache,
+    DbSchemaSnapshot, DbTableSchema,
 };
 use tyrus_core::project;
 
@@ -43,15 +43,18 @@ fn introspect(project_root: &Path) -> Result<(), String> {
 
 fn check(project_root: &Path) -> Result<(), String> {
     let (config, database_path, snapshot_path) = resolve_config(project_root)?;
-    let expected = DbSchemaSnapshot::load(&snapshot_path).map_err(|error| {
-        if !snapshot_path.exists() {
-            format!("database schema snapshot is missing; run `tyrus db introspect` first")
-        } else {
-            error
-        }
-    })?;
+    let mut cache = DbSchemaCache::default();
+    let expected = cache
+        .load_configured(project_root, &config)
+        .map_err(|error| {
+            if !snapshot_path.exists() {
+                "database schema snapshot is missing; run `tyrus db introspect` first".to_string()
+            } else {
+                error
+            }
+        })?;
     let actual = inspect_sqlite(&database_path, config.path)?;
-    if expected != actual {
+    if *expected != actual {
         return Err("database schema drift detected; run `tyrus db introspect` to review and update the snapshot".to_string());
     }
     println!("Database schema matches the snapshot.");

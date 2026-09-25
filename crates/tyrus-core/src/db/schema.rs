@@ -1,4 +1,4 @@
-use super::config::{validate_project_relative_path, DatabaseBackend};
+use super::config::{validate_project_relative_path, DatabaseBackend, DatabaseConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -316,6 +316,15 @@ pub struct DbSchemaCache {
 }
 
 impl DbSchemaCache {
+    pub fn load_configured(
+        &mut self,
+        project_root: &Path,
+        config: &DatabaseConfig,
+    ) -> Result<Arc<DbSchemaSnapshot>, String> {
+        let path = config.resolve_schema_path(project_root)?;
+        self.load(&path)
+    }
+
     pub fn load(&mut self, path: &Path) -> Result<Arc<DbSchemaSnapshot>, String> {
         let canonical = path
             .canonicalize()
@@ -434,6 +443,23 @@ mod tests {
         let second_cached = cache.load(&path).unwrap();
         assert_eq!(first_cached.schema_version, 1);
         assert_eq!(second_cached.schema_version, 2);
+    }
+
+    #[test]
+    fn configured_cache_loads_the_project_snapshot_without_opening_the_database() {
+        let path = temp_file();
+        let root = path.parent().unwrap();
+        let snapshot = DbSchemaSnapshot::new("./app.db".to_string(), 1, vec![table("users", "id")]);
+        fs::write(&path, snapshot.to_pretty_json().unwrap()).unwrap();
+        let config = DatabaseConfig {
+            backend: DatabaseBackend::Sqlite,
+            path: "app.db".to_string(),
+            schema: "tyrus-db-schema.json".to_string(),
+        };
+        let mut cache = DbSchemaCache::default();
+        let loaded = cache.load_configured(root, &config).unwrap();
+        assert_eq!(loaded.schema_hash, snapshot.schema_hash);
+        assert_eq!(loaded.tables[0].name, "users");
     }
 
     #[test]
