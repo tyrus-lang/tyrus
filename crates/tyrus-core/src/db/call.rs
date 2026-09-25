@@ -68,6 +68,16 @@ impl CapturedSqlCall {
         parse_select_sql(&self.sql)
     }
 
+    pub fn parse_select_at_source(&self) -> Result<SqlSelect, SqlCallCaptureError> {
+        self.parse_select().map_err(|error| {
+            let span = self.source_range_for_parse_error(&error);
+            SqlCallCaptureError {
+                message: error.message,
+                span,
+            }
+        })
+    }
+
     pub fn source_range_for_sql(&self, sql_range: Range<usize>) -> Range<usize> {
         if sql_range.start > sql_range.end || sql_range.end > self.sql.len() {
             return self.sql_literal_span.clone();
@@ -148,8 +158,12 @@ mod tests {
             CapturedSqlCall::capture(source, &sql_expression, &parameters_expression).unwrap();
         assert_eq!(call.sql, "SELECT * FROM users JOIN roles");
         assert_eq!(&source[call.parameter_spans[0].clone()], "userId");
-        let error = call.parse_select().unwrap_err();
-        assert_eq!(&source[call.source_range_for_parse_error(&error)], "JOIN");
+        let error = call.parse_select_at_source().unwrap_err();
+        assert_eq!(
+            error.message,
+            "unsupported SQL syntax after the supported SELECT clauses"
+        );
+        assert_eq!(&source[error.span], "JOIN");
     }
 
     #[test]
@@ -165,6 +179,27 @@ mod tests {
             CapturedSqlCall::capture(source, &sql_expression, &parameters_expression).unwrap();
         let range = call.source_range_for_sql(0..6);
         assert_eq!(range, sql_expression.span.to_range());
+    }
+
+    #[test]
+    fn parse_errors_with_escaped_sql_point_to_the_full_literal() {
+        let source = "db.getMany<User>(\"SELECT\\n * FROM users JOIN roles\", []);";
+        let sql_literal = "\"SELECT\\n * FROM users JOIN roles\"";
+        let sql_expression =
+            string_expression(source, sql_literal, "SELECT\n * FROM users JOIN roles");
+        let parameters_expression = Expr::new(
+            ExprKind::ArrayLit(Vec::new()),
+            Span::new(source.find("[]").unwrap(), source.find("[]").unwrap() + 2),
+        );
+        let call =
+            CapturedSqlCall::capture(source, &sql_expression, &parameters_expression).unwrap();
+        let error = call.parse_select_at_source().unwrap_err();
+
+        assert_eq!(&source[error.span], sql_literal);
+        assert_eq!(
+            error.message,
+            "unsupported SQL syntax after the supported SELECT clauses"
+        );
     }
 
     #[test]

@@ -9,4 +9,4 @@ description: SQLite schema snapshots and the current tyrus:db API surface.
 
 ## API status
 
-The recoverable error contract is [`DbError`](./errors.md), with a stable `code` and readable `message`. Database failures use `Result` and do not use `throws`. The typed SQL query API is being implemented in stages. Builds and the Language Server use local schema snapshots and do not connect to the database.
+The only language-level export currently available is the [`DbError`](./errors.md) type, with a stable `code` and readable `message`. There are no callable database query functions available to tyrus programs yet. The planned `db.getOne<T>`, `db.getMany<T>`, and `db.exec` functions are being implemented in stages and will return `Result<T, DbError>`; they will not use `throws`. The developer-facing database operations available today are the `tyrus db introspect` and `tyrus db check` CLI commands. Builds and the Language Server use local schema snapshots and do not connect to the database.

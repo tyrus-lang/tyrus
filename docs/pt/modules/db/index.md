@@ -9,4 +9,4 @@ description: Snapshots de schema SQLite e superfície atual da API tyrus:db.
 
 ## Status da API
 
-O contrato para erros recuperáveis é [`DbError`](./errors.md), com `code` estável e `message` legível. Falhas de banco usam `Result` e não usam `throws`. A API de SQL tipado está sendo implementada em etapas. Builds e o Language Server usam snapshots locais de schema e não se conectam ao banco.
+A única exportação da linguagem disponível atualmente é o tipo [`DbError`](./errors.md), com `code` estável e `message` legível. Ainda não há funções de consulta de banco que possam ser chamadas por programas tyrus. As funções planejadas `db.getOne<T>`, `db.getMany<T>` e `db.exec` estão sendo implementadas em etapas e retornarão `Result<T, DbError>`; elas não usarão `throws`. Hoje, as operações de banco disponíveis ao desenvolvedor são os comandos `tyrus db introspect` e `tyrus db check` da CLI. Builds e o Language Server usam snapshots locais de schema e não se conectam ao banco.
