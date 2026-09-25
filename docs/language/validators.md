@@ -11,17 +11,11 @@ Validator Decorations are native validation annotations for tyrus. They can be a
 
 <!-- @include: ../.fragments/language/validators/example.md -->
 
-Built-in validators check literal values at compile time. Custom validators run at runtime whenever an interface field is initialized, including from a literal value, and before a decorated function parameter enters its function body. Built-in validators also run at runtime for dynamic values in decorated parameters, object literals and object updates.
-
-## Custom Validators
-
-A custom validator can be declared as a synchronous `validator function` or as `validator const name = (value: T): Validator => ...`. It has a required, explicitly typed `value` parameter and a `Validator` result. The result type is a discriminated union: `{ isValid: true }` accepts the value, while `{ isValid: false, message: string }` adds a `ValidationIssue` using the returned message. Configuration parameters may follow `value`; decorator arguments fill them in order, as in `@hasPrefix("user_")`. Validators without configuration parameters are used with empty parentheses, as in `@strongPassword()`. The compiler supplies the decorated field or parameter value to `value`; the value is never included automatically in the issue message. Custom validators work on interface fields and function parameters.
-
-<!-- @include: ../.fragments/language/validators/custom-example.md -->
+Built-in validators check literal values at compile time and run at runtime for dynamic values in decorated parameters, object literals and object updates.
 
 ## Error Messages
 
-Built-in validators let you override their default message with a string literal as the last argument they accept. A custom validator instead returns its own message in `{ isValid: false, message }`.
+Built-in validators let you override their default message with a string literal as the last argument they accept.
 
 <!-- @include: ../.fragments/language/validators/error-messages.md -->
 

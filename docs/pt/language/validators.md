@@ -11,17 +11,11 @@ Validator Decorations são anotações nativas de validação do tyrus. Elas pod
 
 <!-- @include: ../../.fragments/language/validators/example.md -->
 
-Validators nativos verificam valores literais em tempo de compilação. Validators personalizados executam em runtime sempre que um campo de interface é inicializado, inclusive com um valor literal, e antes de um parâmetro de função decorado entrar no corpo da função. Validators nativos também executam em runtime para valores dinâmicos em parâmetros decorados, literais de objeto e updates de objeto.
-
-## Validators personalizados
-
-Um validator personalizado pode ser declarado como `validator function` síncrona ou como `validator const name = (value: T): Validator => ...`. Ele tem um parâmetro obrigatório `value` de tipo explícito e resultado `Validator`. O tipo de resultado é uma união discriminada: `{ isValid: true }` aceita o valor, enquanto `{ isValid: false, message: string }` adiciona um `ValidationIssue` usando a mensagem retornada. Parâmetros de configuração podem vir depois de `value`; os argumentos do decorator os preenchem em ordem, como em `@hasPrefix("user_")`. Validators sem parâmetros de configuração são usados com parênteses vazios, como `@strongPassword()`. O compilador fornece a `value` do campo ou parâmetro decorado; o valor nunca é incluído automaticamente na mensagem do issue. Validators personalizados funcionam em campos de interface e parâmetros de função.
-
-<!-- @include: ../../.fragments/language/validators/custom-example.md -->
+Validators nativos verificam valores literais em tempo de compilação e executam em runtime para valores dinâmicos em parâmetros decorados, literais de objeto e updates de objeto.
 
 ## Mensagens de erro
 
-Validators nativos permitem sobrescrever a mensagem padrão com uma string literal no último argumento aceito. Um validator personalizado retorna a própria mensagem em `{ isValid: false, message }.
+Validators nativos permitem sobrescrever a mensagem padrão com uma string literal no último argumento aceito.
 
 <!-- @include: ../../.fragments/language/validators/error-messages.md -->
 

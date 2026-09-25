@@ -11,17 +11,11 @@ Validator Decorations son anotaciones nativas de validación de tyrus. Pueden ad
 
 <!-- @include: ../../.fragments/language/validators/example.md -->
 
-Los validators integrados verifican valores literales en tiempo de compilación. Los validators personalizados se ejecutan en runtime cada vez que se inicializa un campo de interface, incluso con un valor literal, y antes de que un parámetro de función decorado entre en el cuerpo de la función. Los validators integrados también se ejecutan en runtime para valores dinámicos en parámetros decorados, literales de objeto y updates de objeto.
-
-## Validators personalizados
-
-Un validator personalizado puede declararse como `validator function` síncrona o como `validator const name = (value: T): Validator => ...`. Tiene un parámetro obligatorio `value` de tipo explícito y resultado `Validator`. El tipo de resultado es una unión discriminada: `{ isValid: true }` acepta el valor, mientras que `{ isValid: false, message: string }` agrega un `ValidationIssue` con el mensaje devuelto. Puede haber parámetros de configuración después de `value`; los argumentos del decorator los completan en orden, como en `@hasPrefix("user_")`. Los validators sin parámetros de configuración se usan con paréntesis vacíos, como `@strongPassword()`. El compilador proporciona a `value` el valor del campo o parámetro decorado; el valor nunca se incluye automáticamente en el mensaje del issue. Los validators personalizados funcionan en campos de interface y parámetros de función.
-
-<!-- @include: ../../.fragments/language/validators/custom-example.md -->
+Los validators integrados verifican valores literales en tiempo de compilación y se ejecutan en runtime para valores dinámicos en parámetros decorados, literales de objeto y updates de objeto.
 
 ## Mensajes de error
 
-Los validators integrados permiten reemplazar el mensaje predeterminado con un literal string como último argumento aceptado. Un validator personalizado devuelve su propio mensaje en `{ isValid: false, message }.`
+Los validators integrados permiten reemplazar el mensaje predeterminado con un literal string como último argumento aceptado.
 
 <!-- @include: ../../.fragments/language/validators/error-messages.md -->
 
