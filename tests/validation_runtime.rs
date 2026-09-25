@@ -385,12 +385,27 @@ fn custom_interface_validators_run_in_order_and_collect_issues() {
     .unwrap();
     fs::write(
         root.join("src/validators.tyr"),
-        r#"export validator function startsWithUser(value: string): boolean {
-    return value.startsWith("user_");
+        r#"type Validator = { isValid: true } | { isValid: false; message: string };
+
+export validator function startsWithUser(value: string, constraint: string): Validator {
+    if (!value.startsWith(constraint)) {
+        return { isValid: false, message: "Username must start with the configured prefix" };
+    }
+    return { isValid: true };
 }
 
-export validator function hasNoSpaces(value: string): boolean {
-    return !value.includes(" ");
+export validator const hasNoSpaces = (value: string): Validator => {
+    if (value.includes(" ")) {
+        return { isValid: false, message: "Username cannot contain spaces" };
+    }
+    return { isValid: true };
+};
+
+export validator function atLeast(value: u32, constraint: u32): Validator {
+    if (value < constraint) {
+        return { isValid: false, message: `Value must be at least ${constraint}` };
+    }
+    return { isValid: true };
 }
 "#,
     )
@@ -400,14 +415,23 @@ export validator function hasNoSpaces(value: string): boolean {
         r#"import {
     hasNoSpaces as noSpaces,
     startsWithUser as hasUserPrefix,
+    atLeast,
 } from "./validators";
 
+function checkNamedParameter(@noSpaces() value: string): string {
+    return value;
+}
+
+const checkArrowParameter = (@hasUserPrefix("user_") value: string): string => value;
+
 interface Account {
-    @hasUserPrefix("Username must start with the user_ prefix")
-    @noSpaces("Username cannot contain spaces")
+    @hasUserPrefix("user_")
+    @noSpaces()
     username: string;
-    @noSpaces("Display name cannot contain spaces")
+    @noSpaces()
     displayName?: string;
+    @atLeast(5)
+    age: u32;
 }
 
 const readValidUsername = (): string => "user_ada";
@@ -416,15 +440,29 @@ const readInvalidUsername = (): string => "guest user";
 const main = (): void => {
     try {
         const validName: string = readValidUsername();
-        const valid: Account = { username: validName, displayName: "Ada" };
+        const valid: Account = { username: validName, displayName: "Ada", age: 8 };
         print(valid.username);
     } catch (_error: ValidationError) {
         printError("unexpected validation failure");
     }
 
     try {
+        checkNamedParameter("bad name");
+    } catch (error: ValidationError) {
+        print("named parameter:", error.issues[0].validator);
+        print(error.issues[0].message);
+    }
+
+    try {
+        checkArrowParameter("guest");
+    } catch (error: ValidationError) {
+        print("arrow parameter:", error.issues[0].validator);
+        print(error.issues[0].message);
+    }
+
+    try {
         const invalidName: string = readInvalidUsername();
-        const invalid: Account = { username: invalidName };
+        const invalid: Account = { username: invalidName, age: 4 };
         print(invalid.username);
     } catch (error: ValidationError) {
         print(error.issues.length);
@@ -433,6 +471,9 @@ const main = (): void => {
         print(error.issues[0].message);
         print(error.issues[1].validator);
         print(error.issues[1].message);
+        print(error.issues[2].target);
+        print(error.issues[2].validator);
+        print(error.issues[2].message);
     }
 };
 "#,
@@ -457,7 +498,7 @@ const main = (): void => {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "user_ada\n2\nusername\n@hasUserPrefix(\"Username must start with the user_ prefix\")\nUsername must start with the user_ prefix\n@noSpaces(\"Username cannot contain spaces\")\nUsername cannot contain spaces\n"
+        "user_ada\nnamed parameter: @noSpaces()\nUsername cannot contain spaces\narrow parameter: @hasUserPrefix(\"user_\")\nUsername must start with the configured prefix\n3\nusername\n@hasUserPrefix(\"user_\")\nUsername must start with the configured prefix\n@noSpaces()\nUsername cannot contain spaces\nage\n@atLeast(5)\nValue must be at least 5\n"
     );
     assert!(output.stderr.is_empty());
 

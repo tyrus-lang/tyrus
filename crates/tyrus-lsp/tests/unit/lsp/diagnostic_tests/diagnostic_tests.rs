@@ -852,7 +852,7 @@ pub(super) fn test_modifier_diagnostic_publishes_the_member_range_and_help_to_ls
 
 #[test]
 pub(super) fn custom_validator_diagnostics_point_to_the_signature_or_decorator() {
-    let source = "validator function missingParameter(): boolean { return true; }\nvalidator function textOnly(value: string): boolean { return true; }\ninterface Account { @textOnly amount: i32; }\n";
+    let source = "type Validator = { isValid: true } | { isValid: false; message: string };\nvalidator function missingParameter(): boolean { return true; }\nvalidator function textOnly(value: string): Validator { return { isValid: true }; }\ninterface Account { @textOnly amount: i32; }\n";
     let analysis = analyze(source);
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
     for (code, expected) in [

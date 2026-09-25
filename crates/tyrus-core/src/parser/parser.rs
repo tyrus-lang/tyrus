@@ -1265,9 +1265,35 @@ impl Parser {
         let is_validator = matches!(self.peek(), Some(Token::Validator));
         if is_validator {
             self.advance();
+            if matches!(self.peek(), Some(Token::Const)) {
+                self.advance();
+                let name = self.expect_binding_ident(BindingKind::Variable)?;
+                self.expect(&Token::Eq)?;
+                if !self.arrow_signature_at(self.pos) {
+                    return Err(
+                        "`validator const` must be initialized with a synchronous arrow function"
+                            .to_string(),
+                    );
+                }
+                let (type_params, params, ret_type, throws, body) = self.parse_arrow_fn_parts()?;
+                self.skip_semicolon();
+                return Ok(Item::FnDecl {
+                    name,
+                    is_async: false,
+                    is_comptime: false,
+                    is_validator: true,
+                    type_params,
+                    params,
+                    ret_type,
+                    throws,
+                    body,
+                    span: self.finish_span(__stmt_start),
+                });
+            }
             if !matches!(self.peek(), Some(Token::Function)) {
                 return Err(
-                    "`validator` must be followed by a named `function` declaration".to_string(),
+                    "`validator` must be followed by `function` or `const name = (...) => ...`"
+                        .to_string(),
                 );
             }
         }

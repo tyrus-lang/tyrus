@@ -56,6 +56,25 @@ pub(super) fn interface_hover_without_link_omits_it() {
 }
 
 #[test]
+pub(super) fn custom_validator_decorator_reference_resolves_for_hover() {
+    let source = "type Validator = { isValid: true } | { isValid: false; message: string };\nvalidator const noSpaces = (value: string): Validator => { return { isValid: true }; };\ninterface User { @noSpaces() name: string; }";
+    let analysis = analyze(source);
+    let decorator_offset = source.rfind("noSpaces").unwrap();
+    let symbol = analysis
+        .symbol_at(decorator_offset)
+        .expect("custom validator decorator reference");
+    assert_eq!(symbol.name, "noSpaces");
+    assert!(symbol.is_validator);
+    let markdown = hover_markdown(
+        &symbol.name,
+        &format!("validator function {}", symbol.ty),
+        None,
+        symbol.documentation.as_ref(),
+    );
+    assert!(markdown.contains("noSpaces: validator function"));
+}
+
+#[test]
 pub(super) fn validator_hover_renders_signature_and_description() {
     let source = "interface UserInput { @email(\"invalid e-mail\") email: string; }";
     let offset = source.find("email").unwrap();

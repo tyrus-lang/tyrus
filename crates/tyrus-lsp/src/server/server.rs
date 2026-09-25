@@ -316,6 +316,9 @@ impl LanguageServer for Backend {
             }));
         }
         let mut detail = symbol.ty.clone();
+        if symbol.is_validator {
+            detail = format!("validator function {detail}");
+        }
         let mut example = function_usage_example(&symbol.name, symbol);
         let mut documentation = symbol.documentation.clone();
         if symbol.kind == SymbolKind::Import {
@@ -572,7 +575,7 @@ impl LanguageServer for Backend {
             .add_import_diagnostics(&uri, &source, &mut analysis)
             .await;
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
-        if let Some(items) = validator_completion_items(&source, offset) {
+        if let Some(items) = validator_completion_items(&source, offset, &analysis) {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         if let Some(items) = style_text_completion_items(&source, offset) {

@@ -68,7 +68,11 @@ impl TypeChecker {
         }
         let enum_literal = matches!(transparent_type(&declared.ty), Type::Named(enum_name) if self.enums.contains_key(enum_name))
             && matches!(value.kind(), ExprKind::FieldAccess { object, .. } if matches!(object.as_ref().kind(), ExprKind::Ident(name) if self.enums.contains_key(name)));
-        if !is_validator_literal(value) && !enum_literal {
+        let has_custom_validator = declared
+            .decorators
+            .iter()
+            .any(|decorator| self.user_validators.contains_key(&decorator.name));
+        if (!is_validator_literal(value) || has_custom_validator) && !enum_literal {
             self.check_unhandled_effect(
                 &Type::Named("ValidationError".to_string()),
                 &format!("assignment to validated field `{field}`"),
@@ -115,7 +119,11 @@ impl TypeChecker {
             };
             let enum_literal = matches!(transparent_type(&field.ty), Type::Named(enum_name) if self.enums.contains_key(enum_name))
                 && matches!(value.kind(), ExprKind::FieldAccess { object, .. } if matches!(object.as_ref().kind(), ExprKind::Ident(name) if self.enums.contains_key(name)));
-            if !is_validator_literal(value) && !enum_literal {
+            let has_custom_validator = field
+                .decorators
+                .iter()
+                .any(|decorator| self.user_validators.contains_key(&decorator.name));
+            if (!is_validator_literal(value) || has_custom_validator) && !enum_literal {
                 self.check_unhandled_effect(
                     &Type::Named("ValidationError".to_string()),
                     &format!("validation of field `{}`", field.name),
@@ -166,23 +174,7 @@ impl TypeChecker {
                 .copied()
                 .unwrap_or("parameter")
                 .to_string();
-            let mut built_in = Vec::new();
-            for decorator in &param.decorators {
-                if self.user_validators.contains_key(&decorator.name) {
-                    self.error_at_with_help(
-                        "E3169",
-                        format!(
-                            "custom validator `@{}` is currently supported only on interface fields",
-                            decorator.display_name
-                        ),
-                        decorator.span,
-                        vec![format!("move `@{}` to a field of an interface", decorator.display_name)],
-                    );
-                } else {
-                    built_in.push(decorator.clone());
-                }
-            }
-            self.validate_decorators_for_target(&name, &built_in, &param.ty);
+            self.validate_decorators_for_target(&name, &param.decorators, &param.ty);
         }
     }
 
@@ -241,28 +233,38 @@ impl TypeChecker {
         throws: &[Type],
         span: Span,
     ) {
+        let resolved_return = self.resolve_type_annotation(ret_type);
         let issue = if is_async {
             Some((span, "must be synchronous"))
         } else if is_comptime {
             Some((span, "cannot be a compile-time function"))
         } else if !type_params.is_empty() {
             Some((span, "cannot declare type parameters in the first version"))
-        } else if params.len() != 1 {
-            Some((span, "must declare exactly one parameter"))
+        } else if params.is_empty() {
+            Some((span, "must declare the decorated value parameter"))
         } else if matches!(params[0].ty, Type::Infer) {
             Some((
                 params[0].span,
-                "must declare an explicit type for its parameter",
+                "must declare an explicit type for its value parameter",
             ))
         } else if params[0].optional || params[0].rest || params[0].default_value.is_some() {
             Some((
                 params[0].span,
                 "must take the decorated value as a required parameter",
             ))
-        } else if !params[0].decorators.is_empty() {
-            Some((params[0].span, "cannot decorate its own parameter"))
-        } else if !matches!(ret_type, Type::Bool) {
-            Some((span, "must return `boolean`"))
+        } else if params.iter().any(|param| {
+            matches!(param.ty, Type::Infer)
+                || param.rest
+                || !param.decorators.is_empty()
+                || param.optional
+                || param.default_value.is_some()
+        }) {
+            Some((
+                span,
+                "must use explicitly typed, non-rest configuration parameters",
+            ))
+        } else if !Self::is_validator_result_type(&resolved_return) {
+            Some((span, "must return `Validator`"))
         } else if !throws.is_empty() {
             Some((span, "cannot declare `throws` effects"))
         } else {
@@ -273,7 +275,7 @@ impl TypeChecker {
                 "E3168",
                 format!("validator function `{name}` {reason}"),
                 span,
-                vec![format!("declare `validator function {name}(value: <type>): boolean` with one required, explicitly typed parameter and no effects")],
+                vec![format!("declare `validator function {name}(value: <type>, ...): Validator` with an explicitly typed value parameter and no effects")],
             );
         }
     }
@@ -286,38 +288,69 @@ impl TypeChecker {
         params: &[Type],
         ret: &Type,
     ) {
-        if params.len() != 1 || !matches!(ret, Type::Bool) {
+        if params.is_empty() || !Self::is_validator_result_type(&self.resolve_type_annotation(ret))
+        {
             return;
         }
-        if decorator.args.len() > 1
-            || decorator
-                .args
-                .first()
-                .is_some_and(|arg| !matches!(arg.kind(), ExprKind::StrLit(_)))
-        {
+        let config_params = &params[1..];
+        if decorator.args.len() != config_params.len() {
             self.error_at_with_help(
                 "E3169",
                 format!(
-                    "custom validator `@{}` accepts at most one literal string message",
-                    decorator.display_name
+                    "custom validator `@{}` expects {} configuration argument(s), found {}",
+                    decorator.display_name,
+                    config_params.len(),
+                    decorator.args.len()
                 ),
                 decorator.span,
                 vec![format!(
-                    "write `@{}(\"message\")` or omit the message argument",
-                    decorator.display_name
+                    "write `@{}(...)` with {} argument(s)",
+                    decorator.display_name,
+                    config_params.len()
                 )],
             );
             return;
+        }
+        for (index, argument) in decorator.args.iter().enumerate() {
+            if !is_validator_literal(argument) {
+                self.error_at_with_help(
+                    "E3169",
+                    format!(
+                        "configuration argument {} of `@{}` must be a literal",
+                        index + 1,
+                        decorator.display_name
+                    ),
+                    argument.span,
+                    vec!["use a literal value in the validator decorator".to_string()],
+                );
+                continue;
+            }
+            let actual = self.check_expr(argument);
+            let expected = self.resolve_type_annotation(&config_params[index]);
+            if !self.is_assignable(&expected, &actual) {
+                self.error_at_with_help(
+                    "E3169",
+                    format!(
+                        "configuration argument {} of `@{}` expects `{expected}`, found `{}`",
+                        index + 1,
+                        decorator.display_name,
+                        actual.display()
+                    ),
+                    argument.span,
+                    vec![format!("pass a literal assignable to `{expected}`")],
+                );
+            }
         }
         let resolved_target = self.resolve_type_query(target_ty);
         let value_ty = match resolved_target {
             Type::Optional(inner) => *inner,
             other => other,
         };
-        if !self.is_assignable(&params[0], &ValueType::Known(value_ty.clone())) {
+        let value_param = self.resolve_type_annotation(&params[0]);
+        if !self.is_assignable(&value_param, &ValueType::Known(value_ty.clone())) {
             self.error_at_with_help(
                 "E3169",
-                format!("custom validator `@{}` expects `{}`, but `{target}` has type `{value_ty}`", decorator.display_name, params[0]),
+                format!("custom validator `@{}` expects `{}`, but `{target}` has type `{value_ty}`", decorator.display_name, value_param),
                 decorator.span,
                 vec![format!("change the first parameter of `{}` to accept `{value_ty}`, or use a compatible validator", decorator.display_name)],
             );
@@ -340,5 +373,45 @@ impl TypeChecker {
             help: Vec::new(),
             prefer_declaration: false,
         });
+    }
+
+    fn is_validator_result_type(ty: &Type) -> bool {
+        let Type::Union(variants) = ty else {
+            return false;
+        };
+        if variants.len() != 2 {
+            return false;
+        }
+        let mut has_valid = false;
+        let mut has_invalid = false;
+        for variant in variants {
+            let Type::Object(fields) = variant else {
+                return false;
+            };
+            let Some(is_valid) = fields.iter().find(|field| field.name == "isValid") else {
+                return false;
+            };
+            let valid = matches!(
+                &is_valid.ty,
+                Type::Lit(value) if matches!(value.kind(), ExprKind::BoolLit(true))
+            );
+            let invalid = matches!(
+                &is_valid.ty,
+                Type::Lit(value) if matches!(value.kind(), ExprKind::BoolLit(false))
+            );
+            if valid && fields.len() == 1 {
+                has_valid = true;
+            } else if invalid
+                && fields.len() == 2
+                && fields
+                    .iter()
+                    .any(|field| field.name == "message" && matches!(field.ty, Type::Str))
+            {
+                has_invalid = true;
+            } else {
+                return false;
+            }
+        }
+        has_valid && has_invalid
     }
 }

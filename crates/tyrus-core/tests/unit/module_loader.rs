@@ -2459,7 +2459,7 @@ fn resolves_exported_custom_validator_through_import_alias() {
     fs::create_dir_all(&root).unwrap();
     fs::write(
         root.join("validators.tyr"),
-        r#"export validator function noSpaces(value: string): boolean { return !value.includes(" "); }"#,
+        r#"type Validator = { isValid: true } | { isValid: false; message: string }; export validator function noSpaces(value: string): Validator { if (value.includes(" ")) { return { isValid: false, message: "Value cannot contain spaces" }; } return { isValid: true }; }"#,
     )
     .unwrap();
     fs::write(

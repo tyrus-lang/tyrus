@@ -68,6 +68,7 @@ pub struct Symbol {
     pub semantic_type: Option<Type>,
     pub parameters: Vec<Param>,
     pub kind: SymbolKind,
+    pub is_validator: bool,
     pub declaration: Range<usize>,
     pub scope: Range<usize>,
     pub exported: bool,
@@ -526,6 +527,7 @@ fn analyze_parsed_program(
             ty: display_ty,
             semantic_type: Some(prototype.ty),
             parameters: prototype.parameters,
+            is_validator: false,
             kind: prototype.kind,
             declaration: token.range.clone(),
             scope: 0..source.len(),
@@ -606,6 +608,7 @@ fn analyze_parsed_program(
             ty: binding.ty.to_string(),
             semantic_type: Some(binding.ty.clone()),
             parameters: Vec::new(),
+            is_validator: false,
             kind: SymbolKind::Variable,
             declaration: range.clone(),
             scope: range,
@@ -730,6 +733,19 @@ fn analyze_parsed_program(
         }
     }));
 
+    let local_validators = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::FnDecl {
+                name,
+                is_validator: true,
+                ..
+            } => Some(name.clone()),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
+
     // Nothing reads `program` after this point, so the constant folding is
     // applied in place; copying the whole tree here was the single largest
     // source of `Expr::clone` in the allocation profile.
@@ -765,6 +781,13 @@ fn analyze_parsed_program(
             "W0500",
             message.clone(),
         );
+    }
+
+    for symbol in &mut symbols {
+        symbol.is_validator = local_validators.contains(&symbol.name)
+            || context
+                .import_validators
+                .is_some_and(|validators| validators.contains_key(&symbol.name));
     }
 
     DocumentAnalysis {

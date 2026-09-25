@@ -3100,12 +3100,28 @@ fn parses_validator_function_keyword_and_preserves_identifier_prefixes() {
 }
 
 #[test]
+fn parses_validator_const_arrow_declaration() {
+    let program = parse(
+        r#"type Validator = { isValid: true } | { isValid: false; message: string }; validator const rule = (value: string, constraint: string): Validator => { if (!value.startsWith(constraint)) { return { isValid: false, message: "Value has the wrong prefix" }; } return { isValid: true }; };"#,
+    );
+    assert!(matches!(
+        &program.items[1],
+        Item::FnDecl {
+            name,
+            is_validator: true,
+            params,
+            ..
+        } if name == "rule" && params.len() == 2
+    ));
+}
+
+#[test]
 fn rejects_validator_modifier_without_function_declaration() {
     let tokens = crate::lexer::lex("validator const rule = true;").unwrap();
     let error = Parser::new(tokens).parse_program().unwrap_err();
     assert!(error
         .message
-        .contains("validator` must be followed by a named `function"));
+        .contains("validator const` must be initialized with a synchronous arrow function"));
 }
 
 #[test]

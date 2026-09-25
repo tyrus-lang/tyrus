@@ -506,10 +506,16 @@ impl Printer {
                 body,
                 span,
             } => {
-                let as_arrow = !*is_validator
-                    && (self.config.prefer_arrow_function
-                        || !self.fn_decl_written_as_function_keyword(*span));
+                let written_as_function = self.fn_decl_written_as_function_keyword(*span);
+                let as_arrow = if *is_validator {
+                    !written_as_function
+                } else {
+                    self.config.prefer_arrow_function || !written_as_function
+                };
                 if as_arrow {
+                    if *is_validator {
+                        self.push("validator ");
+                    }
                     if *is_comptime {
                         self.push("comptime ");
                     }
@@ -2030,6 +2036,16 @@ mod tests {
         assert_eq!(
             result,
             "validator function check(value: string): boolean {\n    return true;\n}\n"
+        );
+    }
+
+    #[test]
+    fn preserves_validator_arrow_const_declarations() {
+        let result =
+            fmt("validator const check = (value:string):Validator=>{return {isValid:true};};");
+        assert_eq!(
+            result,
+            "validator const check = (value: string): Validator => {\n    return { isValid: true };\n};\n"
         );
     }
 

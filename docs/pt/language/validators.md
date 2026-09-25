@@ -11,17 +11,17 @@ Validator Decorations são anotações nativas de validação do tyrus. Elas pod
 
 <!-- @include: ../../.fragments/language/validators/example.md -->
 
-Validação em tempo de compilação roda quando o compilador vê um valor literal. Validação em runtime é emitida para valores dinâmicos em parâmetros decorados, literais de objeto e updates de objeto.
+Validators nativos verificam valores literais em tempo de compilação. Validators personalizados executam em runtime sempre que um campo de interface é inicializado, inclusive com um valor literal, e antes de um parâmetro de função decorado entrar no corpo da função. Validators nativos também executam em runtime para valores dinâmicos em parâmetros decorados, literais de objeto e updates de objeto.
 
 ## Validators personalizados
 
-Um validator personalizado é uma `validator function` síncrona, com um parâmetro obrigatório de tipo explícito e resultado `boolean`. Aplique-o a um campo de interface como um validator nativo. Em runtime, `true` aceita o valor e `false` adiciona um `ValidationIssue`; uma mensagem literal no decorator substitui a mensagem padrão `value is invalid`. O próprio valor nunca é incluído na mensagem do issue.
+Um validator personalizado pode ser declarado como `validator function` síncrona ou como `validator const name = (value: T): Validator => ...`. Ele tem um parâmetro obrigatório `value` de tipo explícito e resultado `Validator`. O tipo de resultado é uma união discriminada: `{ isValid: true }` aceita o valor, enquanto `{ isValid: false, message: string }` adiciona um `ValidationIssue` usando a mensagem retornada. Parâmetros de configuração podem vir depois de `value`; os argumentos do decorator os preenchem em ordem, como em `@hasPrefix("user_")`. Validators sem parâmetros de configuração são usados com parênteses vazios, como `@strongPassword()`. O compilador fornece a `value` do campo ou parâmetro decorado; o valor nunca é incluído automaticamente na mensagem do issue. Validators personalizados funcionam em campos de interface e parâmetros de função.
 
 <!-- @include: ../../.fragments/language/validators/custom-example.md -->
 
 ## Mensagens de erro
 
-Todo validator tem uma mensagem de erro padrão. Você pode sobrescrevê-la passando sua própria mensagem string literal como o último argumento aceito por aquele validator.
+Validators nativos permitem sobrescrever a mensagem padrão com uma string literal no último argumento aceito. Um validator personalizado retorna a própria mensagem em `{ isValid: false, message }.
 
 <!-- @include: ../../.fragments/language/validators/error-messages.md -->
 

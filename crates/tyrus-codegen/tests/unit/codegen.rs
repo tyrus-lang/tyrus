@@ -20,20 +20,27 @@ mod string_tests;
 #[test]
 fn emits_custom_validator_calls_for_interface_fields() {
     let source = r#"
-        validator function startsWithUser(value: string): boolean {
-            return value.startsWith("user_");
+        type Validator = { isValid: true } | { isValid: false; message: string };
+
+        validator function startsWithUser(value: string): Validator {
+            if (!value.startsWith("user_")) {
+                return { isValid: false, message: "Username must start with user_" };
+            }
+            return { isValid: true };
         }
 
-        validator function hasNoSpaces(value: string): boolean {
-            return !value.includes(" ");
+        validator function atLeast(value: u32, constraint: u32): Validator {
+            if (value < constraint) {
+                return { isValid: false, message: "Value is below the constraint" };
+            }
+            return { isValid: true };
         }
 
         interface Account {
-            @startsWithUser("username must start with user_")
-            @hasNoSpaces("username cannot contain spaces")
+            @startsWithUser()
             username: string;
-            @hasNoSpaces("display name cannot contain spaces")
-            displayName?: string;
+            @atLeast(5)
+            age: u32;
         }
 
         const getUsername = (): string => "guest user";
@@ -41,21 +48,20 @@ fn emits_custom_validator_calls_for_interface_fields() {
         const main = (): void => {
             try {
                 const username: string = getUsername();
-                const account: Account = { username };
+                const account: Account = { username, age: 4 };
                 print(account.username);
             } catch (error: ValidationError) {
                 print(error.issues.length);
                 print(error.issues[0].target);
                 print(error.issues[0].validator);
                 print(error.issues[0].message);
-                print(error.issues[1].validator);
-                print(error.issues[1].message);
             }
         };
     "#;
     let ir = compile_to_ir(source, "custom-validator-field");
-    assert!(ir.contains("call i1 @startsWithUser"));
-    assert!(ir.contains("call i1 @hasNoSpaces"));
+    assert!(ir.contains("call { i8, ["));
+    assert!(ir.contains("@startsWithUser"));
+    assert!(ir.contains("@atLeast"));
 }
 
 fn compile_error(source: &str) -> String {

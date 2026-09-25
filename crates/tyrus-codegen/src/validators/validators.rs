@@ -230,8 +230,16 @@ impl<'ctx> Codegen<'ctx> {
         let decorators = normalize_decorator_set(decorators);
         for decorator in &decorators {
             if self.user_validator_names.contains(&decorator.name) {
-                let invalid = self.user_validator_invalid_condition(value, &resolved, decorator)?;
-                self.emit_validator_failure_if(invalid, decorator, target);
+                let (invalid, result, result_type) =
+                    self.user_validator_result(value, &resolved, decorator)?;
+                self.emit_user_validator_failure_if(
+                    invalid,
+                    result,
+                    &result_type,
+                    decorator,
+                    target,
+                    false,
+                )?;
                 continue;
             }
             self.emit_membership_validator_check(value, &resolved, decorator, target)?;
@@ -313,8 +321,16 @@ impl<'ctx> Codegen<'ctx> {
         let decorators = normalize_decorator_set(decorators);
         for decorator in &decorators {
             if self.user_validator_names.contains(&decorator.name) {
-                let invalid = self.user_validator_invalid_condition(value, &resolved, decorator)?;
-                self.emit_issue_and_return_false_if(invalid, decorator, target);
+                let (invalid, result, result_type) =
+                    self.user_validator_result(value, &resolved, decorator)?;
+                self.emit_user_validator_failure_if(
+                    invalid,
+                    result,
+                    &result_type,
+                    decorator,
+                    target,
+                    true,
+                )?;
                 continue;
             }
             if let Some(invalid) =
@@ -407,19 +423,19 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    fn user_validator_invalid_condition(
+    fn user_validator_result(
         &mut self,
         value: BasicValueEnum<'ctx>,
         source_type: &Type,
         decorator: &ValidatorDecorator,
-    ) -> Result<IntValue<'ctx>, String> {
+    ) -> Result<(IntValue<'ctx>, PointerValue<'ctx>, Type), String> {
         let function = self.fns.get(&decorator.name).copied().ok_or_else(|| {
             format!(
                 "internal: custom validator `{}` was not declared",
                 decorator.name
             )
         })?;
-        let (params, ret) = self
+        let (parameter_types, return_type) = self
             .fn_signatures
             .get(&decorator.name)
             .cloned()
@@ -429,27 +445,42 @@ impl<'ctx> Codegen<'ctx> {
                     decorator.name
                 )
             })?;
-        let Some(parameter_type) = params.first() else {
+        let Some(value_parameter) = parameter_types.first() else {
             return Err(format!(
-                "internal: custom validator `{}` has no parameter",
+                "internal: custom validator `{}` has no value parameter",
                 decorator.name
             ));
         };
-        if !matches!(transparent_codegen_type(&ret), Type::Bool) {
+        if decorator.args.len() + 1 != parameter_types.len() {
             return Err(format!(
-                "internal: custom validator `{}` does not return boolean",
-                decorator.name
+                "internal: custom validator `{}` received {} configuration argument(s), expected {}",
+                decorator.name,
+                decorator.args.len(),
+                parameter_types.len().saturating_sub(1)
             ));
         }
-        let argument = self.coerce_value_with_source(
+        let value_argument = self.coerce_value_with_source(
             &Expr::synthetic(ExprKind::Null),
             value,
             Some(source_type),
-            parameter_type,
+            value_parameter,
         )?;
+        let mut arguments = Vec::with_capacity(parameter_types.len());
+        arguments.push(value_argument.into());
+        for (argument, parameter_type) in decorator.args.iter().zip(parameter_types.iter().skip(1))
+        {
+            arguments.push(self.emit_expr_as(argument, parameter_type)?.into());
+        }
+        let return_type = self.resolve_type(&return_type);
+        let Type::Union(variants) = transparent_codegen_type(&return_type) else {
+            return Err(format!(
+                "internal: custom validator `{}` does not return a Validator union",
+                decorator.name
+            ));
+        };
         let result = self
             .builder
-            .build_call(function, &[argument.into()], "validator.custom.result")
+            .build_call(function, &arguments, "validator.custom.result")
             .map_err(|error| error.to_string())?
             .try_as_basic_value()
             .basic()
@@ -458,17 +489,162 @@ impl<'ctx> Codegen<'ctx> {
                     "internal: custom validator `{}` returned no value",
                     decorator.name
                 )
-            })?
+            })?;
+        let result_ptr =
+            self.entry_alloca(self.llvm_type(&return_type), "validator.custom.storage")?;
+        self.builder
+            .build_store(result_ptr, result)
+            .map_err(|error| error.to_string())?;
+        let is_valid = self
+            .emit_union_common_field(variants, result_ptr, "isValid")?
             .into_int_value();
-        Ok(self
+        let invalid = self
             .builder
             .build_int_compare(
                 IntPredicate::EQ,
-                result,
-                result.get_type().const_zero(),
+                is_valid,
+                is_valid.get_type().const_zero(),
                 "validator.custom.invalid",
             )
-            .unwrap())
+            .map_err(|error| error.to_string())?;
+        Ok((invalid, result_ptr, return_type))
+    }
+
+    fn emit_user_validator_failure_if(
+        &mut self,
+        invalid: IntValue<'ctx>,
+        result: PointerValue<'ctx>,
+        result_type: &Type,
+        decorator: &ValidatorDecorator,
+        target: &str,
+        return_false: bool,
+    ) -> Result<(), String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: custom validator emitted outside a function")?;
+        let failed = self
+            .context
+            .append_basic_block(function, "validator.custom.failed");
+        let passed = self
+            .context
+            .append_basic_block(function, "validator.custom.passed");
+        self.builder
+            .build_conditional_branch(invalid, failed, passed)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(failed);
+        let detail = self.validator_result_message(result, result_type)?;
+        let validator = validator_display(decorator);
+        let target = self.validation_target(target);
+        let target_value = self
+            .const_string_abi(&target, "validation.target")
+            .into_struct_value();
+        let validator_value = self
+            .const_string_abi(&validator, "validation.validator")
+            .into_struct_value();
+        if self.env_validation_mode {
+            let format = self.declare_libc_fn(
+                "tyrus_validation_format_issue",
+                &[
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                ],
+                Some(self.string_abi_type()),
+            );
+            let message = self
+                .builder
+                .build_call(
+                    format,
+                    &[target_value.into(), validator_value.into(), detail.into()],
+                    "validation.message",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: validation formatter returned no message")?
+                .into_struct_value();
+            let panic =
+                self.declare_libc_fn("tyrus_panic_validation", &[self.string_abi_type()], None);
+            self.builder
+                .build_call(panic, &[message.into()], "")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_unreachable()
+                .map_err(|error| error.to_string())?;
+        } else {
+            let add = self.declare_libc_fn(
+                "tyrus_validation_issue_add",
+                &[
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                ],
+                None,
+            );
+            self.builder
+                .build_call(
+                    add,
+                    &[target_value.into(), validator_value.into(), detail.into()],
+                    "",
+                )
+                .map_err(|error| error.to_string())?;
+            if return_false {
+                self.builder
+                    .build_return(Some(&self.context.bool_type().const_zero()))
+                    .map_err(|error| error.to_string())?;
+            } else {
+                self.builder
+                    .build_unconditional_branch(passed)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        self.builder.position_at_end(passed);
+        Ok(())
+    }
+
+    fn validator_result_message(
+        &mut self,
+        result: PointerValue<'ctx>,
+        result_type: &Type,
+    ) -> Result<StructValue<'ctx>, String> {
+        let Type::Union(variants) = transparent_codegen_type(result_type) else {
+            return Err("internal: Validator result is not a union".to_string());
+        };
+        let (invalid_variant, message_index) = variants
+            .iter()
+            .find_map(|variant| {
+                let Type::Object(fields) = variant else {
+                    return None;
+                };
+                let is_invalid = fields.iter().any(|field| {
+                    field.name == "isValid"
+                        && matches!(
+                            &field.ty,
+                            Type::Lit(value) if matches!(value.kind(), ExprKind::BoolLit(false))
+                        )
+                });
+                let message_index = fields.iter().position(|field| field.name == "message");
+                if is_invalid {
+                    message_index.map(|index| (variant, index))
+                } else {
+                    None
+                }
+            })
+            .ok_or("internal: Validator union has no invalid message variant")?;
+        let payload = self
+            .load_union_payload(
+                variants,
+                result,
+                invalid_variant,
+                "validator.custom.message.object",
+            )?
+            .into_struct_value();
+        self.builder
+            .build_extract_value(payload, message_index as u32, "validator.custom.message")
+            .map_err(|error| error.to_string())
+            .map(BasicValueEnum::into_struct_value)
     }
 
     fn custom_validator_message(decorator: &ValidatorDecorator) -> String {

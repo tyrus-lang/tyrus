@@ -11,17 +11,17 @@ Validator Decorations are native validation annotations for tyrus. They can be a
 
 <!-- @include: ../.fragments/language/validators/example.md -->
 
-Compile-time validation runs when the compiler sees a literal value. Runtime validation is emitted for dynamic values in decorated parameters, object literals and object updates.
+Built-in validators check literal values at compile time. Custom validators run at runtime whenever an interface field is initialized, including from a literal value, and before a decorated function parameter enters its function body. Built-in validators also run at runtime for dynamic values in decorated parameters, object literals and object updates.
 
 ## Custom Validators
 
-A custom validator is a synchronous `validator function` with one required, explicitly typed parameter and a `boolean` result. Apply it to an interface field like a built-in validator. At runtime, `true` accepts the value and `false` adds a `ValidationIssue`; a literal message on the decorator replaces the default `value is invalid` message. The value itself is never included in the issue message.
+A custom validator can be declared as a synchronous `validator function` or as `validator const name = (value: T): Validator => ...`. It has a required, explicitly typed `value` parameter and a `Validator` result. The result type is a discriminated union: `{ isValid: true }` accepts the value, while `{ isValid: false, message: string }` adds a `ValidationIssue` using the returned message. Configuration parameters may follow `value`; decorator arguments fill them in order, as in `@hasPrefix("user_")`. Validators without configuration parameters are used with empty parentheses, as in `@strongPassword()`. The compiler supplies the decorated field or parameter value to `value`; the value is never included automatically in the issue message. Custom validators work on interface fields and function parameters.
 
 <!-- @include: ../.fragments/language/validators/custom-example.md -->
 
 ## Error Messages
 
-Every validator has a default error message. You can override it by passing your own string literal message as the last argument accepted by that validator.
+Built-in validators let you override their default message with a string literal as the last argument they accept. A custom validator instead returns its own message in `{ isValid: false, message }`.
 
 <!-- @include: ../.fragments/language/validators/error-messages.md -->
 

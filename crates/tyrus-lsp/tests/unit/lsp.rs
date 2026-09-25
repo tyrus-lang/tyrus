@@ -2743,6 +2743,22 @@ fn symbol_occurrence_ranges_includes_declaration_and_references() {
 }
 
 #[test]
+fn custom_validator_references_include_the_decorator_occurrence() {
+    let source = "type Validator = { isValid: true } | { isValid: false; message: string };\nvalidator const noSpaces = (value: string): Validator => { return { isValid: true }; };\ninterface User { @noSpaces() name: string; }\n";
+    let analysis = analyze(source);
+    let declaration = source.find("noSpaces").unwrap();
+    let symbol = analysis
+        .symbol_at(declaration)
+        .expect("validator declaration symbol");
+    let ranges = crate::positions::symbol_occurrence_ranges(&analysis, symbol);
+    let expected: Vec<_> = source
+        .match_indices("noSpaces")
+        .map(|(index, _)| index..index + "noSpaces".len())
+        .collect();
+    assert_eq!(ranges, expected, "declaration + decorator reference");
+}
+
+#[test]
 fn signature_active_parameter_tracks_the_cursor() {
     let source = "const run = (): void => { greet(x, y); };\n";
     let analysis = analyze(source);

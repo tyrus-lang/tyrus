@@ -180,7 +180,9 @@ const answer = (value: i32): i32 => value + 1;"#;
 pub(super) fn validator_completion_offers_decorators_after_at_sign() {
     let source = "interface UserInput {\n    @em\n    email: string;\n}\n";
     let offset = source.find("@em").unwrap() + "@em".len();
-    let items = validator_completion_items(source, offset).expect("validator completions");
+    let analysis = analyze(source);
+    let items =
+        validator_completion_items(source, offset, &analysis).expect("validator completions");
     let email = items
         .iter()
         .find(|item| item.label == "email")
@@ -191,6 +193,24 @@ pub(super) fn validator_completion_offers_decorators_after_at_sign() {
         .detail
         .as_deref()
         .is_some_and(|detail| detail.starts_with("@email(")));
+}
+
+#[test]
+pub(super) fn custom_validator_completion_uses_core_symbols_and_configuration_parameters() {
+    let source = "type Validator = { isValid: true } | { isValid: false; message: string };\nvalidator const isPublic = (value: string, constraint: string): Validator => { return { isValid: true }; };\ninterface Account { @isPu username: string; }\n";
+    let offset = source.find("@isPu").unwrap() + "@isPu".len();
+    let analysis = analyze(source);
+    let items = validator_completion_items(source, offset, &analysis)
+        .expect("custom validator completions");
+    let item = items
+        .iter()
+        .find(|item| item.label == "isPublic")
+        .expect("custom validator completion");
+    assert_eq!(item.insert_text.as_deref(), Some("isPublic(${1})"));
+    assert_eq!(
+        item.detail.as_deref(),
+        Some("validator function isPublic(value: string, constraint: string): Validator")
+    );
 }
 
 #[test]

@@ -11,17 +11,17 @@ Validator Decorations son anotaciones nativas de validación de tyrus. Pueden ad
 
 <!-- @include: ../../.fragments/language/validators/example.md -->
 
-La validación en tiempo de compilación corre cuando el compilador ve un valor literal. La validación en runtime se emite para valores dinámicos en parámetros decorados, literales de objeto y updates de objeto.
+Los validators integrados verifican valores literales en tiempo de compilación. Los validators personalizados se ejecutan en runtime cada vez que se inicializa un campo de interface, incluso con un valor literal, y antes de que un parámetro de función decorado entre en el cuerpo de la función. Los validators integrados también se ejecutan en runtime para valores dinámicos en parámetros decorados, literales de objeto y updates de objeto.
 
 ## Validators personalizados
 
-Un validator personalizado es una `validator function` síncrona, con un parámetro obligatorio de tipo explícito y resultado `boolean`. Aplíquelo a un campo de interfaz como un validator integrado. En runtime, `true` acepta el valor y `false` agrega un `ValidationIssue`; un mensaje literal en el decorator sustituye el mensaje predeterminado `value is invalid`. El valor en sí nunca se incluye en el mensaje del issue.
+Un validator personalizado puede declararse como `validator function` síncrona o como `validator const name = (value: T): Validator => ...`. Tiene un parámetro obligatorio `value` de tipo explícito y resultado `Validator`. El tipo de resultado es una unión discriminada: `{ isValid: true }` acepta el valor, mientras que `{ isValid: false, message: string }` agrega un `ValidationIssue` con el mensaje devuelto. Puede haber parámetros de configuración después de `value`; los argumentos del decorator los completan en orden, como en `@hasPrefix("user_")`. Los validators sin parámetros de configuración se usan con paréntesis vacíos, como `@strongPassword()`. El compilador proporciona a `value` el valor del campo o parámetro decorado; el valor nunca se incluye automáticamente en el mensaje del issue. Los validators personalizados funcionan en campos de interface y parámetros de función.
 
 <!-- @include: ../../.fragments/language/validators/custom-example.md -->
 
 ## Mensajes de error
 
-Todo validator tiene un mensaje de error default. Puedes sobrescribirlo pasando tu propio mensaje string literal como el último argumento aceptado por ese validator.
+Los validators integrados permiten reemplazar el mensaje predeterminado con un literal string como último argumento aceptado. Un validator personalizado devuelve su propio mensaje en `{ isValid: false, message }.`
 
 <!-- @include: ../../.fragments/language/validators/error-messages.md -->
 

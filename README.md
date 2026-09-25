@@ -2332,12 +2332,12 @@ const visits = byId.getOrInsert(8, "new");
 
 Validator Decorations are native validation annotations for tyrus. They can be attached to `interface` fields, object type fields, and function parameters. The compiler parses them as first-class metadata and checks that each validator exists, is used on a compatible type, and receives literal arguments of the expected kind.
 
-User-defined validators can be declared with `validator function name(value: T): boolean` and applied to `interface` fields. They receive the field value, run synchronously, and may use one literal message on the decorator. A `false` result adds a `ValidationIssue` and validation continues with the next rule. Custom validators are currently limited to interface fields; they do not run on decorated function parameters.
+User-defined validators can be declared with `validator function name(value: T): Validator` or `validator const name = (value: T): Validator => ...` and applied to `interface` fields and function parameters. They receive the decorated value, run synchronously, and return `{ isValid: true }` or `{ isValid: false, message: string }`. Configuration parameters may follow `value`; decorator arguments fill them in order, as in `@hasPrefix("user_")`. The returned message is stored in the `ValidationIssue`, and validation continues with the next rule.
 
 Validation runs in two places:
 
-- **Compile time:** when the compiler can see a literal value, such as a typed object literal or a literal argument passed to a decorated function parameter, it validates the value during semantic analysis and emits `error[E3165]` on the offending literal.
-- **Runtime:** when the value is dynamic, codegen emits checks for decorated parameters, object literals, and object updates. A failed check throws a `ValidationError`, so the enclosing function must either catch it or declare `throws ValidationError`.
+- **Compile time:** built-in validators check literal values during semantic analysis and emit `error[E3165]` on the offending literal.
+- **Runtime:** custom validators run when an interface field is initialized, including from a literal value, and before a decorated function parameter enters its function body. Built-in validators also run at runtime for dynamic values in decorated parameters, object literals, and object updates. A failed runtime check throws `ValidationError`, so the enclosing function must either catch it or declare `throws ValidationError`.
 
 A validator on an optional target applies to the value it carries, so it runs only when the value is present. An absent optional passes every validator except `@required`/`@notNull`, which test presence itself.
 

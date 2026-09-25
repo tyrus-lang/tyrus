@@ -74,6 +74,27 @@ pub unsafe extern "C" fn tyrus_validation_error_describe(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_validation_format_issue(
+    target: TyrusString,
+    validator: TyrusString,
+    message: TyrusString,
+) -> TyrusString {
+    let text = |value: &TyrusString, fallback: &str| {
+        if value.is_null() {
+            fallback.to_string()
+        } else {
+            unsafe { value.as_str().to_string() }
+        }
+    };
+    let validator = text(&validator, "validator");
+    let target = text(&target, "value");
+    let message = text(&message, "value is invalid");
+    let formatted =
+        format!("tyrus validation error: `{validator}` failed for `{target}`: {message}");
+    crate::strings::alloc_string(&formatted)
+}
+
+#[no_mangle]
 pub extern "C" fn tyrus_validation_issues_begin() {
     VALIDATION_ISSUES.with(|issues| issues.borrow_mut().clear());
 }
@@ -132,7 +153,15 @@ pub unsafe extern "C" fn tyrus_validation_issues_free(
     if issues.is_null() || count == 0 {
         return;
     }
-    drop(Box::from_raw(ptr::slice_from_raw_parts_mut(issues, count)));
+    let mut values = Box::from_raw(ptr::slice_from_raw_parts_mut(issues, count));
+    for issue in values.iter_mut() {
+        unsafe {
+            std::mem::replace(&mut issue.target, TyrusString::null()).release();
+            std::mem::replace(&mut issue.validator, TyrusString::null()).release();
+            std::mem::replace(&mut issue.message, TyrusString::null()).release();
+        }
+    }
+    drop(values);
 }
 
 #[no_mangle]

@@ -3218,50 +3218,72 @@ fn a_function_type_that_declares_throws_requires_handling_its_call() {
 
 #[test]
 fn checks_custom_validator_signatures_and_applications() {
-    assert_eq!(
-        diagnostics(
-            r#"
-            validator function usernameWithoutSpaces(value: string): boolean {
-                return !value.includes(" ");
+    let valid = r#"
+        type Validator = { isValid: true } | { isValid: false; message: string };
+        validator function usernameWithoutSpaces(value: string): Validator {
+            if (value.includes(" ")) {
+                return { isValid: false, message: "Username cannot contain spaces" };
             }
-            interface Account {
-                @usernameWithoutSpaces("Username cannot contain spaces")
-                username: string;
+            return { isValid: true };
+        }
+        validator function min(value: u32, constraint: u32): Validator {
+            if (value < constraint) {
+                return { isValid: false, message: "Value is below the constraint" };
             }
-            "#,
-        ),
-        Vec::<CheckDiagnostic>::new()
-    );
+            return { isValid: true };
+        }
+        validator const startsWith = (value: string, constraint: string): Validator => {
+            if (!value.startsWith(constraint)) {
+                return { isValid: false, message: "Value has the wrong prefix" };
+            }
+            return { isValid: true };
+        };
+        interface Account {
+            @usernameWithoutSpaces()
+            username: string;
+            @min(5)
+            age: u32;
+            @startsWith("user_")
+            handle: string;
+        }
+        function register(@usernameWithoutSpaces() value: string): void {}
+        const registerArrow = (@startsWith("user_") value: string): void => {};
+    "#;
+    assert_eq!(diagnostics(valid), Vec::<CheckDiagnostic>::new());
     assert_error(
-        "validator function invalid(): boolean { return true; }",
+        "type Validator = { isValid: true } | { isValid: false; message: string }; validator function invalid(): Validator { return { isValid: true }; }",
         "E3168",
     );
     assert_error(
-        "validator function invalid(value): boolean { return true; }",
+        "type Validator = { isValid: true } | { isValid: false; message: string }; validator function invalid(value): Validator { return { isValid: true }; }",
         "E3168",
     );
     assert_error(
-        "validator function invalid(value: string): string { return value; }",
+        "validator function invalid(value: string): boolean { return true; }",
         "E3168",
     );
     assert_error(
-        "validator function invalid<T>(value: T): boolean { return true; }",
+        "type Validator = { isValid: true } | { isValid: false; message: string }; validator function invalid(value: string, constraint): Validator { return { isValid: true }; }",
         "E3168",
     );
     assert_error(
-        "validator function username(value: string): boolean { return true; } interface Account { @username username: i32; }",
+        "type Validator = { isValid: true } | { isValid: false; message: string }; validator function username(value: string): Validator { return { isValid: true }; } interface Account { @username username: i32; }",
         "E3169",
     );
     assert_error(
-        "validator function username(value: string): boolean { return true; } interface Account { @username(1) username: string; }",
+        "type Validator = { isValid: true } | { isValid: false; message: string }; validator function min(value: u32, constraint: u32): Validator { return { isValid: true }; } interface Account { @min(\"five\") age: u32; }",
+        "E3169",
+    );
+    assert_error(
+        "type Validator = { isValid: true } | { isValid: false; message: string }; validator function min(value: u32, constraint: u32): Validator { return { isValid: true }; } interface Account { @min(5, 6) age: u32; }",
         "E3169",
     );
     assert_error(
         "function ordinary(value: string): boolean { return true; } interface Account { @ordinary username: string; }",
         "E3160",
     );
-    assert_error(
-        "validator function username(value: string): boolean { return true; } function register(@username value: string): void {}",
-        "E3169",
+    assert_eq!(
+        diagnostics("type Validator = { isValid: true } | { isValid: false; message: string }; validator function username(value: string): Validator { return { isValid: true }; } function register(@username() value: string): void {}"),
+        Vec::<CheckDiagnostic>::new()
     );
 }

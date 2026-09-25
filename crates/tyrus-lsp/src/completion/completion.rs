@@ -1,5 +1,6 @@
 use super::*;
-use tyrus_core::ast::{Expr, ExprKind, ParamPattern, ValidatorDecorator};
+use tyrus_core::analysis::Symbol;
+use tyrus_core::ast::{Expr, ExprKind, ParamPattern, Type, ValidatorDecorator};
 use tyrus_core::collections::HashMap;
 use tyrus_core::collections::HashSet;
 use tyrus_core::doc_comments::{
@@ -2251,14 +2252,86 @@ pub(super) fn global_builtin_completion_items() -> Vec<CompletionItem> {
 pub(super) fn validator_completion_items(
     source: &str,
     offset: usize,
+    analysis: &tyrus_core::analysis::DocumentAnalysis,
 ) -> Option<Vec<CompletionItem>> {
-    validator_completion_prefix(source, offset)?;
-    Some(
-        validator_infos()
-            .into_iter()
-            .map(validator_completion_item)
-            .collect(),
-    )
+    let prefix = validator_completion_prefix(source, offset)?;
+    let mut items = validator_infos()
+        .into_iter()
+        .map(validator_completion_item)
+        .collect::<Vec<_>>();
+    items.extend(
+        analysis
+            .symbols
+            .iter()
+            .filter(|symbol| symbol.is_validator && symbol.name.starts_with(prefix))
+            .map(user_validator_completion_item),
+    );
+    Some(items)
+}
+
+fn user_validator_completion_item(symbol: &Symbol) -> CompletionItem {
+    let parameter_types = match symbol.semantic_type.as_ref() {
+        Some(Type::Function { params, .. }) => params.iter().skip(1).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let config_parameters = if symbol.parameters.len() > 1 {
+        symbol
+            .parameters
+            .iter()
+            .skip(1)
+            .map(|param| {
+                let name = match &param.pattern {
+                    ParamPattern::Name(name) => name.as_str(),
+                    ParamPattern::Array(_) => "constraint",
+                    ParamPattern::Object(_) => "constraint",
+                };
+                format!("{name}: {}", param.ty)
+            })
+            .collect::<Vec<_>>()
+    } else {
+        parameter_types
+            .iter()
+            .enumerate()
+            .map(|(index, ty)| format!("constraint{}: {ty}", index + 1))
+            .collect()
+    };
+    let mut signature_parameters = vec![format!(
+        "value: {}",
+        parameter_types
+            .first()
+            .map_or("unknown".to_string(), |ty| ty.to_string())
+    )];
+    signature_parameters.extend(config_parameters.iter().cloned());
+    let signature = format!(
+        "validator function {}({}): Validator",
+        symbol.name,
+        signature_parameters.join(", ")
+    );
+    let insert_text = if config_parameters.is_empty() {
+        format!("{}()", symbol.name)
+    } else {
+        format!(
+            "{}({})",
+            symbol.name,
+            (1..=config_parameters.len())
+                .map(|index| format!("${{{index}}}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    CompletionItem {
+        label: symbol.name.clone(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some(signature),
+        documentation: Some(Documentation::MarkupContent(MarkupContent {
+            kind: MarkupKind::Markdown,
+            value: "Custom validator. It receives the decorated value first and returns `Validator`; configuration arguments are passed in decorator order.".to_string(),
+        })),
+        insert_text: Some(insert_text),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some(format!("0_validator_{}", symbol.name)),
+        ..CompletionItem::default()
+    }
 }
 
 const ENV_TYPE_COMPLETIONS: &[&str] = &[
