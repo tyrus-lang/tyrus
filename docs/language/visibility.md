@@ -27,6 +27,16 @@ Importing it is an error: as far as any other file is concerned, the name does n
 <!-- @include: ../.fragments/language/visibility/file-private-error.md -->
 :::
 
+## Visibility controls the import, not the call
+
+Visibility decides which files may *name* a declaration. It says nothing about which declarations may *use* it. A public function is free to call a private helper in its own file, and importing that function works even though the helper is unreachable from the importer.
+
+<!-- @include: ../.fragments/language/visibility/call-through.md -->
+
+`sign` is public, so `src/http/handler.tyr` may import it. `salt` is private to `src/auth/token.tyr`, so the same file may not import it, and does not need to: the call to `salt` lives inside `token.tyr`, where the name is in scope. The same holds one level up, with `export protect salt` instead of a private `salt`: a public `sign` may still call it, and a file outside the folder may still import `sign`.
+
+This is what makes the levels useful. A component publishes the small surface it wants callers to see and keeps the machinery behind it at whatever level fits, without having to widen the machinery to match the surface.
+
 ## `export`: public in the project
 
 `export` publishes a name to every file in the project, whatever folder it sits in.

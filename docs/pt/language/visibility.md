@@ -27,6 +27,16 @@ Importá-lo é erro: para qualquer outro arquivo, o nome não existe.
 <!-- @include: ../../.fragments/language/visibility/file-private-error.md -->
 :::
 
+## Visibilidade controla o import, não a chamada
+
+Visibilidade decide quais arquivos podem *nomear* uma declaração. Ela não diz nada sobre quais declarações podem *usá-la*. Uma função pública é livre para chamar um helper privado do próprio arquivo, e importar essa função funciona mesmo que o helper seja inalcançável para o importador.
+
+<!-- @include: ../../.fragments/language/visibility/call-through.md -->
+
+`sign` é público, então `src/http/handler.tyr` pode importá-lo. `salt` é privado a `src/auth/token.tyr`, então o mesmo arquivo não pode importá-lo, e nem precisa: a chamada a `salt` vive dentro de `token.tyr`, onde o nome está em escopo. O mesmo vale um nível acima, com `export protect salt` em vez de um `salt` privado: um `sign` público ainda pode chamá-lo, e um arquivo fora da pasta ainda pode importar `sign`.
+
+É isso que torna os níveis úteis. Um componente publica a superfície pequena que quer que os chamadores vejam e mantém a maquinaria por trás dela no nível que couber, sem ter de alargar a maquinaria para acompanhar a superfície.
+
 ## `export`: público no projeto
 
 `export` publica um nome para todos os arquivos do projeto, esteja ele em qualquer pasta.
