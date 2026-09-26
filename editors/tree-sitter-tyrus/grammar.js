@@ -161,6 +161,7 @@ module.exports = grammar({
     variable_declaration: $ =>
       seq(
         optional('readonly'),
+        optional('validator'),
         choice('const', 'let'),
         field('name', choice($.identifier, $.array_pattern, $.object_pattern)),
         optional(seq(':', field('type', $._type))),
@@ -343,11 +344,13 @@ module.exports = grammar({
         field('pattern', choice(seq('(', $._match_pattern, ')'), $._match_pattern)),
         optional(seq('if', '(', field('guard', $._expression), ')')),
         '=>',
-        field('body', choice($.block, seq($._expression, optional(',')))),
+        field('body', choice($.block, seq($._expression, optional(choice(',', ';'))))),
       ),
 
     _match_pattern: $ =>
       choice(
+        $.match_call_pattern,
+        $.match_path_pattern,
         $.match_range_pattern,
         $.identifier,
         $.number,
@@ -363,6 +366,20 @@ module.exports = grammar({
     match_range_pattern: $ =>
       seq(optional($.number), choice('..', '..='), optional($.number)),
 
+    // Destructures a payload: `Ok(value)`, `Err(error)` and the qualified form
+    // `Shape.Circle(radius)`. The path is spelled out instead of reusing
+    // `member_expression`, to keep pattern position free of expression rules.
+    match_call_pattern: $ =>
+      seq(
+        field('path', seq($.identifier, optional(seq('.', $.identifier)))),
+        '(',
+        commaSep($._match_pattern),
+        optional(','),
+        ')',
+      ),
+
+    match_path_pattern: $ => seq($.identifier, '.', $.identifier),
+
     match_object_pattern: $ => seq('{', commaSep($._match_object_field), optional(','), '}'),
 
     _match_object_field: $ =>
@@ -371,7 +388,10 @@ module.exports = grammar({
         field('binding', $.identifier),
       ),
 
-    match_array_pattern: $ => seq('[', commaSep($._match_pattern), optional(','), ']'),
+    match_array_pattern: $ =>
+      seq('[', commaSep(choice($._match_pattern, $.match_rest_pattern)), optional(','), ']'),
+
+    match_rest_pattern: $ => seq('...', field('name', $.identifier)),
 
     return_statement: $ => prec.right(seq('return', optional($._expression), optional(';'))),
     break_statement: $ => prec.right(seq('break', optional(field('value', $._expression)), optional(';'))),
@@ -382,7 +402,7 @@ module.exports = grammar({
       seq(
         'try',
         field('body', $.block),
-        optional(seq('catch', '(', $.identifier, optional(seq(':', $._type)), ')', $.block)),
+        repeat(seq('catch', '(', $.identifier, optional(seq(':', $._type)), ')', $.block)),
         optional(seq('finally', $.block)),
       ),
 
@@ -402,6 +422,9 @@ module.exports = grammar({
         $.readonly_type,
         $.generic_type,
         $.array_type,
+        $.sized_array_type,
+        $.keyof_type,
+        $.conditional_type,
         $.tuple_type,
         $.object_type,
         $.function_type,
@@ -427,6 +450,22 @@ module.exports = grammar({
     readonly_type: $ => prec(2, seq('readonly', $._type)),
     optional_type: $ => prec(3, seq($._type, '?')),
     array_type: $ => prec(4, seq($._type, '[', ']')),
+    sized_array_type: $ =>
+      seq('[', field('element', $._type), ';', field('length', $._expression), ']'),
+    keyof_type: $ => prec.right(3, seq('keyof', $._type)),
+    conditional_type: $ =>
+      prec.right(
+        1,
+        seq(
+          field('check', $._type),
+          'extends',
+          field('bound', $._type),
+          '?',
+          field('consequence', $._type),
+          ':',
+          field('alternative', $._type),
+        ),
+      ),
     generic_type: $ => prec(5, seq(field('name', $.type_identifier), $.type_arguments)),
     type_arguments: $ => seq('<', commaSep($._type), '>'),
     tuple_type: $ => seq('[', commaSep($._type), optional(','), ']'),
@@ -443,7 +482,14 @@ module.exports = grammar({
     intersection_type: $ => prec.right(1, seq($._type, repeat1(seq('&', $._type)))),
 
     function_type: $ =>
-      prec.right(seq($._function_type_parameters, '=>', $._type)),
+      prec.right(
+        seq(
+          $._function_type_parameters,
+          '=>',
+          $._type,
+          optional(seq('throws', field('throws', $._type))),
+        ),
+      ),
 
     _function_type_parameters: $ => seq('(', commaSep($._function_type_parameter), optional(','), ')'),
 
@@ -520,6 +566,7 @@ module.exports = grammar({
         $.null,
         $.none,
         $.array_literal,
+        $.repeated_array_literal,
         $.object,
         $.enum_struct_variant_expression,
         $.call_expression,
@@ -718,6 +765,8 @@ module.exports = grammar({
       ),
 
     array_literal: $ => seq('[', commaSep(choice($._expression, $.spread_element)), optional(','), ']'),
+    repeated_array_literal: $ =>
+      seq('[', field('value', $._expression), ';', field('length', $._expression), ']'),
 
     object: $ =>
       seq('{', commaSep(choice($.pair, $.spread_element, $.identifier)), optional(','), '}'),
