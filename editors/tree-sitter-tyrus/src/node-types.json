@@ -60,6 +60,10 @@
         "named": true
       },
       {
+        "type": "try_expression",
+        "named": true
+      },
+      {
         "type": "unary_expression",
         "named": true
       },
@@ -2513,6 +2517,25 @@
     }
   },
   {
+    "type": "onfail_clause",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "_expression",
+          "named": true
+        },
+        {
+          "type": "block",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "optional_type",
     "named": true,
     "fields": {},
@@ -2970,6 +2993,21 @@
     "fields": {}
   },
   {
+    "type": "try_expression",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "try_statement",
     "named": true,
     "fields": {
@@ -3238,6 +3276,16 @@
           },
           {
             "type": "object_pattern",
+            "named": true
+          }
+        ]
+      },
+      "onfail": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "onfail_clause",
             "named": true
           }
         ]
@@ -3693,6 +3741,10 @@
   },
   {
     "type": "of",
+    "named": false
+  },
+  {
+    "type": "onfail",
     "named": false
   },
   {

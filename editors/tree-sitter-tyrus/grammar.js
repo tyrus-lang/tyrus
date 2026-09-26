@@ -47,6 +47,8 @@ module.exports = grammar({
     [$.object, $.primary_expression],
     [$.behavior_interface_body, $.object_type],
     [$.parenthesized_type, $._function_type_parameter],
+    [$.try_expression, $.ternary_expression, $.binary_expression],
+    [$.try_expression, $.ternary_expression, $.assignment_expression],
   ],
 
   supertypes: $ => [$._statement, $._expression, $._type, $.primary_expression],
@@ -165,9 +167,15 @@ module.exports = grammar({
         choice('const', 'let'),
         field('name', choice($.identifier, $.array_pattern, $.object_pattern)),
         optional(seq(':', field('type', $._type))),
-        optional(seq('=', field('value', $._expression))),
+        optional(
+          seq('=', field('value', $._expression), optional(field('onfail', $.onfail_clause))),
+        ),
         optional(';'),
       ),
+
+    // Handles a failing initializer in place, the same place the compiler accepts
+    // it: after the value of a declaration, with a block or a fallback expression.
+    onfail_clause: $ => seq('onfail', choice($.block, $._expression)),
 
     comptime_arrow_declaration: $ =>
       seq(
@@ -545,6 +553,7 @@ module.exports = grammar({
         $.comptime_expression,
         $.loop_expression,
         $.unary_postfix_expression,
+        $.try_expression,
         $.primary_expression,
       ),
 
@@ -672,6 +681,8 @@ module.exports = grammar({
 
     unary_postfix_expression: $ =>
       prec.left(PREC.postfix, seq($._expression, field('operator', choice('++', '--', '!')))),
+
+    try_expression: $ => seq($._expression, '?'),
 
     ternary_expression: $ =>
       prec.right(

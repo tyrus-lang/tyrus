@@ -765,6 +765,22 @@
                     "type": "SYMBOL",
                     "name": "_expression"
                   }
+                },
+                {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "FIELD",
+                      "name": "onfail",
+                      "content": {
+                        "type": "SYMBOL",
+                        "name": "onfail_clause"
+                      }
+                    },
+                    {
+                      "type": "BLANK"
+                    }
+                  ]
                 }
               ]
             },
@@ -782,6 +798,28 @@
             },
             {
               "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "onfail_clause": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "onfail"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "block"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "_expression"
             }
           ]
         }
@@ -4242,6 +4280,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "try_expression"
+        },
+        {
+          "type": "SYMBOL",
           "name": "primary_expression"
         }
       ]
@@ -5074,6 +5116,19 @@
           }
         ]
       }
+    },
+    "try_expression": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_expression"
+        },
+        {
+          "type": "STRING",
+          "value": "?"
+        }
+      ]
     },
     "ternary_expression": {
       "type": "PREC_RIGHT",
@@ -6603,6 +6658,16 @@
     [
       "parenthesized_type",
       "_function_type_parameter"
+    ],
+    [
+      "try_expression",
+      "ternary_expression",
+      "binary_expression"
+    ],
+    [
+      "try_expression",
+      "ternary_expression",
+      "assignment_expression"
     ]
   ],
   "precedences": [],
