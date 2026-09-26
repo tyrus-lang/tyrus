@@ -157,6 +157,8 @@ mod async_values;
 mod closures;
 #[path = "conversions/conversions.rs"]
 mod conversions;
+#[path = "db_calls/db_calls.rs"]
+mod db_calls;
 #[path = "field_access/field_access.rs"]
 mod field_access;
 #[path = "fn_calls/fn_calls.rs"]

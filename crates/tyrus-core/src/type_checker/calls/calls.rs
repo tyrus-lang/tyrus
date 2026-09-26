@@ -569,6 +569,13 @@ impl TypeChecker {
                 }
             }
         }
+        if self
+            .import_targets
+            .get(callee)
+            .is_some_and(|target| target == crate::db::EXEC_TARGET)
+        {
+            self.check_db_exec_call(args, span);
+        }
         if let Some(result) =
             self.check_algorithm_constructor_call(callee, &callee_short, type_args, args)
         {
@@ -576,6 +583,67 @@ impl TypeChecker {
         }
         let return_type = self.resolve_type_annotation(&ret);
         ValueType::Known(return_type)
+    }
+
+    fn check_db_exec_call(&mut self, args: &[Expr], span: Span) {
+        let Some(source) = self.source_text.as_deref() else {
+            return;
+        };
+        let captured = match crate::db::CapturedSqlCall::capture_arguments(
+            source,
+            args,
+            span.to_range(),
+        ) {
+            Ok(captured) => captured,
+            Err(error) => {
+                self.error_at_with_help(
+                    "E3300",
+                    error.message,
+                    Span::new(error.span.start, error.span.end),
+                    vec![
+                        "write the SQL as a string literal and its parameters as an array literal"
+                            .to_string(),
+                    ],
+                );
+                return;
+            }
+        };
+        let Some(schema) = self.db_schema.as_ref() else {
+            let detail = self
+                .db_schema_error
+                .as_deref()
+                .unwrap_or("database schema snapshot is unavailable");
+            self.error_at_with_help(
+                "E3301",
+                format!("cannot validate `db.exec`: {detail}"),
+                args[0].span,
+                vec![
+                    "configure `database` in tyrus.json and run `tyrus db introspect`".to_string(),
+                ],
+            );
+            return;
+        };
+        let parameter_types = captured
+            .parameters
+            .iter()
+            .map(|parameter| {
+                self.expression_types_by_span
+                    .get(&parameter.span)
+                    .cloned()
+                    .unwrap_or(Type::Unknown)
+            })
+            .collect::<Vec<_>>();
+        if let Err(error) = captured.validate_exec_at_source(schema, &parameter_types) {
+            self.error_at_with_help(
+                "E3302",
+                error.message,
+                Span::new(error.span.start, error.span.end),
+                vec![
+                    "correct the SQL or regenerate the snapshot with `tyrus db introspect`"
+                        .to_string(),
+                ],
+            );
+        }
     }
 
     pub(super) fn check_file_encoding_argument(&mut self, callee: &str, args: &[Expr]) {

@@ -233,6 +233,8 @@ pub struct AnalyzeContext<'a> {
     pub import_validators: Option<&'a HashMap<String, Type>>,
     pub reachable_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
     pub env_schema: Option<&'a crate::env::EnvSchema>,
+    pub db_schema: Option<&'a crate::db::DbSchemaSnapshot>,
+    pub db_schema_error: Option<&'a str>,
 }
 
 pub fn collect_reachable_interfaces(
@@ -317,6 +319,8 @@ pub fn analyze_with_imports(
             import_validators: None,
             reachable_interfaces: None,
             env_schema: None,
+            db_schema: None,
+            db_schema_error: None,
         },
     )
 }
@@ -578,6 +582,8 @@ fn analyze_parsed_program(
     }
 
     let mut checker = TypeChecker::new();
+    checker.set_source_text(source);
+    checker.set_db_schema(context.db_schema.cloned(), context.db_schema_error);
     if let Some(schema) = context.env_schema {
         checker.set_env_schema(schema.object_type());
     }

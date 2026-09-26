@@ -265,6 +265,7 @@ pub struct Codegen<'ctx> {
     env_startup: Option<EnvStartup>,
     worker_threads: Option<u32>,
     development_https: bool,
+    database_path: Option<String>,
     env_var_types: HashMap<String, Type>,
     env_validation_mode: bool,
     validation_target_path: Vec<String>,
@@ -444,6 +445,7 @@ pub fn compile_with_env_options_and_target(
         target,
         None,
         false,
+        None,
     )
 }
 
@@ -458,6 +460,7 @@ pub fn compile_with_runtime_options(
     target: CompileTarget,
     worker_threads: Option<u32>,
     development_https: bool,
+    database_path: Option<&str>,
 ) -> Result<(), String> {
     let context = Context::create();
     let mut codegen = Codegen::new(&context, project_name, optimize, target);
@@ -466,6 +469,9 @@ pub fn compile_with_runtime_options(
     }
     if development_https {
         codegen.set_development_https();
+    }
+    if let Some(path) = database_path {
+        codegen.set_database_path(path);
     }
     if let Some(schema) = env_schema {
         if let Some(sealed) = sealed_env {

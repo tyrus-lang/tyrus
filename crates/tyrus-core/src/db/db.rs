@@ -31,19 +31,53 @@ pub fn db_error_fields() -> Vec<Field> {
     crate::builtin_interfaces::db_error_fields()
 }
 
+pub const EXEC_TARGET: &str = "__tyrus_db_exec";
+
 pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
-    [(
-        "DbError".to_string(),
-        ExportInfo {
-            target: "DbError".to_string(),
-            ty: Type::Named("DbError".to_string()),
-            interface_fields: Some(db_error_fields()),
-            behavior_info: None,
-            type_alias_ty: None,
-            enum_info: None,
-            throws: Vec::new(),
-        },
-    )]
+    [
+        (
+            "DbError".to_string(),
+            ExportInfo {
+                target: "DbError".to_string(),
+                ty: Type::Named("DbError".to_string()),
+                interface_fields: Some(db_error_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "ExecResult".to_string(),
+            ExportInfo {
+                target: "ExecResult".to_string(),
+                ty: Type::Named("ExecResult".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::db_exec_result_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "exec".to_string(),
+            ExportInfo {
+                target: EXEC_TARGET.to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Array(Box::new(Type::Unknown))],
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Named("ExecResult".to_string())),
+                        error: Box::new(Type::Named("DbError".to_string())),
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+    ]
     .into_iter()
     .collect()
 }

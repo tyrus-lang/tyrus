@@ -330,6 +330,9 @@ pub static CODES: &[DiagnosticCode] = &[
         "Synchronous error skips a `finally` that awaits",
         ControlFlow
     ),
+    diagnostic!("E3300", "Invalid database call arguments", Type),
+    diagnostic!("E3301", "Database schema snapshot unavailable", Module),
+    diagnostic!("E3302", "Invalid SQL statement", Validation),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

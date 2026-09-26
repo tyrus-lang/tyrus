@@ -2,6 +2,10 @@ use super::abi::DbErrorTaken;
 use std::ffi::CStr;
 use tyrus_string::TyrusString;
 
+#[path = "ffi.rs"]
+mod ffi;
+#[path = "service.rs"]
+mod service;
 #[path = "sqlite.rs"]
 mod sqlite;
 

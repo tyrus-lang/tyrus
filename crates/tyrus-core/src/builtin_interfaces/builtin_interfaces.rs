@@ -127,6 +127,13 @@ pub fn os_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn db_exec_result_fields() -> Vec<Field> {
+    vec![
+        readonly_field("rowsAffected", Type::U64),
+        readonly_field("lastInsertRowId", Type::I64),
+    ]
+}
+
 pub fn db_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -1365,6 +1372,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("StreamError".to_string(), stream_error_fields());
     interfaces.insert("OsError".to_string(), os_error_fields());
     interfaces.insert("DbError".to_string(), db_error_fields());
+    interfaces.insert("ExecResult".to_string(), db_exec_result_fields());
     interfaces.insert("SimdError".to_string(), simd_error_fields());
     interfaces.insert("EncodingError".to_string(), encoding_error_fields());
     interfaces.insert("MemoryError".to_string(), memory_error_fields());

@@ -1,0 +1,304 @@
+use super::service;
+use super::sqlite::SqliteDbError;
+use super::{DbRow, DbValue};
+use crate::abi::{DbErrorTaken, DbExecTaken};
+use serde_json::Value;
+use tyrus_string::TyrusString;
+
+const INVALID_PARAMETERS: SqliteDbError = SqliteDbError {
+    code: "ERR_DB_INVALID_PARAMETERS",
+    message: "database parameters must be a JSON array of supported scalar values",
+};
+const INVALID_RESULT: SqliteDbError = SqliteDbError {
+    code: "ERR_DB_DECODE_FAILED",
+    message: "SQLite returned a value that could not be decoded",
+};
+
+/// Executes a statement with an owned, JSON-encoded parameter list.
+///
+/// # Safety
+///
+/// The string arguments must be valid borrowed Tyrus strings. Both output
+/// pointers must refer to initialized, writable values for this call.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_db_exec(
+    path: TyrusString,
+    sql: TyrusString,
+    parameters: TyrusString,
+    output: *mut DbExecTaken,
+    error: *mut DbErrorTaken,
+) -> i32 {
+    if output.is_null() || error.is_null() {
+        return 0;
+    }
+    let result = (|| {
+        let parameters = decode_parameters(unsafe { parameters.as_str() })?;
+        service::execute(
+            unsafe { path.as_str() }.to_owned(),
+            unsafe { sql.as_str() }.to_owned(),
+            parameters,
+        )
+    })();
+    match result {
+        Ok(result) => {
+            unsafe {
+                (*output).rows_affected = result.rows_affected;
+                (*output).last_insert_rowid = result.last_insert_rowid;
+            }
+            1
+        }
+        Err(failure) => {
+            unsafe { write_error(error, failure) };
+            0
+        }
+    }
+}
+
+/// Returns one row as a JSON array of column values, or JSON null when absent.
+///
+/// # Safety
+///
+/// The string arguments must be valid borrowed Tyrus strings. Both output
+/// pointers must refer to initialized, writable values for this call.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_db_get_one(
+    path: TyrusString,
+    sql: TyrusString,
+    parameters: TyrusString,
+    output: *mut TyrusString,
+    error: *mut DbErrorTaken,
+) -> i32 {
+    if output.is_null() || error.is_null() {
+        return 0;
+    }
+    let result = (|| {
+        let parameters = decode_parameters(unsafe { parameters.as_str() })?;
+        let row = service::query_one(
+            unsafe { path.as_str() }.to_owned(),
+            unsafe { sql.as_str() }.to_owned(),
+            parameters,
+        )?;
+        let value = row
+            .as_ref()
+            .map(row_json)
+            .transpose()?
+            .unwrap_or(Value::Null);
+        encode_result(&value)
+    })();
+    finish_json_result(result, output, error)
+}
+
+/// Returns rows as a JSON array of JSON arrays of column values.
+///
+/// # Safety
+///
+/// The string arguments must be valid borrowed Tyrus strings. Both output
+/// pointers must refer to initialized, writable values for this call.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_db_get_many(
+    path: TyrusString,
+    sql: TyrusString,
+    parameters: TyrusString,
+    output: *mut TyrusString,
+    error: *mut DbErrorTaken,
+) -> i32 {
+    if output.is_null() || error.is_null() {
+        return 0;
+    }
+    let result = (|| {
+        let parameters = decode_parameters(unsafe { parameters.as_str() })?;
+        let rows = service::query_many(
+            unsafe { path.as_str() }.to_owned(),
+            unsafe { sql.as_str() }.to_owned(),
+            parameters,
+        )?;
+        let values = rows.iter().map(row_json).collect::<Result<Vec<_>, _>>()?;
+        encode_result(&Value::Array(values))
+    })();
+    finish_json_result(result, output, error)
+}
+
+fn decode_parameters(source: &str) -> Result<Vec<DbValue>, SqliteDbError> {
+    let Value::Array(values) =
+        serde_json::from_str::<Value>(source).map_err(|_| INVALID_PARAMETERS)?
+    else {
+        return Err(INVALID_PARAMETERS);
+    };
+    values
+        .into_iter()
+        .map(|value| match value {
+            Value::Null => Ok(DbValue::Null),
+            Value::Bool(value) => Ok(DbValue::Bool(value)),
+            Value::Number(value) => {
+                if let Some(value) = value.as_i64() {
+                    Ok(DbValue::Signed(value))
+                } else if let Some(value) = value.as_u64() {
+                    Ok(DbValue::Unsigned(value))
+                } else {
+                    value.as_f64().map(DbValue::Real).ok_or(INVALID_PARAMETERS)
+                }
+            }
+            Value::String(value) => Ok(DbValue::Text(value)),
+            Value::Array(bytes) => bytes
+                .into_iter()
+                .map(|byte| {
+                    byte.as_u64()
+                        .and_then(|value| u8::try_from(value).ok())
+                        .ok_or(INVALID_PARAMETERS)
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(DbValue::Blob),
+            Value::Object(_) => Err(INVALID_PARAMETERS),
+        })
+        .collect()
+}
+
+fn row_json(row: &DbRow) -> Result<Value, SqliteDbError> {
+    row.values()
+        .iter()
+        .map(|value| match value {
+            DbValue::Null => Ok(Value::Null),
+            DbValue::Bool(value) => Ok(Value::Bool(*value)),
+            DbValue::Signed(value) => Ok(Value::from(*value)),
+            DbValue::Unsigned(value) => Ok(Value::from(*value)),
+            DbValue::Real(value) => serde_json::Number::from_f64(*value)
+                .map(Value::Number)
+                .ok_or(INVALID_RESULT),
+            DbValue::Text(value) => Ok(Value::String(value.clone())),
+            DbValue::Blob(value) => Ok(Value::Array(
+                value.iter().copied().map(Value::from).collect(),
+            )),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Value::Array)
+}
+
+fn encode_result(value: &Value) -> Result<TyrusString, SqliteDbError> {
+    let text = serde_json::to_string(value).map_err(|_| INVALID_RESULT)?;
+    TyrusString::from_str_owned(&text).ok_or(INVALID_RESULT)
+}
+
+fn finish_json_result(
+    result: Result<TyrusString, SqliteDbError>,
+    output: *mut TyrusString,
+    error: *mut DbErrorTaken,
+) -> i32 {
+    match result {
+        Ok(value) => {
+            unsafe { output.write(value) };
+            1
+        }
+        Err(failure) => {
+            unsafe { write_error(error, failure) };
+            0
+        }
+    }
+}
+
+unsafe fn write_error(output: *mut DbErrorTaken, failure: SqliteDbError) {
+    unsafe {
+        (*output).code = TyrusString::literal(failure.code);
+        (*output).message = TyrusString::literal(failure.message);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error_slot() -> DbErrorTaken {
+        DbErrorTaken {
+            code: TyrusString::null(),
+            message: TyrusString::null(),
+        }
+    }
+
+    #[test]
+    fn ffi_exec_and_queries_round_trip_parameters_and_rows() {
+        let create = TyrusString::literal(
+            "CREATE TABLE ffi_items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+        );
+        let mut exec = DbExecTaken::default();
+        let mut error = error_slot();
+        assert_eq!(
+            unsafe {
+                tyrus_db_exec(
+                    TyrusString::literal(":memory:"),
+                    create,
+                    TyrusString::literal("[]"),
+                    &mut exec,
+                    &mut error,
+                )
+            },
+            1
+        );
+
+        let insert = TyrusString::literal("INSERT INTO ffi_items (name) VALUES (?)");
+        let parameter = TyrusString::literal("[\"alpha\"]");
+        assert_eq!(
+            unsafe {
+                tyrus_db_exec(
+                    TyrusString::literal(":memory:"),
+                    insert,
+                    parameter,
+                    &mut exec,
+                    &mut error,
+                )
+            },
+            1
+        );
+        assert_eq!(exec.rows_affected, 1);
+
+        let query = TyrusString::literal("SELECT name FROM ffi_items WHERE id = ?");
+        let id = TyrusString::literal("[1]");
+        let mut one = TyrusString::null();
+        assert_eq!(
+            unsafe {
+                tyrus_db_get_one(
+                    TyrusString::literal(":memory:"),
+                    query,
+                    id,
+                    &mut one,
+                    &mut error,
+                )
+            },
+            1
+        );
+        assert_eq!(unsafe { one.as_str() }, "[\"alpha\"]");
+        unsafe { one.release() };
+
+        let query = TyrusString::literal("SELECT name FROM ffi_items ORDER BY id");
+        let mut many = TyrusString::null();
+        assert_eq!(
+            unsafe {
+                tyrus_db_get_many(
+                    TyrusString::literal(":memory:"),
+                    query,
+                    TyrusString::literal("[]"),
+                    &mut many,
+                    &mut error,
+                )
+            },
+            1
+        );
+        assert_eq!(unsafe { many.as_str() }, "[[\"alpha\"]]");
+        unsafe { many.release() };
+    }
+
+    #[test]
+    fn ffi_rejects_unsupported_parameters_with_stable_error() {
+        let mut output = DbExecTaken::default();
+        let mut error = error_slot();
+        let status = unsafe {
+            tyrus_db_exec(
+                TyrusString::literal(":memory:"),
+                TyrusString::literal("DELETE FROM ffi_items WHERE id = ?"),
+                TyrusString::literal("[{\"id\":1}]"),
+                &mut output,
+                &mut error,
+            )
+        };
+        assert_eq!(status, 0);
+        assert_eq!(unsafe { error.code.as_str() }, "ERR_DB_INVALID_PARAMETERS");
+    }
+}

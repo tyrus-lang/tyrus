@@ -193,6 +193,7 @@ impl<'ctx> Codegen<'ctx> {
             env_startup: None,
             worker_threads: None,
             development_https: false,
+            database_path: None,
             env_var_types: HashMap::default(),
             env_validation_mode: false,
             validation_target_path: Vec::new(),
@@ -212,6 +213,10 @@ impl<'ctx> Codegen<'ctx> {
 
     pub fn set_worker_threads(&mut self, threads: u32) {
         self.worker_threads = Some(threads);
+    }
+
+    pub fn set_database_path(&mut self, path: &str) {
+        self.database_path = Some(path.to_string());
     }
 
     pub fn set_development_https(&mut self) {

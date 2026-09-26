@@ -494,8 +494,35 @@ pub fn load_program_sandboxed(
     ensure_tyrus_source(&entry)?;
     let root = project_root(&entry);
     let imports = ImportMap::load(&root)?;
+    let (db_schema, db_schema_error) = if root.join("tyrus.json").is_file() {
+        match crate::project::load_project(&root) {
+            Ok(project) => match project.database {
+                Some(config) => {
+                    match crate::db::DbSchemaCache::default().load_configured(&root, &config) {
+                        Ok(snapshot) => (Some(snapshot), None),
+                        Err(error) => (None, Some(error)),
+                    }
+                }
+                None => (
+                    None,
+                    Some("configure `database` in tyrus.json before calling `db.exec`".to_string()),
+                ),
+            },
+            Err(error) => (None, Some(error)),
+        }
+    } else {
+        (
+            None,
+            Some(
+                "create tyrus.json with a `database` configuration before calling `db.exec`"
+                    .to_string(),
+            ),
+        )
+    };
     let mut loader = ModuleLoader {
         env_schema,
+        db_schema,
+        db_schema_error,
         root,
         imports,
         sandbox,
@@ -534,6 +561,8 @@ struct ModuleLoader<'a> {
     validator_targets: HashSet<String>,
 
     env_schema: Option<&'a EnvSchema>,
+    db_schema: Option<std::sync::Arc<crate::db::DbSchemaSnapshot>>,
+    db_schema_error: Option<String>,
     sandbox: ModuleRestriction,
 }
 
@@ -863,6 +892,8 @@ impl ModuleLoader<'_> {
                 import_validators: Some(&import_validators),
                 reachable_interfaces: Some(&reachable_interfaces),
                 env_schema: self.env_schema,
+                db_schema: self.db_schema.as_deref(),
+                db_schema_error: self.db_schema_error.as_deref(),
             },
         );
         let errors = analysis

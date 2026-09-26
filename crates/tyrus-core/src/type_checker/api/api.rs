@@ -13,6 +13,10 @@ impl TypeChecker {
             narrowed_paths: vec![HashSet::default()],
             declaration_depths: vec![HashMap::default()],
             import_targets: HashMap::default(),
+            source_text: None,
+            db_schema: None,
+            db_schema_error: None,
+            expression_types_by_span: HashMap::default(),
             user_validators: HashMap::default(),
             entry_point: false,
             pending_entry_point_return_check: None,
@@ -59,6 +63,19 @@ impl TypeChecker {
             awaited_promise_names: vec![HashMap::default()],
             mutex_guard_names: vec![HashSet::default()],
         }
+    }
+
+    pub fn set_source_text(&mut self, source: &str) {
+        self.source_text = Some(source.to_string());
+    }
+
+    pub fn set_db_schema(
+        &mut self,
+        schema: Option<crate::db::DbSchemaSnapshot>,
+        error: Option<&str>,
+    ) {
+        self.db_schema = schema;
+        self.db_schema_error = error.map(str::to_string);
     }
 
     pub fn set_import_targets(&mut self, targets: HashMap<String, String>) {

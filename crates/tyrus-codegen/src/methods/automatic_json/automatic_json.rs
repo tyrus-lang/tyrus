@@ -357,7 +357,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(text)
     }
 
-    pub(super) fn emit_automatic_json_array_add(
+    pub(crate) fn emit_automatic_json_array_add(
         &mut self,
         builder: PointerValue<'ctx>,
         value: BasicValueEnum<'ctx>,

@@ -344,6 +344,9 @@ impl TypeChecker {
             ordinal,
             ty: recorded,
         });
+        if let Some(inferred) = value_type_to_type(&ty) {
+            self.expression_types_by_span.insert(expr.span, inferred);
+        }
         ty
     }
 
