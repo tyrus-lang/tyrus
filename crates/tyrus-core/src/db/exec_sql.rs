@@ -130,10 +130,17 @@ pub fn validate_exec_against_snapshot(
                 ));
             }
         };
-        let compatible = if let Type::Optional(inner) = actual {
-            column.nullable && **inner == expected
-        } else {
+        let compatible_type = |actual: &Type| {
             *actual == expected
+                || matches!(
+                    (&expected, actual),
+                    (Type::I64, Type::I32) | (Type::U64, Type::U32) | (Type::F64, Type::F32)
+                )
+        };
+        let compatible = if let Type::Optional(inner) = actual {
+            column.nullable && compatible_type(inner)
+        } else {
+            compatible_type(actual)
         };
         if !compatible {
             return Err(error(

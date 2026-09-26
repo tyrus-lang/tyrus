@@ -270,6 +270,8 @@ fn analyze_file_source_inner(
                 import_validators: None,
                 reachable_interfaces: Some(&reachable_interfaces),
                 env_schema,
+                db_schema: None,
+                db_schema_error: None,
             },
         );
     }

@@ -1,12 +1,16 @@
 ---
 title: Database
-description: SQLite schema snapshots and the current tyrus:db API surface.
+description: SQLite schema snapshots and the tyrus:db API.
 ---
 
 # tyrus:db
 
-`tyrus:db` is the native database module. SQLite schema tooling is available through the CLI. See [Database schema commands](/tooling/cli#database-schema-commands) for project configuration, `tyrus db introspect`, and `tyrus db check`.
+`tyrus:db` provides SQLite statements with offline schema validation. Configure `database` in `tyrus.json`, create the database schema, and run `tyrus db introspect` before building. See [Database schema commands](/tooling/cli#database-schema-commands).
 
-## API status
+## Available API
 
-The only language-level export currently available is the [`DbError`](./errors.md) type, with a stable `code` and readable `message`. There are no callable database query functions available to tyrus programs yet. The planned `db.getOne<T>`, `db.getMany<T>`, and `db.exec` functions are being implemented in stages and will return `Result<T, DbError>`; they will not use `throws`. The developer-facing database operations available today are the `tyrus db introspect` and `tyrus db check` CLI commands. Builds and the Language Server use local schema snapshots and do not connect to the database.
+- [`db.exec`](./exec.md) executes a parameterized `INSERT`, `UPDATE`, or `DELETE` and returns `Result<ExecResult, DbError>`.
+- [`ExecResult`](./exec-result.md) reports affected rows and the last inserted row ID.
+- [`DbError`](./errors.md) contains a stable error code and readable message.
+
+`db.getOne<T>` and `db.getMany<T>` are planned and are not available to programs yet. Builds and the Language Server validate against the local snapshot without opening a database connection. Runtime calls use the configured SQLite database. Recoverable failures use `Result`, never `throws`.

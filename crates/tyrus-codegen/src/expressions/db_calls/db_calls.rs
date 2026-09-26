@@ -2,6 +2,59 @@ use super::*;
 use tyrus_core::ast::ExprKind;
 
 impl<'ctx> Codegen<'ctx> {
+    fn emit_db_optional_parameter(
+        &mut self,
+        builder: inkwell::values::PointerValue<'ctx>,
+        optional: inkwell::values::PointerValue<'ctx>,
+        inner: &Type,
+    ) -> Result<(), String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: SQL parameter outside a function")?;
+        let present = self
+            .context
+            .append_basic_block(function, "db.param.present");
+        let absent = self.context.append_basic_block(function, "db.param.absent");
+        let done = self.context.append_basic_block(function, "db.param.done");
+        let has_value = self
+            .builder
+            .build_is_not_null(optional, "db.param.has_value")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(has_value, present, absent)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(present);
+        let value = self
+            .builder
+            .build_load(self.llvm_type(inner), optional, "db.param.value")
+            .map_err(|error| error.to_string())?;
+        self.emit_automatic_json_array_add(builder, value, inner)?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(absent);
+        let add = self.declare_libc_fn(
+            "tyrus_json_array_builder_add_raw",
+            &[
+                self.context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .into(),
+                self.string_abi_type(),
+            ],
+            Some(self.context.i32_type().into()),
+        );
+        let null = self.const_string_abi("null", "db.param.null");
+        self.builder
+            .build_call(add, &[builder.into(), null.into()], "db.param.add_null")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(done);
+        Ok(())
+    }
     pub(super) fn emit_db_call(
         &mut self,
         callee: &str,
@@ -40,7 +93,11 @@ impl<'ctx> Codegen<'ctx> {
                 .expr_type_hint(parameter)
                 .ok_or("internal: missing type for SQL parameter")?;
             let value = self.emit_expr(parameter)?;
-            self.emit_automatic_json_array_add(builder, value, &ty)?;
+            if let Type::Optional(inner) = &ty {
+                self.emit_db_optional_parameter(builder, value.into_pointer_value(), inner)?;
+            } else {
+                self.emit_automatic_json_array_add(builder, value, &ty)?;
+            }
         }
         let finish = self.declare_libc_fn(
             "tyrus_json_array_builder_finish",

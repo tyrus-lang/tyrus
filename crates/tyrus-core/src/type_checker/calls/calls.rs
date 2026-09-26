@@ -589,25 +589,22 @@ impl TypeChecker {
         let Some(source) = self.source_text.as_deref() else {
             return;
         };
-        let captured = match crate::db::CapturedSqlCall::capture_arguments(
-            source,
-            args,
-            span.to_range(),
-        ) {
-            Ok(captured) => captured,
-            Err(error) => {
-                self.error_at_with_help(
-                    "E3300",
-                    error.message,
-                    Span::new(error.span.start, error.span.end),
-                    vec![
+        let captured =
+            match crate::db::CapturedSqlCall::capture_arguments(source, args, span.to_range()) {
+                Ok(captured) => captured,
+                Err(error) => {
+                    self.error_at_with_help(
+                        "E3300",
+                        error.message,
+                        Span::new(error.span.start, error.span.end),
+                        vec![
                         "write the SQL as a string literal and its parameters as an array literal"
                             .to_string(),
                     ],
-                );
-                return;
-            }
-        };
+                    );
+                    return;
+                }
+            };
         let Some(schema) = self.db_schema.as_ref() else {
             let detail = self
                 .db_schema_error

@@ -322,6 +322,22 @@ impl Backend {
     pub(super) async fn analyze_document(&self, uri: &Url, source: &str) -> DocumentAnalysis {
         let env_schema = self.env_schema().await;
         let entry_point = is_entry_point_uri(uri);
+        let (db_schema, db_schema_error) = if let Some(root) = self.project_root_for(uri).await {
+            match tyrus_core::project::load_project(&root) {
+                Ok(project) => match project.database {
+                    Some(config) => match tyrus_core::db::DbSchemaCache::default()
+                        .load_configured(&root, &config)
+                    {
+                        Ok(snapshot) => (Some(snapshot), None),
+                        Err(error) => (None, Some(error)),
+                    },
+                    None => (None, Some("configure `database` in tyrus.json".to_string())),
+                },
+                Err(error) => (None, Some(error)),
+            }
+        } else {
+            (None, Some("project root is unavailable".to_string()))
+        };
         let mut analysis = analyze_with_context(
             source,
             AnalyzeContext {
@@ -372,6 +388,8 @@ impl Backend {
                     import_validators: Some(&import_validators),
                     reachable_interfaces: Some(&reachable_interfaces),
                     env_schema: env_schema.as_ref(),
+                    db_schema: db_schema.as_deref(),
+                    db_schema_error: db_schema_error.as_deref(),
                 },
             );
             analysis.diagnostics.extend(import_diagnostics);

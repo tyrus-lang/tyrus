@@ -17,3 +17,14 @@ description: Consulta errores recuperables de las operaciones de tyrus:db.
 | `message` | `string` | Explicación legible del fallo. |
 
 Las operaciones de base devuelven `Result<T, DbError>`. Trata los fallos con `onfail`, `?` o pattern matching. La API `tyrus:db` no usa `throws`.
+
+## Códigos en runtime
+
+| Código | Significado |
+| --- | --- |
+| `ERR_DB_CONNECTION_FAILED` | No se pudo abrir la base SQLite configurada. |
+| `ERR_DB_SQLITE_BUSY` | SQLite no consiguió el bloqueo necesario antes del timeout. |
+| `ERR_DB_SQLITE_CONSTRAINT` | Una restricción de la base rechazó el cambio. |
+| `ERR_DB_EXECUTE_FAILED` | SQLite rechazó o no pudo ejecutar el comando. |
+| `ERR_DB_INVALID_PARAMETERS` | Los parámetros no se pudieron codificar como valores admitidos. |
+| `ERR_DB_VALUE_OUT_OF_RANGE` | Un valor no se pudo representar con el tipo SQLite de destino. |

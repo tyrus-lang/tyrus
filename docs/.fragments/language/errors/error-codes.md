@@ -215,3 +215,6 @@
 | `E3297` | `is` on an `Error` that did not come from a `catch` | Type checking |
 | `E3298` | Throwing function passed where its type does not declare the effect | Type checking |
 | `E3299` | Synchronous error skips a `finally` that awaits | Control flow |
+| `E3300` | Invalid database call arguments | Type checking |
+| `E3301` | Database schema snapshot unavailable | Modules |
+| `E3302` | Invalid SQL statement | Validation |
