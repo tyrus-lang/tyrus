@@ -405,6 +405,20 @@ fn repl_basic_expression() {
     p.exp_eof().unwrap();
 }
 
+/// An `export`-led unit goes to the REPL's module section, which does not echo a
+/// value; `export protect` has to behave the same way rather than erroring on the
+/// modifier, and the declared name has to stay callable.
+#[test]
+fn repl_accepts_the_protect_export_modifier() {
+    let mut p = spawn_repl();
+    p.send_line("export protect const helper = (): i32 => 5;")
+        .unwrap();
+    p.send_line("print(helper() + 1);").unwrap();
+    p.exp_string("6").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
 #[test]
 fn repl_preserves_lf_delimited_burst_input() {
     let mut p = spawn_repl();

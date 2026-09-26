@@ -725,7 +725,7 @@ impl Backend {
         )
     }
 
-    pub(super) async fn exported_symbols(&self) -> Vec<IndexedExport> {
+    pub(super) async fn exported_symbols(&self, for_file: Option<&Path>) -> Vec<IndexedExport> {
         let mut exports = native_exports();
         let Some(root) = self.workspace_root.read().await.clone() else {
             return exports;
@@ -750,10 +750,21 @@ impl Backend {
                 .cloned()
                 .or_else(|| fs::read_to_string(&path).ok());
             let Some(source) = source else { continue };
+            // A `protect` export is not importable from outside its folder, so it
+            // must not reach auto-import completion for a file that cannot use it.
+            let out_of_scope = match for_file {
+                Some(for_file)
+                    if !tyrus_core::module_loader::protect_scope_allows(for_file, &path) =>
+                {
+                    tyrus_core::module_loader::protected_export_names(&source)
+                }
+                _ => Vec::new(),
+            };
             for symbol in analyze(&source)
                 .symbols
                 .into_iter()
                 .filter(|symbol| symbol.exported)
+                .filter(|symbol| !out_of_scope.contains(&symbol.name))
             {
                 exports.push(IndexedExport {
                     name: symbol.name,

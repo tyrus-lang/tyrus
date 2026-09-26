@@ -76,6 +76,42 @@ fn the_protect_modifier_range_covers_only_the_modifier() {
     );
 }
 
+#[test]
+fn the_editor_index_helpers_agree_with_the_loader() {
+    let root = protect_fixture("index-helpers");
+    let source = std::fs::read_to_string(root.join("auth/token.tyr")).unwrap();
+    assert_eq!(
+        crate::module_loader::protected_export_names(&source),
+        vec!["verify".to_string()],
+        "only the protected name belongs in the filter, not the public one"
+    );
+
+    let declaring = root.join("auth/token.tyr");
+    for (importer, allowed) in [
+        (root.join("auth/login.tyr"), true),
+        (root.join("auth/session/refresh.tyr"), true),
+        (root.join("http/handler.tyr"), false),
+        (root.join("main.tyr"), false),
+    ] {
+        std::fs::write(&importer, "const placeholder: i32 = 1;\n").unwrap();
+        assert_eq!(
+            crate::module_loader::protect_scope_allows(&importer, &declaring),
+            allowed,
+            "wrong scope answer for {}",
+            importer.display()
+        );
+    }
+
+    // The editor resolvers produce paths that still contain `..`, which is what
+    // made the linter refuse a legitimate subfolder import before.
+    let unnormalized = root.join("auth/session/../token.tyr");
+    assert!(
+        crate::module_loader::protect_scope_allows(&root.join("auth/login.tyr"), &unnormalized),
+        "a `..` in the declaring path must not change the answer"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn protect_fixture(label: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("tyrus-protect-{}-{label}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

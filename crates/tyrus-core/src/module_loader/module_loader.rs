@@ -1140,6 +1140,45 @@ impl ModuleLoader<'_> {
     }
 }
 
+/// Whether `importer` may import a `protect` export declared in
+/// `declaring_module`. Canonicalizes both, because the editor resolvers hand
+/// over paths that may still contain `..`, which breaks prefix comparison.
+#[must_use]
+pub fn protect_scope_allows(importer: &Path, declaring_module: &Path) -> bool {
+    let importer = importer
+        .canonicalize()
+        .unwrap_or_else(|_| importer.to_path_buf());
+    let declaring = declaring_module
+        .canonicalize()
+        .unwrap_or_else(|_| declaring_module.to_path_buf());
+    import_allowed_by_visibility(&importer, declaring.parent())
+}
+
+/// The names a module publishes with `export protect`. The editor index uses it
+/// to keep an out-of-scope name out of auto-import completion, so the suggestion
+/// never inserts an import the compiler would refuse.
+#[must_use]
+pub fn protected_export_names(source: &str) -> Vec<String> {
+    let Some(program) = Parser::from_source(source)
+        .ok()
+        .and_then(|mut parser| parser.parse_program().ok())
+    else {
+        return Vec::new();
+    };
+    program
+        .exports
+        .iter()
+        .filter_map(|export| match export {
+            ExportDecl::Named {
+                exported,
+                visibility: Visibility::Protect,
+                ..
+            } => Some(exported.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The `protect` rule for the editor paths. The compiler enforces it inside
 /// `resolve_module`, where the export tables are already in hand; the linter and
 /// the Language Server resolve one import at a time and call this instead, so

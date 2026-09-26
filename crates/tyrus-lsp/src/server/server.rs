@@ -720,7 +720,7 @@ impl LanguageServer for Backend {
             .map(|symbol| symbol.name.clone())
             .collect::<std::collections::HashSet<_>>();
         let imported = imported_names(&source);
-        for export in self.exported_symbols().await {
+        for export in self.exported_symbols(current_path.as_deref()).await {
             if declared.contains(export.name.as_str()) || export.uri == uri {
                 continue;
             }
@@ -856,7 +856,7 @@ impl LanguageServer for Backend {
         let Some(current_path) = uri.to_file_path().ok() else {
             return Ok(Some(Vec::new()));
         };
-        let exports = self.exported_symbols().await;
+        let exports = self.exported_symbols(Some(&current_path)).await;
         let lint_diagnostics = if diagnostics
             .iter()
             .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
@@ -899,7 +899,7 @@ impl LanguageServer for Backend {
         let Some(current_path) = uri.to_file_path().ok() else {
             return Ok(None);
         };
-        let exports = self.exported_symbols().await;
+        let exports = self.exported_symbols(Some(&current_path)).await;
         let lint_fixes = if params
             .context
             .diagnostics
