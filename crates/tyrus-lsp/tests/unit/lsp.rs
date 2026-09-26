@@ -3440,3 +3440,23 @@ fn a_throwing_function_initializer_adds_its_effect_to_a_type_that_already_throws
         crate::positions::byte_range_to_lsp(source, annotation_end..annotation_end)
     );
 }
+
+#[test]
+fn completes_the_fields_of_a_type_intersection() {
+    let source = "interface B { id: i32; }\ninterface C { name: string; }\ntype A = B & C;\nconst value: A = { id: 1, name: \"x\" };\nvalue.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+    assert!(labels.contains(&"id"), "{labels:?}");
+    assert!(labels.contains(&"name"), "{labels:?}");
+}
+
+#[test]
+fn completes_the_inherited_fields_of_an_interface() {
+    let source = "interface B { id: i32; }\ninterface A extends B { name: string; }\nconst value: A = { id: 1, name: \"x\" };\nvalue.";
+    let analysis = analyze(source);
+    let items = member_completion_items(source, source.len(), &analysis).unwrap();
+    let labels: Vec<&str> = items.iter().map(|item| item.label.as_str()).collect();
+    assert!(labels.contains(&"id"), "{labels:?}");
+    assert!(labels.contains(&"name"), "{labels:?}");
+}

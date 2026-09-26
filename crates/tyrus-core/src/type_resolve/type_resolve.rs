@@ -129,6 +129,27 @@ impl GenericDefs {
         self.interfaces.contains_key(name) || self.aliases.contains_key(name)
     }
 
+    /// Registers an interface that another module declared. The type checker is
+    /// never handed the imported module's items, only its already flattened
+    /// field lists, so without this the local `GenericDefs` cannot resolve a
+    /// supertype that lives in another file and every field of the child is
+    /// dropped along with the inherited ones. The fields arrive flattened, so
+    /// the definition carries no `extends` of its own.
+    pub fn register_imported_interface(&mut self, name: &str, fields: Vec<Field>) {
+        if self.interfaces.contains_key(name) || self.aliases.contains_key(name) {
+            return;
+        }
+        self.interfaces.insert(
+            name.to_string(),
+            InterfaceDef {
+                type_params: Vec::new(),
+                extends: Vec::new(),
+                fields,
+                from_intersection: false,
+            },
+        );
+    }
+
     pub fn register_stream_alias(&mut self, alias: &str, canonical: &str) {
         let parameters = match canonical {
             "ReadableStream" | "WritableStream" => vec!["T"],

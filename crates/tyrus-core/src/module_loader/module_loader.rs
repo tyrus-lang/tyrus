@@ -933,6 +933,7 @@ impl ModuleLoader<'_> {
         }
 
         let mut declarations = HashMap::default();
+        let export_defs = crate::type_resolve::GenericDefs::collect(&program);
         for (name, target, item) in local_declarations {
             let Some(mut ty) = item_type(item) else {
                 continue;
@@ -945,7 +946,7 @@ impl ModuleLoader<'_> {
             let info = ExportInfo {
                 target,
                 ty,
-                interface_fields: item_interface_fields(item),
+                interface_fields: item_interface_fields(item, &export_defs),
                 behavior_info: behavior_interface_info(item, &program.items),
                 type_alias_ty: item_type_alias_ty(item),
                 enum_info: item_enum_info(item),
@@ -1109,9 +1110,22 @@ fn item_type(item: &Item) -> Option<Type> {
     }
 }
 
-fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
+/// The consumer of an export never sees the declaring module's items, so an
+/// interface has to cross the boundary already flattened: with the raw fields,
+/// everything it inherits through `extends` is lost on the other side, and an
+/// intersection alias, whose operands all live in `extends`, arrives empty.
+fn item_interface_fields(
+    item: &Item,
+    defs: &crate::type_resolve::GenericDefs,
+) -> Option<Vec<Field>> {
     match item {
-        Item::InterfaceDecl { fields, .. } => Some(fields.clone()),
+        Item::InterfaceDecl { name, fields, .. } => {
+            let mut ignored = Vec::new();
+            Some(
+                defs.interface_fields(name, &mut ignored)
+                    .unwrap_or_else(|| fields.clone()),
+            )
+        }
         Item::BehaviorInterfaceDecl { .. } => Some(Vec::new()),
         _ => None,
     }

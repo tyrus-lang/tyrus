@@ -183,6 +183,10 @@ pub(crate) fn collect_type_declaration_symbols(
     symbols: &mut Vec<Symbol>,
     declarations: &mut HashSet<usize>,
 ) {
+    // Inherited and intersected fields are not written in this file, so the
+    // symbol has to carry the flattened shape or the editor completes only the
+    // fields the declaration spells out.
+    let defs = crate::type_resolve::GenericDefs::collect(program);
     let mut cursor = 0;
     for item in &program.items {
         if let Item::BehaviorInterfaceDecl { name, .. } = item {
@@ -234,6 +238,10 @@ pub(crate) fn collect_type_declaration_symbols(
                 if index < tokens.len() && declarations.insert(index) {
                     let range = tokens[index].range.clone();
                     let intersection = *from_type_alias && !extends.is_empty();
+                    let mut ignored = Vec::new();
+                    let merged = defs
+                        .interface_fields(name, &mut ignored)
+                        .unwrap_or_else(|| fields.clone());
                     let label = if intersection {
                         let operands = extends
                             .iter()
@@ -247,7 +255,7 @@ pub(crate) fn collect_type_declaration_symbols(
                     symbols.push(Symbol {
                         name: name.clone(),
                         ty: label,
-                        semantic_type: (!intersection).then(|| Type::Object(fields.clone())),
+                        semantic_type: Some(Type::Object(merged)),
                         parameters: Vec::new(),
                         is_validator: false,
                         kind: if intersection {

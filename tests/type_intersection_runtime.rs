@@ -100,3 +100,102 @@ function main(): void {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+/// The type checker is never handed the declaring module's items, so an export
+/// has to cross the boundary already flattened. An intersection alias keeps all
+/// of its operands in `extends`, which makes it the strictest case: exported raw
+/// it would arrive with no fields at all.
+#[test]
+fn an_exported_intersection_alias_crosses_a_module_boundary() {
+    let root = project_root("type-intersection-module");
+    fs::write(
+        root.join("src/shapes.tyr"),
+        r#"export interface Identified {
+    id: i32;
+}
+
+export interface Tagged {
+    tag: string;
+}
+
+export type Labeled = { label: string; } & Identified;
+export type Both = Identified & Tagged;
+export interface Inherited extends Identified {
+    extra: i32;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"import { Both, Inherited, Labeled } from "./shapes";
+
+function main(): void {
+    const labeled: Labeled = { id: 7, label: "seven" };
+    console.log(labeled.id, labeled.label);
+
+    const both: Both = { id: 8, tag: "eight" };
+    console.log(both.id, both.tag);
+
+    const inherited: Inherited = { id: 9, extra: 90 };
+    console.log(inherited.id, inherited.extra);
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "type-intersection-module");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "7 seven\n8 eight\n9 90\n"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// An interface declared here that extends an imported one used to lose every
+/// field, its own included, because the local type definitions never learned
+/// about the imported supertype.
+#[test]
+fn a_local_type_extends_an_imported_interface() {
+    let root = project_root("type-intersection-local-extends");
+    fs::write(
+        root.join("src/shapes.tyr"),
+        r#"export interface Identified {
+    id: i32;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"import { Identified } from "./shapes";
+
+interface Labeled extends Identified {
+    label: string;
+}
+
+type Combined = { extra: i32; } & Identified;
+
+function main(): void {
+    const labeled: Labeled = { id: 1, label: "one" };
+    console.log(labeled.id, labeled.label);
+
+    const combined: Combined = { id: 2, extra: 20 };
+    console.log(combined.id, combined.extra);
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "type-intersection-local-extends");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "1 one\n2 20\n");
+    fs::remove_dir_all(root).unwrap();
+}

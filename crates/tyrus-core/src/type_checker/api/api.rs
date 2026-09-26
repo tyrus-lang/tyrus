@@ -231,6 +231,13 @@ impl TypeChecker {
         }
         self.validate_native_promise_name_conflicts(program);
         self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
+        for (name, fields) in import_interfaces
+            .iter()
+            .chain(import_reachable_interfaces.iter())
+        {
+            self.generic_defs
+                .register_imported_interface(name, fields.clone());
+        }
         for (alias, ty) in import_type_aliases {
             if let Type::Named(canonical) = ty {
                 self.generic_defs.register_stream_alias(alias, canonical);
