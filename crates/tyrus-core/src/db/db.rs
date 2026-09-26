@@ -1,6 +1,7 @@
 use crate::ast::{Field, Type, TypeParam};
 use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
+use crate::span::Span;
 
 #[path = "call.rs"]
 mod call;
@@ -33,6 +34,18 @@ pub fn db_error_fields() -> Vec<Field> {
 
 pub const EXEC_TARGET: &str = "__tyrus_db_exec";
 pub const GET_MANY_TARGET: &str = "__tyrus_db_get_many";
+pub const GET_ONE_TARGET: &str = "__tyrus_db_get_one";
+
+pub fn db_one_type(value_type: Type) -> Type {
+    Type::Object(vec![Field {
+        name: "value".to_string(),
+        ty: Type::Optional(Box::new(value_type)),
+        readonly: false,
+        optional: false,
+        decorators: Vec::new(),
+        span: Span::DUMMY,
+    }])
+}
 
 pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
     [
@@ -66,6 +79,43 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                 target: "ExecResult".to_string(),
                 ty: Type::Named("ExecResult".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::db_exec_result_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "DbOne".to_string(),
+            ExportInfo {
+                target: "DbOne".to_string(),
+                ty: Type::Named("DbOne".to_string()),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: Some(Type::Named("DbOne".to_string())),
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "getOne".to_string(),
+            ExportInfo {
+                target: GET_ONE_TARGET.to_string(),
+                ty: Type::GenericFunction {
+                    type_params: vec![TypeParam {
+                        name: "T".to_string(),
+                        constraint: None,
+                    }],
+                    params: vec![Type::Str, Type::Array(Box::new(Type::Unknown))],
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Apply {
+                            name: "DbOne".to_string(),
+                            args: vec![Type::Generic("T".to_string())],
+                        }),
+                        error: Box::new(Type::Named("DbError".to_string())),
+                    }),
+                },
+                interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

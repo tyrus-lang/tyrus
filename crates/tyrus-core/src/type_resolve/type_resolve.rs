@@ -72,7 +72,7 @@ impl GenericDefs {
     }
 
     pub fn is_defined(&self, name: &str) -> bool {
-        self.interfaces.contains_key(name) || self.aliases.contains_key(name)
+        name == "DbOne" || self.interfaces.contains_key(name) || self.aliases.contains_key(name)
     }
 
     pub fn register_stream_alias(&mut self, alias: &str, canonical: &str) {
@@ -184,6 +184,10 @@ impl GenericDefs {
             Type::Ref(inner) => Type::Ref(Box::new(recur(inner, diags))),
             Type::MutRef(inner) => Type::MutRef(Box::new(recur(inner, diags))),
             Type::Optional(inner) => Type::Optional(Box::new(recur(inner, diags))),
+            Type::Result { success, error } => Type::Result {
+                success: Box::new(recur(success, diags)),
+                error: Box::new(recur(error, diags)),
+            },
             Type::Tuple(elements) => {
                 Type::Tuple(elements.iter().map(|e| recur(e, diags)).collect())
             }
@@ -222,6 +226,20 @@ impl GenericDefs {
         depth: usize,
     ) -> Type {
         match name {
+            "DbOne" if args.len() == 1 => {
+                return crate::db::db_one_type(args.into_iter().next().unwrap());
+            }
+            "DbOne" => {
+                diags.push(ResolveDiag {
+                    code: "E3200",
+                    message: format!(
+                        "type `DbOne` expects 1 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
             "Partial" => return self.map_fields(name, &args, diags, Modifier::Optional),
             "Required" => return self.map_fields(name, &args, diags, Modifier::Required),
             "Readonly" => return self.map_fields(name, &args, diags, Modifier::Readonly),
@@ -394,7 +412,10 @@ impl GenericDefs {
                 return Type::Unknown;
             }
             "Result" if args.len() == 2 => {
-                if args.iter().any(contains_optional) {
+                if args
+                    .iter()
+                    .any(|argument| matches!(argument, Type::Optional(_)))
+                {
                     diags.push(ResolveDiag {
                         code: "E3072",
                         message: "`Result<T, E>` does not accept optional payload types; use `T?` separately for absence".to_string(),
@@ -1564,27 +1585,6 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
             otherwise: Box::new(substitute(otherwise, map)),
         },
         _ => ty.clone(),
-    }
-}
-
-fn contains_optional(ty: &Type) -> bool {
-    match ty {
-        Type::Optional(_) => true,
-        Type::Array(inner)
-        | Type::Readonly(inner)
-        | Type::Ref(inner)
-        | Type::MutRef(inner)
-        | Type::Set(inner)
-        | Type::Range(inner)
-        | Type::KeyOf(inner) => contains_optional(inner),
-        Type::Result { success, error } => contains_optional(success) || contains_optional(error),
-        Type::Tuple(types) | Type::Union(types) => types.iter().any(contains_optional),
-        Type::Map(key, value) => contains_optional(key) || contains_optional(value),
-        Type::Function { params, ret } => {
-            params.iter().any(contains_optional) || contains_optional(ret)
-        }
-        Type::Object(fields) => fields.iter().any(|field| contains_optional(&field.ty)),
-        _ => false,
     }
 }
 

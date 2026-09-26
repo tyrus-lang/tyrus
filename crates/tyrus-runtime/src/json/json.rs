@@ -63,6 +63,20 @@ pub unsafe extern "C" fn tyrus_json_document_parse(
     parse_document(body, status, false)
 }
 
+/// Reports whether a runtime-generated JSON scalar is the `null` literal.
+///
+/// # Safety
+///
+/// `value` must be a valid borrowed Tyrus string.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_json_is_null_literal(value: TyrusString) -> i32 {
+    if unsafe { value.as_str() } == "null" {
+        1
+    } else {
+        0
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_parse_text(
     body: TyrusString,

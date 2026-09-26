@@ -13,12 +13,13 @@ description: Read and decode multiple SQLite rows.
 import { db } from "tyrus:db";
 
 interface DbExample {
-    id: number;
+    id: i64;
     label: string;
 }
 
 const main = (): void => {
-    const result = db.getMany<DbExample>("SELECT id, label FROM db_examples WHERE id >= ? ORDER BY id", [1]);
+    const minimumId: i64 = 1;
+    const result = db.getMany<DbExample>("SELECT id, label FROM db_examples WHERE id >= ? ORDER BY id", [minimumId]);
     match (result) {
         Ok(rows) => { print(rows.length); } // 1
         Err(error) => { printError(error.code); }

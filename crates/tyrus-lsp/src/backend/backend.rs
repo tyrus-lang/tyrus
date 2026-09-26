@@ -544,7 +544,7 @@ impl Backend {
                     };
                     import_types.insert(import.name.clone(), ty);
                     if source == "tyrus:db" && imported == "db" {
-                        for member in ["exec", "getMany"] {
+                        for member in ["exec", "getOne", "getMany"] {
                             let binding = tyrus_core::module_loader::namespace_member_binding(
                                 &import.name,
                                 member,

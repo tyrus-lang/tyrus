@@ -549,13 +549,19 @@ impl Codegen<'_> {
         }
         match value.kind() {
             ExprKind::FnCall { callee, type_args, .. }
-                if callee == tyrus_core::db::GET_MANY_TARGET =>
+                if callee == tyrus_core::db::GET_MANY_TARGET
+                    || callee == tyrus_core::db::GET_ONE_TARGET =>
             {
                 let Type::Named(row_type) = type_args.first()? else {
                     return None;
                 };
+                let success = if callee == tyrus_core::db::GET_ONE_TARGET {
+                    tyrus_core::db::db_one_type(Type::Named(row_type.clone()))
+                } else {
+                    Type::Array(Box::new(Type::Named(row_type.clone())))
+                };
                 Some(Type::Result {
-                    success: Box::new(Type::Array(Box::new(Type::Named(row_type.clone())))),
+                    success: Box::new(success),
                     error: Box::new(Type::Named("DbError".to_string())),
                 })
             }

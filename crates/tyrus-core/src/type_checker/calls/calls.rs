@@ -409,6 +409,15 @@ impl TypeChecker {
                     }
                 }
             }
+            match self.import_targets.get(callee).map(String::as_str) {
+                Some(crate::db::GET_MANY_TARGET) => {
+                    self.check_db_select_call("db.getMany", type_args, args, span);
+                }
+                Some(crate::db::GET_ONE_TARGET) => {
+                    self.check_db_select_call("db.getOne", type_args, args, span);
+                }
+                _ => {}
+            }
             let return_type = substitute_generics(&ret, &substitutions);
             return ValueType::Known(self.resolve_type_annotation(&return_type));
         }
@@ -571,7 +580,12 @@ impl TypeChecker {
         }
         match self.import_targets.get(callee).map(String::as_str) {
             Some(crate::db::EXEC_TARGET) => self.check_db_exec_call(args, span),
-            Some(crate::db::GET_MANY_TARGET) => self.check_db_select_call(type_args, args, span),
+            Some(crate::db::GET_MANY_TARGET) => {
+                self.check_db_select_call("db.getMany", type_args, args, span)
+            }
+            Some(crate::db::GET_ONE_TARGET) => {
+                self.check_db_select_call("db.getOne", type_args, args, span)
+            }
             _ => {}
         }
         if let Some(result) =
@@ -583,7 +597,13 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
-    fn check_db_select_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) {
+    fn check_db_select_call(
+        &mut self,
+        function_name: &str,
+        type_args: &[Type],
+        args: &[Expr],
+        span: Span,
+    ) {
         let Some(source) = self.source_text.as_deref() else {
             return;
         };
@@ -606,19 +626,20 @@ impl TypeChecker {
         let Some(Type::Named(result_name)) = type_args.first() else {
             self.error_at_with_help(
                 "E3303",
-                "`db.getMany` requires an explicit result interface type".to_string(),
+                format!("`{function_name}` requires an explicit result interface type"),
                 Span::new(span.start, span.start),
-                vec![
-                    "call `db.getMany<UserRow>(sql, parameters)` with a declared interface"
-                        .to_string(),
-                ],
+                vec![format!(
+                    "call `{function_name}<UserRow>(sql, parameters)` with a declared interface"
+                )],
             );
             return;
         };
         let Some(result_fields) = self.interfaces.get(result_name).cloned() else {
             self.error_at_with_help(
                 "E3303",
-                format!("`db.getMany` result type `{result_name}` must be a declared interface"),
+                format!(
+                    "`{function_name}` result type `{result_name}` must be a declared interface"
+                ),
                 Span::new(span.start, span.start),
                 vec![format!(
                     "declare `interface {result_name}` with fields matching the selected columns"
@@ -633,7 +654,7 @@ impl TypeChecker {
                 .unwrap_or("database schema snapshot is unavailable");
             self.error_at_with_help(
                 "E3301",
-                format!("cannot validate `db.getMany`: {detail}"),
+                format!("cannot validate `{function_name}`: {detail}"),
                 args[0].span,
                 vec![
                     "configure `database` in tyrus.json and run `tyrus db introspect`".to_string(),

@@ -81,6 +81,290 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value.into())
     }
 
+    fn emit_db_one_wrapper(
+        &mut self,
+        wrapper_type: &Type,
+        value: inkwell::values::PointerValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let wrapper = self.llvm_type(wrapper_type).into_struct_type().const_zero();
+        Ok(self
+            .builder
+            .build_insert_value(wrapper, value, 0, "db.one.wrapper.value")
+            .map_err(|error| error.to_string())?
+            .into_struct_value()
+            .into())
+    }
+
+    fn emit_db_get_one(
+        &mut self,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if args.len() != 2 || type_args.len() != 1 {
+            return Err("internal: checked `db.getOne` call has invalid arguments".to_string());
+        }
+        let row_type = type_args[0].clone();
+        let Type::Named(row_name) = &row_type else {
+            return Err(
+                "internal: checked `db.getOne` result type is not an interface".to_string(),
+            );
+        };
+        let path = self
+            .database_path
+            .as_ref()
+            .ok_or("database.path must be configured before calling `db.getOne`")?
+            .clone();
+        let ExprKind::ArrayLit(parameters) = args[1].kind() else {
+            return Err(
+                "internal: checked `db.getOne` parameters are not an array literal".to_string(),
+            );
+        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let params_builder = self
+            .builder
+            .build_call(
+                self.declare_libc_fn("tyrus_json_array_builder_new", &[], Some(pointer.into())),
+                &[],
+                "db.one.params.builder",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: db parameter builder returned no handle")?
+            .into_pointer_value();
+        for parameter in parameters {
+            let ty = self
+                .expr_type_hint(parameter)
+                .ok_or("internal: missing type for SQL parameter")?;
+            let value = self.emit_expr(parameter)?;
+            if let Type::Optional(inner) = &ty {
+                self.emit_db_optional_parameter(params_builder, value.into_pointer_value(), inner)?;
+            } else {
+                self.emit_automatic_json_array_add(params_builder, value, &ty)?;
+            }
+        }
+        let encoded = self
+            .builder
+            .build_call(
+                self.declare_libc_fn(
+                    "tyrus_json_array_builder_finish",
+                    &[pointer.into()],
+                    Some(self.string_abi_type()),
+                ),
+                &[params_builder.into()],
+                "db.one.params.encoded",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: parameter encoder returned no text")?
+            .into_struct_value();
+        self.builder
+            .build_call(
+                self.declare_libc_fn("tyrus_json_array_builder_free", &[pointer.into()], None),
+                &[params_builder.into()],
+                "db.one.params.builder.free",
+            )
+            .map_err(|error| error.to_string())?;
+
+        let wrapper_type = tyrus_core::db::db_one_type(row_type.clone());
+        let error_type = Type::Named("DbError".to_string());
+        let variants = vec![wrapper_type.clone(), error_type.clone()];
+        let result_slot = self.entry_alloca(self.union_llvm_type(&variants), "db.one.result")?;
+        let output_slot = self.entry_alloca(self.string_abi_type(), "db.one.output")?;
+        let error_slot = self.entry_alloca(self.llvm_type(&error_type), "db.one.error")?;
+        let query = self.declare_libc_fn(
+            "tyrus_db_get_one",
+            &[
+                self.string_abi_type(),
+                self.string_abi_type(),
+                self.string_abi_type(),
+                pointer.into(),
+                pointer.into(),
+            ],
+            Some(i32_type.into()),
+        );
+        let sql = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+        let db_path = self.const_string_abi(&path, "db.path").into_struct_value();
+        let status = self
+            .builder
+            .build_call(
+                query,
+                &[
+                    db_path.into(),
+                    sql.into(),
+                    encoded.into(),
+                    output_slot.into(),
+                    error_slot.into(),
+                ],
+                "db.one.status",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: db.getOne returned no status")?
+            .into_int_value();
+        self.emit_string_release(encoded)?;
+
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: db.getOne outside a function")?;
+        let query_ok = self.context.append_basic_block(function, "db.one.query.ok");
+        let query_err = self
+            .context
+            .append_basic_block(function, "db.one.query.err");
+        let merge = self.context.append_basic_block(function, "db.one.merge");
+        let query_succeeded = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                status,
+                i32_type.const_int(1, false),
+                "db.one.query.succeeded",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(query_succeeded, query_ok, query_err)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(query_err);
+        let query_error = self
+            .builder
+            .build_load(
+                self.llvm_type(&error_type),
+                error_slot,
+                "db.one.query.error",
+            )
+            .map_err(|error| error.to_string())?;
+        self.store_union_variant(&variants, result_slot, 1, query_error)?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(query_ok);
+        let output = self
+            .builder
+            .build_load(self.string_abi_type(), output_slot, "db.one.json")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let is_null = self
+            .builder
+            .build_call(
+                self.declare_libc_fn(
+                    "tyrus_json_is_null_literal",
+                    &[self.string_abi_type()],
+                    Some(i32_type.into()),
+                ),
+                &[output.into()],
+                "db.one.is_absent",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: JSON null check returned no value")?
+            .into_int_value();
+        let absent = self.context.append_basic_block(function, "db.one.absent");
+        let decode = self.context.append_basic_block(function, "db.one.decode");
+        let absent_result = self
+            .context
+            .append_basic_block(function, "db.one.absent.result");
+        self.builder
+            .build_conditional_branch(
+                self.builder
+                    .build_int_compare(
+                        inkwell::IntPredicate::NE,
+                        is_null,
+                        i32_type.const_zero(),
+                        "db.one.no_row",
+                    )
+                    .map_err(|error| error.to_string())?,
+                absent,
+                decode,
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(absent);
+        self.emit_string_release(output)?;
+        let empty = self.emit_db_one_wrapper(&wrapper_type, pointer.const_null())?;
+        self.store_union_variant(&variants, result_slot, 0, empty)?;
+        self.builder
+            .build_unconditional_branch(absent_result)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(absent_result);
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(decode);
+        let row_json = output;
+        let decoded = self.emit_automatic_json_decode_value(row_name, row_json)?;
+        self.emit_string_release(row_json)?;
+        let decode_variants = vec![row_type.clone(), Type::Named("JsonError".to_string())];
+        let decoded_slot =
+            self.entry_alloca(self.union_llvm_type(&decode_variants), "db.one.decoded")?;
+        self.builder
+            .build_store(decoded_slot, decoded)
+            .map_err(|error| error.to_string())?;
+        let tag = self.load_union_tag(&decode_variants, decoded_slot)?;
+        let decoded_ok = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                tag,
+                self.context.i8_type().const_zero(),
+                "db.one.decoded.ok",
+            )
+            .map_err(|error| error.to_string())?;
+        let decoded_value = self
+            .context
+            .append_basic_block(function, "db.one.decoded.value");
+        let decode_error = self
+            .context
+            .append_basic_block(function, "db.one.decode.error");
+        self.builder
+            .build_conditional_branch(decoded_ok, decoded_value, decode_error)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(decode_error);
+        let json_error = self.load_union_payload(
+            &decode_variants,
+            decoded_slot,
+            &Type::Named("JsonError".to_string()),
+            "db.one.json.error",
+        )?;
+        self.emit_owned_native_value_free(json_error, &Type::Named("JsonError".to_string()));
+        let decode_failure = self.emit_db_error_value(
+            &error_type,
+            "ERR_DB_DECODE_FAILED",
+            "database row does not match the requested result interface",
+        )?;
+        self.store_union_variant(&variants, result_slot, 1, decode_failure)?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(decoded_value);
+        let row =
+            self.load_union_payload(&decode_variants, decoded_slot, &row_type, "db.one.row")?;
+        let boxed = self.emit_optional_box(row, &row_type)?;
+        let value = self.emit_db_one_wrapper(&wrapper_type, boxed)?;
+        self.store_union_variant(&variants, result_slot, 0, value)?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(merge);
+        let result = self
+            .builder
+            .build_load(
+                self.union_llvm_type(&variants),
+                result_slot,
+                "db.one.result.value",
+            )
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, Type::Union(variants));
+        Ok(result)
+    }
+
     fn emit_db_result_array(
         &mut self,
         array_type: &Type,
@@ -596,6 +880,9 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if callee == tyrus_core::db::GET_ONE_TARGET {
+            return self.emit_db_get_one(type_args, args).map(Some);
+        }
         if callee == tyrus_core::db::GET_MANY_TARGET {
             return self.emit_db_get_many(type_args, args).map(Some);
         }
