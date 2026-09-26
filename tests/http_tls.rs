@@ -9,7 +9,7 @@ use rustls::pki_types::pem::PemObject;
 use std::fs;
 use std::io::{Read, Write};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Tells this binary's scratch projects apart. A name built only from a
@@ -62,29 +62,30 @@ fn project_root(name: &str) -> std::path::PathBuf {
 
 /// A port the operating system confirmed is free. See the note in
 /// `http_server_lifecycle.rs`.
-/// A free port, never the same one twice in this process.
+/// A free port, and never the same one twice in this process.
 ///
-/// The listener that discovers the port is closed before the server binds it, so
-/// the kernel is free to hand the same number to the next test that asks, and
-/// these tests ask in parallel. Whoever loses that race dies with the address
-/// already in use, and its test then talks to the neighbour's server: a TLS test
-/// meets a plaintext server, an `h2` test meets one that never advertised it.
-/// Remembering what was handed out removes the collision between the tests here.
+/// Discovering a port by binding to 0 and closing the listener again lets the
+/// kernel hand the same number to the next test that asks, and these tests ask in
+/// parallel: whoever loses that race dies with the address already in use, and
+/// its test then talks to the neighbour's server instead of its own, which is a
+/// TLS test meeting a plaintext server or an `h2` test meeting one that never
+/// advertised it. The counter never repeats inside the process, and the offset
+/// taken from the process id keeps two test binaries that run at once from
+/// starting at the same place.
 fn test_port() -> u16 {
-    static TAKEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
-    for _ in 0..64 {
-        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .expect("the loopback interface always has a free port")
-            .local_addr()
-            .expect("a bound listener has an address")
-            .port();
-        let mut taken = TAKEN.lock().expect("the port list is never poisoned");
-        if !taken.contains(&port) {
-            taken.push(port);
-            return port;
+    const FIRST: u16 = 20_000;
+    const COUNT: u16 = 40_000;
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+    static START: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    let start = *START.get_or_init(|| (std::process::id() % u32::from(COUNT)) as u16);
+    for _ in 0..COUNT {
+        let offset = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let candidate = FIRST + (start.wrapping_add(offset) % COUNT);
+        if std::net::TcpListener::bind(("127.0.0.1", candidate)).is_ok() {
+            return candidate;
         }
     }
-    panic!("the loopback interface kept returning ports this run had already used");
+    panic!("no free port on the loopback interface");
 }
 
 /// Builds and starts a server whose `listen` options are written by the caller.
