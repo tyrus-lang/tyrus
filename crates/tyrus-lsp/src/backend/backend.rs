@@ -543,6 +543,27 @@ impl Backend {
                         ty
                     };
                     import_types.insert(import.name.clone(), ty);
+                    if source == "tyrus:db" && imported == "db" {
+                        let binding = tyrus_core::module_loader::namespace_member_binding(
+                            &import.name,
+                            "exec",
+                        );
+                        if let Some(exec_ty) = native_import_type(source, "exec") {
+                            import_types.insert(binding.clone(), exec_ty);
+                        }
+                        if let Some(target) =
+                            tyrus_core::module_loader::native_export_target(source, "exec")
+                        {
+                            import_targets.insert(binding, target);
+                        }
+                        for interface in ["DbError", "ExecResult"] {
+                            if let Some((_, Some(fields), _)) =
+                                tyrus_core::module_loader::native_export_info(source, interface)
+                            {
+                                import_interfaces.insert(interface.to_string(), fields);
+                            }
+                        }
+                    }
                     if let Some((_, interface_fields, type_alias)) =
                         tyrus_core::module_loader::native_export_info(source, imported)
                     {

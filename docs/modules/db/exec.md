@@ -5,13 +5,12 @@ description: Execute a parameterized SQLite data change.
 
 # db.exec
 
-<SignatureBlock>function exec(sql: string, parameters: unknown[]): Result<ExecResult, DbError></SignatureBlock>
+<SignatureBlock>exec(sql: string, parameters: unknown[]): Result&lt;ExecResult, DbError&gt;</SignatureBlock>
 
 `db.exec` accepts a SQL string literal and an array literal of parameter expressions. It supports a single-table `INSERT`, `UPDATE`, or `DELETE`. Use one `?` for each value. `UPDATE` and `DELETE` require a `WHERE` clause. The compiler checks the statement, column names, parameter count, and parameter types against the local schema snapshot. It rejects dynamic SQL in this API.
 
 ```tyrus
-import * as db from "tyrus:db";
-import { DbError, ExecResult } from "tyrus:db";
+import { db } from "tyrus:db";
 
 const main = (): void => {
     const result = db.exec("INSERT INTO users (name) VALUES (?)", ["Ada"]);

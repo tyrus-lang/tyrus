@@ -14,4 +14,4 @@ description: Inspecione o resultado de db.exec.
 | `rowsAffected` | `u64` | Quantidade de linhas alteradas pelo comando. |
 | `lastInsertRowId` | `i64` | ID da última inserção na conexão SQLite. Em outros comandos, pode referir-se a uma inserção anterior. |
 
-Importe `ExecResult` explicitamente para acessar seus campos, inclusive quando seu tipo for inferido de `db.exec`.
+`import { db } from "tyrus:db"` disponibiliza os campos de `ExecResult` inferidos. Importe `ExecResult` separadamente apenas ao citar o tipo em uma anotação.

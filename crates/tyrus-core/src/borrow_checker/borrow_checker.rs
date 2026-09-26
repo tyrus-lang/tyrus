@@ -937,9 +937,16 @@ impl BorrowChecker {
             program
                 .imports
                 .iter()
-                .flat_map(|import| import.specifiers.iter())
-                .filter(|specifier| specifier.kind == ImportKind::Namespace)
-                .map(|specifier| {
+                .flat_map(|import| {
+                    import
+                        .specifiers
+                        .iter()
+                        .map(move |specifier| (&import.source, specifier))
+                })
+                .filter(|(source, specifier)| {
+                    crate::module_loader::is_namespace_specifier(source, specifier)
+                })
+                .map(|(_, specifier)| {
                     crate::module_loader::namespace_member_binding(&specifier.local, "")
                 }),
         );

@@ -517,14 +517,18 @@ impl TypeChecker {
     fn register_imports(&mut self, program: &Program, import_types: &HashMap<String, Type>) {
         for import in &program.imports {
             for specifier in &import.specifiers {
-                if specifier.kind == crate::ast::ImportKind::Namespace {
+                if crate::module_loader::is_namespace_specifier(&import.source, specifier) {
                     let prefix =
                         crate::module_loader::namespace_member_binding(&specifier.local, "");
                     if !import_types.keys().any(|name| name.starts_with(&prefix)) {
                         self.unresolved_namespaces.push(prefix);
                     }
                 }
-                for local in crate::module_loader::specifier_bindings(specifier, import_types) {
+                for local in crate::module_loader::specifier_bindings(
+                    &import.source,
+                    specifier,
+                    import_types,
+                ) {
                     self.declare(
                         local.as_str(),
                         Symbol {

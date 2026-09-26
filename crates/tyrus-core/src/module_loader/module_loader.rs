@@ -587,11 +587,19 @@ pub fn namespace_member_display(binding: &str) -> Option<String> {
     Some(format!("{namespace}.{member}"))
 }
 
+pub fn is_namespace_specifier(source: &str, specifier: &ImportSpecifier) -> bool {
+    specifier.kind == ImportKind::Namespace
+        || (source == "tyrus:db"
+            && specifier.kind == ImportKind::Named
+            && specifier.imported == "db")
+}
+
 pub fn specifier_bindings(
+    source: &str,
     specifier: &ImportSpecifier,
     import_types: &HashMap<String, Type>,
 ) -> Vec<String> {
-    if specifier.kind != ImportKind::Namespace {
+    if !is_namespace_specifier(source, specifier) {
         return vec![specifier.local.clone()];
     }
     let prefix = namespace_member_binding(&specifier.local, "");
@@ -608,9 +616,14 @@ pub(crate) fn namespace_locals(program: &Program) -> HashSet<String> {
     program
         .imports
         .iter()
-        .flat_map(|import| &import.specifiers)
-        .filter(|specifier| specifier.kind == ImportKind::Namespace)
-        .map(|specifier| specifier.local.clone())
+        .flat_map(|import| {
+            import
+                .specifiers
+                .iter()
+                .map(move |specifier| (&import.source, specifier))
+        })
+        .filter(|(source, specifier)| is_namespace_specifier(source, specifier))
+        .map(|(_, specifier)| specifier.local.clone())
         .collect()
 }
 
@@ -761,8 +774,11 @@ impl ModuleLoader<'_> {
                         path.display()
                     ));
                 }
-                if specifier.kind == ImportKind::Namespace {
+                if is_namespace_specifier(&import.source, specifier) {
                     for (name, target) in &imported_symbols {
+                        if import.source == "tyrus:db" && name == "db" {
+                            continue;
+                        }
                         let local = namespace_member_binding(&specifier.local, name);
                         symbols.insert(local.clone(), target.target.clone());
                         if self.validator_targets.contains(&target.target) {
@@ -853,7 +869,7 @@ impl ModuleLoader<'_> {
                     .specifiers
                     .iter()
                     .flat_map(|specifier| {
-                        if specifier.kind == ImportKind::Namespace {
+                        if is_namespace_specifier(&import.source, specifier) {
                             imported_symbols.values().collect::<Vec<_>>()
                         } else {
                             imported_symbols

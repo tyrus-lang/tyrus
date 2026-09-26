@@ -36,6 +36,18 @@ pub const EXEC_TARGET: &str = "__tyrus_db_exec";
 pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
     [
         (
+            "db".to_string(),
+            ExportInfo {
+                target: "__tyrus_db_namespace".to_string(),
+                ty: Type::Object(Vec::new()),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "DbError".to_string(),
             ExportInfo {
                 target: "DbError".to_string(),
