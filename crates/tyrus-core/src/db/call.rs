@@ -23,6 +23,23 @@ pub struct SqlCallCaptureError {
 }
 
 impl CapturedSqlCall {
+    pub fn capture_arguments(
+        source: &str,
+        arguments: &[Expr],
+        call_span: Range<usize>,
+    ) -> Result<Self, SqlCallCaptureError> {
+        if arguments.len() != 2 {
+            return Err(SqlCallCaptureError {
+                message: format!(
+                    "database query expects 2 arguments, but {} were provided",
+                    arguments.len()
+                ),
+                span: call_span,
+            });
+        }
+        Self::capture(source, &arguments[0], &arguments[1])
+    }
+
     #[cfg(kani)]
     pub(crate) fn kani_range_fixture() -> Self {
         Self {
@@ -193,6 +210,19 @@ mod tests {
             )]),
             Span::new(start, source[start..].find(']').unwrap() + start + 1),
         )
+    }
+
+    #[test]
+    fn argument_capture_reports_wrong_arity_on_the_call() {
+        let source = "db.exec(\"DELETE FROM users WHERE id = ?\");";
+        let call_span = 0..source.len();
+        let error = CapturedSqlCall::capture_arguments(source, &[], call_span.clone()).unwrap_err();
+
+        assert_eq!(
+            error.message,
+            "database query expects 2 arguments, but 0 were provided"
+        );
+        assert_eq!(error.span, call_span);
     }
 
     #[test]
