@@ -591,8 +591,15 @@ module.exports = grammar({
         ),
       ),
 
+    // Derived from `member_expression` on purpose. Spelling it out as
+    // `identifier '.' identifier object` made the parser commit to this rule at
+    // the dot and then demand a `{`, so every plain `v.b` in the language was an
+    // ERROR node while `v?.b` parsed.
     enum_struct_variant_expression: $ =>
-      prec(PREC.call, seq(field('enum', $.identifier), '.', field('variant', $.identifier), field('payload', $.object))),
+      prec(
+        PREC.call,
+        seq(field('variant', $.member_expression), field('payload', $.object)),
+      ),
 
     subscript_expression: $ =>
       prec(

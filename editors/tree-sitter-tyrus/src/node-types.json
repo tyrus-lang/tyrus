@@ -1170,16 +1170,6 @@
     "type": "enum_struct_variant_expression",
     "named": true,
     "fields": {
-      "enum": {
-        "multiple": false,
-        "required": true,
-        "types": [
-          {
-            "type": "identifier",
-            "named": true
-          }
-        ]
-      },
       "payload": {
         "multiple": false,
         "required": true,
@@ -1195,7 +1185,7 @@
         "required": true,
         "types": [
           {
-            "type": "identifier",
+            "type": "member_expression",
             "named": true
           }
         ]

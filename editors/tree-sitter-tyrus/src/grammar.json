@@ -4558,22 +4558,10 @@
         "members": [
           {
             "type": "FIELD",
-            "name": "enum",
-            "content": {
-              "type": "SYMBOL",
-              "name": "identifier"
-            }
-          },
-          {
-            "type": "STRING",
-            "value": "."
-          },
-          {
-            "type": "FIELD",
             "name": "variant",
             "content": {
               "type": "SYMBOL",
-              "name": "identifier"
+              "name": "member_expression"
             }
           },
           {
