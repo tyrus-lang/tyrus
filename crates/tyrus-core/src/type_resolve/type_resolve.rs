@@ -1613,7 +1613,22 @@ fn merge_field(
                 subject: Some(field.name.clone()),
             });
         }
-        *existing = field;
+        match origin {
+            // Inheritance is directional: the child refines what the parent
+            // declared, so the last field wins.
+            FieldMergeOrigin::Extends => *existing = field,
+            // An intersection is symmetric, so the modifiers have to combine the
+            // same way whichever side is written first. A value of `A & B` has to
+            // satisfy both, so the field is required as soon as one side requires
+            // it, and read-only as soon as one side freezes it.
+            FieldMergeOrigin::Intersection => {
+                *existing = Field {
+                    optional: existing.optional && field.optional,
+                    readonly: existing.readonly || field.readonly,
+                    ..field
+                };
+            }
+        }
     } else {
         out.push(field);
     }

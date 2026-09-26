@@ -235,7 +235,7 @@ module.exports = grammar({
         optional($.type_parameters),
         '=',
         optional('|'),
-        field('value', $._type),
+        field('value', choice($._type, $.intersection_type)),
         optional(';'),
       ),
 
@@ -429,6 +429,13 @@ module.exports = grammar({
     parenthesized_type: $ => seq('(', $._type, ')'),
 
     union_type: $ => prec.left(1, seq($._type, repeat1(seq('|', $._type)))),
+
+    // `&` combines object types and is accepted only as the whole body of a
+    // `type` alias, which is the only place the compiler parses it. The
+    // precedence sits below `readonly`, so `readonly B & C` is `(readonly B) & C`
+    // as in the compiler, and above the alias itself, so the `&` is shifted
+    // instead of closing the declaration at its optional `;`.
+    intersection_type: $ => prec.left(1, seq($._type, repeat1(seq('&', $._type)))),
 
     function_type: $ =>
       prec.right(seq($._function_type_parameters, '=>', $._type)),

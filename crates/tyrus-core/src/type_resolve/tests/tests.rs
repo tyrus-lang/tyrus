@@ -185,6 +185,97 @@ fn merges_type_intersection_with_inline_object_operands() {
 }
 
 #[test]
+fn intersection_modifiers_do_not_depend_on_operand_order() {
+    let (defs, _) = defs(
+        "interface B { tag?: string; }\n\
+         interface C { tag: string; }\n\
+         type A = B & C;\n\
+         type D = C & B;",
+    );
+    for name in ["A", "D"] {
+        let mut diags = Vec::new();
+        let fields = defs.interface_fields(name, &mut diags).unwrap();
+        assert!(diags.is_empty(), "{name}: {diags:?}");
+        assert_eq!(fields.len(), 1);
+        assert!(
+            !fields[0].optional,
+            "`{name}` must require `tag`, one side requires it"
+        );
+    }
+}
+
+#[test]
+fn intersection_keeps_a_field_read_only_whichever_side_freezes_it() {
+    let (defs, _) = defs(
+        "interface B { readonly id: i32; }\n\
+         interface C { id: i32; }\n\
+         type A = B & C;\n\
+         type D = C & B;",
+    );
+    for name in ["A", "D"] {
+        let mut diags = Vec::new();
+        let fields = defs.interface_fields(name, &mut diags).unwrap();
+        assert!(diags.is_empty(), "{name}: {diags:?}");
+        assert!(fields[0].readonly, "`{name}` must keep `id` read-only");
+    }
+}
+
+#[test]
+fn inheritance_still_lets_the_child_refine_an_optional_field() {
+    let (defs, _) = defs(
+        "interface Base { tag?: string; }\n\
+         interface Child extends Base { tag: string; }",
+    );
+    let mut diags = Vec::new();
+    let fields = defs.interface_fields("Child", &mut diags).unwrap();
+    assert!(diags.is_empty(), "unexpected: {diags:?}");
+    assert!(!fields[0].optional);
+}
+
+#[test]
+fn intersection_accepts_a_field_repeated_with_the_same_type() {
+    let (defs, _) = defs(
+        "interface B { id: i32; name: string; }\n\
+         interface C { id: i32; age: i32; }\n\
+         type A = B & C;",
+    );
+    let mut diags = Vec::new();
+    let fields = defs.interface_fields("A", &mut diags).unwrap();
+    assert!(diags.is_empty(), "unexpected: {diags:?}");
+    let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["id", "name", "age"]);
+}
+
+#[test]
+fn intersection_accepts_an_object_alias_as_an_operand() {
+    let (defs, _) = defs(
+        "interface B { id: i32; }\n\
+         type X = { name: string; };\n\
+         type A = B & X;",
+    );
+    let mut diags = Vec::new();
+    let fields = defs.interface_fields("A", &mut diags).unwrap();
+    assert!(diags.is_empty(), "unexpected: {diags:?}");
+    let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["id", "name"]);
+}
+
+#[test]
+fn reports_a_union_or_array_intersection_operand() {
+    let (defs, _) = defs(
+        "interface B { id: i32; }\n\
+         type U = i32 | string;\n\
+         type A = B & U;\n\
+         type D = B & i32[];",
+    );
+    for name in ["A", "D"] {
+        let mut diags = Vec::new();
+        defs.interface_fields(name, &mut diags);
+        assert!(diags.iter().any(|d| d.code == "E3213"), "{name}: {diags:?}");
+    }
+}
+
+#[test]
 fn reports_intersection_field_conflict_with_its_own_code() {
     let (defs, _) = defs(
         "interface B { id: i32; }\n\

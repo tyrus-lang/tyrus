@@ -199,3 +199,77 @@ function main(): void {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "1 one\n2 20\n");
     fs::remove_dir_all(root).unwrap();
 }
+
+/// The alias desugars into an interface declaration, so it takes type parameters
+/// like any other, and the operands are substituted before the fields merge.
+#[test]
+fn a_generic_intersection_alias_substitutes_its_type_argument() {
+    let root = project_root("type-intersection-generic");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"interface Box<T> {
+    value: T;
+}
+
+interface Tagged {
+    tag: string;
+}
+
+type TaggedBox<T> = Box<T> & Tagged;
+
+function main(): void {
+    const boxed: TaggedBox<i32> = { value: 7, tag: "seven" };
+    console.log(boxed.value, boxed.tag);
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "type-intersection-generic");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "7 seven\n");
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// An intersection is symmetric, so a field that one side requires is required
+/// whichever order the operands are written in, and a field one side freezes
+/// stays read-only. Inheritance keeps its own directional rule.
+#[test]
+fn intersection_modifiers_are_symmetric_at_run_time() {
+    let root = project_root("type-intersection-modifiers");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"interface Loose {
+    tag?: string;
+    readonly id: i32;
+}
+
+interface Strict {
+    tag: string;
+    id: i32;
+}
+
+type Forward = Loose & Strict;
+type Backward = Strict & Loose;
+
+function main(): void {
+    const forward: Forward = { tag: "a", id: 1 };
+    const backward: Backward = { tag: "b", id: 2 };
+    console.log(forward.tag, forward.id);
+    console.log(backward.tag, backward.id);
+}
+"#,
+    )
+    .unwrap();
+    let output = build_and_run(&root, "type-intersection-modifiers");
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "a 1\nb 2\n");
+    fs::remove_dir_all(root).unwrap();
+}
