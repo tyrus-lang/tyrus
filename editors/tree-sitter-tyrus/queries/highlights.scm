@@ -61,6 +61,7 @@
   "of"
   "onfail"
   "or"
+  "protect"
   "readonly"
   "return"
   "switch"

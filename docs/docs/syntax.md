@@ -33,6 +33,18 @@ A module publishes names with `export`, either on the declaration itself or thro
 
 <!-- @include: ../.fragments/docs/syntax/module-exports.md -->
 
+`export protect` narrows who may import a name. A protected name is visible in the folder that declares it and in every subfolder of that folder, never in the parent folder and never in a sibling folder. The rule depends only on the declaring file, so moving a whole folder preserves every relation inside it.
+
+<!-- @include: ../.fragments/docs/syntax/module-protect.md -->
+
+Importing it from outside that folder is a compile error that names the symbol, the folder it is limited to, and the two ways out.
+
+::: danger error
+<!-- @include: ../.fragments/docs/syntax/module-protect-error.md -->
+:::
+
+A nested folder is a new, narrower boundary: a name protected in `src/auth/session/` is not visible in `src/auth/`, even through a barrel file in between. A re-export carries the original scope unchanged, so `export *` and `export { name } from` cannot widen it, and a namespace import simply omits the protected names. `protect` is rejected on a default export and on a re-export, since neither declares the name it publishes. Colocate tests that need a protected name inside the folder that owns it; there is no exemption for test files.
+
 The import side has the matching forms. A default import binds the source module's default export under any local name, a namespace import binds every export at once, and both may be combined with named imports in one statement.
 
 <!-- @include: ../.fragments/docs/syntax/module-imports.md -->

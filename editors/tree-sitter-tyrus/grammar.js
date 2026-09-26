@@ -116,6 +116,7 @@ module.exports = grammar({
     export_statement: $ =>
       seq(
         'export',
+        optional('protect'),
         choice(
           $.declaration,
           $.decorated_declaration,

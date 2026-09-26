@@ -1344,12 +1344,20 @@ pub enum ImportKind {
     Type,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Visibility {
+    #[default]
+    Public,
+    Protect,
+}
+
 #[derive(Debug, Clone)]
 pub enum ExportDecl {
     Named {
         exported: String,
         local: String,
         inline: bool,
+        visibility: Visibility,
         span: Span,
     },
     Re {

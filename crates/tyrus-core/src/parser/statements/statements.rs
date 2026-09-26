@@ -788,7 +788,7 @@ impl Parser {
                     .collect::<Vec<_>>();
                 if rest_positions.len() > 1 {
                     let duplicate = &elements[rest_positions[1]];
-                    return Err(self.stash_array_pattern_error(
+                    return Err(self.stash_coded_error(
                         "E0791",
                         "an array match pattern may contain at most one rest pattern",
                         duplicate.span,
@@ -798,7 +798,7 @@ impl Parser {
                 if let Some(rest_index) = rest_positions.first() {
                     if *rest_index + 1 != elements.len() {
                         let rest = &elements[*rest_index];
-                        return Err(self.stash_array_pattern_error(
+                        return Err(self.stash_coded_error(
                             "E0792",
                             "the rest pattern in an array match pattern must be the last element",
                             rest.span,
@@ -810,7 +810,7 @@ impl Parser {
                         MatchPattern::Binding(_) | MatchPattern::Wildcard
                     ) {
                         let rest = &elements[*rest_index];
-                        return Err(self.stash_array_pattern_error(
+                        return Err(self.stash_coded_error(
                             "E0793",
                             "an array rest pattern must bind an identifier or use `_`",
                             rest.span,

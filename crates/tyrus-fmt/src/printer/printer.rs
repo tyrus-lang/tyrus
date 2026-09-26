@@ -183,15 +183,19 @@ impl Printer {
                         exported,
                         local,
                         inline: true,
+                        visibility,
                         ..
-                    } if local == name => Some(exported.as_str()),
+                    } if local == name => Some((exported.as_str(), *visibility)),
                     _ => None,
                 })
             });
             let exported = inline_export.is_some();
-            let default_export = inline_export == Some(DEFAULT_EXPORT);
+            let default_export =
+                inline_export.is_some_and(|(exported, _)| exported == DEFAULT_EXPORT);
+            let protect =
+                inline_export.is_some_and(|(_, visibility)| visibility == Visibility::Protect);
 
-            self.print_item(item, exported, default_export);
+            self.print_item(item, exported, protect, default_export);
         }
         self.print_export_clauses(program);
         if !first && self.config.final_newline {
@@ -304,6 +308,7 @@ impl Printer {
         enum Clause {
             List {
                 source: Option<String>,
+                protect: bool,
                 entries: Vec<String>,
             },
             All(String),
@@ -311,7 +316,7 @@ impl Printer {
         }
         let mut clauses: Vec<Clause> = Vec::new();
         for export in &program.exports {
-            let (source, entry) = match export {
+            let (source, protect, entry) = match export {
                 ExportDecl::Named { inline: true, .. } => continue,
                 ExportDecl::Named {
                     exported, local, ..
@@ -320,9 +325,13 @@ impl Printer {
                     continue;
                 }
                 ExportDecl::Named {
-                    exported, local, ..
+                    exported,
+                    local,
+                    visibility,
+                    ..
                 } => (
                     None,
+                    *visibility == Visibility::Protect,
                     if exported == local {
                         local.clone()
                     } else {
@@ -336,6 +345,7 @@ impl Printer {
                     ..
                 } => (
                     Some(source.clone()),
+                    false,
                     if exported == imported {
                         imported.clone()
                     } else {
@@ -350,10 +360,12 @@ impl Printer {
             match clauses.last_mut() {
                 Some(Clause::List {
                     source: last,
+                    protect: last_protect,
                     entries,
-                }) if *last == source => entries.push(entry),
+                }) if *last == source && *last_protect == protect => entries.push(entry),
                 _ => clauses.push(Clause::List {
                     source,
+                    protect,
                     entries: vec![entry],
                 }),
             }
@@ -371,8 +383,16 @@ impl Printer {
                     self.push(&local);
                     self.push(";");
                 }
-                Clause::List { source, entries } => {
-                    self.push("export { ");
+                Clause::List {
+                    source,
+                    protect,
+                    entries,
+                } => {
+                    self.push(if protect {
+                        "export protect { "
+                    } else {
+                        "export { "
+                    });
                     self.push(&entries.join(", "));
                     self.push(" }");
                     if let Some(source) = source {
@@ -402,9 +422,12 @@ impl Printer {
         21 + import.source.len() + specs_len + commas
     }
 
-    fn print_item(&mut self, item: &Item, exported: bool, default_export: bool) {
+    fn print_item(&mut self, item: &Item, exported: bool, protect: bool, default_export: bool) {
         if exported {
             self.push("export ");
+        }
+        if protect {
+            self.push("protect ");
         }
         if default_export {
             self.push("default ");

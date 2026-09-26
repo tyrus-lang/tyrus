@@ -221,3 +221,6 @@
 | `E3297` | `is` on an `Error` that did not come from a `catch` | Type checking |
 | `E3298` | Throwing function passed where its type does not declare the effect | Type checking |
 | `E3299` | Synchronous error skips a `finally` that awaits | Control flow |
+| `E3300` | Protected export outside its folder | Modules |
+| `E3301` | `protect` combined with a default export | Parse |
+| `E3302` | `protect` applied to a re-export | Parse |

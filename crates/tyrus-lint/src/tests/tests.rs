@@ -1068,3 +1068,123 @@ const main = (): void => {
         "x and y are used after the destructure"
     );
 }
+
+#[test]
+fn export_protect_in_the_source_root_is_reported_as_having_no_effect() {
+    let root = std::env::temp_dir().join(format!("tyrus-lint-protect-{}", std::process::id()));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(src.join("auth")).unwrap();
+    std::fs::write(root.join("tyrus.json"), "{}\n").unwrap();
+    std::fs::write(
+        src.join("main.tyr"),
+        "export protect const wide = (): i32 => 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("auth/token.tyr"),
+        "export protect const narrow = (): i32 => 2;\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let hits = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter().map(move |d| (&report.path, d)))
+        .filter(|(_, diagnostic)| diagnostic.code == "export-protect-no-effect")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        hits.len(),
+        1,
+        "only the source-root declaration narrows nothing: {hits:?}"
+    );
+    let (path, diagnostic) = hits[0];
+    assert!(path.ends_with("main.tyr"), "reported in {path}");
+    assert!(
+        diagnostic.message.contains("`wide`") && diagnostic.message.contains("narrows nothing"),
+        "got: {}",
+        diagnostic.message
+    );
+    assert!(
+        diagnostic
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains("drop `protect`")),
+        "the help must be concrete: {diagnostic:?}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_linter_matches_the_compiler_on_protected_imports() {
+    let root = std::env::temp_dir().join(format!("tyrus-lint-scope-{}", std::process::id()));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(src.join("auth/session")).unwrap();
+    std::fs::create_dir_all(src.join("http")).unwrap();
+    std::fs::write(root.join("tyrus.json"), "{}\n").unwrap();
+    std::fs::write(
+        src.join("auth/token.tyr"),
+        "export protect const sign = (id: i32): i32 => id + 1;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("auth/login.tyr"),
+        "import { sign } from \"./token\";\n\nexport const login = (id: i32): i32 => sign(id);\n",
+    )
+    .unwrap();
+    // The subfolder case is the one that regressed: the linter resolves imports
+    // with a non-canonical path, so `../token` used to leave a `..` in the scope
+    // and every descendant looked like an outsider.
+    std::fs::write(
+        src.join("auth/session/refresh.tyr"),
+        "import { sign } from \"../token\";\n\nexport const refresh = (id: i32): i32 => sign(id);\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("http/handler.tyr"),
+        "import { sign } from \"../auth/token\";\n\nexport const handle = (id: i32): i32 => sign(id);\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let offenders = reports
+        .iter()
+        .filter(|report| {
+            report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "E3300")
+        })
+        .map(|report| report.path.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        offenders.len(),
+        1,
+        "only the sibling folder is out of scope: {offenders:?}"
+    );
+    assert!(
+        offenders[0].ends_with("handler.tyr"),
+        "reported in {}",
+        offenders[0]
+    );
+    let diagnostic = reports
+        .iter()
+        .flat_map(|report| &report.diagnostics)
+        .find(|diagnostic| diagnostic.code == "E3300")
+        .expect("the sibling import must be reported");
+    assert!(
+        diagnostic.message.contains("auth/token.tyr")
+            && diagnostic.message.contains("limits it to `auth`"),
+        "the message must carry the scope with clean paths: {}",
+        diagnostic.message
+    );
+    assert!(
+        diagnostic
+            .help
+            .as_deref()
+            .is_some_and(|help| help.contains("drop `protect`") && help.contains("`auth`")),
+        "the first help entry must be the actionable one: {diagnostic:?}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

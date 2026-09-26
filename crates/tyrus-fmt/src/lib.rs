@@ -1226,6 +1226,35 @@ mod utility_type_fmt_tests {
     }
 
     #[test]
+    fn formats_the_protect_export_modifier() {
+        let out = fmt(concat!(
+            "const hidden: i32 = 1;\n",
+            "const shared: i32 = 2;\n",
+            "export protect { hidden, shared as alias };\n",
+            "export { shared };\n",
+            "export protect const near: i32 = 3;\n",
+            "export protect function helper(): void {}\n",
+        ));
+        assert!(
+            out.contains("export protect { hidden, shared as alias };"),
+            "got: {out}"
+        );
+        assert!(
+            out.contains("export { shared };"),
+            "a public clause must not be merged into the protected one, got: {out}"
+        );
+        assert!(
+            out.contains("export protect const near: i32 = 3;"),
+            "got: {out}"
+        );
+        assert!(
+            out.contains("export protect function helper()"),
+            "got: {out}"
+        );
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
     fn an_export_clause_keeps_the_import_it_refers_to() {
         let out = fmt("import sum from \"./math\";\nexport default sum;\n");
         assert!(

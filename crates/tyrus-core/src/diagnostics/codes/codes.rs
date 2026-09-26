@@ -336,6 +336,9 @@ pub static CODES: &[DiagnosticCode] = &[
         "Synchronous error skips a `finally` that awaits",
         ControlFlow
     ),
+    diagnostic!("E3300", "Protected export outside its folder", Module),
+    diagnostic!("E3301", "`protect` combined with a default export", Parse),
+    diagnostic!("E3302", "`protect` applied to a re-export", Parse),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

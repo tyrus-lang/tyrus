@@ -1115,3 +1115,65 @@ pub(super) fn an_unimported_stream_error_offers_its_import_as_a_quick_fix() {
         .new_text
         .contains("import { StreamError } from \"tyrus:stream\";"));
 }
+
+#[test]
+pub(super) fn a_protected_import_offers_to_unprotect_the_declaration() {
+    let root = std::env::temp_dir().join(format!("tyrus-lsp-protect-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("auth")).unwrap();
+    let declaring = root.join("auth/token.tyr");
+    let declaring_source = "export protect const verify = (id: i32): i32 => id + 1;\n";
+    std::fs::write(&declaring, declaring_source).unwrap();
+
+    let importer = root.join("main.tyr");
+    let source = "import { verify } from \"./auth/token\";\nconst total: i32 = verify(1);\n";
+    std::fs::write(&importer, source).unwrap();
+
+    let reports = tyrus_lint::lint_paths(&root, &["main.tyr"], &tyrus_lint::LintConfig::default())
+        .expect("the linter must analyze the importing file");
+    let diagnostic = reports
+        .iter()
+        .flat_map(|report| &report.diagnostics)
+        .find(|diagnostic| diagnostic.code == "E3300")
+        .expect("the protected import must be reported");
+    let lsp_diagnostic = Diagnostic {
+        range: byte_range_to_lsp(source, diagnostic.range.clone()),
+        code: Some(NumberOrString::String(diagnostic.code.clone())),
+        message: diagnostic.message.clone(),
+        ..Diagnostic::default()
+    };
+    let uri = Url::from_file_path(&importer).unwrap();
+    let actions = quick_fixes_for_diagnostics(&uri, source, &importer, &[], &[], &[lsp_diagnostic]);
+    let CodeActionOrCommand::CodeAction(action) = actions
+        .first()
+        .unwrap_or_else(|| panic!("expected one action, got {actions:?}"))
+    else {
+        panic!("expected a code action, got {actions:?}");
+    };
+    assert!(
+        action.title.contains("Remove `protect`") && action.title.contains("verify"),
+        "the title must name the fix and the symbol: {}",
+        action.title
+    );
+    let changes = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .expect("the fix edits a file");
+    let declaring_uri = Url::from_file_path(&declaring).unwrap();
+    let edits = changes
+        .get(&declaring_uri)
+        .expect("the edit belongs to the declaring file, not the importing one");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].new_text, "");
+    let start = position_to_byte_offset(declaring_source, edits[0].range.start);
+    let end = position_to_byte_offset(declaring_source, edits[0].range.end);
+    assert_eq!(&declaring_source[start..end], " protect");
+    let mut fixed = declaring_source.to_string();
+    fixed.replace_range(start..end, "");
+    assert!(
+        fixed.starts_with("export const verify"),
+        "applying the fix must leave a plain export: {fixed}"
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

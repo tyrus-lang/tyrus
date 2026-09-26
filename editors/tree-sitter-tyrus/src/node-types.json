@@ -3425,6 +3425,10 @@
     "named": false
   },
   {
+    "type": "protect",
+    "named": false
+  },
+  {
     "type": "readonly",
     "named": false
   },

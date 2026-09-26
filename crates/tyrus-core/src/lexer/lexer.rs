@@ -433,6 +433,9 @@ pub enum Token {
     #[token("export")]
     Export,
 
+    #[token("protect")]
+    Protect,
+
     #[token("interface")]
     Interface,
 

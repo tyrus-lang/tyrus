@@ -375,6 +375,7 @@ fn token_style(
         | Token::Match
         | Token::Import
         | Token::Export
+        | Token::Protect
         | Token::From
         | Token::As
         | Token::Function

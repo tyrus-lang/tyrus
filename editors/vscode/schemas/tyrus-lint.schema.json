@@ -40,6 +40,11 @@
       "default": "error",
       "description": "Requires match over a closed type (enum, union, literal union, boolean) to cover every case. Enforced by the compiler (E0004)."
     },
+    "export-protect-no-effect": {
+      "$ref": "#/$defs/severity",
+      "default": "warn",
+      "description": "Warns when `export protect` sits in the source root, where its folder scope already covers the whole project and narrows nothing."
+    },
     "http-no-raw-status-code": {
       "$ref": "#/$defs/severity",
       "default": "warn",

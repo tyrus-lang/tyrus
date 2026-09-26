@@ -63,6 +63,7 @@ Example:
 - [`controller-no-db-access`](#controller-no-db-access)
 - [`controller-no-try-catch`](#controller-no-try-catch)
 - [`exhaustive-match`](#exhaustive-match)
+- [`export-protect-no-effect`](#export-protect-no-effect)
 - [`http-no-raw-status-code`](#http-no-raw-status-code)
 - [`no-duplicate-case`](#no-duplicate-case)
 - [`no-duplicate-imports`](#no-duplicate-imports)
@@ -184,6 +185,28 @@ match (status) {
     (Status.Success) => {}
     (Status.Error) => {}
 }
+```
+
+---
+
+## `export-protect-no-effect`
+
+Warns when `export protect` sits in the source root, where its folder scope already covers the whole project and narrows nothing.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `warn`  | style         | no      |
+
+**Bad** (`src/main.tyr`, whose folder is the whole project):
+
+```tyrus
+export protect const helper = (): i32 => 1;
+```
+
+**Good** (`src/auth/token.tyr`, whose folder is a real boundary):
+
+```tyrus
+export protect const helper = (): i32 => 1;
 ```
 
 ---

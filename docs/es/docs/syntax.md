@@ -33,6 +33,18 @@ Un módulo publica nombres con `export`, ya sea en la propia declaración o medi
 
 <!-- @include: ../../.fragments/docs/syntax/module-exports.md -->
 
+`export protect` restringe quién puede importar un nombre. Un nombre protegido es visible en la carpeta que lo declara y en todas sus subcarpetas, nunca en la carpeta padre ni en una carpeta hermana. La regla depende solo del archivo que declara, por lo que mover una carpeta completa preserva todas las relaciones dentro de ella.
+
+<!-- @include: ../../.fragments/docs/syntax/module-protect.md -->
+
+Importarlo desde fuera de esa carpeta es un error de compilación, y el mensaje nombra el símbolo, la carpeta a la que está limitado y las dos salidas.
+
+::: danger error
+<!-- @include: ../../.fragments/docs/syntax/module-protect-error.md -->
+:::
+
+Una carpeta anidada es un límite nuevo y más estrecho: un nombre protegido en `src/auth/session/` no es visible en `src/auth/`, ni siquiera a través de un archivo barril intermedio. Una reexportación lleva el ámbito original sin modificarlo, por lo que `export *` y `export { nombre } from` no pueden ampliarlo, y una importación por namespace simplemente omite los nombres protegidos. `protect` se rechaza en una exportación default y en una reexportación, ya que ninguna de las dos declara el nombre que publica. Coloque las pruebas que necesiten un nombre protegido dentro de la carpeta que lo posee; no hay excepción para los archivos de prueba.
+
 El lado de la importación tiene las formas correspondientes. Una importación default vincula la exportación default del módulo de origen a cualquier nombre local, una importación por namespace vincula todas las exportaciones a la vez, y ambas pueden combinarse con importaciones nombradas en una sola declaración.
 
 <!-- @include: ../../.fragments/docs/syntax/module-imports.md -->

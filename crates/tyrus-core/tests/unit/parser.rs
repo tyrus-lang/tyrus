@@ -1,7 +1,20 @@
 use super::*;
 use crate::ast::StmtKind;
 use crate::ast::{DeferKind, ExprKind, OnFailHandler};
+use crate::parser::ParseError;
 use logos::Logos;
+
+fn parse_error_spanned(source: &str) -> ParseError {
+    let spanned = Token::lexer(source)
+        .spanned()
+        .filter_map(|(token, range)| token.ok().map(|token| (token, range)))
+        .collect::<Vec<_>>();
+    let tokens = spanned.iter().map(|(token, _)| token.clone()).collect();
+    let ranges = spanned.iter().map(|(_, range)| range.clone()).collect();
+    Parser::new_with_ranges(tokens, ranges)
+        .parse_program()
+        .unwrap_err()
+}
 
 fn parse(source: &str) -> Program {
     let tokens = crate::lexer::lex(source).unwrap();
@@ -1527,6 +1540,131 @@ fn export_default_requires_a_name_when_the_value_is_not_a_function() {
         error.message.contains("const name"),
         "help must be concrete: {error}"
     );
+}
+
+#[test]
+fn parses_protect_on_every_exportable_declaration() {
+    let program = parse(
+        r#"
+            export protect const answer: i32 = 42;
+            export protect function helper(): void {}
+            export protect interface Shape { id: i32; }
+            export protect type Alias = i32;
+            export protect enum Color { Red = 0 }
+        "#,
+    );
+    assert_eq!(program.exports.len(), 5);
+    for export in &program.exports {
+        assert!(
+            matches!(
+                export,
+                ExportDecl::Named {
+                    inline: true,
+                    visibility: Visibility::Protect,
+                    ..
+                }
+            ),
+            "every declaration should carry the modifier: {export:?}"
+        );
+    }
+}
+
+#[test]
+fn plain_export_stays_public() {
+    let program = parse("export const answer: i32 = 42;");
+    assert!(matches!(
+        &program.exports[0],
+        ExportDecl::Named {
+            visibility: Visibility::Public,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn parses_protect_on_a_local_export_clause() {
+    let program = parse(
+        r#"
+            const first: i32 = 1;
+            const second: i32 = 2;
+            export protect { first, second as alias };
+            export { first as open };
+        "#,
+    );
+    let visibilities = program
+        .exports
+        .iter()
+        .map(|export| match export {
+            ExportDecl::Named { visibility, .. } => *visibility,
+            other => panic!("expected a named export, got {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visibilities,
+        vec![Visibility::Protect, Visibility::Protect, Visibility::Public]
+    );
+}
+
+#[test]
+fn rejects_protect_written_before_export() {
+    let tokens = crate::lexer::lex("protect export const answer: i32 = 1;").unwrap();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(
+        error.code != Some("E3301") && error.code != Some("E3302"),
+        "the reversed order is a plain syntax error: {error}"
+    );
+}
+
+#[test]
+fn rejects_protect_combined_with_a_default_export() {
+    for source in [
+        "const local: i32 = 1;\nexport protect default local;",
+        "const local: i32 = 1;\nexport default protect local;",
+    ] {
+        let error = parse_error_spanned(source);
+        assert_eq!(error.code, Some("E3301"), "got: {error}");
+        assert!(
+            error.message.contains("`protect`") && error.message.contains("default export"),
+            "message must name the modifier: {error}"
+        );
+        assert!(
+            error
+                .help
+                .iter()
+                .any(|help| help.contains("export protect")),
+            "help must be concrete: {error:?}"
+        );
+        let span = error.span.clone().expect("the modifier needs a span");
+        assert_eq!(
+            &source[span.clone()],
+            "protect",
+            "the range must cover the modifier, not the whole statement"
+        );
+    }
+}
+
+#[test]
+fn rejects_protect_on_a_re_export() {
+    for source in [
+        "export protect { add } from \"./math\";",
+        "export protect * from \"./math\";",
+    ] {
+        let error = parse_error_spanned(source);
+        assert_eq!(error.code, Some("E3302"), "got: {error}");
+        assert!(
+            error.message.contains("re-export"),
+            "message must name the cause: {error}"
+        );
+        assert!(
+            error
+                .help
+                .iter()
+                .any(|help| help.contains("keeps the scope of the original declaration")),
+            "help must explain the propagation rule: {error:?}"
+        );
+        let span = error.span.clone().expect("the modifier needs a span");
+        assert_eq!(&source[span.clone()], "protect");
+    }
 }
 
 #[test]

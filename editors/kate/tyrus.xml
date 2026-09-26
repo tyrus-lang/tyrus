@@ -76,6 +76,7 @@
     <item> override </item>
     <item> package </item>
     <item> private </item>
+    <item> protect </item>
     <item> protected </item>
     <item> public </item>
     <item> readonly </item>

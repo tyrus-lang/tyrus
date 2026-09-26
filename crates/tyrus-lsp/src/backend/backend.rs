@@ -619,6 +619,21 @@ impl Backend {
                 });
                 continue;
             };
+            if let Some(violation) = tyrus_core::module_loader::protected_import_violation(
+                &document_path,
+                &target,
+                imported,
+            ) {
+                analysis.diagnostics.push(AnalysisDiagnostic {
+                    code: "E3300".to_string(),
+                    range: import.declaration.clone(),
+                    severity: DiagnosticSeverity::Error,
+                    message: violation.message(imported, source),
+                    related: Vec::new(),
+                    help: violation.help(imported),
+                });
+                continue;
+            }
             let target_analysis = analyze(&target_source);
             if let Some(target) = target_analysis
                 .symbols

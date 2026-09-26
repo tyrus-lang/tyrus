@@ -33,6 +33,18 @@ Um módulo publica nomes com `export`, seja na própria declaração, seja por u
 
 <!-- @include: ../../.fragments/docs/syntax/module-exports.md -->
 
+`export protect` estreita quem pode importar um nome. Um nome protegido é visível na pasta que o declara e em todas as subpastas dela, nunca na pasta pai e nunca numa pasta irmã. A regra depende apenas do arquivo declarante, então mover uma pasta inteira preserva todas as relações dentro dela.
+
+<!-- @include: ../../.fragments/docs/syntax/module-protect.md -->
+
+Importá-lo de fora dessa pasta é erro de compilação, e a mensagem nomeia o símbolo, a pasta à qual ele está limitado e as duas saídas.
+
+::: danger error
+<!-- @include: ../../.fragments/docs/syntax/module-protect-error.md -->
+:::
+
+Uma pasta aninhada é um limite novo e mais estreito: um nome protegido em `src/auth/session/` não é visível em `src/auth/`, nem mesmo através de um arquivo barril no meio. Um re-export carrega o escopo original sem alterá-lo, então `export *` e `export { nome } from` não conseguem alargá-lo, e um import por namespace simplesmente omite os nomes protegidos. `protect` é recusado num export default e num re-export, pois nenhum dos dois declara o nome que publica. Coloque os testes que precisam de um nome protegido dentro da pasta que o possui; não há exceção para arquivos de teste.
+
 O lado do import tem as formas correspondentes. Um import default liga o export default do módulo de origem a qualquer nome local, um import por namespace liga todos os exports de uma vez, e ambos podem ser combinados com imports nomeados em uma única declaração.
 
 <!-- @include: ../../.fragments/docs/syntax/module-imports.md -->

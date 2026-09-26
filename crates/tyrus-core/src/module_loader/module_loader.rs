@@ -2,12 +2,13 @@ use crate::analysis::{render_diagnostic, AnalysisDiagnostic, AnalyzeContext, Dia
 use crate::ast::*;
 use crate::collections::{HashMap, HashSet};
 use crate::env::EnvSchema;
+use crate::lexer::Token;
 use crate::parser::ParseError;
-#[cfg(test)]
 use crate::parser::Parser;
 use crate::project::{resolve_import_path_in_project, ImportMap};
 use crate::span::Span;
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 #[path = "native_modules/native_modules.rs"]
@@ -523,7 +524,7 @@ fn project_root(entry: &Path) -> PathBuf {
 
 #[derive(Default)]
 struct ModuleLoader<'a> {
-    cache: HashMap<PathBuf, HashMap<String, ExportInfo>>,
+    cache: HashMap<PathBuf, ModuleExports>,
     root: PathBuf,
     imports: ImportMap,
     visiting: Vec<PathBuf>,
@@ -533,6 +534,35 @@ struct ModuleLoader<'a> {
 
     env_schema: Option<&'a EnvSchema>,
     sandbox: ModuleRestriction,
+}
+
+/// Every module path reaching the loader is canonical: the entry through
+/// `canonicalize` and every dependency through `resolve_candidate_path`. The
+/// folder-scope check below compares path prefixes and depends on that.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ModuleExports {
+    pub(crate) symbols: HashMap<String, ExportInfo>,
+    pub(crate) scopes: HashMap<String, PathBuf>,
+}
+
+impl ModuleExports {
+    fn from_native(symbols: HashMap<String, ExportInfo>) -> Self {
+        ModuleExports {
+            symbols,
+            scopes: HashMap::default(),
+        }
+    }
+}
+
+/// A `protect` export is visible in the directory that declares it and in every
+/// descendant of that directory, never in an ancestor or a sibling.
+pub fn import_allowed_by_visibility(importer: &Path, scope: Option<&Path>) -> bool {
+    let Some(scope) = scope else {
+        return true;
+    };
+    importer
+        .parent()
+        .is_some_and(|directory| directory.starts_with(scope))
 }
 
 #[derive(Debug, Clone)]
@@ -630,12 +660,13 @@ impl ModuleLoader<'_> {
         &mut self,
         importer: &Path,
         source: &str,
-    ) -> Result<HashMap<String, ExportInfo>, String> {
+    ) -> Result<ModuleExports, String> {
         if source.starts_with("tyrus:") {
             self.reject_if_sandboxed(source)?;
             Self::reject_test_framework_outside_test_file(importer, source)?;
             return native_builtins(source)
                 .cloned()
+                .map(ModuleExports::from_native)
                 .ok_or_else(|| format!("error: unsupported native module `{source}`"));
         }
         let dependency =
@@ -644,11 +675,7 @@ impl ModuleLoader<'_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn resolve_module(
-        &mut self,
-        path: &Path,
-        is_entry: bool,
-    ) -> Result<HashMap<String, ExportInfo>, String> {
+    fn resolve_module(&mut self, path: &Path, is_entry: bool) -> Result<ModuleExports, String> {
         ensure_tyrus_source(path)?;
         if !is_entry && !self.root.as_os_str().is_empty() && !path.starts_with(&self.root) {
             return Err(format!(
@@ -709,9 +736,12 @@ impl ModuleLoader<'_> {
             let imported_symbols = if is_native {
                 self.reject_if_sandboxed(&import.source)?;
                 Self::reject_test_framework_outside_test_file(path, &import.source)?;
-                native_builtins(&import.source).cloned().ok_or_else(|| {
-                    format!("error: unsupported native module `{}`", import.source)
-                })?
+                native_builtins(&import.source)
+                    .cloned()
+                    .map(ModuleExports::from_native)
+                    .ok_or_else(|| {
+                        format!("error: unsupported native module `{}`", import.source)
+                    })?
             } else {
                 let dependency = resolve_import_path_in_project(
                     &self.root,
@@ -731,7 +761,13 @@ impl ModuleLoader<'_> {
                     ));
                 }
                 if specifier.kind == ImportKind::Namespace {
-                    for (name, target) in &imported_symbols {
+                    for (name, target) in &imported_symbols.symbols {
+                        if !import_allowed_by_visibility(
+                            path,
+                            imported_symbols.scopes.get(name).map(PathBuf::as_path),
+                        ) {
+                            continue;
+                        }
                         let local = namespace_member_binding(&specifier.local, name);
                         symbols.insert(local.clone(), target.target.clone());
                         if self.validator_targets.contains(&target.target) {
@@ -771,12 +807,24 @@ impl ModuleLoader<'_> {
                     }
                     continue;
                 }
-                let target = imported_symbols.get(&specifier.imported).ok_or_else(|| {
-                    format!(
-                        "error: module `{}` does not export `{}`",
-                        import.source, specifier.imported
-                    )
-                })?;
+                let target = imported_symbols
+                    .symbols
+                    .get(&specifier.imported)
+                    .ok_or_else(|| {
+                        format!(
+                            "error: module `{}` does not export `{}`",
+                            import.source, specifier.imported
+                        )
+                    })?;
+                let scope = imported_symbols.scopes.get(&specifier.imported);
+                if !import_allowed_by_visibility(path, scope.map(PathBuf::as_path)) {
+                    return Err(protected_export_error(
+                        &specifier.imported,
+                        &import.source,
+                        path,
+                        scope.expect("a refused import always carries a scope"),
+                    ));
+                }
                 if specifier.kind != ImportKind::Type {
                     symbols.insert(specifier.local.clone(), target.target.clone());
                     if self.validator_targets.contains(&target.target) {
@@ -823,9 +871,10 @@ impl ModuleLoader<'_> {
                     .iter()
                     .flat_map(|specifier| {
                         if specifier.kind == ImportKind::Namespace {
-                            imported_symbols.values().collect::<Vec<_>>()
+                            imported_symbols.symbols.values().collect::<Vec<_>>()
                         } else {
                             imported_symbols
+                                .symbols
                                 .get(&specifier.imported)
                                 .into_iter()
                                 .collect()
@@ -837,6 +886,7 @@ impl ModuleLoader<'_> {
                     &roots,
                     &|name| {
                         imported_symbols
+                            .symbols
                             .get(name)
                             .and_then(|target| target.interface_fields.clone())
                     },
@@ -956,19 +1006,27 @@ impl ModuleLoader<'_> {
         }
 
         let mut exports: HashMap<String, ExportInfo> = HashMap::default();
-        let mut publish = |name: &str, info: ExportInfo| -> Result<(), String> {
-            if exports.insert(name.to_string(), info).is_some() {
-                return Err(format!(
-                    "error: duplicate export `{name}` in `{}`",
-                    path.display()
-                ));
-            }
-            Ok(())
-        };
+        let mut export_scopes: HashMap<String, PathBuf> = HashMap::default();
+        let mut publish =
+            |name: &str, info: ExportInfo, scope: Option<PathBuf>| -> Result<(), String> {
+                if exports.insert(name.to_string(), info).is_some() {
+                    return Err(format!(
+                        "error: duplicate export `{name}` in `{}`",
+                        path.display()
+                    ));
+                }
+                if let Some(scope) = scope {
+                    export_scopes.insert(name.to_string(), scope);
+                }
+                Ok(())
+            };
         for export in &program.exports {
             match export {
                 ExportDecl::Named {
-                    exported, local, ..
+                    exported,
+                    local,
+                    visibility,
+                    ..
                 } => {
                     let target = declarations.get(local).ok_or_else(|| {
                         format!(
@@ -976,7 +1034,15 @@ impl ModuleLoader<'_> {
                             path.display()
                         )
                     })?;
-                    publish(exported, target.clone())?;
+                    let scope = match visibility {
+                        Visibility::Protect => Some(
+                            path.parent()
+                                .unwrap_or_else(|| Path::new("."))
+                                .to_path_buf(),
+                        ),
+                        Visibility::Public => None,
+                    };
+                    publish(exported, target.clone(), scope)?;
                 }
                 ExportDecl::Re {
                     exported,
@@ -985,21 +1051,26 @@ impl ModuleLoader<'_> {
                     ..
                 } => {
                     let forwarded = self.resolve_export_source(path, source)?;
-                    let target = forwarded.get(imported).ok_or_else(|| {
+                    let target = forwarded.symbols.get(imported).ok_or_else(|| {
                         format!("error: module `{source}` does not export `{imported}`")
                     })?;
-                    publish(exported, target.clone())?;
+                    publish(
+                        exported,
+                        target.clone(),
+                        forwarded.scopes.get(imported).cloned(),
+                    )?;
                 }
                 ExportDecl::All { source, .. } => {
                     let forwarded = self.resolve_export_source(path, source)?;
-                    let mut names = forwarded.keys().cloned().collect::<Vec<_>>();
+                    let mut names = forwarded.symbols.keys().cloned().collect::<Vec<_>>();
                     names.sort();
                     for name in names {
                         if name == DEFAULT_EXPORT {
                             continue;
                         }
-                        let info = forwarded[&name].clone();
-                        publish(&name, info)?;
+                        let info = forwarded.symbols[&name].clone();
+                        let scope = forwarded.scopes.get(&name).cloned();
+                        publish(&name, info, scope)?;
                     }
                 }
             }
@@ -1060,9 +1131,194 @@ impl ModuleLoader<'_> {
                 .map(|item| renamer.rename_item(item)),
         );
         self.visiting.pop();
+        let exports = ModuleExports {
+            symbols: exports,
+            scopes: export_scopes,
+        };
         self.cache.insert(path.to_path_buf(), exports.clone());
         Ok(exports)
     }
+}
+
+/// The `protect` rule for the editor paths. The compiler enforces it inside
+/// `resolve_module`, where the export tables are already in hand; the linter and
+/// the Language Server resolve one import at a time and call this instead, so
+/// the rule itself exists once.
+#[derive(Debug, Clone)]
+pub struct ProtectedImport {
+    pub scope: PathBuf,
+    pub declaring_module: PathBuf,
+    /// Byte range of ` protect` in the declaring file, from the end of `export`
+    /// to the end of the modifier, so deleting it leaves `export` intact. The
+    /// Quick Fix edits the declaring file, not the importing one.
+    pub modifier: Option<Range<usize>>,
+}
+
+impl ProtectedImport {
+    #[must_use]
+    pub fn folder(&self) -> String {
+        display_relative(&self.scope, &self.scope)
+    }
+
+    #[must_use]
+    pub fn declaring_file(&self) -> String {
+        display_relative(&self.declaring_module, &self.scope)
+    }
+
+    /// The linter keeps only the first `help:` entry, so the scope belongs in the
+    /// message and the actionable fix comes first in the help.
+    #[must_use]
+    pub fn message(&self, imported: &str, module: &str) -> String {
+        format!(
+            "`{imported}` is a protected export of `{module}` and cannot be imported here; `export protect` in `{}` limits it to `{}` and its subfolders",
+            self.declaring_file(),
+            self.folder()
+        )
+    }
+
+    #[must_use]
+    pub fn help(&self, imported: &str) -> Vec<String> {
+        vec![format!(
+            "drop `protect` from the declaration of `{imported}`, or move this file into `{}`",
+            self.folder()
+        )]
+    }
+}
+
+#[must_use]
+pub fn protected_import_violation(
+    importer: &Path,
+    target: &Path,
+    imported: &str,
+) -> Option<ProtectedImport> {
+    let importer = importer.canonicalize().ok()?;
+    let target = target.canonicalize().ok()?;
+    let declaration = protected_declaration(&target, imported, &mut HashSet::default())?;
+    if import_allowed_by_visibility(&importer, Some(&declaration.scope)) {
+        return None;
+    }
+    Some(declaration)
+}
+
+/// The `protect` modifier does not appear in the AST span of the declaration it
+/// prefixes, so the Quick Fix locates it in the token stream: every occurrence is
+/// an `export` immediately followed by `protect`, and the statement that follows
+/// names what it exports.
+#[must_use]
+pub fn protect_modifier_range(source: &str, name: &str) -> Option<Range<usize>> {
+    let spanned = crate::lexer::lex_spanned(source).ok()?;
+    for index in 0..spanned.len().saturating_sub(1) {
+        let (Token::Export, export_range) = (&spanned[index].0, &spanned[index].1) else {
+            continue;
+        };
+        let (Token::Protect, protect_range) = (&spanned[index + 1].0, &spanned[index + 1].1) else {
+            continue;
+        };
+        let rest = &spanned[index + 2..];
+        let names_it = if matches!(rest.first(), Some((Token::LBrace, _))) {
+            rest.iter()
+                .skip(1)
+                .take_while(|(token, _)| !matches!(token, Token::RBrace))
+                .any(|(token, _)| matches!(token, Token::Ident(found) if found == name))
+        } else {
+            rest.iter()
+                .take_while(|(token, _)| !matches!(token, Token::Semicolon | Token::LBrace))
+                .any(|(token, _)| matches!(token, Token::Ident(found) if found == name))
+        };
+        if names_it {
+            return Some(export_range.end..protect_range.end);
+        }
+    }
+    None
+}
+
+fn protected_declaration(
+    module: &Path,
+    name: &str,
+    visited: &mut HashSet<PathBuf>,
+) -> Option<ProtectedImport> {
+    if !visited.insert(module.to_path_buf()) {
+        return None;
+    }
+    let source = fs::read_to_string(module).ok()?;
+    let program = Parser::from_source(&source)
+        .ok()
+        .and_then(|mut parser| parser.parse_program().ok())?;
+    let mut wildcards = Vec::new();
+    for export in &program.exports {
+        match export {
+            ExportDecl::Named {
+                exported,
+                visibility,
+                ..
+            } if exported == name => {
+                if *visibility != Visibility::Protect {
+                    return None;
+                }
+                return Some(ProtectedImport {
+                    scope: module
+                        .parent()
+                        .unwrap_or_else(|| Path::new("."))
+                        .to_path_buf(),
+                    declaring_module: module.to_path_buf(),
+                    modifier: protect_modifier_range(&source, name),
+                });
+            }
+            ExportDecl::Re {
+                exported,
+                imported,
+                source,
+                ..
+            } if exported == name => {
+                if source.starts_with("tyrus:") {
+                    return None;
+                }
+                let next = crate::project::resolve_import_path(module, source.as_str())
+                    .ok()??
+                    .canonicalize()
+                    .ok()?;
+                return protected_declaration(&next, imported, visited);
+            }
+            ExportDecl::All { source, .. } if !source.starts_with("tyrus:") => {
+                wildcards.push(source.clone());
+            }
+            _ => {}
+        }
+    }
+    if name == DEFAULT_EXPORT {
+        return None;
+    }
+    for source in wildcards {
+        let Ok(Some(next)) = crate::project::resolve_import_path(module, source.as_str()) else {
+            continue;
+        };
+        let Ok(next) = next.canonicalize() else {
+            continue;
+        };
+        if let Some(found) = protected_declaration(&next, name, visited) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn display_relative(path: &Path, scope: &Path) -> String {
+    scope
+        .parent()
+        .and_then(|base| path.strip_prefix(base).ok())
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+fn protected_export_error(name: &str, source: &str, importer: &Path, scope: &Path) -> String {
+    let folder = display_relative(scope, scope);
+    let importing = display_relative(importer, scope);
+    format!(
+        "error[E3300]: `{name}` is a protected export of `{source}` and cannot be imported from `{importing}`\n\
+         note: `export protect` limits `{name}` to `{folder}` and its subfolders\n\
+         help: drop `protect` from the declaration of `{name}`, or move `{importing}` into `{folder}`"
+    )
 }
 
 fn ensure_tyrus_source(path: &Path) -> Result<(), String> {

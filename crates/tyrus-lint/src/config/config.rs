@@ -112,6 +112,14 @@ pub static RULES: &[RuleMeta] = &[
         description: "Requires `match` over a closed type (enum, union, literal union, bool) to cover every case. Enforced by the compiler (E0004).",
     },
     RuleMeta {
+        name: "export-protect-no-effect",
+        default: Severity::Warn,
+        category: Category::Style,
+        fixable: false,
+        implemented: true,
+        description: "Warns when `export protect` sits in the source root, where its folder scope already covers the whole project and narrows nothing.",
+    },
+    RuleMeta {
         name: "http-no-raw-status-code",
         default: Severity::Warn,
         category: Category::Safety,

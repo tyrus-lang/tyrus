@@ -59,6 +59,7 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "of",
     "onfail",
     "or",
+    "protect",
     "readonly",
     "return",
     "string",

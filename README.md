@@ -3594,6 +3594,18 @@ export { subtract as minus };
 export default add;
 ```
 
+`export protect` narrows who may import a name. A protected name is visible in the folder that declares it and in every subfolder of that folder, never in the parent folder and never in a sibling folder:
+
+```typescript
+// src/auth/token.tyr
+export protect const verify = (id: i32): i32 => id + 1;
+export const open = (id: i32): i32 => id + 2;
+```
+
+`src/auth/login.tyr` and `src/auth/session/refresh.tyr` may both import `verify`; `src/http/handler.tyr` and `src/main.tyr` may not, and get `E3300` naming the symbol, the folder it is limited to, and the two ways out. The rule depends only on the declaring file, never on the depth of `src/`, so moving a whole folder preserves every relation inside it. A nested folder is a new, narrower boundary: a name protected in `src/auth/session/` is not visible in `src/auth/`, even through a barrel file in between.
+
+A re-export carries the original scope unchanged, so neither `export *` nor `export { name } from` can widen it, and a namespace import omits the protected names instead of smuggling them out. `protect` is rejected on a default export (`E3301`) and on a re-export (`E3302`), since neither declares the name it publishes. Colocate tests that need a protected name inside the folder that owns it; there is no exemption for test files. The `export-protect-no-effect` lint rule warns when the modifier sits in the source root, where its folder already covers the whole project.
+
 The import side has the matching forms. A default import binds the source module's default export under any local name, a namespace import binds every export at once, and both may be combined with named imports in one statement:
 
 ```typescript

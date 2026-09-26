@@ -12,6 +12,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "api-prefer-resource-nouns" => api_prefer_resource_nouns(ctx),
         "controller-no-try-catch" => controller_no_try_catch(ctx),
         "http-no-raw-status-code" => http_no_raw_status_code(ctx),
+        "export-protect-no-effect" => export_protect_no_effect(ctx),
         "no-layer-skip" => no_layer_skip(ctx),
         "no-unused-vars" => no_unused_vars(ctx),
         "no-unused-imports" => no_unused_imports(ctx),
@@ -755,6 +756,51 @@ fn service_no_reply(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                 fix: None,
             });
         }
+    }
+    diagnostics
+}
+
+/// `export protect` scopes a name to the declaring directory and its
+/// descendants. In the source root that is every file the compiler would accept
+/// anyway, so the modifier is dead weight rather than a restriction.
+fn export_protect_no_effect(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let Some(file) = ctx.file else {
+        return Vec::new();
+    };
+    let Some(directory) = file.parent() else {
+        return Vec::new();
+    };
+    let Some(root) = tyrus_core::project::find_project_root(file) else {
+        return Vec::new();
+    };
+    if directory != root && directory != root.join("src") {
+        return Vec::new();
+    }
+    let mut diagnostics = Vec::new();
+    for export in &ctx.program.exports {
+        let tyrus_core::ast::ExportDecl::Named {
+            exported,
+            visibility: tyrus_core::ast::Visibility::Protect,
+            ..
+        } = export
+        else {
+            continue;
+        };
+        let Some(range) = tyrus_core::module_loader::protect_modifier_range(ctx.source, exported)
+        else {
+            continue;
+        };
+        diagnostics.push(RuleDiagnostic {
+            range,
+            message: format!(
+                "`export protect` on `{exported}` narrows nothing: this file sits in the source root, so its folder already covers the whole project"
+            ),
+            help: Some(format!(
+                "drop `protect` from `{exported}`, or move the declaration into a subfolder that should own it"
+            )),
+            note: None,
+            fix: None,
+        });
     }
     diagnostics
 }

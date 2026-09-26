@@ -235,6 +235,7 @@ fn analyze_file_source_inner(
             continue;
         };
         add_local_import_info(
+            file,
             &target,
             module,
             imported,
@@ -369,7 +370,24 @@ fn resolve_public_export(
     clippy::too_many_arguments,
     reason = "the arguments carry module resolution context and its parallel semantic output maps"
 )]
+fn protected_import_diagnostic(
+    imported: &str,
+    module: &str,
+    range: &Range<usize>,
+    violation: &tyrus_core::module_loader::ProtectedImport,
+) -> AnalysisDiagnostic {
+    AnalysisDiagnostic {
+        code: "E3300".to_string(),
+        range: range.clone(),
+        severity: DiagnosticSeverity::Error,
+        message: violation.message(imported, module),
+        related: Vec::new(),
+        help: violation.help(imported),
+    }
+}
+
 fn add_local_import_info(
+    file: &Path,
     target: &Path,
     module: &str,
     imported: &str,
@@ -400,6 +418,14 @@ fn add_local_import_info(
         .and_then(|mut parser| parser.parse_program().ok());
     let target_analysis = analyze_file_source_inner(target, &target_source, env_schema, visiting);
     if imported.is_empty() {
+        return;
+    }
+    if let Some(violation) =
+        tyrus_core::module_loader::protected_import_violation(file, target, imported)
+    {
+        import_diagnostics.push(protected_import_diagnostic(
+            imported, module, range, &violation,
+        ));
         return;
     }
     let Some((declaring_module, declared_name)) = resolve_public_export(

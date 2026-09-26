@@ -1078,6 +1078,10 @@ pub(super) fn quick_fixes_for_diagnostics(
             push_add_async_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
+        if diagnostic_code_is(diagnostic, "E3300") {
+            push_protected_import_code_action(&mut actions, source, current_path, diagnostic);
+            continue;
+        }
         if is_promise_modifier_diagnostic(diagnostic) {
             push_promise_modifier_code_actions(&mut actions, uri, source, diagnostic);
             continue;
@@ -2568,6 +2572,64 @@ pub(super) fn push_import_native_type_code_action(
             ..WorkspaceEdit::default()
         }),
         is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
+/// The only deterministic fix is to unprotect the declaration, which lives in
+/// the exporting file. Moving the importing file is the other way out, but that
+/// is not a text edit, so it stays in the `help:` text only.
+pub(super) fn push_protected_import_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    source: &str,
+    current_path: &Path,
+    diagnostic: &Diagnostic,
+) {
+    let analysis = analyze(source);
+    let Some(symbol) = analysis.symbols.iter().find(|symbol| {
+        symbol.kind == SymbolKind::Import
+            && byte_range_to_lsp(source, symbol.declaration.clone()) == diagnostic.range
+    }) else {
+        return;
+    };
+    let Some(module) = symbol.import_source.as_deref() else {
+        return;
+    };
+    let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+    let Ok(Some(target)) = tyrus_core::project::resolve_import_path(current_path, module) else {
+        return;
+    };
+    let Some(violation) =
+        tyrus_core::module_loader::protected_import_violation(current_path, &target, imported)
+    else {
+        return;
+    };
+    let Some(modifier) = violation.modifier.clone() else {
+        return;
+    };
+    let Ok(declaring_source) = std::fs::read_to_string(&violation.declaring_module) else {
+        return;
+    };
+    let Ok(declaring_uri) = Url::from_file_path(&violation.declaring_module) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!(
+            "Remove `protect` from `{imported}` in `{}`",
+            violation.declaring_file()
+        ),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                declaring_uri,
+                vec![TextEdit {
+                    range: byte_range_to_lsp(&declaring_source, modifier),
+                    new_text: String::new(),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
         ..CodeAction::default()
     }));
 }

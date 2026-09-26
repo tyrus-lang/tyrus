@@ -144,10 +144,17 @@ impl Parser {
         Ok(source)
     }
 
-    pub(super) fn parse_export_clause(&mut self) -> Result<Option<Vec<ExportDecl>>, String> {
+    pub(super) fn parse_export_clause(
+        &mut self,
+        visibility: Visibility,
+        protect_span: Option<Span>,
+    ) -> Result<Option<Vec<ExportDecl>>, String> {
         let start = self.start_span();
         match self.peek() {
             Some(Token::Star) => {
+                if let Some(span) = protect_span {
+                    return Err(self.stash_protect_re_export_error(span));
+                }
                 self.advance();
                 self.expect(&Token::From)?;
                 let source = match self.advance() {
@@ -208,6 +215,11 @@ impl Parser {
                 } else {
                     None
                 };
+                if source.is_some() {
+                    if let Some(span) = protect_span {
+                        return Err(self.stash_protect_re_export_error(span));
+                    }
+                }
                 self.expect_semicolon("export")?;
                 let declarations = entries
                     .into_iter()
@@ -222,6 +234,7 @@ impl Parser {
                             exported,
                             local,
                             inline: false,
+                            visibility,
                             span,
                         },
                     })

@@ -185,6 +185,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::Match => "match",
         Token::Import => "import",
         Token::Export => "export",
+        Token::Protect => "protect",
         Token::Interface => "interface",
         Token::At => "at",
         Token::Enum => "enum",
@@ -295,7 +296,7 @@ impl Parser {
         message
     }
 
-    fn stash_array_pattern_error(
+    fn stash_coded_error(
         &mut self,
         code: &'static str,
         message: impl Into<String>,
@@ -311,6 +312,24 @@ impl Parser {
             at_end_of_input: false,
         });
         message
+    }
+
+    pub(super) fn stash_protect_default_error(&mut self, span: Span) -> String {
+        self.stash_coded_error(
+            "E3301",
+            "`protect` cannot be combined with a default export",
+            span,
+            "drop `protect`, or give the value a name and write `export protect <name>;`",
+        )
+    }
+
+    pub(super) fn stash_protect_re_export_error(&mut self, span: Span) -> String {
+        self.stash_coded_error(
+            "E3302",
+            "`protect` cannot be applied to a re-export",
+            span,
+            "write `export protect` on the declaration in the file that owns it; a re-export keeps the scope of the original declaration",
+        )
     }
 
     fn stash_intersection_error(&mut self, span: Span) -> String {
@@ -968,17 +987,38 @@ impl Parser {
                 continue;
             }
             let mut exported = false;
+            let mut visibility = Visibility::Public;
             let mut default_export_span = None;
             if matches!(self.peek(), Some(Token::Export)) {
                 let export_start = self.start_span();
                 self.advance();
 
-                if let Some(clause) = self.parse_export_clause()? {
+                let protect_span = if matches!(self.peek(), Some(Token::Protect)) {
+                    let protect_start = self.start_span();
+                    self.advance();
+                    visibility = Visibility::Protect;
+                    Some(self.finish_span(protect_start))
+                } else {
+                    None
+                };
+                if let Some(span) = protect_span {
+                    if matches!(self.peek(), Some(Token::Default)) {
+                        return Err(self.stash_protect_default_error(span));
+                    }
+                }
+
+                if let Some(clause) = self.parse_export_clause(visibility, protect_span)? {
                     exports.extend(clause);
                     continue;
                 }
                 if matches!(self.peek(), Some(Token::Default)) {
                     self.advance();
+                    if matches!(self.peek(), Some(Token::Protect)) {
+                        let protect_start = self.start_span();
+                        self.advance();
+                        let span = self.finish_span(protect_start);
+                        return Err(self.stash_protect_default_error(span));
+                    }
                     default_export_span = Some(self.finish_span(export_start));
                 } else {
                     exported = true;
@@ -1000,6 +1040,7 @@ impl Parser {
                         exported: DEFAULT_EXPORT.to_string(),
                         local,
                         inline: false,
+                        visibility: Visibility::Public,
                         span,
                     });
                     continue;
@@ -1034,6 +1075,7 @@ impl Parser {
                         exported: DEFAULT_EXPORT.to_string(),
                         local: name,
                         inline: true,
+                        visibility: Visibility::Public,
                         span,
                     });
                     continue;
@@ -1059,6 +1101,7 @@ impl Parser {
                         exported: DEFAULT_EXPORT.to_string(),
                         local,
                         inline: true,
+                        visibility: Visibility::Public,
                         span,
                     });
                     continue;
@@ -1091,6 +1134,7 @@ impl Parser {
                     exported: name.clone(),
                     local: name,
                     inline: true,
+                    visibility,
                     span: item.span(),
                 });
             }
