@@ -54,7 +54,7 @@ pub unsafe extern "C" fn tyrus_db_exec(
     }
 }
 
-/// Returns one row as a JSON array of column values, or JSON null when absent.
+/// Returns one row as a JSON object keyed by selected column names, or JSON null when absent.
 ///
 /// # Safety
 ///
@@ -88,7 +88,7 @@ pub unsafe extern "C" fn tyrus_db_get_one(
     finish_json_result(result, output, error)
 }
 
-/// Returns rows as a JSON array of JSON arrays of column values.
+/// Returns rows as a JSON array of objects keyed by selected column names.
 ///
 /// # Safety
 ///
@@ -154,23 +154,22 @@ fn decode_parameters(source: &str) -> Result<Vec<DbValue>, SqliteDbError> {
 }
 
 fn row_json(row: &DbRow) -> Result<Value, SqliteDbError> {
-    row.values()
-        .iter()
-        .map(|value| match value {
-            DbValue::Null => Ok(Value::Null),
-            DbValue::Bool(value) => Ok(Value::Bool(*value)),
-            DbValue::Signed(value) => Ok(Value::from(*value)),
-            DbValue::Unsigned(value) => Ok(Value::from(*value)),
+    let mut object = serde_json::Map::with_capacity(row.values().len());
+    for (name, value) in row.columns().iter().zip(row.values()) {
+        let value = match value {
+            DbValue::Null => Value::Null,
+            DbValue::Bool(value) => Value::Bool(*value),
+            DbValue::Signed(value) => Value::from(*value),
+            DbValue::Unsigned(value) => Value::from(*value),
             DbValue::Real(value) => serde_json::Number::from_f64(*value)
                 .map(Value::Number)
-                .ok_or(INVALID_RESULT),
-            DbValue::Text(value) => Ok(Value::String(value.clone())),
-            DbValue::Blob(value) => Ok(Value::Array(
-                value.iter().copied().map(Value::from).collect(),
-            )),
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Value::Array)
+                .ok_or(INVALID_RESULT)?,
+            DbValue::Text(value) => Value::String(value.clone()),
+            DbValue::Blob(value) => Value::Array(value.iter().copied().map(Value::from).collect()),
+        };
+        object.insert(name.clone(), value);
+    }
+    Ok(Value::Object(object))
 }
 
 fn encode_result(value: &Value) -> Result<TyrusString, SqliteDbError> {

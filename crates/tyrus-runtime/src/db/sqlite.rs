@@ -7,7 +7,7 @@ use super::{DbRow, DbStatement, DbValue};
 use sqlx::sqlite::{
     SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
 };
-use sqlx::{AssertSqlSafe, Row, Sqlite, Transaction, TypeInfo, ValueRef};
+use sqlx::{AssertSqlSafe, Column, Row, Sqlite, Transaction, TypeInfo, ValueRef};
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -193,8 +193,10 @@ fn checked_sqlite_integer(value: u64) -> Option<i64> {
 }
 
 fn decode_row(row: &sqlx::sqlite::SqliteRow) -> Result<DbRow, SqliteDbError> {
+    let mut columns = Vec::with_capacity(row.len());
     let mut values = Vec::with_capacity(row.len());
     for index in 0..row.len() {
+        columns.push(row.column(index).name().to_string());
         let raw = row
             .try_get_raw(index)
             .map_err(|_| SqliteDbError::decode())?;
@@ -223,7 +225,7 @@ fn decode_row(row: &sqlx::sqlite::SqliteRow) -> Result<DbRow, SqliteDbError> {
         };
         values.push(value);
     }
-    Ok(DbRow::new(values))
+    Ok(DbRow::with_columns(columns, values))
 }
 
 #[derive(Clone, Copy)]

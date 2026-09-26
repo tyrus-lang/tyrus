@@ -10,7 +10,8 @@ description: Snapshots de schema SQLite e API tyrus:db.
 ## API disponível
 
 - [`db.exec`](./exec.md) executa `INSERT`, `UPDATE` ou `DELETE` parametrizado e retorna `Result<ExecResult, DbError>`.
+- [`db.getMany<T>`](./get-many.md) executa um `SELECT` validado e decodifica cada linha na interface solicitada, retornando `Result<T[], DbError>`.
 - [`ExecResult`](./exec-result.md) informa as linhas afetadas e o ID da última inserção.
 - [`DbError`](./errors.md) contém um código de erro estável e uma mensagem legível.
 
-`db.getOne<T>` e `db.getMany<T>` estão planejados e ainda não estão disponíveis para programas. O build e o Language Server validam o snapshot local sem abrir uma conexão com o banco. As chamadas em runtime usam o banco SQLite configurado. Falhas recuperáveis usam `Result`, nunca `throws`.
+`db.getOne<T>` está planejado e ainda não está disponível para programas. O build e o Language Server validam o snapshot local sem abrir uma conexão com o banco. As chamadas em runtime usam o banco SQLite configurado. Falhas recuperáveis usam `Result`, nunca `throws`.

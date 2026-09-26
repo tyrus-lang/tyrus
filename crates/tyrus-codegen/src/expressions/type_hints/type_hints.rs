@@ -548,6 +548,17 @@ impl Codegen<'_> {
             }
         }
         match value.kind() {
+            ExprKind::FnCall { callee, type_args, .. }
+                if callee == tyrus_core::db::GET_MANY_TARGET =>
+            {
+                let Type::Named(row_type) = type_args.first()? else {
+                    return None;
+                };
+                Some(Type::Result {
+                    success: Box::new(Type::Array(Box::new(Type::Named(row_type.clone())))),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                })
+            }
             ExprKind::MethodCall { object, method, .. } if method == "toJson" => self
                 .expr_type_hint(object)
                 .filter(|ty| matches!(transparent_codegen_type(ty), Type::Named(name) if self.declared_interfaces.contains_key(name)))

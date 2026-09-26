@@ -1,4 +1,4 @@
-use crate::ast::{Field, Type};
+use crate::ast::{Field, Type, TypeParam};
 use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
 
@@ -32,6 +32,7 @@ pub fn db_error_fields() -> Vec<Field> {
 }
 
 pub const EXEC_TARGET: &str = "__tyrus_db_exec";
+pub const GET_MANY_TARGET: &str = "__tyrus_db_get_many";
 
 pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
     [
@@ -65,6 +66,28 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                 target: "ExecResult".to_string(),
                 ty: Type::Named("ExecResult".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::db_exec_result_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "getMany".to_string(),
+            ExportInfo {
+                target: GET_MANY_TARGET.to_string(),
+                ty: Type::GenericFunction {
+                    type_params: vec![TypeParam {
+                        name: "T".to_string(),
+                        constraint: None,
+                    }],
+                    params: vec![Type::Str, Type::Array(Box::new(Type::Unknown))],
+                    ret: Box::new(Type::Result {
+                        success: Box::new(Type::Array(Box::new(Type::Generic("T".to_string())))),
+                        error: Box::new(Type::Named("DbError".to_string())),
+                    }),
+                },
+                interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

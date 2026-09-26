@@ -102,6 +102,7 @@ impl DbStatement {
     reason = "Database drivers use these RAII wrappers beginning in phase 2"
 )]
 pub(crate) struct DbRow {
+    columns: Vec<String>,
     values: Vec<DbValue>,
 }
 
@@ -111,7 +112,18 @@ pub(crate) struct DbRow {
 )]
 impl DbRow {
     pub(crate) fn new(values: Vec<DbValue>) -> Self {
-        Self { values }
+        let columns = (0..values.len())
+            .map(|index| format!("column{index}"))
+            .collect();
+        Self { columns, values }
+    }
+
+    pub(crate) fn with_columns(columns: Vec<String>, values: Vec<DbValue>) -> Self {
+        Self { columns, values }
+    }
+
+    pub(crate) fn columns(&self) -> &[String] {
+        &self.columns
     }
 
     pub(crate) fn values(&self) -> &[DbValue] {

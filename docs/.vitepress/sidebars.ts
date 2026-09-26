@@ -873,6 +873,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           items: [
             { text: t.guideOverview, link: withLocale('/modules/db/') },
             { text: 'exec', link: withLocale('/modules/db/exec') },
+            { text: 'getMany', link: withLocale('/modules/db/get-many') },
             { text: 'ExecResult', link: withLocale('/modules/db/exec-result') },
             { text: 'DbError', link: withLocale('/modules/db/errors') }
           ]

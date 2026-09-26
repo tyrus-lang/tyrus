@@ -218,3 +218,4 @@
 | `E3300` | Invalid database call arguments | Type checking |
 | `E3301` | Database schema snapshot unavailable | Modules |
 | `E3302` | Invalid SQL statement | Validation |
+| `E3303` | Invalid database result type | Type checking |

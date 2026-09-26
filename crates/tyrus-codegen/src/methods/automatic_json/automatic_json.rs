@@ -591,7 +591,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    pub(super) fn emit_automatic_json_decode_value(
+    pub(crate) fn emit_automatic_json_decode_value(
         &mut self,
         type_name: &str,
         input: StructValue<'ctx>,

@@ -544,17 +544,19 @@ impl Backend {
                     };
                     import_types.insert(import.name.clone(), ty);
                     if source == "tyrus:db" && imported == "db" {
-                        let binding = tyrus_core::module_loader::namespace_member_binding(
-                            &import.name,
-                            "exec",
-                        );
-                        if let Some(exec_ty) = native_import_type(source, "exec") {
-                            import_types.insert(binding.clone(), exec_ty);
-                        }
-                        if let Some(target) =
-                            tyrus_core::module_loader::native_export_target(source, "exec")
-                        {
-                            import_targets.insert(binding, target);
+                        for member in ["exec", "getMany"] {
+                            let binding = tyrus_core::module_loader::namespace_member_binding(
+                                &import.name,
+                                member,
+                            );
+                            if let Some(member_ty) = native_import_type(source, member) {
+                                import_types.insert(binding.clone(), member_ty);
+                            }
+                            if let Some(target) =
+                                tyrus_core::module_loader::native_export_target(source, member)
+                            {
+                                import_targets.insert(binding, target);
+                            }
                         }
                         for interface in ["DbError", "ExecResult"] {
                             if let Some((_, Some(fields), _)) =
