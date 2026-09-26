@@ -33,6 +33,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     customValidator: 'Custom Validator',
     regexp: 'RegExp',
     asyncAwait: 'Async and Await',
+    visibility: 'Visibility',
     errors: 'Errors and Diagnostics',
     nativeModules: 'Native Modules',
     tooling: 'Tooling',
@@ -212,6 +213,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     customValidator: 'Validators personalizados',
     regexp: 'RegExp',
     asyncAwait: 'Async e Await',
+    visibility: 'Visibilidade',
     errors: 'Erros e diagnósticos',
     nativeModules: 'Módulos nativos',
     tooling: 'Ferramentas',
@@ -391,6 +393,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     customValidator: 'Validators personalizados',
     regexp: 'RegExp',
     asyncAwait: 'Async y Await',
+    visibility: 'Visibilidad',
     errors: 'Errores y diagnósticos',
     nativeModules: 'Módulos nativos',
     tooling: 'Herramientas',
@@ -583,6 +586,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.customValidator, link: withLocale('/language/custom-validator') },
         { text: t.regexp, link: withLocale('/language/regexp') },
         { text: t.asyncAwait, link: withLocale('/language/async-await') },
+        { text: t.visibility, link: withLocale('/language/visibility') },
         { text: t.errors, link: withLocale('/language/errors') }
       ]
     },
