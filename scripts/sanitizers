@@ -36,13 +36,24 @@ report_exit() {
     status=$?
     trap - EXIT
     if [[ ${status} -ne 0 ]]; then
-        echo "Sanitizer run failed. Full reports are in: ${report_dir}" >&2
+        echo "Sanitizer run failed. Reports and step logs are in: ${report_dir}" >&2
     elif compgen -G "${report_dir}/*" >/dev/null; then
         echo "Sanitizer reports: ${report_dir}"
     fi
     exit "${status}"
 }
 trap report_exit EXIT
+
+# The sanitizers write their own findings to ${report_dir} through `log_path`,
+# but a test that fails an assertion writes nothing there, and the run then
+# points at an empty directory. Every step's output is kept as a log next to the
+# reports so the failure that actually happened is still readable afterwards.
+run_step() {
+    step_name=$1
+    shift
+    "$@" 2>&1 | tee "${report_dir}/${step_name}.log"
+    return "${PIPESTATUS[0]}"
+}
 
 if ! command -v rustup >/dev/null 2>&1; then
     echo "rustup is required to run sanitizer builds." >&2
@@ -154,14 +165,14 @@ echo "==> Building the runtime staticlib for JIT symbol resolution"
 cargo "+${toolchain}" build -Zbuild-std --target "${target}" --package tyrus-runtime --features system-allocator
 
 if [[ $# -eq 0 ]]; then
-    RUST_TEST_THREADS=1 "${sanitizer_runtime_cargo[@]}" --package tyrus --bin tyrus
+    RUST_TEST_THREADS=1 run_step "tyrus-bin" "${sanitizer_runtime_cargo[@]}" --package tyrus --bin tyrus
 
     # `tyrus-codegen` runs LLVM JIT compilation inside the test process. ASan
     # substantially enlarges those recursive compiler frames, and libtest's
     # default 2 MiB worker stack can overflow even without recursive source
     # input. Keep the entire package serial and provide explicit ASan headroom,
     # matching the in-process JIT policy announced above.
-    RUST_MIN_STACK="${test_stack_size}" RUST_TEST_THREADS=1 "${sanitizer_cargo[@]}" --package tyrus-codegen
+    RUST_MIN_STACK="${test_stack_size}" RUST_TEST_THREADS=1 run_step "tyrus-codegen" "${sanitizer_cargo[@]}" --package tyrus-codegen
 
     integration_targets=()
     for test_file in tests/*.rs; do
@@ -170,10 +181,10 @@ if [[ $# -eq 0 ]]; then
         integration_targets+=(--test "${test_name%.rs}")
     done
     if [[ ${#integration_targets[@]} -gt 0 ]]; then
-        "${sanitizer_runtime_cargo[@]}" --package tyrus "${integration_targets[@]}"
+        run_step "tyrus-integration" "${sanitizer_runtime_cargo[@]}" --package tyrus "${integration_targets[@]}"
     fi
 
-    "${sanitizer_runtime_cargo[@]}" --workspace --exclude tyrus --exclude tyrus-codegen
+    run_step "workspace" "${sanitizer_runtime_cargo[@]}" --workspace --exclude tyrus --exclude tyrus-codegen
 else
-    RUST_MIN_STACK="${test_stack_size}" RUST_TEST_THREADS=1 "${sanitizer_runtime_cargo[@]}" "${test_scope[@]}" "$@"
+    RUST_MIN_STACK="${test_stack_size}" RUST_TEST_THREADS=1 run_step "selected" "${sanitizer_runtime_cargo[@]}" "${test_scope[@]}" "$@"
 fi

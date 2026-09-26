@@ -9,7 +9,7 @@ use rustls::pki_types::pem::PemObject;
 use std::fs;
 use std::io::{Read, Write};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Tells this binary's scratch projects apart. A name built only from a
@@ -62,12 +62,29 @@ fn project_root(name: &str) -> std::path::PathBuf {
 
 /// A port the operating system confirmed is free. See the note in
 /// `http_server_lifecycle.rs`.
+/// A free port, never the same one twice in this process.
+///
+/// The listener that discovers the port is closed before the server binds it, so
+/// the kernel is free to hand the same number to the next test that asks, and
+/// these tests ask in parallel. Whoever loses that race dies with the address
+/// already in use, and its test then talks to the neighbour's server: a TLS test
+/// meets a plaintext server, an `h2` test meets one that never advertised it.
+/// Remembering what was handed out removes the collision between the tests here.
 fn test_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0))
-        .expect("the loopback interface always has a free port")
-        .local_addr()
-        .expect("a bound listener has an address")
-        .port()
+    static TAKEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    for _ in 0..64 {
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .expect("the loopback interface always has a free port")
+            .local_addr()
+            .expect("a bound listener has an address")
+            .port();
+        let mut taken = TAKEN.lock().expect("the port list is never poisoned");
+        if !taken.contains(&port) {
+            taken.push(port);
+            return port;
+        }
+    }
+    panic!("the loopback interface kept returning ports this run had already used");
 }
 
 /// Builds and starts a server whose `listen` options are written by the caller.
@@ -143,6 +160,13 @@ impl ServerProcess {
             .wait_with_output()
             .unwrap()
     }
+
+    /// Ends the process and takes whatever it printed.
+    fn kill_and_take_output(mut self) -> std::process::Output {
+        let mut child = self.0.take().expect("the child is taken exactly once");
+        let _ = child.kill();
+        child.wait_with_output().unwrap()
+    }
 }
 
 impl Drop for ServerProcess {
@@ -212,9 +236,20 @@ fn wait_until_serving_https(port: u16) {
     panic!("the HTTPS server never answered on port {port}: {last}");
 }
 
-fn stop(root: std::path::PathBuf, server: ServerProcess) {
-    drop(server);
+/// Ends the server, removes its project and returns what it printed.
+///
+/// A failed assertion in these tests is usually explained by the server's own
+/// output: a `listen` that found the address already in use, a certificate it
+/// refused, a panic. That output used to be dropped with the process, so the
+/// failure arrived with nothing to go on; every assertion below now carries it.
+fn stop(root: std::path::PathBuf, server: ServerProcess) -> String {
+    let output = server.kill_and_take_output();
     let _ = fs::remove_dir_all(&root);
+    format!(
+        "server stdout:\n{}server stderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
 }
 
 fn tls_options() -> String {
@@ -234,15 +269,15 @@ fn a_server_with_a_certificate_serves_https() {
     wait_until_serving_https(port);
 
     let response = https_get(port).expect("the handshake succeeds against the fixture root");
-    stop(root, server);
+    let server_output = stop(root, server);
 
     assert!(
         response.contains("200"),
-        "expected a 200 over TLS, got:\n{response}"
+        "expected a 200 over TLS on port {port}, got:\n{response}\n{server_output}"
     );
     assert!(
         response.contains("\"ok\": true"),
-        "expected the handler's body over TLS, got:\n{response}"
+        "expected the handler's body over TLS on port {port}, got:\n{response}\n{server_output}"
     );
 }
 
@@ -265,11 +300,11 @@ fn a_plaintext_request_to_a_tls_port_is_not_served() {
         .unwrap();
     let mut raw = String::new();
     let _ = socket.read_to_string(&mut raw);
-    stop(root, server);
+    let server_output = stop(root, server);
 
     assert!(
         !raw.contains("200 OK"),
-        "a plaintext request was served on a TLS port:\n{raw}"
+        "a plaintext request was served on TLS port {port}:\n{raw}\n{server_output}"
     );
 }
 
@@ -478,16 +513,25 @@ fn a_tls_server_negotiates_http2_and_answers_in_frames() {
         h2_get(&mut stream, "https", &format!("localhost:{port}"))
     };
     let negotiated = connection.alpn_protocol().map(<[u8]>::to_vec);
-    stop(root, server);
+    let server_output = stop(root, server);
 
-    assert_eq!(negotiated.as_deref(), Some(&b"h2"[..]));
-    let (status, body) = result.expect("the HTTP/2 exchange completes");
+    assert_eq!(
+        negotiated.as_deref(),
+        Some(&b"h2"[..]),
+        "ALPN did not settle on h2 for port {port}\n{server_output}"
+    );
+    let (status, body) = result.unwrap_or_else(|error| {
+        panic!("the HTTP/2 exchange over TLS on port {port} failed: {error}\n{server_output}")
+    });
     // 0x88 is `:status 200` from the static table.
-    assert_eq!(status, 0x88, "expected an indexed `:status 200`");
+    assert_eq!(
+        status, 0x88,
+        "expected an indexed `:status 200` on port {port}\n{server_output}"
+    );
     let body = String::from_utf8_lossy(&body);
     assert!(
         body.contains("\"ok\": true"),
-        "expected the handler's body, got:\n{body}"
+        "expected the handler's body on port {port}, got:\n{body}\n{server_output}"
     );
 }
 
@@ -513,14 +557,19 @@ fn a_plaintext_server_answers_http2_with_prior_knowledge() {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    stop(root, server);
+    let server_output = stop(root, server);
 
-    let (status, body) = result.expect("the HTTP/2 exchange completes");
-    assert_eq!(status, 0x88, "expected an indexed `:status 200`");
+    let (status, body) = result.unwrap_or_else(|error| {
+        panic!("the HTTP/2 exchange on port {port} failed: {error}\n{server_output}")
+    });
+    assert_eq!(
+        status, 0x88,
+        "expected an indexed `:status 200` on port {port}\n{server_output}"
+    );
     let body = String::from_utf8_lossy(&body);
     assert!(
         body.contains("\"ok\": true"),
-        "expected the handler's body, got:\n{body}"
+        "expected the handler's body on port {port}, got:\n{body}\n{server_output}"
     );
 }
 
