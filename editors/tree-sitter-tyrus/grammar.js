@@ -682,6 +682,14 @@ module.exports = grammar({
     unary_postfix_expression: $ =>
       prec.left(PREC.postfix, seq($._expression, field('operator', choice('++', '--', '!')))),
 
+    // The `?` that propagates a failure shares its token with the ternary, and
+    // both take the same left operand on purpose: that defers the choice to the
+    // token after the `?`, where the two conflicts below let the parser keep
+    // both readings and drop the one that does not complete. What it cannot
+    // settle is a `?` followed by a token that is both prefix and infix, such as
+    // `f(x)? - 1` against `c ? -1 : 2`: that needs to look ahead for a `:`,
+    // which the compiler does with a speculative parse and a grammar would need
+    // an external scanner for. Those forms show an ERROR node here and compile.
     try_expression: $ => seq($._expression, '?'),
 
     ternary_expression: $ =>

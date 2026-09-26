@@ -1742,6 +1742,138 @@ fn rejects_protect_on_a_re_export() {
     }
 }
 
+fn initializer_of(source: &str) -> Expr {
+    let program = parse(source);
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected a declaration with an initializer");
+    };
+    value.clone()
+}
+
+/// A `?` used to become a `Try` only before a fixed list of tokens, so any
+/// operator after it was read as the start of a ternary.
+#[test]
+fn question_mark_before_a_binary_operator_is_a_try() {
+    for (source, expected) in [
+        ("const a = load()? + 1;", BinOp::Add),
+        ("const a = load()? - 1;", BinOp::Sub),
+        ("const a = load()? * 2;", BinOp::Mul),
+    ] {
+        let value = initializer_of(source);
+        let ExprKind::BinOp { op, left, .. } = value.kind() else {
+            panic!("`{source}` should be a binary operation, got {value:?}");
+        };
+        assert_eq!(*op, expected, "{source}");
+        assert!(
+            matches!(left.kind(), ExprKind::Try(_)),
+            "the left operand of `{source}` should be the try, got {left:?}"
+        );
+    }
+}
+
+#[test]
+fn a_ternary_is_still_a_ternary_next_to_the_try() {
+    for source in [
+        "const a = c ? 1 : 2;",
+        "const a = c ? -1 : 2;",
+        "const a = c ? d ? 1 : 2 : 3;",
+    ] {
+        let value = initializer_of(source);
+        assert!(
+            matches!(value.kind(), ExprKind::Ternary { .. }),
+            "`{source}` should stay a ternary, got {value:?}"
+        );
+    }
+    let value = initializer_of("const a = c ? load()? : 2;");
+    let ExprKind::Ternary { then_expr, .. } = value.kind() else {
+        panic!("expected a ternary, got {value:?}");
+    };
+    assert!(
+        matches!(then_expr.kind(), ExprKind::Try(_)),
+        "the branch should hold the try, got {then_expr:?}"
+    );
+}
+
+/// In `c ? load()? - x : y` the inner `?` sees `- x` followed by `:` and could
+/// open a ternary of its own, taking the `:` the outer ternary needs. Only the
+/// outer reading completes, so the inner `?` has to end up a try.
+#[test]
+fn an_inner_question_mark_does_not_steal_the_outer_colon() {
+    let value = initializer_of("const a = c ? load()? - x : y;");
+    let ExprKind::Ternary {
+        then_expr,
+        else_expr,
+        ..
+    } = value.kind()
+    else {
+        panic!("expected the outer ternary, got {value:?}");
+    };
+    let ExprKind::BinOp { op, left, .. } = then_expr.kind() else {
+        panic!("the branch should be the subtraction, got {then_expr:?}");
+    };
+    assert_eq!(*op, BinOp::Sub);
+    assert!(
+        matches!(left.kind(), ExprKind::Try(_)),
+        "the inner `?` should be the try, got {left:?}"
+    );
+    assert!(matches!(else_expr.kind(), ExprKind::Ident(name) if name == "y"));
+
+    let nested = initializer_of("const a = c ? d ? -1 : 2 : 3;");
+    let ExprKind::Ternary { then_expr, .. } = nested.kind() else {
+        panic!("expected a ternary, got {nested:?}");
+    };
+    assert!(
+        matches!(then_expr.kind(), ExprKind::Ternary { .. }),
+        "a genuine inner ternary keeps its own `:`, got {then_expr:?}"
+    );
+}
+
+fn nested_ternary_source(depth: usize) -> String {
+    let mut source = String::from("const a = ");
+    for _ in 0..depth {
+        source.push_str("c ? (");
+    }
+    source.push('1');
+    for _ in 0..depth {
+        source.push_str(") : 2");
+    }
+    source.push(';');
+    source
+}
+
+/// Each ambiguous `?` is decided once; without the cache, a ternary nested in
+/// the branch of another is re-read once per enclosing speculation.
+#[test]
+fn nested_ternaries_in_branches_parse_in_bounded_time() {
+    let started = std::time::Instant::now();
+    let value = initializer_of(&nested_ternary_source(8));
+    assert!(matches!(value.kind(), ExprKind::Ternary { .. }));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "parsing nested ternaries took {:?}",
+        started.elapsed()
+    );
+}
+
+/// A speculation that fails must not decide the `?`: the recursion limit hit
+/// while reading a branch used to be cached as "this is a try", and the real
+/// parse then failed with an unrelated `Expected an expression, found Colon`.
+#[test]
+fn a_failed_speculation_keeps_the_real_error() {
+    let tokens = crate::lexer::lex(&nested_ternary_source(40)).unwrap();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(
+        error.message.contains("nested too deeply"),
+        "the recursion limit should be reported as such: {error}"
+    );
+}
+
 #[test]
 fn parses_bitwise_operators() {
     let program =

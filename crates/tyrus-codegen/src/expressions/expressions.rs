@@ -4110,7 +4110,8 @@ impl<'ctx> Codegen<'ctx> {
         let else_bb = self.context.append_basic_block(current_fn, "tern.else");
         let merge_bb = self.context.append_basic_block(current_fn, "tern.merge");
 
-        self.builder
+        let branch = self
+            .builder
             .build_conditional_branch(cond_val, then_bb, else_bb)
             .unwrap();
 
@@ -4121,17 +4122,21 @@ impl<'ctx> Codegen<'ctx> {
                 self.store_concrete_type(&name, concrete);
             }
         }
+        let pending_before_then = self.pending_owned_native_result_refs();
         let then_val = self.emit_ternary_arm(then_expr, arm_ty.as_ref())?;
         let then_owned = self.take_owned_native_result_with_type(then_val);
+        let then_locals = self.take_arm_local_owned_results(&pending_before_then);
         self.pop_scope();
         let then_end = self.builder.get_insert_block().unwrap();
-        self.builder.build_unconditional_branch(merge_bb).unwrap();
+        let then_exit = self.builder.build_unconditional_branch(merge_bb).unwrap();
 
         self.builder.position_at_end(else_bb);
+        let pending_before_else = self.pending_owned_native_result_refs();
         let else_val = self.emit_ternary_arm(else_expr, arm_ty.as_ref())?;
         let else_owned = self.take_owned_native_result_with_type(else_val);
+        let else_locals = self.take_arm_local_owned_results(&pending_before_else);
         let else_end = self.builder.get_insert_block().unwrap();
-        self.builder.build_unconditional_branch(merge_bb).unwrap();
+        let else_exit = self.builder.build_unconditional_branch(merge_bb).unwrap();
 
         self.builder.position_at_end(merge_bb);
         let phi = self
@@ -4140,6 +4145,11 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         phi.add_incoming(&[(&then_val, then_end), (&else_val, else_end)]);
         let result = phi.as_basic_value();
+        for (locals, exit) in [(then_locals, then_exit), (else_locals, else_exit)] {
+            for (value, ty, plan) in locals {
+                self.carry_arm_local_owned_result(value, ty, &plan, branch, exit, merge_bb);
+            }
+        }
 
         match (then_owned, else_owned) {
             (Some((ty, plan)), Some(_)) => {
@@ -4157,6 +4167,80 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Ok(result)
+    }
+
+    /// A value an arm allocated but did not yield, such as the `Result` a `?`
+    /// unwrapped, exists only on that arm's path. Left pending, it would be
+    /// released at the end of the statement, after the merge, where it does not
+    /// dominate the release and LLVM rejects the function. Releasing it before
+    /// the arm leaves is not safe either: a `?` payload is a shallow copy of the
+    /// `Result`'s contents, so the arm's value would point at freed memory.
+    fn take_arm_local_owned_results(
+        &mut self,
+        pending_before: &[inkwell::llvm_sys::prelude::LLVMValueRef],
+    ) -> Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)> {
+        let (kept, arm_local) = std::mem::take(&mut self.pending_owned_native_results)
+            .into_iter()
+            .partition(|(value, _, _)| pending_before.contains(&value.as_value_ref()));
+        self.pending_owned_native_results = kept;
+        arm_local
+    }
+
+    fn pending_owned_native_result_refs(&self) -> Vec<inkwell::llvm_sys::prelude::LLVMValueRef> {
+        self.pending_owned_native_results
+            .iter()
+            .map(|(value, _, _)| value.as_value_ref())
+            .collect()
+    }
+
+    /// Carries an arm-local value past the merge so it is still released at the
+    /// end of the statement, like the same value outside a ternary. The value
+    /// goes to a slot and an owned bit records whether this arm ran: the bit is
+    /// cleared before the branch and set only on the arm that allocated, so the
+    /// release after the merge is dominated and happens exactly once.
+    ///
+    /// The conditional release frees deeply, so a value with any other release
+    /// plan stays untracked and leaks, the same choice the mixed-ownership case
+    /// makes, rather than being freed under the wrong plan.
+    fn carry_arm_local_owned_result(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        plan: &ReleasePlan,
+        branch: inkwell::values::InstructionValue<'ctx>,
+        arm_exit: inkwell::values::InstructionValue<'ctx>,
+        merge: inkwell::basic_block::BasicBlock<'ctx>,
+    ) {
+        if !matches!(plan, ReleasePlan::Deep) {
+            return;
+        }
+        let bit_type = self.context.bool_type();
+        let Ok(value_slot) = self.entry_alloca(value.get_type(), "tern.owned.value") else {
+            return;
+        };
+        let Ok(bit_slot) = self.entry_alloca(bit_type, "tern.owned.bit") else {
+            return;
+        };
+        self.builder.position_before(&branch);
+        self.builder
+            .build_store(bit_slot, bit_type.const_zero())
+            .unwrap();
+        self.builder.position_before(&arm_exit);
+        self.builder.build_store(value_slot, value).unwrap();
+        self.builder
+            .build_store(bit_slot, bit_type.const_all_ones())
+            .unwrap();
+        self.builder.position_at_end(merge);
+        let carried = self
+            .builder
+            .build_load(value.get_type(), value_slot, "tern.owned.carried")
+            .unwrap();
+        let owned = self
+            .builder
+            .build_load(bit_type, bit_slot, "tern.owned.ran")
+            .unwrap()
+            .into_int_value();
+        self.record_conditionally_owned_result(carried, ty, owned);
     }
 
     fn emit_ternary_arm(

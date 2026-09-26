@@ -1,5 +1,5 @@
 use crate::ast::*;
-use crate::collections::HashSet;
+use crate::collections::{HashMap, HashSet};
 use crate::lexer::Token;
 use crate::span::Span;
 use std::ops::Range;
@@ -55,6 +55,7 @@ fn found<T: std::fmt::Debug>(token: &Option<T>) -> String {
 /// A saved parser position used to backtrack speculative parses. It captures
 /// `pending_error` alongside `pos` so a reserved-keyword diagnostic stashed
 /// inside an abandoned branch does not leak into a later, unrelated error.
+#[derive(Clone)]
 struct Mark {
     pos: usize,
     pending_error: Option<ParseError>,
@@ -92,6 +93,9 @@ pub struct Parser {
     /// instead of a `;`, which today is only the update clause of a classic
     /// `for`, written `for (let i = 0; i < n; i++)`.
     omitted_terminators: usize,
+    /// Whether the postfix `?` at a token index propagates a failure, once it
+    /// has been decided. See `question_is_try`.
+    question_decisions: HashMap<usize, bool>,
 }
 
 const MAX_RECURSION_DEPTH: usize = 32;
@@ -257,6 +261,7 @@ impl Parser {
             pending_error: None,
             depth: 0,
             omitted_terminators: 0,
+            question_decisions: HashMap::default(),
         }
     }
 
@@ -1739,12 +1744,44 @@ impl Parser {
         Ok(left)
     }
 
+    /// Reads a ternary's first branch. A `?` inside it that looked ahead, saw an
+    /// expression and then `:`, decided to open a ternary of its own; in
+    /// `c ? load()? - x : y` that `:` belongs to the outer ternary, and taking
+    /// it leaves the outer one without its `:`. When that happens, the last such
+    /// decision inside the branch becomes a try and the branch is read again,
+    /// until the branch ends at a `:` or no decision is left to revisit.
+    fn parse_ternary_branch(&mut self) -> Result<Expr, String> {
+        let branch_start = self.pos;
+        let mark = self.mark();
+        let depth = self.depth;
+        loop {
+            let branch = self.parse_expr()?;
+            if matches!(self.peek(), Some(Token::Colon)) {
+                return Ok(branch);
+            }
+            let revisit = self
+                .question_decisions
+                .iter()
+                .filter(|(position, is_try)| {
+                    !**is_try && (branch_start..self.pos).contains(*position)
+                })
+                .map(|(position, _)| *position)
+                .max();
+            let Some(question) = revisit else {
+                return Ok(branch);
+            };
+            self.question_decisions.insert(question, true);
+            self.reset(mark.clone());
+            self.depth = depth;
+        }
+    }
+
     fn parse_ternary(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
         let expr = self.parse_pipe()?;
         if matches!(self.peek(), Some(Token::Question)) {
             self.advance();
-            let then_expr = self.parse_expr()?;
+            let then_expr = self.parse_ternary_branch()?;
             self.expect(&Token::Colon)?;
             let else_expr = self.parse_ternary()?;
             return Ok(ExprKind::Ternary {
@@ -2158,6 +2195,56 @@ impl Parser {
         Some((start, end, inclusive))
     }
 
+    /// Whether the `?` at the cursor propagates a failure rather than opening a
+    /// ternary. Both are the same token. When the token after it cannot begin
+    /// an expression, it cannot begin the ternary's branch either, so the `?` is
+    /// a try: that settles `load()? * 2`, `load()? === 1` and `load()?;`. When it
+    /// can, as `+` and `-` can, the branch is read speculatively: a ternary is a
+    /// `?` whose branch is followed by `:`, so `load()? - 1` is a try and
+    /// `c ? -1 : 2` is not. A speculation that fails to parse decides nothing
+    /// and falls back to the ternary, the reading before this existed, so a real
+    /// error, such as nesting past the recursion limit, is reported where it
+    /// occurs instead of being turned into a try.
+    ///
+    /// Every decision is cached per token, because a branch holding another
+    /// ambiguous `?` would otherwise be re-read once per enclosing speculation.
+    /// Caching a failed speculation is sound: the real parse reaches the same
+    /// `?` at the same recursion depth, so it would fail in the same place.
+    fn question_is_try(&mut self) -> bool {
+        match self.peek2() {
+            None => return true,
+            Some(next) if !Self::can_start_unary_expression(next) => return true,
+            Some(_) => {}
+        }
+        let question = self.pos;
+        if let Some(&decided) = self.question_decisions.get(&question) {
+            return decided;
+        }
+        let mark = self.mark();
+        let depth = self.depth;
+        let omitted_terminators = self.omitted_terminators;
+        let type_parameter_scopes = self.type_parameter_scopes.len();
+        let decisions_before = self.question_decisions.clone();
+        self.advance();
+        let branch = self.parse_ternary_branch();
+        let decision = branch
+            .is_ok()
+            .then(|| !matches!(self.peek(), Some(Token::Colon)));
+        self.reset(mark);
+        self.depth = depth;
+        self.omitted_terminators = omitted_terminators;
+        self.type_parameter_scopes.truncate(type_parameter_scopes);
+        let is_try = decision.unwrap_or(false);
+        if is_try {
+            // The branch was read as if this `?` opened a ternary, and inner
+            // decisions may have been revisited to find its `:`. It does not
+            // open one, so those revisions were made for a reading that lost.
+            self.question_decisions = decisions_before;
+        }
+        self.question_decisions.insert(question, is_try);
+        is_try
+    }
+
     fn parse_postfix(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
         let expr = self.parse_primary()?;
@@ -2173,6 +2260,8 @@ impl Parser {
         let mut expr = base;
 
         loop {
+            let question_is_try =
+                matches!(self.peek(), Some(Token::Question)) && self.question_is_try();
             match self.peek() {
                 Some(Token::Dot) => {
                     self.advance();
@@ -2319,21 +2408,7 @@ impl Parser {
                     }
                     .spanned(self.finish_span(__start));
                 }
-                Some(Token::Question)
-                    if matches!(
-                        self.peek2(),
-                        Some(
-                            Token::Semicolon
-                                | Token::Comma
-                                | Token::RParen
-                                | Token::RBracket
-                                | Token::RBrace
-                                | Token::Dot
-                                | Token::OptChain
-                                | Token::As
-                        ) | None
-                    ) =>
-                {
+                Some(Token::Question) if question_is_try => {
                     self.advance();
                     expr = ExprKind::Try(Box::new(expr)).spanned(self.finish_span(__start));
                 }

@@ -844,6 +844,8 @@ function printValidation(result: Result<string, boolean>): void {
 
 Payload types must be exact, optional payloads such as `Result<User?, string>` are rejected. `Result<void, E>` returns success with `Ok()`. A bare return is rejected with a Quick Fix to use `Ok()`; a bare `return value;` is rejected with a Quick Fix that wraps the value in the only matching constructor, or offers both constructors when both payload types match. `match` uses explicit `Ok(binding)` and `Err(binding)` patterns, and requires both variants unless an explicit `_` arm covers the remaining case. `Ok()` is available when the success payload is `void`. The `?` operator is the explicit alternative when the error should be propagated to the caller. `if (result)` and `if (!result)` narrow those payloads in their respective branches.
 
+`?` is a postfix operator, so the value it unwraps can take part in any expression: `load()? + 1`, `load()? === 40`, or a ternary arm such as `wanted ? load()? : 0`. It shares its token with the ternary, and the two are told apart by what follows: a `?` whose next expression is followed by `:` opens a ternary, so `flag ? -1 : 2` stays a ternary while `load()? - 1` propagates.
+
 ### Inline failure handling
 
 `onfail` is a terminal guard attached to a simple `const` or `let` initializer. It handles `Result<T, E>`, a direct call with one declared `throws E` effect, or an awaited rejection. The declared name is the error inside the handler and the success value after it. A handler either returns `Err(name)`, returns from a `void` function, or propagates the allowed exception automatically; it never continues with a replacement value.
