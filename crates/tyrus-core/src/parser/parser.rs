@@ -92,6 +92,8 @@ pub struct Parser {
 
 const MAX_RECURSION_DEPTH: usize = 32;
 
+const MAX_INTERSECTION_OPERANDS: usize = 64;
+
 pub const MAX_TOKENS: usize = 2_000_000;
 
 #[derive(Debug, Clone, Copy)]
@@ -301,6 +303,23 @@ impl Parser {
             code: Some(code),
             span: (!span.is_dummy()).then(|| span.to_range()),
             help: vec![help.into()],
+            at_end_of_input: false,
+        });
+        message
+    }
+
+    fn stash_intersection_error(&mut self, span: Span) -> String {
+        let message =
+            "`&` combines types only in a `type` alias; it is not allowed in a type annotation"
+                .to_string();
+        self.pending_error = Some(ParseError {
+            message: message.clone(),
+            code: Some("E3215"),
+            span: (!span.is_dummy()).then(|| span.to_range()),
+            help: vec![
+                "declare the intersection with `type Name = A & B;` and use `Name` here"
+                    .to_string(),
+            ],
             at_end_of_input: false,
         });
         message
@@ -653,7 +672,7 @@ impl Parser {
                 false
             };
             self.expect(&Token::Colon)?;
-            let ty = self.parse_type()?;
+            let ty = self.parse_annotation_type()?;
             let span = self.finish_span(field_start);
             self.skip_semicolon();
             if matches!(self.peek(), Some(Token::Comma)) {
@@ -692,7 +711,7 @@ impl Parser {
     fn parse_var_decl_type(&mut self) -> Result<Type, String> {
         if matches!(self.peek(), Some(Token::Colon)) {
             self.advance();
-            return self.parse_type();
+            return self.parse_annotation_type();
         }
         if matches!(self.peek(), Some(Token::Eq)) {
             return Ok(Type::Infer);
@@ -1015,9 +1034,20 @@ impl Parser {
             if matches!(self.peek(), Some(Token::Pipe)) {
                 self.advance();
             }
-            let ty = self.parse_type()?;
+            let mut operands = self.parse_type_alias_body()?;
             self.skip_semicolon();
             self.type_parameter_scopes.pop();
+            if operands.len() > 1 {
+                return Ok(Item::InterfaceDecl {
+                    name,
+                    type_params,
+                    extends: operands,
+                    fields: Vec::new(),
+                    from_type_alias: true,
+                    span: self.finish_span(__stmt_start),
+                });
+            }
+            let ty = operands.pop().expect("the alias body has one operand");
             match ty {
                 Type::Union(variants) => {
                     return Ok(Item::TypeAlias {
@@ -1095,7 +1125,7 @@ impl Parser {
                     while !matches!(self.peek(), Some(Token::RBrace) | None) {
                         let field_name = self.expect_binding_ident(BindingKind::Variable)?;
                         self.expect(&Token::Colon)?;
-                        let field_type = self.parse_type()?;
+                        let field_type = self.parse_annotation_type()?;
                         fields.push(Field {
                             name: field_name,
                             ty: field_type,
@@ -1235,7 +1265,7 @@ impl Parser {
                     false
                 };
                 self.expect(&Token::Colon)?;
-                let ty = self.parse_type()?;
+                let ty = self.parse_annotation_type()?;
                 let span = self.finish_span(field_start);
                 self.skip_semicolon();
                 if matches!(self.peek(), Some(Token::Comma)) {
@@ -2253,7 +2283,7 @@ impl Parser {
         self.expect(&Token::RParen)?;
         let ret_type = if matches!(self.peek(), Some(Token::Colon)) {
             self.advance();
-            self.parse_type()?
+            self.parse_annotation_type()?
         } else {
             Type::Infer
         };
@@ -2337,7 +2367,7 @@ impl Parser {
                 if matches!(self.peek(), Some(Token::RParen | Token::Comma)) {
                     Type::Infer
                 } else {
-                    self.parse_type()?
+                    self.parse_annotation_type()?
                 }
             } else {
                 Type::Infer

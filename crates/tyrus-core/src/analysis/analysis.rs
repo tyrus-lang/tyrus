@@ -872,6 +872,7 @@ impl<'a> NodeSpanCollector<'a> {
         match item {
             Item::InterfaceDecl {
                 name,
+                extends,
                 fields,
                 from_type_alias,
                 ..
@@ -882,10 +883,20 @@ impl<'a> NodeSpanCollector<'a> {
                     self.seek(|token| matches!(token, Token::Interface));
                 }
                 self.seek(|token| matches!(token, Token::Ident(value) if value == name));
-                for field in fields {
-                    self.seek(|token| matches!(token, Token::Ident(value) if value == &field.name));
+                // An intersection alias (`type A = B & C;`) carries its operands in
+                // `extends` and declares no field block, so seeking a closing brace
+                // that is not there would swallow the rest of the file and misplace
+                // every range after it.
+                if *from_type_alias && !extends.is_empty() {
+                    self.seek(|token| matches!(token, Token::Semicolon));
+                } else {
+                    for field in fields {
+                        self.seek(
+                            |token| matches!(token, Token::Ident(value) if value == &field.name),
+                        );
+                    }
+                    self.seek(|token| matches!(token, Token::RBrace));
                 }
-                self.seek(|token| matches!(token, Token::RBrace));
             }
             Item::BehaviorInterfaceDecl { name, .. } => {
                 self.seek(|token| matches!(token, Token::Interface));

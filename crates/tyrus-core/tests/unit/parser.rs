@@ -9,6 +9,66 @@ fn parse(source: &str) -> Program {
 }
 
 #[test]
+fn type_alias_intersection_desugars_to_an_interface_with_operands() {
+    let program = parse("interface B { id: i32; }\ninterface C { name: string; }\ntype A = B & C;");
+    let Item::InterfaceDecl {
+        name,
+        extends,
+        fields,
+        from_type_alias,
+        ..
+    } = &program.items[2]
+    else {
+        panic!("expected the alias to desugar into an interface declaration");
+    };
+    assert_eq!(name, "A");
+    assert!(*from_type_alias);
+    assert!(fields.is_empty());
+    assert_eq!(
+        extends,
+        &vec![Type::Named("B".into()), Type::Named("C".into())]
+    );
+}
+
+#[test]
+fn type_alias_intersection_keeps_inline_objects_in_written_order() {
+    let program = parse("interface B { id: i32; }\ntype A = { name: string; } & B;");
+    let Item::InterfaceDecl { extends, .. } = &program.items[1] else {
+        panic!("expected an interface declaration");
+    };
+    assert_eq!(extends.len(), 2);
+    assert!(matches!(&extends[0], Type::Object(fields) if fields[0].name == "name"));
+    assert_eq!(extends[1], Type::Named("B".into()));
+}
+
+#[test]
+fn type_alias_intersection_chains_more_than_two_operands() {
+    let program = parse("type A = { name: string; } & B & C;");
+    let Item::InterfaceDecl { extends, .. } = &program.items[0] else {
+        panic!("expected an interface declaration");
+    };
+    assert_eq!(extends.len(), 3);
+}
+
+#[test]
+fn a_leading_ampersand_still_parses_as_a_reference_type() {
+    let program = parse("type A = &i32;");
+    let Item::TypeAlias { ty, .. } = &program.items[0] else {
+        panic!("expected a plain type alias");
+    };
+    assert_eq!(ty, &Type::Ref(Box::new(Type::I32)));
+}
+
+#[test]
+fn an_intersection_in_an_annotation_is_rejected_with_its_own_code() {
+    let mut parser = Parser::from_source("function show(v: B & C): void {}").unwrap();
+    let error = parser.parse_program().expect_err("expected a parse error");
+    assert_eq!(error.code, Some("E3215"));
+    assert!(error.span.is_some(), "the operator must carry a span");
+    assert!(!error.help.is_empty());
+}
+
+#[test]
 fn omitted_annotation_parses_as_infer() {
     let program = parse("const count = 42;");
     let Item::Stmt(Stmt {

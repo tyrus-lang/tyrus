@@ -215,6 +215,7 @@ pub(crate) fn collect_type_declaration_symbols(
         match item {
             Item::InterfaceDecl {
                 name,
+                extends,
                 fields,
                 from_type_alias,
                 ..
@@ -232,13 +233,28 @@ pub(crate) fn collect_type_declaration_symbols(
                 let index = cursor.saturating_sub(1);
                 if index < tokens.len() && declarations.insert(index) {
                     let range = tokens[index].range.clone();
+                    let intersection = *from_type_alias && !extends.is_empty();
+                    let label = if intersection {
+                        let operands = extends
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(" & ");
+                        format!("type {name} = {operands}")
+                    } else {
+                        format!("interface {name}")
+                    };
                     symbols.push(Symbol {
                         name: name.clone(),
-                        ty: format!("interface {name}"),
-                        semantic_type: Some(Type::Object(fields.clone())),
+                        ty: label,
+                        semantic_type: (!intersection).then(|| Type::Object(fields.clone())),
                         parameters: Vec::new(),
                         is_validator: false,
-                        kind: SymbolKind::Interface,
+                        kind: if intersection {
+                            SymbolKind::TypeAlias
+                        } else {
+                            SymbolKind::Interface
+                        },
                         declaration: range,
                         scope: 0..source.len(),
                         exported: exported.contains(name),
@@ -246,6 +262,14 @@ pub(crate) fn collect_type_declaration_symbols(
                         imported_name: None,
                         documentation: None,
                     });
+                }
+                // An intersection alias declares no field block, so looking for the
+                // opening brace would run past the declaration and misplace every
+                // symbol after it.
+                if *from_type_alias && !extends.is_empty() {
+                    cursor =
+                        advance_token(tokens, cursor, |token| matches!(token, Token::Semicolon));
+                    continue;
                 }
                 cursor = advance_token(tokens, cursor, |token| matches!(token, Token::LBrace));
                 for field in fields {

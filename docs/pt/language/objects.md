@@ -104,6 +104,27 @@ Uma interface pode `extend` uma ou mais outras interfaces para herdar seus campo
 
 <!-- @include: ../../.fragments/language/objects/interface-inheritance.md -->
 
+## Interseção de Tipos
+
+Um alias `type` combina tipos de objeto com `&`. O alias exige todos os campos de todos os operandos, exatamente como a herança faz, e cada operando é uma interface nomeada ou um objeto escrito inline. O `&` é a forma do alias para o que o `extend` faz numa interface: `interface` herda com `extend`, `type` combina com `&`.
+
+<!-- @include: ../../.fragments/language/objects/type-intersection.md -->
+
+Quando dois operandos declaram o mesmo campo com tipos diferentes, o alias é recusado onde está escrito (`E3214`) em vez de produzir um campo que nenhum valor consegue satisfazer.
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-intersection-conflict.md -->
+:::
+
+O `&` pertence a um alias `type` e a mais nenhum lugar. Ele não é aceito numa anotação de tipo (`E3215`): nomeie a interseção primeiro e depois use o nome.
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-intersection-annotation.md -->
+:::
+
+Todo operando precisa ser um tipo de objeto. Um operando que seja um primitivo, um array, uma união ou uma função é recusado com `E3213`, e um alias que se refere a si mesmo pela cadeia é recusado com `E3216`.
+
+
 ## Layout Nativo Nominal
 
 Diferente de TypeScript, tyrus não trata todo formato de objeto compatível como intercambiável. Interfaces são tipos produto nativos nomeados, então passar um `CompleteUser` onde `SummaryUser` é esperado exige um objeto de conversão explícito.

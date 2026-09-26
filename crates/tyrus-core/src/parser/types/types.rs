@@ -1,6 +1,38 @@
 use super::*;
 
 impl Parser {
+    pub(super) fn parse_type_alias_body(&mut self) -> Result<Vec<Type>, String> {
+        let first = self.parse_type()?;
+        if !matches!(self.peek(), Some(Token::Ampersand)) {
+            return Ok(vec![first]);
+        }
+        let mut operands = vec![first];
+        while matches!(self.peek(), Some(Token::Ampersand)) {
+            if operands.len() >= MAX_INTERSECTION_OPERANDS {
+                return Err(format!(
+                    "a type intersection accepts at most {MAX_INTERSECTION_OPERANDS} operands"
+                ));
+            }
+            self.advance();
+            operands.push(self.parse_type()?);
+        }
+        Ok(operands)
+    }
+
+    pub(super) fn parse_annotation_type(&mut self) -> Result<Type, String> {
+        let ty = self.parse_type()?;
+        self.reject_type_intersection()?;
+        Ok(ty)
+    }
+
+    pub(super) fn reject_type_intersection(&mut self) -> Result<(), String> {
+        if !matches!(self.peek(), Some(Token::Ampersand)) {
+            return Ok(());
+        }
+        let span = self.current_span();
+        Err(self.stash_intersection_error(span))
+    }
+
     pub(super) fn parse_type(&mut self) -> Result<Type, String> {
         self.enter_recursion("type")?;
         let result = self.parse_type_flagged(true);

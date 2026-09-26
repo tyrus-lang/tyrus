@@ -2158,6 +2158,7 @@ The type system is structural and resolved entirely by the compiler. These are t
 |---------|----------------|------------|
 | Generic interfaces and aliases | Define a type parameterized by other types, so one definition serves many concrete types. | Declare `interface Container<T> { value: T; }` or `type Pair<A, B> = [A, B];`, then apply with type arguments: `Container<i32>`, `Pair<i32, string>`. |
 | `interface B extends A, C` | Reuse fields, `B` includes every field of the interfaces it extends. | `interface Admin extends User, Timestamps { role: string; }`. |
+| `type C = A & B` | Combine object types, `C` includes every field of every operand. `&` is the `type` counterpart of `extend`, and each operand is a named interface or an inline object. | `type Employee = { title: string; } & User & Timestamps;`. |
 | `keyof T` | Get the property names of an object type as a union of string literals. | `keyof User` is `"name" \| "age"`. |
 | Literal unions (`"a" \| "b"`) | Restrict a value to a fixed set of literals. | `const c: "a" \| "b" = "a";`. |
 | `Partial<T>` | Make every field of `T` optional. | `type Patch = Partial<User>;`. |
@@ -2214,6 +2215,9 @@ type Args = Parameters<Handler>;    // [i32]
 type Level = "low" | "medium" | "high";
 type Safe = Exclude<Level, "low">;  // "medium" | "high"
 type IsText<T> = T extends string ? boolean : i32; // conditional + infer engine
+
+type Employee = { title: string; } & User & Timestamps; // intersection: every field of every operand
+const employee: Employee = { title: "Engineer", name: "Grace", age: 45, createdAt: 200 };
 ```
 
 `pick()` and `omit()` are the value-level counterparts of `Pick` and `Omit`. They accept only statically known keys, return a new structural object, and never mutate the receiver. Use an array literal or a variable whose type is a finite union of literal keys; the projected field order remains the source type's declaration order and no runtime key lookup is performed:

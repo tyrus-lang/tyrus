@@ -3573,3 +3573,32 @@ fn a_caught_error_narrowed_with_is_has_the_subtype_for_the_editor() {
         Some("Error".to_string())
     );
 }
+
+#[test]
+fn an_intersection_alias_keeps_later_declarations_in_place() {
+    let source = "interface B { id: i32; }\ninterface C { name: string; }\ntype A = B & C;\ninterface Later { tag: string; }\n";
+    let analysis = analyze(source);
+    let alias = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "A")
+        .expect("the alias must produce a symbol");
+    assert_eq!(alias.ty, "type A = B & C");
+    let declaration = &source[alias.declaration.clone()];
+    assert_eq!(declaration, "A");
+
+    // The alias declares no field block. Seeking one used to run past the
+    // declaration and drag every later symbol out of position.
+    let later = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "Later")
+        .expect("the interface after the alias must still produce a symbol");
+    assert_eq!(&source[later.declaration.clone()], "Later");
+    let tag = analysis
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == "tag")
+        .expect("the field after the alias must still produce a symbol");
+    assert_eq!(&source[tag.declaration.clone()], "tag");
+}

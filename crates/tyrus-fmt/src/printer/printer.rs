@@ -423,7 +423,16 @@ impl Printer {
                     self.push(name);
                     self.print_type_params(type_params);
                     self.push(" = ");
-                    self.print_field_block(fields);
+                    if extends.is_empty() {
+                        self.print_field_block(fields);
+                    } else {
+                        for (index, operand) in extends.iter().enumerate() {
+                            if index > 0 {
+                                self.push(" & ");
+                            }
+                            self.print_type(operand);
+                        }
+                    }
                     self.push(";");
                 } else {
                     self.print_interface(name, type_params, extends, fields);
@@ -1865,6 +1874,29 @@ mod tests {
         let mut p = Printer::new(config, source);
         p.print_program(&program);
         p.into_string()
+    }
+
+    #[test]
+    fn keeps_every_operand_of_a_type_intersection() {
+        assert_eq!(fmt("type A = B & C;"), "type A = B & C;\n");
+        assert_eq!(
+            fmt("type A = { name: string; } & B & C;"),
+            "type A = { name: string } & B & C;\n"
+        );
+    }
+
+    #[test]
+    fn formatting_a_type_intersection_is_idempotent() {
+        let once = fmt("type A={name:string;}&B&C;");
+        assert_eq!(fmt(&once), once);
+    }
+
+    #[test]
+    fn keeps_an_object_type_alias_without_operands_as_a_block() {
+        assert_eq!(
+            fmt("type A = { only: boolean; };"),
+            "type A = {\n    only: boolean;\n};\n"
+        );
     }
 
     #[test]
