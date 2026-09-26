@@ -122,7 +122,7 @@ When two operands declare the same field with different types, the alias is reje
 <!-- @include: ../.fragments/language/objects/type-intersection-annotation.md -->
 :::
 
-Every operand must be an object type. An operand that is a primitive, an array, a union or a function is rejected with `E3213`, and an alias that refers to itself through the chain is rejected with `E3216`. `&` binds looser than `|`, so `type A = B & C | D;` reads as `B & (C | D)` and is rejected for the same reason: give the intersection its own name and use that name in the union.
+Every operand must be an object type. An operand that is a primitive, an array, a union or a function is rejected with `E3213`, and an alias that refers to itself through the chain is rejected with `E3216`. Mixing `&` and `|` in the same alias is rejected with `E3217`, which is its own diagnostic because the reason is the precedence: `|` binds tighter, so `type A = B & C | D;` would read as `B & (C | D)`. Parentheses alone do not help, since a union is never a valid operand. Name the intersection and use that name in the union: `type BC = B & C;` and then `type A = BC | D;`.
 
 
 ## Nominal Native Layout

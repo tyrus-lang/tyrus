@@ -122,7 +122,7 @@ O `&` pertence a um alias `type` e a mais nenhum lugar. Ele não é aceito numa 
 <!-- @include: ../../.fragments/language/objects/type-intersection-annotation.md -->
 :::
 
-Todo operando precisa ser um tipo de objeto. Um operando que seja um primitivo, um array, uma união ou uma função é recusado com `E3213`, e um alias que se refere a si mesmo pela cadeia é recusado com `E3216`. O `&` liga menos forte que o `|`, então `type A = B & C | D;` é lido como `B & (C | D)` e é recusado pelo mesmo motivo: dê um nome à interseção e use esse nome na união.
+Todo operando precisa ser um tipo de objeto. Um operando que seja um primitivo, um array, uma união ou uma função é recusado com `E3213`, e um alias que se refere a si mesmo pela cadeia é recusado com `E3216`. Misturar `&` e `|` no mesmo alias é recusado com `E3217`, um diagnóstico próprio porque o motivo é a precedência: o `|` liga mais forte, então `type A = B & C | D;` seria lido como `B & (C | D)`. Só parênteses não resolvem, já que uma união nunca é um operando válido. Nomeie a interseção e use esse nome na união: `type BC = B & C;` e depois `type A = BC | D;`.
 
 
 ## Layout Nativo Nominal

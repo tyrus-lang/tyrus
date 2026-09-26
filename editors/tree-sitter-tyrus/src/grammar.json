@@ -1488,17 +1488,8 @@
           "type": "FIELD",
           "name": "value",
           "content": {
-            "type": "CHOICE",
-            "members": [
-              {
-                "type": "SYMBOL",
-                "name": "_type"
-              },
-              {
-                "type": "SYMBOL",
-                "name": "intersection_type"
-              }
-            ]
+            "type": "SYMBOL",
+            "name": "_type"
           }
         },
         {
@@ -3017,6 +3008,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "intersection_type"
+        },
+        {
+          "type": "SYMBOL",
           "name": "optional_type"
         },
         {
@@ -3391,7 +3386,7 @@
       }
     },
     "intersection_type": {
-      "type": "PREC_LEFT",
+      "type": "PREC_RIGHT",
       "value": 1,
       "content": {
         "type": "SEQ",

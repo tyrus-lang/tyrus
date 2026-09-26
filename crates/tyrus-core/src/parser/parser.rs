@@ -325,6 +325,28 @@ impl Parser {
         message
     }
 
+    fn stash_intersection_union_error(&mut self, span: Span) -> String {
+        let message =
+            "`&` and `|` cannot be combined in the same type alias; `|` binds tighter, so the \
+             intersection would take a union as an operand"
+                .to_string();
+        self.pending_error = Some(ParseError {
+            message: message.clone(),
+            code: Some("E3217"),
+            span: (!span.is_dummy()).then(|| span.to_range()),
+            help: vec![
+                "declare the intersection under its own name and use that name in the union, as \
+                 in `type AB = A & B;` followed by `type T = AB | C;`"
+                    .to_string(),
+                "a union is not an object type, so parentheses alone do not make `A & (B | C)` \
+                 valid; only the named form above combines the two"
+                    .to_string(),
+            ],
+            at_end_of_input: false,
+        });
+        message
+    }
+
     fn at_end_of_input(&self) -> bool {
         self.pos >= self.tokens.len()
     }

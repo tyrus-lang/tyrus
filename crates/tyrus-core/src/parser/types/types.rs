@@ -13,8 +13,18 @@ impl Parser {
                     "a type intersection accepts at most {MAX_INTERSECTION_OPERANDS} operands"
                 ));
             }
+            let operator = self.current_span();
             self.advance();
-            operands.push(self.parse_type()?);
+            let operand = self.parse_type()?;
+            // `|` binds tighter here, so `A & B | C` parses as `A & (B | C)` and
+            // the operand arrives as a union. Reporting that as a plain non-object
+            // operand hides the reason, so the mix gets its own diagnostic and
+            // says how to spell out the grouping.
+            if matches!(operands.last(), Some(Type::Union(_))) || matches!(operand, Type::Union(_))
+            {
+                return Err(self.stash_intersection_union_error(operator));
+            }
+            operands.push(operand);
         }
         Ok(operands)
     }
@@ -94,6 +104,10 @@ impl Parser {
                 } else {
                     break;
                 }
+            }
+            if matches!(self.peek(), Some(Token::Ampersand)) {
+                let operator = self.current_span();
+                return Err(self.stash_intersection_union_error(operator));
             }
             self.expect(&Token::RParen)?;
             if !matches!(self.peek(), Some(Token::Arrow))

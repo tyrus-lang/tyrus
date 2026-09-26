@@ -69,6 +69,44 @@ fn an_intersection_in_an_annotation_is_rejected_with_its_own_code() {
 }
 
 #[test]
+fn mixing_an_intersection_with_a_union_is_rejected_with_its_own_code() {
+    for source in [
+        "type A = B & C | D;",
+        "type A = B | C & D;",
+        "type A = B & (C | D);",
+        "type A = (B & C) | D;",
+    ] {
+        let mut parser = Parser::from_source(source).unwrap();
+        let error = parser
+            .parse_program()
+            .expect_err("mixing `&` and `|` must be rejected");
+        assert_eq!(error.code, Some("E3217"), "{source}");
+        assert!(
+            error.span.is_some(),
+            "`{source}` must anchor on the operator"
+        );
+        assert_eq!(error.help.len(), 2, "{source}");
+        assert!(
+            error.help[0].contains("own name"),
+            "the actionable fix comes first: {:?}",
+            error.help
+        );
+    }
+}
+
+#[test]
+fn a_named_intersection_is_allowed_inside_a_union() {
+    let program = parse("type BC = B & C;\ntype A = BC | D;");
+    let Item::TypeAlias { ty, .. } = &program.items[1] else {
+        panic!("expected a union alias");
+    };
+    assert_eq!(
+        ty,
+        &Type::Union(vec![Type::Named("BC".into()), Type::Named("D".into())])
+    );
+}
+
+#[test]
 fn omitted_annotation_parses_as_infer() {
     let program = parse("const count = 42;");
     let Item::Stmt(Stmt {

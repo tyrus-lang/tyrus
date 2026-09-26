@@ -289,6 +289,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3214", "Conflicting field in a type intersection", Type),
     diagnostic!("E3215", "Type intersection outside a type alias", Parse),
     diagnostic!("E3216", "Type intersection cycle", Type),
+    diagnostic!("E3217", "Type intersection mixed with a union", Parse),
     diagnostic!("E3240", "Invalid map key type", Type),
     diagnostic!("E3241", "Invalid set element type", Type),
     diagnostic!("E3242", "Invalid union-find element type", Type),

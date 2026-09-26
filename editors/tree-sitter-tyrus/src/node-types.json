@@ -160,6 +160,10 @@
         "named": true
       },
       {
+        "type": "intersection_type",
+        "named": true
+      },
+      {
         "type": "literal_type",
         "named": true
       },
@@ -2763,10 +2767,6 @@
         "types": [
           {
             "type": "_type",
-            "named": true
-          },
-          {
-            "type": "intersection_type",
             "named": true
           }
         ]
