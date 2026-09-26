@@ -54,7 +54,7 @@ impl Parser {
                 } else {
                     let expression_start = self.start_span();
                     let expression = self.parse_expr()?;
-                    self.skip_semicolon();
+                    self.expect_semicolon("deferred statement")?;
                     vec![StmtKind::Expr(expression).spanned(self.finish_span(expression_start))]
                 };
                 Ok(StmtKind::Defer {
@@ -260,7 +260,7 @@ impl Parser {
                     self.advance();
                     let (type_params, params, ret_type, throws, body) =
                         self.parse_arrow_fn_parts()?;
-                    self.skip_semicolon();
+                    self.expect_semicolon("declaration")?;
                     return Ok(StmtKind::VarDecl {
                         mutable,
                         name,

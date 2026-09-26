@@ -110,6 +110,10 @@ fn a_named_intersection_is_allowed_inside_a_union() {
 fn a_declaration_without_a_semicolon_is_rejected() {
     for (source, what) in [
         ("type A = B", "type alias"),
+        ("const X: i32 = 1", "declaration"),
+        ("let Y: i32 = 1", "declaration"),
+        ("const main = (): void => { print(1); }", "declaration"),
+        ("const f = function (): void {}", "declaration"),
         (
             "const main = (): void => { const x: i32 = 1 };",
             "declaration",
@@ -119,6 +123,26 @@ fn a_declaration_without_a_semicolon_is_rejected() {
         (
             "const main = (): void => { let x: i32 = 0; x = 1 };",
             "assignment",
+        ),
+        (
+            "const main = (): void => { let xs: i32[] = [1]; xs[0] = 2 };",
+            "assignment",
+        ),
+        (
+            "const main = (): void => { const [a, b] = [1, 2] };",
+            "destructuring",
+        ),
+        (
+            "const main = (): void => { while (true) { break } };",
+            "break",
+        ),
+        (
+            "const main = (): void => { while (true) { continue } };",
+            "continue",
+        ),
+        (
+            "const main = (): void => { defer print(1) print(2); };",
+            "deferred statement",
         ),
         ("import { a } from \"./m\"", "import"),
     ] {
@@ -136,12 +160,27 @@ fn a_declaration_without_a_semicolon_is_rejected() {
     }
 }
 
+/// Everything that closes with its own `}`, plus the two clauses a delimiter
+/// closes: a `do ... while (cond)` and the update of a classic `for`.
 #[test]
-fn a_statement_that_ends_in_a_block_needs_no_semicolon() {
+fn a_construct_that_closes_itself_needs_no_semicolon() {
     for source in [
         "const main = (): void => { if (true) { print(1); } print(2); };",
-        "const main = (): void => { while (false) { print(1); } };",
-        "const main = (): void => { for (let i = 0; i < 2; i++) { print(i); } };",
+        "const main = (): void => { if (true) { print(1); } else { print(2); } print(3); };",
+        "const main = (): void => { while (false) { print(1); } print(2); };",
+        "const main = (): void => { let i: i32 = 0; do { i += 1; } while (i < 2) print(i); };",
+        "const main = (): void => { for (let i = 0; i < 2; i++) { print(i); } print(9); };",
+        "const main = (): void => { const xs = [1]; for (const x of xs) { print(x); } print(9); };",
+        "interface O { a: i32; }\nconst main = (): void => { const o: O = { a: 1 }; for (const k in o) { print(k); } print(9); };",
+        "const main = (): void => { const n: i32 = 1; match (n) { 1 => { print(1); } _ => { print(0); } } print(9); };",
+        "const main = (): void => { try { print(1); } catch (e) { print(2); } print(3); };",
+        "const main = (): void => { const n: i32 = 1; switch (n) { case 1: { print(1); } default: { print(0); } } print(9); };",
+        "const main = (): void => { let i: i32 = 0; loop { i += 1; if (i > 1) { break; } } print(i); };",
+        "const main = (): void => { defer { print(1); } print(2); };",
+        "interface A { id: i32 }",
+        "function f(): i32 { return 1; }",
+        "enum Color { Red, Green }",
+        "interface A { id: i32; }\ninterface AM at A { twice(a: A): i32 { return a.id * 2; } }",
     ] {
         let mut parser = Parser::from_source(source).unwrap();
         assert!(

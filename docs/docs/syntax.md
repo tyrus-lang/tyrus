@@ -53,7 +53,7 @@ Native runtime APIs are imported through stable `tyrus:*` module names when the 
 
 ## Safety Defaults
 
-- Every statement and declaration ends with `;` (`E3218`). A statement whose expression ends in a block, such as `if`, `match` or a loop, closes with its `}` and needs no `;`, and the update clause of a classic `for` is closed by the `)`.
+- Every statement and declaration ends with `;` (`E3218`), including a `const` bound to an arrow function and a destructuring declaration. A construct that closes itself needs no `;`: `if`, `else`, `while`, `do ... while`, `for`, `for ... of`, `for ... in`, `match`, `switch`, `loop`, `try`/`catch`/`finally`, a `defer` block, `interface`, a behavior `interface`, `function` and `enum`. The update clause of a classic `for`, written `i++`, is closed by the `)`.
 - Variables must be initialized before use.
 - Absence is represented explicitly by `None` and by optional types like `string?`; `null` is never a value.
 - Non-Copy values follow ownership and move rules.

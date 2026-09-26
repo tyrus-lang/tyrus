@@ -689,9 +689,12 @@ impl Parser {
         });
         Err(message)
     }
+
     /// A statement whose expression ends in a block, such as `if`, `match` or a
-    /// loop, closes itself with the `}`, so the `;` stays optional there the way
-    /// it is in every language with block expressions.
+    /// loop, closes itself with the `}`, so it needs no `;`, the way it needs
+    /// none in every language with block expressions. The two constructs a
+    /// delimiter closes instead, `do ... while (cond)` and the update clause of a
+    /// classic `for`, are handled where they are parsed.
     fn expect_statement_terminator(&mut self, what: &str) -> Result<(), String> {
         if matches!(self.previous_token(), Some(Token::RBrace)) {
             self.skip_semicolon();
@@ -992,7 +995,7 @@ impl Parser {
                             return Err(format!("Expected exported name, found {}", found(&other)));
                         }
                     };
-                    self.skip_semicolon();
+                    self.expect_semicolon("export")?;
                     exports.push(ExportDecl::Named {
                         exported: DEFAULT_EXPORT.to_string(),
                         local,
@@ -1387,7 +1390,7 @@ impl Parser {
                     );
                 }
                 let (type_params, params, ret_type, throws, body) = self.parse_arrow_fn_parts()?;
-                self.skip_semicolon();
+                self.expect_semicolon("declaration")?;
                 return Ok(Item::FnDecl {
                     name,
                     is_async: false,
@@ -1494,7 +1497,7 @@ impl Parser {
             if matches!(self.peek(), Some(Token::Eq)) && self.arrow_signature_follows_eq() {
                 self.advance();
                 let (type_params, params, ret_type, throws, body) = self.parse_arrow_fn_parts()?;
-                self.skip_semicolon();
+                self.expect_semicolon("declaration")?;
                 return Ok(Item::FnDecl {
                     name,
                     is_async: false,
@@ -1524,7 +1527,7 @@ impl Parser {
                     }
                     let (type_params, params, ret_type, throws, body) =
                         self.parse_fn_body_parts()?;
-                    self.skip_semicolon();
+                    self.expect_semicolon("declaration")?;
                     return Ok(Item::FnDecl {
                         name,
                         is_async,
@@ -1566,7 +1569,7 @@ impl Parser {
             };
 
             let (value, onfail) = self.parse_var_decl_value(mutable)?;
-            self.skip_semicolon();
+            self.expect_semicolon("declaration")?;
 
             return Ok(Item::Stmt(
                 StmtKind::VarDecl {
@@ -1617,7 +1620,7 @@ impl Parser {
         start: Span,
     ) -> Result<Stmt, String> {
         let value = self.parse_expr()?;
-        self.skip_semicolon();
+        self.expect_semicolon("assignment")?;
         let kind = match target.kind {
             ExprKind::FieldAccess { object, field } => StmtKind::FieldAssign {
                 object: *object,

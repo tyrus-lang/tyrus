@@ -702,7 +702,7 @@ impl Parser {
         let bindings = self.parse_array_destructure_bindings(mutable)?;
         self.expect(&Token::Eq)?;
         let value = self.parse_expr()?;
-        self.skip_semicolon();
+        self.expect_semicolon("destructuring declaration")?;
         Ok(Item::Stmt(
             StmtKind::ArrayDestructure {
                 mutable,
@@ -718,7 +718,7 @@ impl Parser {
         let bindings = self.parse_object_destructure_bindings(mutable)?;
         self.expect(&Token::Eq)?;
         let value = self.parse_expr()?;
-        self.skip_semicolon();
+        self.expect_semicolon("destructuring declaration")?;
         Ok(Item::Stmt(
             StmtKind::ObjectDestructure {
                 mutable,
@@ -734,7 +734,7 @@ impl Parser {
         let bindings = self.parse_array_destructure_bindings(mutable)?;
         self.expect(&Token::Eq)?;
         let value = self.parse_expr()?;
-        self.skip_semicolon();
+        self.expect_semicolon("destructuring declaration")?;
         Ok(StmtKind::ArrayDestructure {
             mutable,
             bindings,
@@ -748,7 +748,7 @@ impl Parser {
         let bindings = self.parse_object_destructure_bindings(mutable)?;
         self.expect(&Token::Eq)?;
         let value = self.parse_expr()?;
-        self.skip_semicolon();
+        self.expect_semicolon("destructuring declaration")?;
         Ok(StmtKind::ObjectDestructure {
             mutable,
             bindings,

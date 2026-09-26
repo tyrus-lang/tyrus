@@ -2798,7 +2798,7 @@ const main = (): void => {
         match (command) {
             Command.Quit => { return 0; }
             Command.Move(x, y) => { return x + y; }
-            Command.ChangeColor { r, g, b } => { return (r + g + b) as i32 }
+            Command.ChangeColor { r, g, b } => { return (r + g + b) as i32; }
         }
     };
 

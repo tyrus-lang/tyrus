@@ -1084,15 +1084,37 @@ fn eof_error(error: &ParseError) -> bool {
 }
 
 fn input_status(source: &str) -> InputStatus {
-    let Ok(parser) = Parser::from_source(source) else {
+    if parses(source) || parses(&terminated_input(source)) {
+        return InputStatus::Ready;
+    }
+    let Ok(mut parser) = Parser::from_source(source) else {
         return InputStatus::Incomplete;
     };
-    let mut parser = parser;
     match parser.parse_program() {
         Ok(_) => InputStatus::Ready,
         Err(error) if eof_error(&error) => InputStatus::Incomplete,
         Err(error) => InputStatus::Error(error.message),
     }
+}
+
+fn parses(source: &str) -> bool {
+    Parser::from_source(source).is_ok_and(|mut parser| parser.parse_program().is_ok())
+}
+
+/// Typing an expression on its own, `x`, is how a REPL is used, so the prompt
+/// supplies the `;` the language requires instead of refusing the line or waiting
+/// for more input. A line that already ends in `;` or closes a block is kept as
+/// written, and so is one that is still open, which has to stay incomplete.
+fn terminated_input(source: &str) -> String {
+    let trimmed = source.trim_end();
+    if trimmed.is_empty()
+        || trimmed.ends_with(';')
+        || trimmed.ends_with('}')
+        || trimmed.ends_with('{')
+    {
+        return source.to_string();
+    }
+    format!("{trimmed};")
 }
 
 fn history_path() -> PathBuf {
@@ -1334,6 +1356,15 @@ impl Session {
 
     fn eval(&mut self, code: &str) -> Result<(), String> {
         let saved = self.snapshot();
+        // The prompt accepts a bare expression, so the unit is stored with the
+        // terminator the language requires; the saved session then holds code
+        // that compiles on its own.
+        let code = if parses(code) {
+            code.to_string()
+        } else {
+            terminated_input(code)
+        };
+        let code = code.as_str();
         self.buffer.push_str(code);
         self.buffer.push('\n');
         self.units.push(code.to_string());
@@ -2420,6 +2451,32 @@ mod tests {
             .collect();
         assert_eq!(lparen_colors, vec![BRACKET_COLORS[0], BRACKET_COLORS[1]]);
         assert_eq!(fg_color(&styled, r#""oops"#), Some(STRING_COLOR));
+    }
+
+    #[test]
+    fn input_status_is_ready_for_a_bare_expression() {
+        assert!(matches!(input_status("x"), InputStatus::Ready));
+        assert!(matches!(input_status("x + 1"), InputStatus::Ready));
+        assert!(matches!(
+            input_status("const y: i32 = 2"),
+            InputStatus::Ready
+        ));
+    }
+
+    #[test]
+    fn input_status_still_waits_for_an_open_construct() {
+        assert!(matches!(
+            input_status("function f(): void {"),
+            InputStatus::Incomplete
+        ));
+    }
+
+    #[test]
+    fn a_bare_expression_is_stored_with_its_terminator() {
+        let mut session = Session::new();
+        session.eval("let x: i32 = 10;").unwrap();
+        session.eval("x").unwrap();
+        assert_eq!(session.units.last().map(String::as_str), Some("x;"));
     }
 
     #[test]
