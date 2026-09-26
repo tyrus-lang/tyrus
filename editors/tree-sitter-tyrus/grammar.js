@@ -454,7 +454,8 @@ module.exports = grammar({
 
     property_signature: $ =>
       seq(
-        field('name', $.identifier),
+        optional('readonly'),
+        field('name', choice($.identifier, 'readonly')),
         optional('?'),
         ':',
         field('type', $._type),

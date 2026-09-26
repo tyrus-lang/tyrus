@@ -1254,6 +1254,38 @@ mod utility_type_fmt_tests {
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 
+    /// The printer used to drop `readonly` from every interface field, with any
+    /// name, so running the formatter silently removed the guarantee.
+    #[test]
+    fn formats_keeps_readonly_on_an_interface_field() {
+        let out = fmt("interface Config {\nreadonly id: i32;\nname: string;\n}\n");
+        assert!(out.contains("readonly id: i32;"), "got: {out}");
+        assert!(out.contains("name: string;"), "got: {out}");
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn formats_reserved_words_used_as_field_names() {
+        let out = fmt(concat!(
+            "interface Event {\n",
+            "readonly const: string;\n",
+            "readonly: string;\n",
+            "type: string;\n",
+            "match?: i32;\n",
+            "}\n",
+            "type Inline = { type: string; interface: i32; };\n",
+        ));
+        assert!(out.contains("readonly const: string;"), "got: {out}");
+        assert!(
+            out.contains("\n    readonly: string;"),
+            "a field named `readonly` must not gain a modifier, got: {out}"
+        );
+        assert!(out.contains("type: string;"), "got: {out}");
+        assert!(out.contains("match?: i32;"), "got: {out}");
+        assert!(out.contains("interface: i32;"), "got: {out}");
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
     #[test]
     fn an_export_clause_keeps_the_import_it_refers_to() {
         let out = fmt("import sum from \"./math\";\nexport default sum;\n");

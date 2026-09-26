@@ -41,6 +41,9 @@ impl Printer {
                 self.print_decorator(decorator);
                 self.newline();
             }
+            if field.readonly {
+                self.push("readonly ");
+            }
             self.push(&field.name);
             if field.optional {
                 self.push("?");

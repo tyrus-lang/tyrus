@@ -1015,7 +1015,11 @@ Three groups are reserved. The first is the keywords already in the language (`c
 
 The third is the set of ambient builtin functions, `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, `assertThrows`, `panic`, always callable without an import, but never given a dedicated token or keyword coloring: they lex as ordinary identifiers and a declaration can never redefine one, so the same call always means the same thing everywhere.
 
-A reserved word is still valid where it names a member rather than a binding: object-literal keys (`{ type: 1 }`) and member access (`config.type`) are accepted.
+A reserved word is still valid where it names a **member** rather than a binding, because a member position is unambiguous. Five places accept one: an interface field declaration (`interface Event { type: string; }`), a field of an inline object type (`type Inline = { type: string; };`), an object-literal key (`{ type: "user" }`), member access (`event.type`), and a key in an object `match` pattern (`({ type: "user" }) => ...`). This matters in practice, since a payload as ordinary as `{ "type": "user" }` needs a declarable type.
+
+`readonly` is disambiguated by what follows it: in `readonly const: string` it is the modifier and `const` is the field name, while in `readonly: string` it is the field name.
+
+Every position that introduces a **binding** stays reserved and reports `E0003`: a variable, constant, function, parameter, interface, type alias, enum, enum member, catch binding, import alias, and a destructured name (`const { type } = shape;` is refused, since the shorthand would create a variable called `type`).
 
 TypeScript type names that tyrus does not have are **not** reserved and remain ordinary identifiers: `number`, `any`, `object`, `symbol`, `bigint`, and `undefined`. tyrus uses `i32`/`i64`/`f64` and the other sized numeric types, `unknown`, records and interfaces, and `T?` for absence instead, so `number`, for example, is free to use as a name (it is also the `tyrus:cli` numeric prompt).
 

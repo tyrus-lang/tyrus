@@ -1542,6 +1542,81 @@ fn export_default_requires_a_name_when_the_value_is_not_a_function() {
     );
 }
 
+/// A field key is not a binding, so a reserved word there is unambiguous and has
+/// to be accepted, the way the object literal and member access positions already
+/// did. Without this, a shape as ordinary as `{ "type": "user" }` had no
+/// expressible type at all.
+#[test]
+fn a_reserved_word_is_a_valid_field_name() {
+    let program = parse(
+        "interface Event { type: string; from: i32; default: i32; protect: boolean; match?: i32; }",
+    );
+    let Item::InterfaceDecl { fields, .. } = &program.items[0] else {
+        panic!("expected an interface declaration");
+    };
+    let names = fields
+        .iter()
+        .map(|field| field.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        vec!["type", "from", "default", "protect", "match"],
+        "every reserved word must survive as a field name"
+    );
+}
+
+#[test]
+fn readonly_is_a_modifier_only_when_a_field_name_follows() {
+    let program = parse("interface Frozen { readonly const: string; readonly: string; }");
+    let Item::InterfaceDecl { fields, .. } = &program.items[0] else {
+        panic!("expected an interface declaration");
+    };
+    assert_eq!(fields[0].name, "const");
+    assert!(fields[0].readonly, "`readonly const` is a frozen field");
+    assert_eq!(fields[1].name, "readonly");
+    assert!(
+        !fields[1].readonly,
+        "`readonly: string` is a field of that name, not a modifier"
+    );
+}
+
+#[test]
+fn a_reserved_word_is_a_valid_field_name_in_an_inline_object_type() {
+    let program = parse("type Inline = { type: string; interface: i32; };");
+    let Item::InterfaceDecl { fields, .. } = &program.items[0] else {
+        panic!("expected the alias to desugar to an interface");
+    };
+    let names = fields
+        .iter()
+        .map(|field| field.name.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(names, vec!["type", "interface"]);
+}
+
+#[test]
+fn a_reserved_word_is_a_valid_key_in_an_object_match_pattern() {
+    parse(
+        "interface Event { type: string; }\nconst describe = (event: Event): string => {\n    match (event) {\n        ({ type: \"user\" }) => { return \"a\"; }\n        (_) => { return \"b\"; }\n    }\n};",
+    );
+}
+
+#[test]
+fn a_reserved_word_is_still_refused_as_a_binding_name() {
+    for source in [
+        "const type = 1;",
+        "let from = 1;",
+        "const { type } = shape;",
+        "const handler = (type: i32): void => {};",
+    ] {
+        let error = parse_error_spanned(source);
+        assert_eq!(
+            error.code,
+            Some("E0003"),
+            "a binding position must stay reserved: {source}"
+        );
+    }
+}
+
 #[test]
 fn parses_protect_on_every_exportable_declaration() {
     let program = parse(

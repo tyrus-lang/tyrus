@@ -759,12 +759,16 @@ impl Parser {
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
             let field_start = self.start_span();
             let decorators = self.parse_decorators()?;
-            let readonly = matches!(self.peek(), Some(Token::Readonly));
+            let readonly = matches!(self.peek(), Some(Token::Readonly))
+                && !matches!(self.peek2(), Some(Token::Colon | Token::Question));
             if readonly {
                 self.advance();
             }
             let field_name = match self.advance() {
                 Some(Token::Ident(name)) => name.clone(),
+                Some(token) if keyword_as_name(token).is_some() => {
+                    keyword_as_name(token).unwrap().to_string()
+                }
                 other => return Err(format!("Expected field name, found {}", found(&other))),
             };
             let optional = if matches!(self.peek(), Some(Token::Question)) {
@@ -1378,12 +1382,16 @@ impl Parser {
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
                 let field_start = self.start_span();
                 let decorators = self.parse_decorators()?;
-                let readonly = matches!(self.peek(), Some(Token::Readonly));
+                let readonly = matches!(self.peek(), Some(Token::Readonly))
+                    && !matches!(self.peek2(), Some(Token::Colon | Token::Question));
                 if readonly {
                     self.advance();
                 }
                 let field_name = match self.advance() {
                     Some(Token::Ident(name)) => name.clone(),
+                    Some(token) if keyword_as_name(token).is_some() => {
+                        keyword_as_name(token).unwrap().to_string()
+                    }
                     other => return Err(format!("Expected field name, found {}", found(&other))),
                 };
                 let optional = if matches!(self.peek(), Some(Token::Question)) {

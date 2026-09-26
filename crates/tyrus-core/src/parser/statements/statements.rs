@@ -646,6 +646,9 @@ impl Parser {
                         while !matches!(self.peek(), Some(Token::RBrace) | None) {
                             let field_name = match self.advance() {
                                 Some(Token::Ident(f)) => f.clone(),
+                                Some(token) if keyword_as_name(token).is_some() => {
+                                    keyword_as_name(token).unwrap().to_string()
+                                }
                                 other => {
                                     return Err(format!(
                                         "Expected field name in struct pattern, found {}",
@@ -694,6 +697,9 @@ impl Parser {
                 while !matches!(self.peek(), Some(Token::RBrace) | None) {
                     let key = match self.advance() {
                         Some(Token::Ident(s)) => s.clone(),
+                        Some(token) if keyword_as_name(token).is_some() => {
+                            keyword_as_name(token).unwrap().to_string()
+                        }
                         other => {
                             return Err(format!(
                                 "Expected identifier in object pattern, found {}",
