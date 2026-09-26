@@ -228,6 +228,8 @@ module.exports = grammar({
 
     behavior_binding: $ => seq(field('name', $.identifier), optional(';')),
 
+    // The `;` is required, as the compiler requires it, which is also what keeps
+    // an intersection from closing the declaration at its first operand.
     type_alias_declaration: $ =>
       seq(
         'type',
@@ -236,7 +238,7 @@ module.exports = grammar({
         '=',
         optional('|'),
         field('value', $._type),
-        optional(';'),
+        ';',
       ),
 
     enum_declaration: $ =>

@@ -31,13 +31,13 @@ impl Parser {
                 } else {
                     Some(self.parse_expr()?)
                 };
-                self.skip_semicolon();
+                self.expect_semicolon("break")?;
                 Ok(StmtKind::Break(value).spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::Continue) => {
                 self.advance();
-                self.skip_semicolon();
+                self.expect_semicolon("continue")?;
                 Ok(StmtKind::Continue.spanned(self.finish_span(__stmt_start)))
             }
 
@@ -163,7 +163,7 @@ impl Parser {
                 let init = Box::new(self.parse_stmt()?);
                 let cond = self.parse_expr()?;
                 self.expect(&Token::Semicolon)?;
-                let update = Box::new(self.parse_stmt()?);
+                let update = Box::new(self.parse_stmt_without_terminator()?);
                 self.expect(&Token::RParen)?;
                 let body = self.parse_block()?;
 
@@ -289,7 +289,7 @@ impl Parser {
                 };
 
                 let (value, onfail) = self.parse_var_decl_value(mutable)?;
-                self.skip_semicolon();
+                self.expect_semicolon("declaration")?;
 
                 Ok(StmtKind::VarDecl {
                     mutable,
@@ -304,15 +304,15 @@ impl Parser {
             Some(Token::Return) => {
                 self.advance();
                 if matches!(self.peek(), Some(Token::Semicolon | Token::RBrace) | None) {
-                    self.skip_semicolon();
+                    self.expect_semicolon("return")?;
                     Ok(StmtKind::Return(None).spanned(self.finish_span(__stmt_start)))
                 } else if matches!(self.peek(), Some(Token::TyVoid)) {
                     self.advance();
-                    self.skip_semicolon();
+                    self.expect_semicolon("return")?;
                     Ok(StmtKind::Return(None).spanned(self.finish_span(__stmt_start)))
                 } else {
                     let expr = self.parse_expr()?;
-                    self.skip_semicolon();
+                    self.expect_semicolon("return")?;
                     Ok(StmtKind::Return(Some(expr)).spanned(self.finish_span(__stmt_start)))
                 }
             }
@@ -320,7 +320,7 @@ impl Parser {
             Some(Token::Throw) => {
                 self.advance();
                 let expr = self.parse_expr()?;
-                self.skip_semicolon();
+                self.expect_semicolon("throw")?;
                 Ok(StmtKind::Throw(expr).spanned(self.finish_span(__stmt_start)))
             }
 
@@ -373,7 +373,7 @@ impl Parser {
                     if matches!(self.peek(), Some(Token::Eq)) {
                         self.advance();
                         let value = self.parse_expr()?;
-                        self.skip_semicolon();
+                        self.expect_semicolon("assignment")?;
                         return Ok(StmtKind::IndexAssign { name, index, value }
                             .spanned(self.finish_span(__stmt_start)));
                     }
@@ -384,7 +384,7 @@ impl Parser {
 
                 if let Some(op) = assign_op {
                     let value = self.parse_expr()?;
-                    self.skip_semicolon();
+                    self.expect_semicolon("assignment")?;
                     return Ok(StmtKind::Assign { name, op, value }
                         .spanned(self.finish_span(__stmt_start)));
                 }
@@ -394,13 +394,13 @@ impl Parser {
                 if let Some(op) = self.parse_assign_op() {
                     return self.finish_place_assignment(expr, op, __stmt_start);
                 }
-                self.skip_semicolon();
+                self.expect_statement_terminator("statement")?;
                 Ok(StmtKind::Expr(expr).spanned(self.finish_span(__stmt_start)))
             }
 
             _ => {
                 let expr = self.parse_expr()?;
-                self.skip_semicolon();
+                self.expect_statement_terminator("statement")?;
                 Ok(StmtKind::Expr(expr).spanned(self.finish_span(__stmt_start)))
             }
         }

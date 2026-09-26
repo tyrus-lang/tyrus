@@ -140,7 +140,7 @@ impl Parser {
             Some(Token::StringLit(source)) => source.clone(),
             other => return Err(format!("Expected module string, found {}", found(&other))),
         };
-        self.skip_semicolon();
+        self.expect_semicolon("import")?;
         Ok(source)
     }
 
@@ -156,7 +156,7 @@ impl Parser {
                         return Err(format!("Expected module string, found {}", found(&other)));
                     }
                 };
-                self.skip_semicolon();
+                self.expect_semicolon("export")?;
                 Ok(Some(vec![ExportDecl::All {
                     source,
                     span: self.finish_span(start),
@@ -208,7 +208,7 @@ impl Parser {
                 } else {
                     None
                 };
-                self.skip_semicolon();
+                self.expect_semicolon("export")?;
                 let declarations = entries
                     .into_iter()
                     .map(|(local, exported, span)| match &source {

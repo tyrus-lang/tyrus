@@ -338,26 +338,54 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         }
     };
 
+    // A missing `;` is what a half-typed statement looks like, and losing the
+    // whole analysis over it would take hover, completion and every semantic
+    // diagnostic away exactly while the file is being written. So the missing
+    // terminator is reported and then spliced in, and the parse is retried, which
+    // keeps the editor working on the rest of the file. MISSING_TERMINATOR_RETRIES
+    // bounds the loop; a file with more unterminated statements than that gets the
+    // plain error.
+    const MISSING_TERMINATOR_RETRIES: usize = 16;
     let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);
-    let program = match parser.parse_program() {
-        Ok(program) => program,
-        Err(error) => {
-            let range = error
-                .span
-                .clone()
-                .unwrap_or_else(|| parser.position_range().unwrap_or(0..source.len().min(1)));
-            diagnostics.push(AnalysisDiagnostic {
-                code: error.code.unwrap_or("E0002").to_string(),
-                range,
-                severity: DiagnosticSeverity::Error,
-                message: error.message,
-                related: Vec::new(),
-                help: error.help,
-            });
-            return DocumentAnalysis {
-                diagnostics,
-                ..DocumentAnalysis::default()
-            };
+    let mut recovered_terminators = 0;
+    let program = loop {
+        match parser.parse_program() {
+            Ok(program) => break program,
+            Err(error) => {
+                let range = error
+                    .span
+                    .clone()
+                    .unwrap_or_else(|| parser.position_range().unwrap_or(0..source.len().min(1)));
+                let code = error.code.unwrap_or("E0002").to_string();
+                let recoverable =
+                    code == "E3218" && recovered_terminators < MISSING_TERMINATOR_RETRIES;
+                diagnostics.push(AnalysisDiagnostic {
+                    code,
+                    range: range.clone(),
+                    severity: DiagnosticSeverity::Error,
+                    message: error.message,
+                    related: Vec::new(),
+                    help: error.help,
+                });
+                if !recoverable {
+                    return DocumentAnalysis {
+                        diagnostics,
+                        ..DocumentAnalysis::default()
+                    };
+                }
+                recovered_terminators += 1;
+                let at = parser.cursor();
+                let (mut tokens, mut ranges) = parser.into_tokens();
+                let at = at.min(tokens.len());
+                // The synthetic `;` is empty and sits where the real one belongs,
+                // so every range after it keeps pointing at the source as written.
+                let insert_at = ranges
+                    .get(at.saturating_sub(1))
+                    .map_or(range.end, |previous| previous.end);
+                tokens.insert(at, Token::Semicolon);
+                ranges.insert(at, insert_at..insert_at);
+                parser = Parser::new_with_ranges(tokens, ranges);
+            }
         }
     };
 

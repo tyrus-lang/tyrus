@@ -88,6 +88,10 @@ pub struct Parser {
     type_parameter_scopes: Vec<HashSet<String>>,
     pending_error: Option<ParseError>,
     depth: usize,
+    /// Greater than zero while parsing a statement that a closing delimiter ends
+    /// instead of a `;`, which today is only the update clause of a classic
+    /// `for`, written `for (let i = 0; i < n; i++)`.
+    omitted_terminators: usize,
 }
 
 const MAX_RECURSION_DEPTH: usize = 32;
@@ -251,6 +255,7 @@ impl Parser {
             type_parameter_scopes: Vec::new(),
             pending_error: None,
             depth: 0,
+            omitted_terminators: 0,
         }
     }
 
@@ -550,6 +555,12 @@ impl Parser {
         self.pos.min(self.tokens.len().saturating_sub(1))
     }
 
+    /// Where the parser actually stopped, without the clamp `position` applies
+    /// for reporting. Error recovery needs the real index to splice a token in.
+    pub fn cursor(&self) -> usize {
+        self.pos
+    }
+
     fn mark(&self) -> Mark {
         Mark {
             pos: self.pos,
@@ -653,6 +664,53 @@ impl Parser {
         if matches!(self.peek(), Some(Token::Semicolon)) {
             self.advance();
         }
+    }
+
+    /// Consumes the `;` that closes a declaration, which tyrus requires. An
+    /// optional terminator also made the grammar ambiguous: a declaration could
+    /// end at its own value, and whatever followed was read as a new statement.
+    fn expect_semicolon(&mut self, what: &str) -> Result<(), String> {
+        if self.omitted_terminators > 0 {
+            self.skip_semicolon();
+            return Ok(());
+        }
+        if matches!(self.peek(), Some(Token::Semicolon)) {
+            self.advance();
+            return Ok(());
+        }
+        let span = self.previous_span();
+        let message = format!("expected `;` after this {what}");
+        self.pending_error = Some(ParseError {
+            message: message.clone(),
+            code: Some("E3218"),
+            span: (!span.is_dummy()).then(|| span.to_range()),
+            help: vec![format!("end the {what} with `;`")],
+            at_end_of_input: self.at_end_of_input(),
+        });
+        Err(message)
+    }
+    /// A statement whose expression ends in a block, such as `if`, `match` or a
+    /// loop, closes itself with the `}`, so the `;` stays optional there the way
+    /// it is in every language with block expressions.
+    fn expect_statement_terminator(&mut self, what: &str) -> Result<(), String> {
+        if matches!(self.previous_token(), Some(Token::RBrace)) {
+            self.skip_semicolon();
+            return Ok(());
+        }
+        self.expect_semicolon(what)
+    }
+
+    fn parse_stmt_without_terminator(&mut self) -> Result<Stmt, String> {
+        self.omitted_terminators += 1;
+        let statement = self.parse_stmt();
+        self.omitted_terminators -= 1;
+        statement
+    }
+
+    fn previous_token(&self) -> Option<&Token> {
+        self.pos
+            .checked_sub(1)
+            .and_then(|index| self.tokens.get(index))
     }
 
     fn expect_gt(&mut self) -> Result<(), String> {
@@ -1057,8 +1115,9 @@ impl Parser {
                 self.advance();
             }
             let mut operands = self.parse_type_alias_body()?;
-            self.skip_semicolon();
+            let terminator = self.expect_semicolon("type alias");
             self.type_parameter_scopes.pop();
+            terminator?;
             if operands.len() > 1 {
                 return Ok(Item::InterfaceDecl {
                     name,

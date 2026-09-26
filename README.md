@@ -634,19 +634,21 @@ Formats all `.tyr` files under `src/` using configuration from `tyrus-fmt.json` 
 ```json
 {
     "array_expand": "simple",
-    "arrow_parens": "always",
     "blank_lines": "collapse",
     "blank_lines_around_blocks": true,
+    "blank_lines_around_decorations": true,
     "brace_spacing": true,
     "brace_style": "same-line",
     "final_newline": true,
+    "imports_sort": true,
     "indent_style": "spaces",
     "indent_width": 4,
     "line_width": 80,
     "object_expand": "simple",
+    "pipeline_chain_layout": "line-by-line",
+    "prefer_arrow_function": false,
     "quote_style": "double",
     "remove_unused_imports": true,
-    "semicolons": "always",
     "trailing_comma": "es5"
 }
 ```
@@ -654,19 +656,21 @@ Formats all `.tyr` files under `src/` using configuration from `tyrus-fmt.json` 
 | Option | Values | Default |
 |--------|--------|---------|
 | `array_expand` | `"simple"` / `"expand-all"` | `"simple"` |
-| `arrow_parens` | `"always"` / `"as-needed"` | `"always"` |
 | `blank_lines` | `"collapse"` / `"off"` | `"collapse"` |
 | `blank_lines_around_blocks` | `true` / `false` | `true` |
+| `blank_lines_around_decorations` | `true` / `false` | `true` |
 | `brace_spacing` | `true` / `false` | `true` |
 | `brace_style` | `"same-line"` / `"next-line"` | `"same-line"` |
 | `final_newline` | `true` / `false` | `true` |
+| `imports_sort` | `true` / `false` | `true` |
 | `indent_style` | `"spaces"` / `"tab"` | `"spaces"` |
 | `indent_width` | integer | `4` |
 | `line_width` | integer | `80` |
 | `object_expand` | `"simple"` / `"expand-all"` | `"simple"` |
+| `pipeline_chain_layout` | `"line-by-line"` / `"inline"` / `"off"` | `"line-by-line"` |
+| `prefer_arrow_function` | `true` / `false` | `false` |
 | `quote_style` | `"double"` / `"single"` | `"double"` |
 | `remove_unused_imports` | `true` / `false` | `true` |
-| `semicolons` | `"always"` / `"none"` | `"always"` |
 | `trailing_comma` | `"es5"` / `"all"` / `"none"` | `"es5"` |
 
 See [`TYRUS-FMT.md`](TYRUS-FMT.md) for the full configuration reference.

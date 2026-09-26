@@ -191,6 +191,7 @@
 | `E3215` | Type intersection outside a type alias | Parse |
 | `E3216` | Type intersection cycle | Type checking |
 | `E3217` | Type intersection mixed with a union | Parse |
+| `E3218` | Missing semicolon | Parse |
 | `E3240` | Invalid map key type | Type checking |
 | `E3241` | Invalid set element type | Type checking |
 | `E3242` | Invalid union-find element type | Type checking |

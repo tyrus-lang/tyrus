@@ -53,6 +53,7 @@ Las APIs nativas de runtime se importan por nombres de módulo estables `tyrus:*
 
 ## Valores Predeterminados de Seguridad
 
+- Todo statement y toda declaración terminan con `;` (`E3218`). Un statement cuya expresión termina en bloque, como `if`, `match` o un bucle, cierra con su propio `}` y no necesita `;`, y la cláusula de actualización de un `for` clásico la cierra el `)`.
 - Las variables deben inicializarse antes del uso.
 - La ausencia se representa explícitamente con `None` y con tipos opcionales como `string?`; `null` nunca es un valor.
 - Los valores non-Copy siguen reglas de ownership y move.

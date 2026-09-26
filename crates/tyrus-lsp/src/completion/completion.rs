@@ -754,6 +754,22 @@ fn trailing_identifier(text: &str) -> &str {
     &text[start..]
 }
 
+/// A completion request cuts the file at the cursor, so the statement being typed
+/// has no `;` yet and the parser, which requires one, would refuse the whole
+/// prefix. Closing it for the parse alone keeps every declaration before the
+/// cursor available.
+fn terminated_for_parse(prefix: &str) -> String {
+    let trimmed = prefix.trim_end();
+    if trimmed.is_empty()
+        || trimmed.ends_with(';')
+        || trimmed.ends_with('}')
+        || trimmed.ends_with('{')
+    {
+        return trimmed.to_string();
+    }
+    format!("{trimmed};")
+}
+
 fn automatic_data_static_completion_items(
     source: &str,
     offset: usize,
@@ -764,6 +780,8 @@ fn automatic_data_static_completion_items(
         .strip_suffix("?.")
         .or_else(|| prefix.strip_suffix('.'))
         .unwrap_or(prefix);
+    let parse_source = terminated_for_parse(parse_source);
+    let parse_source = parse_source.as_str();
     let Ok(mut parser) = Parser::from_source(parse_source) else {
         return None;
     };
@@ -824,6 +842,8 @@ fn automatic_data_method_completion_items(
         .strip_suffix("?.")
         .or_else(|| prefix.strip_suffix('.'))
         .unwrap_or(prefix);
+    let parse_source = terminated_for_parse(parse_source);
+    let parse_source = parse_source.as_str();
     let Ok(mut parser) = Parser::from_source(parse_source) else {
         return Vec::new();
     };
@@ -921,6 +941,8 @@ fn behavior_member_completion_items(
         .strip_suffix("?.")
         .or_else(|| prefix.strip_suffix('.'))
         .unwrap_or(prefix);
+    let parse_source = terminated_for_parse(parse_source);
+    let parse_source = parse_source.as_str();
     let program = Parser::from_source(parse_source)
         .ok()?
         .parse_program()

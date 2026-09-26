@@ -107,6 +107,51 @@ fn a_named_intersection_is_allowed_inside_a_union() {
 }
 
 #[test]
+fn a_declaration_without_a_semicolon_is_rejected() {
+    for (source, what) in [
+        ("type A = B", "type alias"),
+        (
+            "const main = (): void => { const x: i32 = 1 };",
+            "declaration",
+        ),
+        ("const main = (): void => { print(1) };", "statement"),
+        ("const main = (): i32 => { return 1 };", "return"),
+        (
+            "const main = (): void => { let x: i32 = 0; x = 1 };",
+            "assignment",
+        ),
+        ("import { a } from \"./m\"", "import"),
+    ] {
+        let mut parser = Parser::from_source(source).unwrap();
+        let error = parser
+            .parse_program()
+            .expect_err("a missing `;` must be rejected");
+        assert_eq!(error.code, Some("E3218"), "{source}");
+        assert!(
+            error.message.contains(what),
+            "`{source}` must name the construct: {}",
+            error.message
+        );
+        assert!(!error.help.is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn a_statement_that_ends_in_a_block_needs_no_semicolon() {
+    for source in [
+        "const main = (): void => { if (true) { print(1); } print(2); };",
+        "const main = (): void => { while (false) { print(1); } };",
+        "const main = (): void => { for (let i = 0; i < 2; i++) { print(i); } };",
+    ] {
+        let mut parser = Parser::from_source(source).unwrap();
+        assert!(
+            parser.parse_program().is_ok(),
+            "`{source}` must parse without a trailing `;`"
+        );
+    }
+}
+
+#[test]
 fn omitted_annotation_parses_as_infer() {
     let program = parse("const count = 42;");
     let Item::Stmt(Stmt {
