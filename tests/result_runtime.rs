@@ -672,3 +672,159 @@ const main = async (): Promise<void> => {
         "2 red 1\nE2\n".repeat(10)
     );
 }
+
+#[test]
+fn onfail_on_a_result_leaves_a_void_function_when_its_handler_ends() {
+    let project = ResultProject::new(
+        r#"
+function load(ok: boolean): Result<string, string> {
+    if (ok) { return Ok(`value ${1}`); }
+    return Err(`failed ${2}`);
+}
+
+function show(ok: boolean): void {
+    const value = load(ok) onfail console.log("handled", value);
+    console.log("loaded", value);
+}
+
+function main(): void {
+    show(true);
+    show(false);
+    console.log("after");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "loaded value 1\nhandled failed 2\nafter\n"
+    );
+}
+
+#[test]
+fn onfail_separates_the_err_of_an_awaited_result() {
+    let project = ResultProject::new(
+        r#"
+import { sleepAsync } from "tyrus:task";
+
+interface Failure {
+    code: string;
+}
+
+const load = async (ok: boolean): Promise<Result<string[], Failure>> => {
+    await sleepAsync(1);
+    if (ok) {
+        const names: string[] = [`red ${1}`, "blue"];
+        return Ok(names);
+    }
+    const failure: Failure = { code: `E${2}` };
+    return Err(failure);
+};
+
+const propagate = async (ok: boolean): Promise<Result<usize, Failure>> => {
+    const names = await load(ok) onfail {
+        print("propagating", names.code);
+    };
+    await sleepAsync(1);
+    return Ok(names.length);
+};
+
+const explicit = async (ok: boolean): Promise<Result<string, Failure>> => {
+    const names: string[] = await load(ok) onfail {
+        return Err(names);
+    };
+    await sleepAsync(1);
+    return Ok(names[0]);
+};
+
+const quiet = async (ok: boolean): Promise<void> => {
+    const names = await load(ok) onfail print("quiet", names.code);
+    await sleepAsync(1);
+    print("quiet ok", names[0]);
+};
+
+const looped = async (): Promise<void> => {
+    for (let round = 0; round < 4; round += 1) {
+        const names = await load(round % 2 === 0) onfail {
+            print("loop failed", names.code);
+            continue;
+        };
+        print("loop", names.length);
+    }
+};
+
+const main = async (): Promise<void> => {
+    for (let round = 0; round < 6; round += 1) {
+        const ok = round % 2 === 0;
+        match (await propagate(ok)) {
+            Ok(count) => { print("count", count); }
+            Err(failure) => { print("err", failure.code); }
+        }
+        match (await explicit(ok)) {
+            Ok(first) => { print("first", first); }
+            Err(failure) => { print("err", failure.code); }
+        }
+        await quiet(ok);
+    }
+    await looped();
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "count 2\nfirst red 1\nquiet ok red 1\npropagating E2\nerr E2\nerr E2\nquiet E2\ncount 2\nfirst red 1\nquiet ok red 1\npropagating E2\nerr E2\nerr E2\nquiet E2\ncount 2\nfirst red 1\nquiet ok red 1\npropagating E2\nerr E2\nerr E2\nquiet E2\nloop 2\nloop failed E2\nloop 2\nloop failed E2\n");
+}
+
+#[test]
+fn a_compact_match_arm_returns_from_an_async_void_function() {
+    let project = ResultProject::new(
+        r#"
+const describe = async (n: i32): Promise<void> => {
+    match (n) {
+        1 => console.log("one");
+        _ => console.log("other");
+    }
+    console.log("unreachable");
+};
+
+const main = async (): Promise<void> => {
+    await describe(1);
+    await describe(2);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "one\nother\n");
+}

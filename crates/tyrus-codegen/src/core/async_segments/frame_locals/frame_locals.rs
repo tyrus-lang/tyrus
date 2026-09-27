@@ -32,7 +32,7 @@ impl Codegen<'_> {
                 name,
                 ty,
                 value,
-                ..
+                onfail,
             } = stmt.kind()
             {
                 let resolved = self.resolve_binding_type(ty, value.as_ref())?;
@@ -56,7 +56,7 @@ impl Codegen<'_> {
                     AsyncLocalStorage::None
                 } else if channel_endpoint
                     || value.as_ref().is_some_and(|value| {
-                        first_await_expression(value).is_some()
+                        (first_await_expression(value).is_some() || onfail.is_some())
                             && self.async_owned_value_supported(&resolved)
                     })
                 {

@@ -118,7 +118,7 @@ impl<'ctx> Codegen<'ctx> {
                                     &format!("match.binding.{name}.payload"),
                                 )
                                 .unwrap();
-                            (payload_ty, payload)
+                            (payload_ty, Some(payload))
                         }
                         Type::Result { success, error } => {
                             let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
@@ -129,25 +129,31 @@ impl<'ctx> Codegen<'ctx> {
                                 _ => index.min(1),
                             };
                             let payload_ty = variants[variant_index].clone();
-                            let slot = self.native_value_slot(
-                                self.llvm_type(&resolved_subject_ty),
-                                subject,
-                                &format!("match.binding.{name}.result"),
-                            )?;
-                            let payload = self.load_union_payload(
-                                &variants,
-                                slot,
-                                &payload_ty,
-                                &format!("match.binding.{name}.payload"),
-                            )?;
-                            (payload_ty, payload)
+                            if matches!(transparent_codegen_type(&payload_ty), Type::Void) {
+                                (payload_ty, None)
+                            } else {
+                                let slot = self.native_value_slot(
+                                    self.llvm_type(&resolved_subject_ty),
+                                    subject,
+                                    &format!("match.binding.{name}.result"),
+                                )?;
+                                let payload = self.load_union_payload(
+                                    &variants,
+                                    slot,
+                                    &payload_ty,
+                                    &format!("match.binding.{name}.payload"),
+                                )?;
+                                (payload_ty, Some(payload))
+                            }
                         }
-                        _ => (resolved_subject_ty.clone(), subject),
+                        _ => (resolved_subject_ty.clone(), Some(subject)),
                     };
-                let llvm_ty = self.llvm_type(&resolved_ty);
-                let alloca = self.entry_alloca(llvm_ty, name)?;
-                self.builder.build_store(alloca, bound_value).unwrap();
-                self.store_var(name, alloca, resolved_ty);
+                if let Some(bound_value) = bound_value {
+                    let llvm_ty = self.llvm_type(&resolved_ty);
+                    let alloca = self.entry_alloca(llvm_ty, name)?;
+                    self.builder.build_store(alloca, bound_value).unwrap();
+                    self.store_var(name, alloca, resolved_ty);
+                }
 
                 if let Some(guard_expr) = guard {
                     let guard_val = self.emit_expr(guard_expr)?.into_int_value();

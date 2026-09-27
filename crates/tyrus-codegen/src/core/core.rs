@@ -1991,7 +1991,12 @@ impl<'ctx> Codegen<'ctx> {
         matches!(
             expression.kind(),
             ExprKind::ArrayLit(values)
-                if values.iter().all(|value| self.async_owned_string_expression(value))
+                if values.iter().all(|value| {
+                    // A literal element is released as a no-op, since its
+                    // string has no ownership bit, so it may sit beside owned ones.
+                    matches!(value.kind(), ExprKind::StrLit(_))
+                        || self.async_owned_string_expression(value)
+                })
         )
     }
 

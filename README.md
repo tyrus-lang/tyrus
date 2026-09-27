@@ -851,7 +851,7 @@ Payload types must be exact, optional payloads such as `Result<User?, string>` a
 
 ### Inline failure handling
 
-`onfail` is a terminal guard attached to a simple `const` or `let` initializer. It handles `Result<T, E>`, a direct call with one declared `throws E` effect, or an awaited rejection. The declared name is the error inside the handler and the success value after it. A handler either returns `Err(name)`, returns from a `void` function, or propagates the allowed exception automatically; it never continues with a replacement value.
+`onfail` is a terminal guard attached to a simple `const` or `let` initializer. It handles `Result<T, E>`, an awaited `Promise<Result<T, E>>`, a direct call with one declared `throws E` effect, or an awaited rejection. The declared name is the error inside the handler and the success value after it. A handler never continues with a replacement value: it leaves with `return`, `throw`, `continue` or `break`, and reaching its end leaves for it, returning from a `void` function, returning `Err(name)` from a function that returns `Result<U, E>` with the same error type, or propagating the allowed exception. In a function that returns anything else, the handler must leave explicitly (`E0277`). Over an awaited `Result` the `Err` is separated after the `await`, so `const summary = await pack("./data", "./backup.zip") onfail { printError(summary.code); };` handles a native module failure inside `main`; the handler runs without suspending, and an `await` inside it is refused (`E3002`).
 
 ```tyrus
 function render(): Result<void, string> {

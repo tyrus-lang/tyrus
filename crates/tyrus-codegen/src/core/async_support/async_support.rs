@@ -749,8 +749,10 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         payload_type: &Type,
     ) -> Result<Vec<Stmt>, String> {
+        let mut body = body.to_vec();
+        self.lower_awaited_result_onfails(&mut body);
         let mut lowered = Vec::with_capacity(body.len());
-        for statement in body {
+        for statement in &body {
             let StmtKind::VarDecl {
                 name,
                 ty,
@@ -812,6 +814,137 @@ impl<'ctx> Codegen<'ctx> {
             }));
         }
         Ok(lowered)
+    }
+
+    fn lower_awaited_result_onfails(&self, body: &mut Vec<Stmt>) {
+        let mut index = 0;
+        while index < body.len() {
+            if let Some(lowered) = self.lower_awaited_result_onfail(&body[index]) {
+                let count = lowered.len();
+                body.splice(index..=index, lowered);
+                index += count - 1;
+            }
+            self.lower_nested_awaited_result_onfails(&mut body[index]);
+            index += 1;
+        }
+    }
+
+    fn lower_nested_awaited_result_onfails(&self, statement: &mut Stmt) {
+        match &mut statement.kind {
+            StmtKind::VarDecl {
+                onfail: Some(onfail),
+                ..
+            } => {
+                if let OnFailHandler::Block(handler) = &mut onfail.handler {
+                    self.lower_awaited_result_onfails(handler);
+                }
+            }
+            StmtKind::Defer { body, .. }
+            | StmtKind::While { body, .. }
+            | StmtKind::DoWhile { body, .. }
+            | StmtKind::For { body, .. }
+            | StmtKind::ForOf { body, .. }
+            | StmtKind::ForIn { body, .. } => self.lower_awaited_result_onfails(body),
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                self.lower_awaited_result_onfails(try_body);
+                self.lower_awaited_result_onfails(catch_body);
+                if let Some(finally_body) = finally_body {
+                    self.lower_awaited_result_onfails(finally_body);
+                }
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                for case in cases {
+                    self.lower_awaited_result_onfails(&mut case.body);
+                }
+                if let Some(default) = default {
+                    self.lower_awaited_result_onfails(default);
+                }
+            }
+            StmtKind::Match { arms, default, .. } => {
+                for arm in arms {
+                    self.lower_awaited_result_onfails(&mut arm.body);
+                }
+                if let Some(default) = default {
+                    self.lower_awaited_result_onfails(default);
+                }
+            }
+            StmtKind::Expr(expression) => match &mut expression.kind {
+                ExprKind::If {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
+                    self.lower_awaited_result_onfails(then_block);
+                    if let Some(else_block) = else_block {
+                        self.lower_awaited_result_onfails(else_block);
+                    }
+                }
+                ExprKind::Loop { body } => self.lower_awaited_result_onfails(body),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// `const name = await source onfail handler` where the promise settles
+    /// with a `Result`: nothing rejects, so the `Err` is separated after the
+    /// `await` instead of by a `catch`. The awaited `Result` lands in a hidden
+    /// frame local, and the synchronous `onfail` over that local binds the
+    /// error in the handler and the success value after it.
+    fn lower_awaited_result_onfail(&self, statement: &Stmt) -> Option<Vec<Stmt>> {
+        let StmtKind::VarDecl {
+            mutable,
+            name,
+            ty,
+            value: Some(value),
+            onfail: Some(onfail),
+        } = statement.kind()
+        else {
+            return None;
+        };
+        if !matches!(value.kind(), ExprKind::Await(_)) {
+            return None;
+        }
+        let awaited = self
+            .expr_type_hint(value)
+            .map(|ty| self.resolve_type(&ty))?;
+        let Type::Result { success, .. } = transparent_codegen_type(&awaited).clone() else {
+            return None;
+        };
+        let hidden = format!(
+            "{}onfail{}",
+            tyrus_core::await_hoist::HOISTED_AWAIT_PREFIX,
+            statement.span.start
+        );
+        let binding_ty = if matches!(ty, Type::Infer) {
+            *success
+        } else {
+            ty.clone()
+        };
+        Some(vec![
+            Stmt::synthetic(StmtKind::VarDecl {
+                mutable: false,
+                name: hidden.clone(),
+                ty: awaited,
+                value: Some(value.clone()),
+                onfail: None,
+            }),
+            Stmt::new(
+                StmtKind::VarDecl {
+                    mutable: *mutable,
+                    name: name.clone(),
+                    ty: binding_ty,
+                    value: Some(Expr::synthetic(ExprKind::Ident(hidden))),
+                    onfail: Some(onfail.clone()),
+                },
+                statement.span,
+            ),
+        ])
     }
 
     pub(super) fn async_switch_in_context_block<F>(

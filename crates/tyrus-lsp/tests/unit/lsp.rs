@@ -271,6 +271,47 @@ fn undeclared_initializer_identifier_publishes_its_own_lsp_range() {
 }
 
 #[test]
+fn onfail_handler_without_an_exit_publishes_the_handler_range_to_lsp() {
+    let source = "function load(): Result<i32, string> { return Err(\"gone\"); }\nfunction count(): i32 {\n    const value = load() onfail console.log(value);\n    return value;\n}\nconsole.log(count());\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0277")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let handler = source.find("onfail").unwrap();
+    let end = handler + source[handler..].find(';').unwrap();
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, handler..end)
+    );
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("end the handler with `return <value>;` or `throw`")));
+}
+
+#[test]
+fn await_inside_an_onfail_handler_publishes_the_await_range_to_lsp() {
+    let source = "async function load(): Promise<Result<i32, string>> { return Err(\"gone\"); }\nasync function pause(): Promise<void> {}\nasync function run(): Promise<void> {\n    const value = await load() onfail {\n        await pause();\n        return;\n    };\n    console.log(value);\n}\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3002")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let inner = source.find("await pause").unwrap();
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, inner..inner + "await".len())
+    );
+}
+
+#[test]
 fn credentialed_wildcard_cors_publishes_the_wildcard_range_to_lsp() {
     let source = "interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }\ninterface HttpRouter {}\nconst app: HttpRouter = __tyrus_http_createRouter();\napp.cors({ origin: [\"*\"], methods: [\"GET\"], allowedHeaders: [], exposedHeaders: [], credentials: true, maxAge: 0 });\n";
     let analysis = analyze(source);

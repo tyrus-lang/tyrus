@@ -100,6 +100,144 @@ fn onfail_binds_result_error_only_inside_its_handler() {
     assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }
 
+const ONFAIL_LOADER: &str = r#"
+    interface LoadError { message: string; }
+    const load = (): Result<i32, LoadError> => {
+        const error: LoadError = { message: "gone" };
+        return Err(error);
+    };
+"#;
+
+#[test]
+fn onfail_on_a_result_leaves_a_void_function_at_the_end_of_its_handler() {
+    let source = format!(
+        "{ONFAIL_LOADER}
+        const render = (): void => {{
+            const value = load() onfail console.error(value.message);
+            console.log(value);
+        }};"
+    );
+    assert_eq!(diagnostics(&source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn onfail_on_a_result_accepts_any_function_when_its_handler_always_exits() {
+    let source = format!(
+        "{ONFAIL_LOADER}
+        const count = (): i32 => {{
+            const value = load() onfail {{
+                console.error(value.message);
+                return 0;
+            }};
+            return value;
+        }};
+        const other = (): Result<i32, string> => {{
+            const value = load() onfail {{
+                return Err(value.message);
+            }};
+            return Ok(value);
+        }};
+        const total = (): i32 => {{
+            let sum = 0;
+            for (let round = 0; round < 3; round += 1) {{
+                const value = load() onfail {{
+                    continue;
+                }};
+                sum += value;
+            }}
+            return sum;
+        }};"
+    );
+    assert_eq!(diagnostics(&source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn onfail_handler_that_reaches_its_end_needs_somewhere_to_send_the_error() {
+    let source = format!(
+        "{ONFAIL_LOADER}
+        const count = (): i32 => {{
+            const value = load() onfail console.error(value.message);
+            return value;
+        }};"
+    );
+    let diagnostic = spanned_diagnostics(&source)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E0277")
+        .expect("expected onfail diagnostic");
+    assert_eq!(
+        diagnostic.message,
+        "the `onfail` handler for `value` can reach its end, but the enclosing function returns `i32`, so the error cannot propagate implicitly"
+    );
+    let start = source.find("onfail").expect("expected onfail keyword");
+    let end = start + source[start..].find(';').expect("expected terminator");
+    assert_eq!(diagnostic.span, Some(Span::new(start, end)));
+    assert_eq!(
+        diagnostic.help,
+        vec![
+            "end the handler with `return <value>;` or `throw`, or make the enclosing function return `Result<U, LoadError>` or `void`"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn onfail_handler_that_reaches_its_end_propagates_only_the_same_error_type() {
+    let source = format!(
+        "{ONFAIL_LOADER}
+        const other = (): Result<i32, string> => {{
+            const value = load() onfail console.error(value.message);
+            return Ok(value);
+        }};"
+    );
+    let diagnostic = spanned_diagnostics(&source)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .expect("expected onfail diagnostic");
+    let start = source.find("onfail").expect("expected onfail keyword");
+    let end = start + source[start..].find(';').expect("expected terminator");
+    assert_eq!(diagnostic.span, Some(Span::new(start, end)));
+    assert_eq!(
+        diagnostic.help,
+        vec![
+            "reaching the end of the handler propagates `Err(value)`; end the handler with a `return` of the enclosing function's type instead"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn onfail_handler_cannot_suspend_inside_an_async_function() {
+    let source = r#"
+        const load = async (): Promise<Result<i32, string>> => {
+            return Err("gone");
+        };
+        const pause = async (): Promise<void> => {};
+        const run = async (): Promise<void> => {
+            for (let round = 0; round < 2; round += 1) {
+                const value = await load() onfail {
+                    await pause();
+                    return;
+                };
+                console.log(value);
+            }
+        };
+    "#;
+    let diagnostic = spanned_diagnostics(source)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E3002")
+        .expect("expected an unsupported await diagnostic");
+    let start = source.find("await pause").expect("expected handler await");
+    assert_eq!(
+        diagnostic.message,
+        "this `await` inside an `onfail` handler requires continuation lowering that is not implemented yet"
+    );
+    assert_eq!(
+        diagnostic.span.map(|span| span.start),
+        Some(start),
+        "the diagnostic anchors the `await` inside the handler"
+    );
+}
+
 #[test]
 fn onfail_requires_a_result_initializer() {
     assert_error(

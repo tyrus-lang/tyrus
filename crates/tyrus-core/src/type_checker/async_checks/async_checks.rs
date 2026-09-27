@@ -254,6 +254,16 @@ impl TypeChecker {
             }
         }
         for statement in body {
+            if let Some(span) = first_await_in_onfail_handler(statement) {
+                self.error_at_with_help(
+                    "E3002",
+                    "this `await` inside an `onfail` handler requires continuation lowering that is not implemented yet"
+                        .to_string(),
+                    span,
+                    vec!["keep the handler synchronous, and return the error so the caller can run the asynchronous recovery".to_string()],
+                );
+                continue;
+            }
             if async_statement_await_is_lowerable(statement) {
                 continue;
             }

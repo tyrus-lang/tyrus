@@ -198,6 +198,42 @@ const main = async (): Promise<void> => {
 }
 
 #[test]
+fn onfail_binds_the_archive_error_and_then_the_summary() {
+    let project = ArchiveProject::new(
+        r#"import { ArchiveError, ArchiveSummary, unpack } from "tyrus:archive";
+
+const extract = async (archive: string): Promise<Result<u64, ArchiveError>> => {
+    const done = await unpack(archive, "./out") onfail {
+        print("extract", done.code);
+    };
+    return Ok(done.entries);
+};
+
+const main = async (): Promise<void> => {
+    match (await extract("./evil.tar")) {
+        Ok(entries) => { print(entries); }
+        Err(error) => { print(error.entry ?? "none"); }
+    }
+    const summary = await unpack("./missing.zip", "./out") onfail {
+        print("main", summary.code);
+    };
+    print("unreachable", summary.entries);
+};
+"#,
+    );
+    project.write("evil.tar", &raw_tar("../escaped.txt", b"evil"));
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "extract ERR_ARCHIVE_PATH_ESCAPE\n\
+         ../escaped.txt\n\
+         main ERR_ARCHIVE_NOT_FOUND\n"
+    );
+    assert!(!project.root.join("escaped.txt").exists());
+}
+
+#[test]
 fn timeout_ms_reaches_the_runtime_for_every_operation() {
     let project = ArchiveProject::new(
         r#"import { ArchiveError, ArchiveSummary, PackOptions, UnpackOptions, list, pack, unpack } from "tyrus:archive";

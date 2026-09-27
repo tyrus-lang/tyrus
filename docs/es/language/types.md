@@ -171,9 +171,13 @@ En una función `async`, el `await` abarca su operando hasta el primer `?`, así
 
 ## Manejo de fallos en línea
 
-`onfail` es una guarda terminal adjunta al inicializador de un `const` o `let` simple. Maneja `Result<T, E>`, una llamada directa con un único efecto `throws E` declarado o un rechazo esperado. El nombre declarado es el error dentro del handler y el valor de éxito después de él. Un handler devuelve `Err(name)`, retorna de una función `void` o propaga automáticamente la excepción permitida; nunca continúa con un valor de reemplazo.
+`onfail` es una guarda terminal adjunta al inicializador de un `const` o `let` simple. Maneja `Result<T, E>`, una `Promise<Result<T, E>>` esperada, una llamada directa con un único efecto `throws E` declarado o un rechazo esperado. El nombre declarado es el error dentro del handler y el valor de éxito después de él. Un handler nunca continúa con un valor de reemplazo: sale con `return`, `throw`, `continue` o `break`, y llegar a su final sale por él, retornando de una función `void`, devolviendo `Err(name)` desde una función que retorna `Result<U, E>` con el mismo tipo de error o propagando la excepción permitida. En una función que retorna cualquier otro tipo, el handler debe salir explícitamente (`E0277`).
 
 <!-- @include: ../../.fragments/language/types/inline-failure-handling.md -->
+
+Sobre un `Result` esperado, el `Err` se separa después del `await`, así que la misma guarda maneja los fallos de los módulos nativos. El handler en sí se ejecuta sin suspender, y un `await` dentro de él se rechaza (`E3002`).
+
+<!-- @include: ../../.fragments/language/types/inline-failure-handling-async.md -->
 
 Usa `try`/`catch` para varias operaciones protegidas, recuperación con un valor de reemplazo o un bloque `finally`. Un `finally` externo todavía se ejecuta exactamente una vez cuando termina un handler de `onfail`.
 

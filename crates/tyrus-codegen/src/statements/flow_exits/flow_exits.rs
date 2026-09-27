@@ -9,6 +9,26 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         match stmt.kind() {
             StmtKind::Return(expr) => {
+                // A compact `match` arm is a `return` of its expression, so an
+                // `async` function returning `void` reaches here with a `print`
+                // call: it has no value to settle the promise with.
+                if let Some(value) = expr.as_ref().filter(|_| {
+                    !self.async_results.is_empty()
+                        && self
+                            .return_types
+                            .last()
+                            .is_some_and(|ty| matches!(self.resolve_type(ty), Type::Void))
+                }) {
+                    self.emit_expr_for_side_effects(value, fn_val)?;
+                    self.discard_owned_native_result();
+                    if self.current_block_terminated() {
+                        return Ok(());
+                    }
+                    return self.emit_flow_exit_stmt(
+                        &Stmt::new(StmtKind::Return(None), stmt.span),
+                        fn_val,
+                    );
+                }
                 let transferred_local =
                     expr.as_ref()
                         .and_then(|expression| match expression.kind() {

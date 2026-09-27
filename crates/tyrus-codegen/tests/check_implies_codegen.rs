@@ -625,3 +625,41 @@ fn void_results_and_borrowed_arrays_in_async_functions_reach_code_generation() {
     let source = "import { sleepAsync } from \"tyrus:task\";\ninterface Paint {\n    name: string;\n}\ninterface Palette {\n    paints: Paint[];\n}\nconst load = async (): Promise<Result<Paint[], string>> => { const paints: Paint[] = [{ name: `a${1}` }]; return Ok(paints); };\nconst check = async (): Promise<Result<void, string>> => { const paints = await load()?; const palette: Palette = { paints: paints }; const copy = palette.paints; await sleepAsync(1); print(copy.length); return Ok(); };\nconst main = async (): Promise<void> => { match (await check()) { Ok() => {} Err(error) => { print(error); } } };\n";
     assert!(check_implies_codegen("void-result-borrowed-array", source));
 }
+
+#[test]
+fn onfail_over_results_reaches_code_generation() {
+    for (label, body) in [
+        (
+            "awaited-into-a-void-function",
+            "const value = await load(false) onfail { print(value); return; }; print(value.length);",
+        ),
+        (
+            "awaited-with-an-expression-handler",
+            "const value = await load(false) onfail print(value); print(value.length);",
+        ),
+        (
+            "awaited-inside-a-loop",
+            "for (let i = 0; i < 2; i += 1) { const value = await load(i === 0) onfail { print(value); continue; }; print(value[0]); }",
+        ),
+        (
+            "synchronous-in-an-async-function",
+            "const value = parse(false) onfail print(value); print(value);",
+        ),
+        (
+            "compact-match-arm",
+            "match (await load(true)) { Ok(value) => print(value.length); Err(error) => print(error); }",
+        ),
+        (
+            "array-mixing-literals",
+            "const names: string[] = [`a${1}`, \"b\"]; await load(true); print(names[0]);",
+        ),
+    ] {
+        let source = format!(
+            "const load = async (ok: boolean): Promise<Result<string[], string>> => {{ if (ok) {{ const names: string[] = [`a${{1}}`]; return Ok(names); }} return Err(`e${{2}}`); }};\nconst parse = (ok: boolean): Result<i32, string> => {{ if (ok) {{ return Ok(1); }} return Err(\"no\"); }};\nconst propagate = async (): Promise<Result<usize, string>> => {{ const value = await load(false) onfail print(value); return Ok(value.length); }};\nconst main = async (): Promise<void> => {{ {body} }};\n"
+        );
+        assert!(
+            check_implies_codegen(label, &source),
+            "`{label}` must reach code generation"
+        );
+    }
+}

@@ -77,13 +77,16 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         if !self.current_block_terminated() {
-            let implicit_error_return =
+            let implicit_exit = if matches!(self.return_types.last(), Some(Type::Void)) {
+                Stmt::synthetic(StmtKind::Return(None))
+            } else {
                 Stmt::synthetic(StmtKind::Return(Some(Expr::synthetic(ExprKind::FnCall {
                     callee: "Err".to_string(),
                     type_args: Vec::new(),
                     args: vec![Expr::synthetic(ExprKind::Ident(name.to_string()))],
-                }))));
-            self.emit_stmt_kind(&implicit_error_return, fn_val)?;
+                }))))
+            };
+            self.emit_stmt_kind(&implicit_exit, fn_val)?;
         }
         self.pop_scope();
 
@@ -97,6 +100,25 @@ impl<'ctx> Codegen<'ctx> {
             success.as_ref(),
             "onfail.success.value",
         )?;
+        if let Some((frame_slot, _)) = self.async_frame_slot(name) {
+            self.clear_async_frame_local_before_store(fn_val, name, frame_slot, &success_ty)?;
+            if self.async_frame_owns_value(name) {
+                if result_release.is_some() {
+                    // The source was an owned temporary: its success moves in.
+                    self.builder.build_store(frame_slot, success_value).unwrap();
+                } else {
+                    // The awaited `Result` stays owned by its hidden frame
+                    // local, which releases it with the frame, so the binding
+                    // gets a copy.
+                    self.emit_async_clone_value_into(frame_slot, success_value, &success_ty)?;
+                }
+                self.mark_async_frame_value_initialized(name, true);
+            } else {
+                self.builder.build_store(frame_slot, success_value).unwrap();
+            }
+            self.store_var(name, frame_slot, success_ty);
+            return Ok(());
+        }
         let success_slot = self.entry_alloca(self.llvm_type(&success_ty), name)?;
         self.builder
             .build_store(success_slot, success_value)

@@ -775,6 +775,53 @@ pub(super) fn first_await_in_statement(statement: &Stmt) -> Option<Span> {
     }
 }
 
+/// An `onfail` handler is emitted in the middle of the statement that binds
+/// the value, so it cannot hold a suspension point of its own.
+pub(super) fn first_await_in_onfail_handler(statement: &Stmt) -> Option<Span> {
+    let in_block = |body: &[Stmt]| body.iter().find_map(first_await_in_onfail_handler);
+    match statement.kind() {
+        StmtKind::VarDecl {
+            onfail: Some(onfail),
+            ..
+        } => match &onfail.handler {
+            OnFailHandler::Expr(handler) => first_await_in_expr(handler),
+            OnFailHandler::Block(handler) => first_await_in_block(handler),
+        },
+        StmtKind::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => in_block(try_body)
+            .or_else(|| in_block(catch_body))
+            .or_else(|| finally_body.as_deref().and_then(in_block)),
+        StmtKind::While { body, .. }
+        | StmtKind::DoWhile { body, .. }
+        | StmtKind::For { body, .. }
+        | StmtKind::ForOf { body, .. }
+        | StmtKind::ForIn { body, .. }
+        | StmtKind::Defer { body, .. } => in_block(body),
+        StmtKind::Switch { cases, default, .. } => cases
+            .iter()
+            .find_map(|case| in_block(&case.body))
+            .or_else(|| default.as_deref().and_then(in_block)),
+        StmtKind::Match { arms, default, .. } => arms
+            .iter()
+            .find_map(|arm| in_block(&arm.body))
+            .or_else(|| default.as_deref().and_then(in_block)),
+        StmtKind::Expr(expression) => match expression.kind() {
+            ExprKind::If {
+                then_block,
+                else_block,
+                ..
+            } => in_block(then_block).or_else(|| else_block.as_deref().and_then(in_block)),
+            ExprKind::Loop { body } => in_block(body),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(super) type TryHandlers = (Vec<Type>, Vec<bool>, Vec<bool>, Vec<bool>);
 
 pub(super) fn first_await_in_block(body: &[Stmt]) -> Option<Span> {

@@ -1341,23 +1341,47 @@ impl TypeChecker {
         success: Type,
         error: Type,
     ) -> ValueType {
+        self.check_onfail_handler(name, onfail, error.clone());
+        if self.onfail_handler_always_exits(onfail) {
+            return ValueType::Known(success);
+        }
         match self.expected_return.as_ref() {
+            Some(Type::Void) => {}
             Some(Type::Result { error: expected_error, .. }) if error == **expected_error => {}
-            Some(Type::Result { error: expected_error, .. }) => self.error_at(
+            Some(Type::Result { error: expected_error, .. }) => self.error_at_with_help(
                 "E0308",
                 format!("`onfail` handles `{error}`, but the enclosing function returns `{expected_error}` as its error type"),
                 onfail.span,
+                vec![format!(
+                    "reaching the end of the handler propagates `Err({name})`; end the handler with a `return` of the enclosing function's type instead"
+                )],
             ),
-            _ => self.error_at(
+            Some(expected) => self.error_at_with_help(
                 "E0277",
-                "`onfail` on a `Result<T, E>` requires the enclosing function to return `Result<U, E>`".to_string(),
+                format!("the `onfail` handler for `{name}` can reach its end, but the enclosing function returns `{expected}`, so the error cannot propagate implicitly"),
                 onfail.span,
+                vec![format!(
+                    "end the handler with `return <value>;` or `throw`, or make the enclosing function return `Result<U, {error}>` or `void`"
+                )],
             ),
+            None => {}
         }
-
-        self.check_onfail_handler(name, onfail, error);
-
         ValueType::Known(success)
+    }
+
+    fn onfail_handler_always_exits(&self, onfail: &OnFail) -> bool {
+        match &onfail.handler {
+            OnFailHandler::Expr(handler) => stmt_always_returns(
+                &Stmt::synthetic(StmtKind::Expr(handler.clone())),
+                &self.exhaustive_matches,
+            ),
+            OnFailHandler::Block(handler) => {
+                matches!(
+                    handler.last().map(Stmt::kind),
+                    Some(StmtKind::Continue | StmtKind::Break(_))
+                ) || block_always_returns(handler, &self.exhaustive_matches)
+            }
+        }
     }
 
     fn check_onfail_handler(&mut self, name: &str, onfail: &OnFail, error: Type) {
