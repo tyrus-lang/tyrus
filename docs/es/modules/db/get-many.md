@@ -19,7 +19,7 @@ interface DbExample {
 
 const main = (): void => {
     const minimumId: i64 = 1;
-    const result = db.getMany<DbExample>("SELECT id, label FROM db_examples WHERE id >= ? ORDER BY id", [minimumId]);
+    const result = db.getMany<DbExample>("SELECT * FROM db_examples WHERE id >= ? ORDER BY id", [minimumId]);
     match (result) {
         Ok(rows) => { print(rows.length); } // 1
         Err(error) => { printError(error.code); }
@@ -27,4 +27,4 @@ const main = (): void => {
 };
 ```
 
-El compilador valida las columnas seleccionadas, los alias, la cantidad y los tipos de los parámetros con el snapshot local del schema. Los fallos de conexión o de decodificación de filas devuelven `Err(DbError)`.
+El compilador valida las columnas seleccionadas, los alias, la cantidad y los tipos de los parámetros con el snapshot local del schema. Para `SELECT *`, la generación de código selecciona solo los campos declarados por `T`. Los fallos de conexión o de decodificación de filas devuelven `Err(DbError)`. Consulta [Seguridad SQL](./security.md) para conocer la vinculación de parámetros y las restricciones de consulta.

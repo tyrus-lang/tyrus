@@ -15,5 +15,6 @@ description: SQLite schema snapshots and the tyrus:db API.
 - [`DbOne<T>`](./db-one.md) wraps one optional row in its `value` field.
 - [`ExecResult`](./exec-result.md) reports affected rows and the last inserted row ID.
 - [`DbError`](./errors.md) contains a stable error code and readable message.
+- [SQL safety](./security.md) describes parameter binding, literal-only SQL, and the supported query subset.
 
 Builds and the Language Server validate against the local snapshot without opening a database connection. Runtime calls use the configured SQLite database. Recoverable failures use `Result`, never `throws`.

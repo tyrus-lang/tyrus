@@ -81,6 +81,59 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value.into())
     }
 
+    fn emit_db_read_sql(
+        &mut self,
+        expression: &Expr,
+        result_type: &Type,
+        name: &str,
+    ) -> Result<inkwell::values::StructValue<'ctx>, String> {
+        let ExprKind::StrLit(sql) = expression.kind() else {
+            return Ok(self
+                .emit_expr_as(expression, &Type::Str)?
+                .into_struct_value());
+        };
+        let query = tyrus_core::db::parse_select_sql(sql).map_err(|error| {
+            format!(
+                "internal: validated database SELECT became invalid: {}",
+                error.message
+            )
+        })?;
+        if !query.select_all {
+            return Ok(self
+                .emit_expr_as(expression, &Type::Str)?
+                .into_struct_value());
+        }
+        let fields = self
+            .declared_fields(result_type)
+            .ok_or("internal: SELECT result interface fields are unavailable")?;
+        if fields.is_empty() {
+            return Ok(self
+                .emit_expr_as(expression, &Type::Str)?
+                .into_struct_value());
+        }
+        let tokens = tyrus_core::db::tokenize_sql(sql).map_err(|error| {
+            format!(
+                "internal: validated database SELECT became invalid: {}",
+                error.message
+            )
+        })?;
+        let star = tokens
+            .windows(2)
+            .find(|pair| {
+                pair[0].text.eq_ignore_ascii_case("SELECT")
+                    && pair[1].kind == tyrus_core::db::SqlTokenKind::Star
+            })
+            .map(|pair| pair[1].span.clone())
+            .ok_or("internal: SELECT * token is missing after successful validation")?;
+        let projection = fields
+            .iter()
+            .map(|field| format!("\"{}\"", field.name.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let rewritten = format!("{}{}{}", &sql[..star.start], projection, &sql[star.end..]);
+        Ok(self.const_string_abi(&rewritten, name).into_struct_value())
+    }
+
     fn emit_db_one_wrapper(
         &mut self,
         wrapper_type: &Type,
@@ -185,7 +238,7 @@ impl<'ctx> Codegen<'ctx> {
             ],
             Some(i32_type.into()),
         );
-        let sql = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+        let sql = self.emit_db_read_sql(&args[0], &row_type, "db.one.sql")?;
         let db_path = self.const_string_abi(&path, "db.path").into_struct_value();
         let status = self
             .builder
@@ -768,7 +821,7 @@ impl<'ctx> Codegen<'ctx> {
             ],
             Some(i32_type.into()),
         );
-        let sql = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+        let sql = self.emit_db_read_sql(&args[0], &row_type, "db.many.sql")?;
         let db_path = self.const_string_abi(&path, "db.path").into_struct_value();
         let status = self
             .builder

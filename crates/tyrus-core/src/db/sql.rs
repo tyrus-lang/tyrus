@@ -618,16 +618,12 @@ pub fn validate_select_against_snapshot(
                 )
         };
         validate_column_type(column, &field.ty, span)?;
-        let result_ordinal = if query.select_all {
-            column.ordinal
-        } else {
-            u32::try_from(selected_ordinal).map_err(|_| {
-                sql_error(
-                    "selected column ordinal exceeds the supported range",
-                    column_span(query, selected_ordinal),
-                )
-            })?
-        };
+        let result_ordinal = u32::try_from(selected_ordinal).map_err(|_| {
+            sql_error(
+                "selected column ordinal exceeds the supported range",
+                column_span(query, selected_ordinal),
+            )
+        })?;
         decoder_fields.push(SqlDecoderField {
             field_name: field.name.clone(),
             field_type: field.ty.clone(),

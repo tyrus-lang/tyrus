@@ -19,7 +19,7 @@ interface DbExample {
 
 const main = (): void => {
     const minimumId: i64 = 1;
-    const result = db.getMany<DbExample>("SELECT id, label FROM db_examples WHERE id >= ? ORDER BY id", [minimumId]);
+    const result = db.getMany<DbExample>("SELECT * FROM db_examples WHERE id >= ? ORDER BY id", [minimumId]);
     match (result) {
         Ok(rows) => { print(rows.length); } // 1
         Err(error) => { printError(error.code); }
@@ -27,4 +27,4 @@ const main = (): void => {
 };
 ```
 
-The compiler validates the selected columns, aliases, parameter count, and parameter types against the local schema snapshot. Runtime connection or row-decoding failures return `Err(DbError)`.
+The compiler validates the selected columns, aliases, parameter count, and parameter types against the local schema snapshot. For `SELECT *`, code generation selects only the fields declared by `T`. Runtime connection or row-decoding failures return `Err(DbError)`. See [SQL safety](./security.md) for parameter binding and query restrictions.

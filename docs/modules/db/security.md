@@ -1,0 +1,16 @@
+---
+title: SQL safety
+description: Parameter binding and the supported SQL surface of tyrus:db.
+---
+
+# SQL safety
+
+`db.exec`, `db.getOne<T>`, and `db.getMany<T>` accept SQL string literals and a separate array literal for values. Each `?` placeholder is bound as a value by the SQLite statement API; parameter values are never concatenated into the SQL text.
+
+Placeholders cannot represent table names, column names, operators, or SQL fragments. Dynamic SQL expressions and concatenation are rejected by these APIs. Choose between complete, fixed SQL literal alternatives in program logic when the application needs a small set of query shapes.
+
+The compiler validates supported statements against the local schema snapshot. `db.exec` accepts a single-table `INSERT`, `UPDATE`, or `DELETE`; `UPDATE` and `DELETE` require `WHERE`. Read methods accept the documented `SELECT` subset. They do not accept arbitrary SQL, joins, or computed expressions.
+
+For a single-table `SELECT *`, code generation replaces `*` with the quoted fields of the requested result interface, so SQLite returns only the columns the decoder needs. Explicit projections may use aliases, but their output names must uniquely and exactly match the result interface fields. Unknown columns, missing fields, extra fields, ambiguous aliases, unsupported expressions, and mismatched parameter types or counts are rejected during validation.
+
+These restrictions and bound parameters prevent query values from changing the SQL structure through the `tyrus:db` APIs. Continue to validate authorization and business rules in application code; schema validation does not decide whether a caller is allowed to access a row.

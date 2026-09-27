@@ -53,6 +53,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     integer: 'integer',
     styleText: 'styleText',
     figlet: 'figlet',
+    dbSecurity: 'SQL Safety',
     createRouter: 'createRouter',
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
@@ -232,6 +233,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     integer: 'integer',
     styleText: 'styleText',
     figlet: 'figlet',
+    dbSecurity: 'Segurança SQL',
     createRouter: 'createRouter',
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
@@ -411,6 +413,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     integer: 'integer',
     styleText: 'styleText',
     figlet: 'figlet',
+    dbSecurity: 'Seguridad SQL',
     createRouter: 'createRouter',
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
@@ -877,7 +880,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'getMany', link: withLocale('/modules/db/get-many') },
             { text: 'DbOne', link: withLocale('/modules/db/db-one') },
             { text: 'ExecResult', link: withLocale('/modules/db/exec-result') },
-            { text: 'DbError', link: withLocale('/modules/db/errors') }
+            { text: 'DbError', link: withLocale('/modules/db/errors') },
+            { text: t.dbSecurity, link: withLocale('/modules/db/security') }
           ]
         },
         {

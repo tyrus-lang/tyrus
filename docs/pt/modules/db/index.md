@@ -15,5 +15,6 @@ description: Snapshots de schema SQLite e API tyrus:db.
 - [`DbOne<T>`](./db-one.md) contém uma linha opcional no campo `value`.
 - [`ExecResult`](./exec-result.md) informa as linhas afetadas e o ID da última inserção.
 - [`DbError`](./errors.md) contém um código de erro estável e uma mensagem legível.
+- [Segurança SQL](./security.md) descreve a vinculação de parâmetros, SQL apenas literal e o subconjunto de consultas aceito.
 
 O build e o Language Server validam o snapshot local sem abrir uma conexão com o banco. As chamadas em runtime usam o banco SQLite configurado. Falhas recuperáveis usam `Result`, nunca `throws`.
