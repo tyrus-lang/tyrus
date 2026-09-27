@@ -168,7 +168,7 @@ fn query_executes_parameterized_insert_and_returns_success() {
 const main = (): void => {
     const inserted = db.query("INSERT INTO users (label) VALUES (?)", ["Grace"]);
     match (inserted) {
-        Ok(_) => { print("inserted"); }
+        Ok(result) => { print(result.rowsAffected); print(result.lastInsertRowId); }
         Err(error) => { printError(error.code); }
     }
 };
@@ -183,7 +183,7 @@ const main = (): void => {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&output.stdout).ends_with("inserted\n"),
+        String::from_utf8_lossy(&output.stdout).ends_with("1\n2\n"),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
