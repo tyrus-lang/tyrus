@@ -4,7 +4,8 @@ use tyrus_core::doc_comments::DocComment;
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
-    if module == "tyrus:crypto"
+    if module == "tyrus:archive"
+        || module == "tyrus:crypto"
         || module == "tyrus:encoding"
         || module == "tyrus:math"
         || module == "tyrus:net"
@@ -708,6 +709,33 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:net", "parseIpAddress") => Some("(value: string) => IpAddress?"),
         ("tyrus:net", "parseSocketAddress") => Some("(value: string) => SocketAddress?"),
         ("tyrus:net", "NetError") => Some("type NetError { code: string, message: string }"),
+        ("tyrus:archive", "pack") => Some(
+            "(source: string, destination: string, options?: PackOptions) => Promise<ArchiveSummary> throws ArchiveError",
+        ),
+        ("tyrus:archive", "list") => Some(
+            "(archive: string, options?: UnpackOptions) => Promise<ArchiveEntry[]> throws ArchiveError",
+        ),
+        ("tyrus:archive", "unpack") => Some(
+            "(archive: string, destination: string, options?: UnpackOptions) => Promise<ArchiveSummary> throws ArchiveError",
+        ),
+        ("tyrus:archive", "ArchiveEntryKind") => {
+            Some("enum ArchiveEntryKind { File, Directory, Symlink, HardLink, Other }")
+        }
+        ("tyrus:archive", "ArchiveEntry") => Some(
+            "interface ArchiveEntry { readonly name: string, readonly kind: ArchiveEntryKind, readonly size: u64, readonly compressedSize: u64? }",
+        ),
+        ("tyrus:archive", "ArchiveSummary") => {
+            Some("interface ArchiveSummary { readonly entries: u64, readonly bytes: u64 }")
+        }
+        ("tyrus:archive", "ArchiveError") => Some(
+            "interface ArchiveError { readonly code: string, readonly message: string, readonly entry: string? }",
+        ),
+        ("tyrus:archive", "PackOptions") => Some(
+            "interface PackOptions { level?: i32, overwrite?: boolean, exclude?: string[], prefix?: string, reproducible?: boolean }",
+        ),
+        ("tyrus:archive", "UnpackOptions") => Some(
+            "interface UnpackOptions { overwrite?: boolean, stripComponents?: u32, maxEntries?: u64, maxBytes?: u64, maxRatio?: u32 }",
+        ),
         ("tyrus:net", "IpAddress") => Some("type IpAddress"),
         ("tyrus:net", "SocketAddress") => Some("type SocketAddress"),
         ("tyrus:utils", "styleText") => {
@@ -1364,6 +1392,14 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:net", "supportsIcmp") => &[][..],
         ("tyrus:net", "tcpListen" | "tcpConnect") => &["address", "timeoutMs"][..],
         ("tyrus:net", "resolve") => &["host", "timeoutMs"][..],
+        ("tyrus:archive", "pack") => &["source", "destination", "options"][..],
+        ("tyrus:archive", "list") => &["archive", "options"][..],
+        ("tyrus:archive", "unpack") => &["archive", "destination", "options"][..],
+        (
+            "tyrus:archive",
+            "ArchiveEntryKind" | "ArchiveEntry" | "ArchiveSummary" | "ArchiveError" | "PackOptions"
+            | "UnpackOptions",
+        ) => &[][..],
         ("tyrus:net", "reverseLookup") => &["address", "timeoutMs"][..],
         ("tyrus:net", "parseIpAddress" | "parseSocketAddress") => &["value"][..],
         (
@@ -1680,6 +1716,33 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:task", "spawn") => Some(format!(
             "const handle = {local}(async (): Promise<i32> => {{ return 42; }});"
         )),
+        ("tyrus:archive", "pack") => Some(format!(
+            "const summary: ArchiveSummary = await {local}(\"./release\", \"./dist/release.tar.gz\");"
+        )),
+        ("tyrus:archive", "list") => Some(format!(
+            "const entries: ArchiveEntry[] = await {local}(\"./incoming/upload.zip\");"
+        )),
+        ("tyrus:archive", "unpack") => Some(format!(
+            "const summary: ArchiveSummary = await {local}(\"./incoming/upload.zip\", \"./workspace\");"
+        )),
+        ("tyrus:archive", "ArchiveEntryKind") => {
+            Some(format!("const kind: {local} = {local}.File;"))
+        }
+        ("tyrus:archive", "ArchiveEntry") => {
+            Some(format!("const entries: {local}[] = await list(\"./a.zip\");"))
+        }
+        ("tyrus:archive", "ArchiveSummary") => Some(format!(
+            "const summary: {local} = await pack(\"./src\", \"./dist/src.zip\");"
+        )),
+        ("tyrus:archive", "ArchiveError") => Some(format!(
+            "catch (error: {local}) {{ printError(error.code); }}"
+        )),
+        ("tyrus:archive", "PackOptions") => Some(format!(
+            "const options: {local} = {{ level: 9, exclude: [\"**/*.map\"] }};"
+        )),
+        ("tyrus:archive", "UnpackOptions") => Some(format!(
+            "const options: {local} = {{ stripComponents: 1, maxEntries: 10_000 }};"
+        )),
         ("tyrus:os", "EOL") => Some(format!("console.log(`line one${{{local}}}line two`);")),
         ("tyrus:os", "platform") => Some(format!("const platform: OsPlatform = {local}();")),
         ("tyrus:os", "OsPlatform") => Some(format!("const platform: {local} = {local}.Linux;")),
@@ -1807,6 +1870,13 @@ pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<S
     match (module, name) {
         ("tyrus:http", "HttpStatus") => Some(
             tyrus_core::module_loader::http_status_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:archive", "ArchiveEntryKind") => Some(
+            tyrus_core::archive::archive_entry_kind_enum()
                 .members
                 .into_iter()
                 .map(|(member, _)| member)
@@ -2173,6 +2243,15 @@ pub(super) fn interface_hover_markdown(
 #[allow(clippy::too_many_lines)]
 pub(super) fn native_exports() -> Vec<IndexedExport> {
     [
+        ("tyrus:archive", "pack"),
+        ("tyrus:archive", "list"),
+        ("tyrus:archive", "unpack"),
+        ("tyrus:archive", "ArchiveEntryKind"),
+        ("tyrus:archive", "ArchiveEntry"),
+        ("tyrus:archive", "ArchiveSummary"),
+        ("tyrus:archive", "ArchiveError"),
+        ("tyrus:archive", "PackOptions"),
+        ("tyrus:archive", "UnpackOptions"),
         ("tyrus:fs", "readFileSync"),
         ("tyrus:fs", "writeFileSync"),
         ("tyrus:http", "createRouter"),
@@ -2443,6 +2522,12 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
     .map(|(module, name)| {
         let kind = match (module, name) {
             ("tyrus:http", "HttpStatus") => SymbolKind::Enum,
+            ("tyrus:archive", "ArchiveEntryKind") => SymbolKind::Enum,
+            (
+                "tyrus:archive",
+                "ArchiveEntry" | "ArchiveSummary" | "ArchiveError" | "PackOptions"
+                | "UnpackOptions",
+            ) => SymbolKind::Interface,
             ("tyrus:os", "OsPlatform" | "OsArch" | "NotifyUrgency" | "SystemCapability") => {
                 SymbolKind::Enum
             }

@@ -339,6 +339,8 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3300", "Protected export outside its folder", Module),
     diagnostic!("E3301", "`protect` combined with a default export", Parse),
     diagnostic!("E3302", "`protect` applied to a re-export", Parse),
+    diagnostic!("E3303", "Unsupported archive extension", Validation),
+    diagnostic!("E3304", "Invalid archive compression level", Validation),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

@@ -1177,3 +1177,124 @@ pub(super) fn a_protected_import_offers_to_unprotect_the_declaration() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+fn analyze_with_archive_imports(source: &str) -> tyrus_core::analysis::DocumentAnalysis {
+    let mut types = tyrus_core::collections::HashMap::default();
+    let mut interfaces = tyrus_core::collections::HashMap::default();
+    let mut targets = tyrus_core::collections::HashMap::default();
+    let mut throws = tyrus_core::collections::HashMap::default();
+    for name in ["pack", "ArchiveError", "PackOptions", "ArchiveSummary"] {
+        let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:archive", name)
+            .expect("archive native export metadata");
+        types.insert(name.to_string(), ty);
+        if let Some(fields) = fields {
+            interfaces.insert(name.to_string(), fields);
+        }
+        if let Some(target) = tyrus_core::module_loader::native_export_target("tyrus:archive", name)
+        {
+            targets.insert(name.to_string(), target);
+        }
+    }
+    throws.insert(
+        "pack".to_string(),
+        vec![tyrus_core::ast::Type::Named("ArchiveError".to_string())],
+    );
+    tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            import_throws: Some(&throws),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    )
+}
+
+fn apply_single_quick_fix(
+    source: &str,
+    uri: &Url,
+    code: &str,
+) -> (Diagnostic, Vec<CodeActionOrCommand>, String) {
+    let analysis = analyze_with_archive_imports(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == code)
+        .map(|diagnostic| diagnostic_to_lsp(uri, source, diagnostic))
+        .unwrap_or_else(|| panic!("expected {code}: {:#?}", analysis.diagnostics));
+    let actions = quick_fixes_for_diagnostics(
+        uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        std::slice::from_ref(&diagnostic),
+    );
+    let mut fixed = source.to_string();
+    if let Some(CodeActionOrCommand::CodeAction(action)) = actions.first() {
+        let edits = action
+            .edit
+            .as_ref()
+            .and_then(|edit| edit.changes.as_ref())
+            .and_then(|changes| changes.get(uri))
+            .expect("action should carry workspace edits");
+        for edit in edits.iter().rev() {
+            let start = position_to_byte_offset(source, edit.range.start);
+            let end = position_to_byte_offset(source, edit.range.end);
+            fixed.replace_range(start..end, &edit.new_text);
+        }
+    }
+    (diagnostic, actions, fixed)
+}
+
+#[test]
+pub(super) fn archive_extension_diagnostic_points_at_the_literal_and_fixes_only_the_case() {
+    let source = "import { ArchiveError, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    try {\n        await pack(\"./src\", \"./dist/App.ZIP\");\n    } catch (error: ArchiveError) {\n        printError(error.code);\n    }\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let (diagnostic, actions, fixed) = apply_single_quick_fix(source, &uri, "E3303");
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(&source[start..end], "\"./dist/App.ZIP\"");
+    assert_eq!(actions.len(), 1, "{actions:#?}");
+    let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+        panic!("expected a code action");
+    };
+    assert_eq!(action.title, "Write the extension as `.zip`");
+    assert!(
+        fixed.contains("await pack(\"./src\", \"./dist/App.zip\");"),
+        "{fixed}"
+    );
+
+    let jar = source.replace("App.ZIP", "app.jar");
+    let (_, actions, _) = apply_single_quick_fix(&jar, &uri, "E3303");
+    assert!(
+        actions.is_empty(),
+        "a format must not be guessed: {actions:#?}"
+    );
+}
+
+#[test]
+pub(super) fn archive_level_on_tar_offers_removing_the_property() {
+    let source = "import { ArchiveError, PackOptions, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    try {\n        await pack(\"./src\", \"./dist/a.tar\", { level: 6, overwrite: true });\n    } catch (error: ArchiveError) {\n        printError(error.code);\n    }\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let (diagnostic, actions, fixed) = apply_single_quick_fix(source, &uri, "E3304");
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(&source[start..end], "6");
+    assert_eq!(actions.len(), 1, "{actions:#?}");
+    assert!(
+        fixed.contains("await pack(\"./src\", \"./dist/a.tar\", { overwrite: true });"),
+        "{fixed}"
+    );
+
+    let out_of_range = source.replace("a.tar\", { level: 6", "a.zip\", { level: 12");
+    let (diagnostic, actions, _) = apply_single_quick_fix(&out_of_range, &uri, "E3304");
+    let start = position_to_byte_offset(&out_of_range, diagnostic.range.start);
+    let end = position_to_byte_offset(&out_of_range, diagnostic.range.end);
+    assert_eq!(&out_of_range[start..end], "12");
+    assert!(
+        actions.is_empty(),
+        "a level must not be guessed: {actions:#?}"
+    );
+}

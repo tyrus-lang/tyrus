@@ -2,6 +2,8 @@
 pub mod algorithm;
 #[path = "analysis/analysis.rs"]
 pub mod analysis;
+#[path = "archive/archive.rs"]
+pub mod archive;
 #[path = "array_literal_fusion/array_literal_fusion.rs"]
 pub mod array_literal_fusion;
 #[path = "ast/ast.rs"]

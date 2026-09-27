@@ -1,6 +1,6 @@
 use tyrus_string::TyrusString;
 
-fn resolve(raw: &str) -> String {
+pub(crate) fn resolve(raw: &str) -> String {
     let separators_fixed = if cfg!(windows) {
         raw.to_string()
     } else {

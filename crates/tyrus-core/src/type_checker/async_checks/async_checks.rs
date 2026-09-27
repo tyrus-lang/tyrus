@@ -1147,6 +1147,14 @@ impl TypeChecker {
         match &ty {
             Type::Named(name) if name == "DigestStream" => false,
             Type::Named(name)
+                if self.enums.get(name).map_or_else(
+                    || crate::builtin_interfaces::is_builtin_unit_enum(name),
+                    |resolved| !resolved.is_algebraic,
+                ) =>
+            {
+                true
+            }
+            Type::Named(name)
                 if matches!(name.as_str(), "TcpStream" | "TcpListener" | "UdpSocket") =>
             {
                 true

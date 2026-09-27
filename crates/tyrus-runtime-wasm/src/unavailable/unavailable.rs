@@ -648,6 +648,50 @@ pub unsafe extern "C" fn tyrus_net_ping(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_archive_pack(
+    _source: TyrusString,
+    _destination: TyrusString,
+    _options: *const c_void,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `pack` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_archive_list(
+    _archive: TyrusString,
+    _options: *const c_void,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `list` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_archive_unpack(
+    _archive: TyrusString,
+    _destination: TyrusString,
+    _options: *const c_void,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `unpack` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_net_resolve(
     _host: TyrusString,
     _timeout_ms: *const u64,

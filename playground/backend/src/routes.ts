@@ -86,6 +86,7 @@ const MAX_CODE_SIZE = 8192;
 // `process` namespace, which cannot be filtered by import at all and is instead
 // reported as unavailable at run time.
 const FORBIDDEN_MODULES = [
+  "tyrus:archive",
   "tyrus:cli",
   "tyrus:crypto",
   "tyrus:fs",

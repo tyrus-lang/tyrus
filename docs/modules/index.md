@@ -12,6 +12,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | Module | Purpose |
 |--------|---------|
 | [`tyrus:fs`](./fs/) | Synchronous file reads and writes for native programs. |
+| [`tyrus:archive`](./archive/) | Create, inspect, and safely extract ZIP, TAR, and TAR.GZ archives. |
 | [`tyrus:os`](./os/) | Cross-platform operating system identification: platform, architecture, hostname, locale. |
 | [`tyrus:http`](./http/) | HTTP server, route, response, status, and API-oriented helpers. |
 | [`tyrus:net`](./net/) | Address parsing, name resolution, asynchronous TCP and UDP networking, and capability-gated probes. |

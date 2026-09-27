@@ -12,6 +12,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 | Módulo | Finalidade |
 |--------|------------|
 | [`tyrus:fs`](./fs/) | Leitura e escrita síncrona de arquivos para programas nativos. |
+| [`tyrus:archive`](./archive/) | Cria, inspeciona e extrai com segurança arquivos ZIP, TAR e TAR.GZ. |
 | [`tyrus:os`](./os/) | Identificação multiplataforma do sistema operacional: plataforma, arquitetura, hostname, locale. |
 | [`tyrus:http`](./http/) | Servidor HTTP, rotas, resposta, status e helpers orientados a API. |
 | [`tyrus:net`](./net/) | Parsing de endereços, resolução de nomes, comunicação TCP e UDP assíncrona e sondagens condicionais à capacidade. |

@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "archive_literals/archive_literals.rs"]
+mod archive_literals;
 #[path = "container_receivers/container_receivers.rs"]
 mod container_receivers;
 #[path = "native_receivers/native_receivers.rs"]
@@ -442,6 +444,8 @@ impl TypeChecker {
                 "pass a permit count of at least 1",
             );
         }
+
+        self.check_archive_pack_literals(args, &sig_params, &ret);
 
         let has_rest = self
             .fn_param_metadata

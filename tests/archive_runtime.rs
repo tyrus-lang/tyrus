@@ -1,0 +1,193 @@
+//! Native end-to-end coverage for `tyrus:archive`: programs that pack, list
+//! and unpack real archives, and that read every field of `ArchiveError`,
+//! including the offending entry, through each form of `catch`.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static PROJECT_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+struct ArchiveProject {
+    root: PathBuf,
+    name: String,
+}
+
+impl ArchiveProject {
+    fn new(source: &str) -> Self {
+        let suffix = format!(
+            "{}-{}-{}",
+            std::process::id(),
+            PROJECT_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let name = format!("archive-runtime-{suffix}");
+        let root = std::env::temp_dir().join(&name);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("tyrus.json"),
+            format!(
+                r#"{{
+  "project": {{ "name": "{name}", "version": "0.1.0", "authors": [], "description": "Archive integration test" }},
+  "security": {{ "envFile": ".env", "envSealed": false }},
+  "dependencies": {{}}
+}}
+"#
+            ),
+        )
+        .unwrap();
+        fs::write(root.join(".env"), "").unwrap();
+        fs::write(root.join("src/main.tyr"), source).unwrap();
+        Self { root, name }
+    }
+
+    fn write(&self, relative: &str, contents: &[u8]) {
+        let path = self.root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+
+    fn build_and_run(&self) -> Output {
+        let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+            .arg("build")
+            .current_dir(&self.root)
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "build failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&build.stdout),
+            String::from_utf8_lossy(&build.stderr)
+        );
+        Command::new(self.root.join("target").join(&self.name))
+            .current_dir(&self.root)
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for ArchiveProject {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// A one-entry ustar archive whose entry name is written verbatim, the way a
+/// hostile archive smuggles `../` past a well-behaved writer.
+fn raw_tar(name: &str, contents: &[u8]) -> Vec<u8> {
+    let mut header = [0u8; 512];
+    header[..name.len()].copy_from_slice(name.as_bytes());
+    header[100..108].copy_from_slice(b"0000644\0");
+    header[108..116].copy_from_slice(b"0000000\0");
+    header[116..124].copy_from_slice(b"0000000\0");
+    let size = format!("{:011o}\0", contents.len());
+    header[124..136].copy_from_slice(size.as_bytes());
+    header[136..148].copy_from_slice(b"00000000000\0");
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header[263..265].copy_from_slice(b"00");
+    header[148..156].copy_from_slice(b"        ");
+    let checksum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
+    header[148..156].copy_from_slice(format!("{checksum:06o}\0 ").as_bytes());
+    let mut archive = header.to_vec();
+    archive.extend_from_slice(contents);
+    archive.resize(archive.len().div_ceil(512) * 512, 0);
+    archive.extend_from_slice(&[0u8; 1024]);
+    archive
+}
+
+#[test]
+fn a_program_packs_lists_and_unpacks_every_format() {
+    let project = ArchiveProject::new(
+        r#"import { ArchiveEntry, ArchiveEntryKind, ArchiveError, ArchiveSummary, PackOptions, UnpackOptions, list, pack, unpack } from "tyrus:archive";
+
+const countFiles = (entries: ArchiveEntry[]): i32 => {
+    let files = 0;
+    for (const entry of entries) {
+        if (entry.kind === ArchiveEntryKind.File) {
+            files += 1;
+        }
+    }
+    return files;
+};
+
+const roundTrip = async (destination: string, restored: string): Promise<void> => {
+    try {
+        const packed = await pack("./data", destination, { exclude: ["**/*.log"], prefix: "bundle" });
+        print(packed.entries, packed.bytes);
+        const entries: ArchiveEntry[] = await list(destination);
+        const done = await unpack(destination, restored, { stripComponents: 1 });
+        print(countFiles(entries));
+        print(done.entries, done.bytes);
+    } catch (error: ArchiveError) {
+        printError(error.code);
+    }
+};
+
+const main = async (): Promise<void> => {
+    await roundTrip("./out.zip", "./zip");
+    await roundTrip("./out.tar", "./tar");
+    await roundTrip("./out.tgz", "./tgz");
+};
+"#,
+    );
+    project.write("data/readme.txt", b"hello");
+    project.write("data/docs/guide.md", b"# guide\n");
+    project.write("data/debug.log", b"ignored");
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "4 13\n2\n3 13\n".repeat(3)
+    );
+    for directory in ["zip", "tar", "tgz"] {
+        assert_eq!(
+            fs::read(project.root.join(directory).join("docs/guide.md")).unwrap(),
+            b"# guide\n"
+        );
+        assert!(!project.root.join(directory).join("debug.log").exists());
+    }
+}
+
+#[test]
+fn every_catch_form_reads_the_archive_error_and_its_entry() {
+    let project = ArchiveProject::new(
+        r#"import { ArchiveError, unpack } from "tyrus:archive";
+
+const main = async (): Promise<void> => {
+    try {
+        await unpack("./evil.tar", "./out");
+    } catch (error: ArchiveError) {
+        print(error.code, error.entry ?? "none");
+    }
+    try {
+        await unpack("./evil.tar", "./out");
+    } catch (error) {
+        if (error is ArchiveError) {
+            print(error.message, error.entry ?? "none");
+        }
+    }
+    try {
+        await unpack("./missing.zip", "./out");
+    } catch (error: Error) {
+        print(error.code);
+    }
+};
+"#,
+    );
+    project.write("evil.tar", &raw_tar("../escaped.txt", b"evil"));
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ERR_ARCHIVE_PATH_ESCAPE ../escaped.txt\n\
+         an archive entry resolves outside the destination directory ../escaped.txt\n\
+         ERR_ARCHIVE_NOT_FOUND\n"
+    );
+    assert!(!project.root.join("escaped.txt").exists());
+    assert!(!project.root.join("out").exists());
+}

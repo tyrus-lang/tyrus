@@ -52,6 +52,9 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(result) = self.emit_net_fn_call(callee, args)? {
             return Ok(result);
         }
+        if let Some(result) = self.emit_archive_fn_call(callee, args)? {
+            return Ok(result);
+        }
         if let Some(result) = self.emit_task_fn_call(callee, type_args, args)? {
             return Ok(result);
         }

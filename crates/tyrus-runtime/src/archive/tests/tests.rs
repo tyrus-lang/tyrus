@@ -1,0 +1,748 @@
+use super::*;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("tyrus-archive-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        Self(root)
+    }
+
+    fn path(&self, relative: &str) -> PathBuf {
+        self.0.join(relative)
+    }
+
+    fn text(&self, relative: &str) -> String {
+        self.path(relative).to_string_lossy().into_owned()
+    }
+
+    fn write(&self, relative: &str, contents: &[u8]) {
+        let path = self.path(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, contents).unwrap();
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sample_tree(scratch: &Scratch) {
+    scratch.write("src/readme.txt", b"hello archive");
+    scratch.write("src/nested/data.bin", &[7u8; 4096]);
+    scratch.write("src/nested/app.js.map", b"{}");
+    fs::create_dir_all(scratch.path("src/empty")).unwrap();
+}
+
+fn unpack_defaults() -> UnpackOptions {
+    UnpackOptions::default()
+}
+
+fn code_of<T: std::fmt::Debug>(result: ArchiveResult<T>) -> &'static str {
+    result.expect_err("operation should fail").code
+}
+
+fn round_trip(extension: &str) {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    let archive = scratch.text(&format!("out/backup{extension}"));
+    fs::create_dir_all(scratch.path("out")).unwrap();
+    let packed = pack(&scratch.text("src"), &archive, &PackOptions::default()).unwrap();
+    assert_eq!(packed.entries, 5);
+    assert_eq!(packed.bytes, 13 + 4096 + 2);
+
+    let unpacked = unpack(&archive, &scratch.text("restored"), &unpack_defaults()).unwrap();
+    assert_eq!(unpacked, packed);
+    assert_eq!(
+        fs::read(scratch.path("restored/readme.txt")).unwrap(),
+        b"hello archive"
+    );
+    assert_eq!(
+        fs::read(scratch.path("restored/nested/data.bin")).unwrap(),
+        vec![7u8; 4096]
+    );
+    assert!(scratch.path("restored/empty").is_dir());
+
+    let listed = list(&archive, &unpack_defaults()).unwrap();
+    let mut names: Vec<_> = listed
+        .iter()
+        .map(|entry| entry.name.trim_end_matches('/'))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "empty",
+            "nested",
+            "nested/app.js.map",
+            "nested/data.bin",
+            "readme.txt"
+        ]
+    );
+}
+
+#[test]
+fn zip_round_trips_files_and_empty_directories() {
+    round_trip(".zip");
+}
+
+#[test]
+fn tar_round_trips_files_and_empty_directories() {
+    round_trip(".tar");
+}
+
+#[test]
+fn tar_gz_round_trips_with_both_extensions() {
+    round_trip(".tar.gz");
+    round_trip(".tgz");
+}
+
+#[test]
+fn list_reports_every_entry_with_its_kind_and_size() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    let archive = scratch.text("a.zip");
+    pack(&scratch.text("src"), &archive, &PackOptions::default()).unwrap();
+    let listed = list(&archive, &unpack_defaults()).unwrap();
+    assert_eq!(listed.len(), 5);
+    let data = listed
+        .iter()
+        .find(|entry| entry.name == "nested/data.bin")
+        .unwrap();
+    assert_eq!(data.kind, EntryKind::File);
+    assert_eq!(data.size, 4096);
+    assert!(data.compressed_size.unwrap() < 4096);
+    let empty = listed.iter().find(|entry| entry.name == "empty/").unwrap();
+    assert_eq!(empty.kind, EntryKind::Directory);
+}
+
+#[test]
+fn pack_rejects_unknown_or_uppercase_extensions() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    for name in ["a.ZIP", "a.jar", "a.tar.GZ", "a"] {
+        let result = pack(
+            &scratch.text("src"),
+            &scratch.text(name),
+            &PackOptions::default(),
+        );
+        assert_eq!(code_of(result), ERR_UNSUPPORTED_EXTENSION, "{name}");
+        assert!(!scratch.path(name).exists());
+    }
+}
+
+#[test]
+fn pack_validates_the_compression_level_per_format() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    let options = |level| PackOptions {
+        level: Some(level),
+        ..PackOptions::default()
+    };
+    assert_eq!(
+        code_of(pack(
+            &scratch.text("src"),
+            &scratch.text("a.zip"),
+            &options(10)
+        )),
+        ERR_INVALID_COMPRESSION_LEVEL
+    );
+    assert_eq!(
+        code_of(pack(
+            &scratch.text("src"),
+            &scratch.text("a.tgz"),
+            &options(-1)
+        )),
+        ERR_INVALID_COMPRESSION_LEVEL
+    );
+    assert_eq!(
+        code_of(pack(
+            &scratch.text("src"),
+            &scratch.text("a.tar"),
+            &options(1)
+        )),
+        ERR_INVALID_COMPRESSION_LEVEL
+    );
+    pack(
+        &scratch.text("src"),
+        &scratch.text("stored.zip"),
+        &options(0),
+    )
+    .unwrap();
+    pack(
+        &scratch.text("src"),
+        &scratch.text("best.tar.gz"),
+        &options(9),
+    )
+    .unwrap();
+}
+
+#[test]
+fn pack_refuses_an_existing_destination_unless_overwrite_is_set() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    scratch.write("a.zip", b"previous");
+    let result = pack(
+        &scratch.text("src"),
+        &scratch.text("a.zip"),
+        &PackOptions::default(),
+    );
+    assert_eq!(code_of(result), ERR_DESTINATION_EXISTS);
+    assert_eq!(fs::read(scratch.path("a.zip")).unwrap(), b"previous");
+
+    let overwrite = PackOptions {
+        overwrite: true,
+        ..PackOptions::default()
+    };
+    pack(&scratch.text("src"), &scratch.text("a.zip"), &overwrite).unwrap();
+    assert!(list(&scratch.text("a.zip"), &unpack_defaults()).is_ok());
+
+    fs::create_dir_all(scratch.path("dir.zip")).unwrap();
+    let result = pack(&scratch.text("src"), &scratch.text("dir.zip"), &overwrite);
+    assert_eq!(code_of(result), ERR_DESTINATION_EXISTS);
+}
+
+#[test]
+fn pack_skips_its_own_destination_inside_the_source_tree() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    let archive = scratch.text("src/self.zip");
+    pack(&scratch.text("src"), &archive, &PackOptions::default()).unwrap();
+    let listed = list(&archive, &unpack_defaults()).unwrap();
+    assert!(listed.iter().all(|entry| !entry.name.contains("self.zip")));
+    assert!(listed.iter().all(|entry| !entry.name.contains(".tmp")));
+}
+
+#[test]
+fn pack_applies_exclude_globs_and_prefix() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    let archive = scratch.text("release.tar.gz");
+    let options = PackOptions {
+        exclude: vec!["**/*.map".to_owned()],
+        prefix: Some("release-1.0.0".to_owned()),
+        ..PackOptions::default()
+    };
+    pack(&scratch.text("src"), &archive, &options).unwrap();
+    let listed = list(&archive, &unpack_defaults()).unwrap();
+    assert!(listed
+        .iter()
+        .all(|entry| entry.name.starts_with("release-1.0.0")));
+    assert!(listed.iter().all(|entry| !entry.name.ends_with(".map")));
+
+    let strip = UnpackOptions {
+        strip_components: 1,
+        ..unpack_defaults()
+    };
+    unpack(&archive, &scratch.text("out"), &strip).unwrap();
+    assert!(scratch.path("out/readme.txt").is_file());
+    assert!(!scratch.path("out/release-1.0.0").exists());
+}
+
+#[test]
+fn pack_rejects_a_prefix_that_escapes() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    let options = PackOptions {
+        prefix: Some("../up".to_owned()),
+        ..PackOptions::default()
+    };
+    let result = pack(&scratch.text("src"), &scratch.text("a.zip"), &options);
+    assert_eq!(code_of(result), ERR_INVALID_OPTION);
+}
+
+#[test]
+fn pack_accepts_a_single_file_source() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    pack(
+        &scratch.text("src/readme.txt"),
+        &scratch.text("one.zip"),
+        &PackOptions::default(),
+    )
+    .unwrap();
+    let listed = list(&scratch.text("one.zip"), &unpack_defaults()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, "readme.txt");
+}
+
+#[test]
+fn pack_reports_a_missing_source() {
+    let scratch = Scratch::new();
+    let result = pack(
+        &scratch.text("missing"),
+        &scratch.text("a.zip"),
+        &PackOptions::default(),
+    );
+    assert_eq!(code_of(result), ERR_NOT_FOUND);
+    assert!(!scratch.path("a.zip").exists());
+}
+
+#[test]
+fn reproducible_archives_are_byte_identical() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    let options = PackOptions {
+        reproducible: true,
+        ..PackOptions::default()
+    };
+    for extension in [".zip", ".tar", ".tar.gz"] {
+        let first = scratch.text(&format!("first{extension}"));
+        let second = scratch.text(&format!("second{extension}"));
+        pack(&scratch.text("src"), &first, &options).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        filetime_touch(&scratch.path("src/readme.txt"));
+        pack(&scratch.text("src"), &second, &options).unwrap();
+        assert_eq!(
+            fs::read(first).unwrap(),
+            fs::read(second).unwrap(),
+            "{extension}"
+        );
+    }
+}
+
+fn filetime_touch(path: &Path) {
+    let contents = fs::read(path).unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn pack_refuses_symbolic_links_in_the_source() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    std::os::unix::fs::symlink("/etc/passwd", scratch.path("src/link")).unwrap();
+    let result = pack(
+        &scratch.text("src"),
+        &scratch.text("a.zip"),
+        &PackOptions::default(),
+    );
+    let failure = result.unwrap_err();
+    assert_eq!(failure.code, ERR_UNSUPPORTED_ENTRY);
+    assert_eq!(failure.entry.as_deref(), Some("link"));
+}
+
+#[cfg(unix)]
+#[test]
+fn unpack_keeps_only_the_owner_execute_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new();
+    scratch.write("src/tool", b"#!/bin/sh\n");
+    fs::set_permissions(scratch.path("src/tool"), fs::Permissions::from_mode(0o4775)).unwrap();
+    scratch.write("src/plain", b"x");
+    for extension in [".zip", ".tar.gz"] {
+        let archive = scratch.text(&format!("a{extension}"));
+        pack(&scratch.text("src"), &archive, &PackOptions::default()).unwrap();
+        let out = format!("out{extension}");
+        unpack(&archive, &scratch.text(&out), &unpack_defaults()).unwrap();
+        let tool = fs::metadata(scratch.path(&format!("{out}/tool"))).unwrap();
+        let plain = fs::metadata(scratch.path(&format!("{out}/plain"))).unwrap();
+        assert_eq!(tool.permissions().mode() & 0o7100, 0o100, "{extension}");
+        assert_eq!(plain.permissions().mode() & 0o7111, 0, "{extension}");
+    }
+}
+
+fn zip_with(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, contents) in entries {
+        writer
+            .start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(contents).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+fn tar_with(build: impl FnOnce(&mut tar::Builder<Vec<u8>>)) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    build(&mut builder);
+    builder.into_inner().unwrap()
+}
+
+fn tar_file(builder: &mut tar::Builder<Vec<u8>>, name: &str, contents: &[u8]) {
+    let mut header = tar::Header::new_gnu();
+    header.set_size(contents.len() as u64);
+    header.set_mode(0o644);
+    header.set_entry_type(tar::EntryType::Regular);
+    builder.append_data(&mut header, name, contents).unwrap();
+}
+
+/// Writes a raw GNU header whose name field holds `name` verbatim, bypassing
+/// the path checks `tar::Builder::append_data` applies, the way a hostile
+/// archive would.
+fn tar_raw_file(builder: &mut tar::Builder<Vec<u8>>, name: &str, contents: &[u8]) {
+    let mut header = tar::Header::new_gnu();
+    header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+    header.set_size(contents.len() as u64);
+    header.set_mode(0o644);
+    header.set_entry_type(tar::EntryType::Regular);
+    header.set_cksum();
+    builder.append(&header, contents).unwrap();
+}
+
+fn unpack_bytes(
+    scratch: &Scratch,
+    name: &str,
+    bytes: &[u8],
+    options: &UnpackOptions,
+) -> ArchiveResult<Summary> {
+    scratch.write(name, bytes);
+    unpack(&scratch.text(name), &scratch.text("out"), options)
+}
+
+#[test]
+fn unpack_detects_the_format_by_content_not_by_name() {
+    let scratch = Scratch::new();
+    let bytes = zip_with(&[("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n")]);
+    unpack_bytes(&scratch, "library.jar", &bytes, &unpack_defaults()).unwrap();
+    assert!(scratch.path("out/META-INF/MANIFEST.MF").is_file());
+
+    let tar = tar_with(|builder| tar_file(builder, "a.txt", b"a"));
+    scratch.write("misnamed.zip", &tar);
+    assert!(unpack(
+        &scratch.text("misnamed.zip"),
+        &scratch.text("out2"),
+        &unpack_defaults()
+    )
+    .is_ok());
+}
+
+#[test]
+fn unpack_rejects_content_it_does_not_recognize() {
+    let scratch = Scratch::new();
+    let result = unpack_bytes(&scratch, "notes.zip", b"just some text", &unpack_defaults());
+    assert_eq!(code_of(result), ERR_UNSUPPORTED_FORMAT);
+    assert!(!scratch.path("out").exists());
+}
+
+#[test]
+fn unpack_blocks_zip_slip_in_zip_and_tar() {
+    let scratch = Scratch::new();
+    let bytes = zip_with(&[("ok.txt", b"ok"), ("../../escaped.txt", b"evil")]);
+    let failure = unpack_bytes(&scratch, "slip.zip", &bytes, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_PATH_ESCAPE);
+    assert_eq!(failure.entry.as_deref(), Some("../../escaped.txt"));
+    assert!(!scratch.0.parent().unwrap().join("escaped.txt").exists());
+    assert!(
+        !scratch.path("out").exists(),
+        "rollback removes the created root"
+    );
+
+    let tar = tar_with(|builder| tar_raw_file(builder, "../escaped.txt", b"evil"));
+    let failure = unpack_bytes(&scratch, "slip.tar", &tar, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_PATH_ESCAPE);
+    let tar = tar_with(|builder| tar_raw_file(builder, "/etc/escaped", b"evil"));
+    let failure = unpack_bytes(&scratch, "abs.tar", &tar, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_PATH_ESCAPE);
+}
+
+#[test]
+fn unpack_refuses_links_inside_the_archive() {
+    let scratch = Scratch::new();
+    let tar = tar_with(|builder| {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        builder
+            .append_link(&mut header, "link", "/etc/passwd")
+            .unwrap();
+    });
+    let failure = unpack_bytes(&scratch, "link.tar", &tar, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_UNSAFE_LINK);
+    assert_eq!(failure.entry.as_deref(), Some("link"));
+
+    let tar = tar_with(|builder| {
+        tar_file(builder, "target", b"x");
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Link);
+        header.set_size(0);
+        builder.append_link(&mut header, "hard", "target").unwrap();
+    });
+    let failure = unpack_bytes(&scratch, "hard.tar", &tar, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_UNSAFE_LINK);
+
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    writer
+        .add_symlink(
+            "zlink",
+            "/etc/passwd",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+    let bytes = writer.finish().unwrap().into_inner();
+    let failure = unpack_bytes(&scratch, "link.zip", &bytes, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_UNSAFE_LINK);
+}
+
+#[cfg(unix)]
+#[test]
+fn unpack_does_not_follow_a_symlink_already_in_the_destination() {
+    let scratch = Scratch::new();
+    fs::create_dir_all(scratch.path("out")).unwrap();
+    fs::create_dir_all(scratch.path("outside")).unwrap();
+    std::os::unix::fs::symlink(scratch.path("outside"), scratch.path("out/docs")).unwrap();
+    let bytes = zip_with(&[("docs/planted.txt", b"evil")]);
+    let failure = unpack_bytes(&scratch, "a.zip", &bytes, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_PATH_ESCAPE);
+    assert!(!scratch.path("outside/planted.txt").exists());
+    assert!(
+        scratch.path("out/docs").is_symlink(),
+        "pre-existing content is left alone"
+    );
+}
+
+#[test]
+fn unpack_rejects_case_and_normalization_collisions() {
+    let scratch = Scratch::new();
+    let bytes = zip_with(&[("Readme.txt", b"a"), ("README.TXT", b"b")]);
+    let failure = unpack_bytes(&scratch, "case.zip", &bytes, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_DUPLICATE_ENTRY);
+    assert_eq!(failure.entry.as_deref(), Some("README.TXT"));
+
+    let tar = tar_with(|builder| {
+        tar_file(builder, "caf\u{e9}.txt", b"a");
+        tar_file(builder, "cafe\u{301}.txt", b"b");
+    });
+    let failure = unpack_bytes(&scratch, "nfc.tar", &tar, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_DUPLICATE_ENTRY);
+
+    let tar = tar_with(|builder| {
+        tar_file(builder, "same.txt", b"a");
+        tar_file(builder, "same.txt", b"b");
+    });
+    let failure = unpack_bytes(&scratch, "dup.tar", &tar, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_DUPLICATE_ENTRY);
+
+    let tar = tar_with(|builder| {
+        tar_file(builder, "a", b"file");
+        tar_file(builder, "a/b", b"child");
+    });
+    let failure = unpack_bytes(&scratch, "shape.tar", &tar, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_DUPLICATE_ENTRY);
+}
+
+#[test]
+fn unpack_rejects_names_that_are_not_portable() {
+    let scratch = Scratch::new();
+    let tar = tar_with(|builder| tar_raw_file(builder, "dir/CON", b"x"));
+    let failure = unpack_bytes(&scratch, "con.tar", &tar, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_INVALID_ENTRY_NAME);
+    assert_eq!(failure.entry.as_deref(), Some("dir/CON"));
+}
+
+#[test]
+fn unpack_enforces_the_entry_limit() {
+    let scratch = Scratch::new();
+    let bytes = zip_with(&[("a", b"1"), ("b", b"2"), ("c", b"3")]);
+    let options = UnpackOptions {
+        max_entries: Some(2),
+        ..unpack_defaults()
+    };
+    let result = unpack_bytes(&scratch, "many.zip", &bytes, &options);
+    assert_eq!(code_of(result), ERR_ENTRY_LIMIT);
+    assert_eq!(
+        code_of(list(&scratch.text("many.zip"), &options)),
+        ERR_ENTRY_LIMIT
+    );
+
+    let tar = tar_with(|builder| {
+        for name in ["a", "b", "c"] {
+            tar_file(builder, name, b"x");
+        }
+    });
+    let result = unpack_bytes(&scratch, "many.tar", &tar, &options);
+    assert_eq!(code_of(result), ERR_ENTRY_LIMIT);
+    assert!(!scratch.path("out").exists());
+}
+
+#[test]
+fn unpack_enforces_the_size_limit_on_written_bytes() {
+    let scratch = Scratch::new();
+    let bytes = zip_with(&[("a.bin", &[1u8; 600]), ("b.bin", &[2u8; 600])]);
+    let options = UnpackOptions {
+        max_bytes: Some(1000),
+        ..unpack_defaults()
+    };
+    let failure = unpack_bytes(&scratch, "big.zip", &bytes, &options).unwrap_err();
+    assert_eq!(failure.code, ERR_SIZE_LIMIT);
+    assert_eq!(failure.entry.as_deref(), Some("b.bin"));
+    assert!(!scratch.path("out").exists());
+}
+
+#[test]
+fn unpack_enforces_the_compression_ratio() {
+    let scratch = Scratch::new();
+    let zeros = vec![0u8; 4 * 1024 * 1024];
+    let bytes = zip_with(&[("bomb.bin", &zeros)]);
+    let failure = unpack_bytes(&scratch, "bomb.zip", &bytes, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_RATIO_LIMIT);
+    let generous = UnpackOptions {
+        max_ratio: Some(100_000),
+        ..unpack_defaults()
+    };
+    unpack(&scratch.text("bomb.zip"), &scratch.text("out"), &generous).unwrap();
+}
+
+#[test]
+fn unpack_rejects_zero_limits() {
+    let scratch = Scratch::new();
+    let bytes = zip_with(&[("a", b"1")]);
+    for options in [
+        UnpackOptions {
+            max_entries: Some(0),
+            ..unpack_defaults()
+        },
+        UnpackOptions {
+            max_bytes: Some(0),
+            ..unpack_defaults()
+        },
+        UnpackOptions {
+            max_ratio: Some(0),
+            ..unpack_defaults()
+        },
+    ] {
+        let result = unpack_bytes(&scratch, "a.zip", &bytes, &options);
+        assert_eq!(code_of(result), ERR_INVALID_OPTION);
+    }
+}
+
+/// Offsets of every central-directory record in a ZIP the tests built.
+fn central_records(bytes: &[u8]) -> Vec<usize> {
+    bytes
+        .windows(4)
+        .enumerate()
+        .filter(|(_, window)| *window == b"PK\x01\x02")
+        .map(|(index, _)| index)
+        .collect()
+}
+
+#[test]
+fn unpack_detects_a_checksum_mismatch() {
+    let scratch = Scratch::new();
+    let mut bytes = zip_with(&[("data.txt", b"the original contents")]);
+    let local_crc = 14;
+    bytes[local_crc] ^= 0xFF;
+    let central = central_records(&bytes)[0];
+    bytes[central + 16] ^= 0xFF;
+    let failure = unpack_bytes(&scratch, "crc.zip", &bytes, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_CHECKSUM_MISMATCH);
+    assert_eq!(failure.entry.as_deref(), Some("data.txt"));
+    assert!(!scratch.path("out").exists());
+}
+
+#[test]
+fn unpack_refuses_encrypted_entries() {
+    let scratch = Scratch::new();
+    let mut bytes = zip_with(&[("secret.txt", b"not really encrypted")]);
+    bytes[6] |= 1;
+    let central = central_records(&bytes)[0];
+    bytes[central + 8] |= 1;
+    let failure = unpack_bytes(&scratch, "enc.zip", &bytes, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_ENCRYPTED);
+    assert_eq!(failure.entry.as_deref(), Some("secret.txt"));
+}
+
+#[test]
+fn unpack_rejects_overlapping_zip_entries() {
+    let scratch = Scratch::new();
+    let bytes = zip_with(&[("first.txt", b"aaaa"), ("second.txt", b"bbbb")]);
+    let records = central_records(&bytes);
+    let mut patched = bytes.clone();
+    let first_offset = bytes[records[0] + 42..records[0] + 46].to_vec();
+    patched[records[1] + 42..records[1] + 46].copy_from_slice(&first_offset);
+    let result = unpack_bytes(&scratch, "overlap.zip", &patched, &unpack_defaults());
+    assert_eq!(code_of(result), ERR_INVALID_ARCHIVE);
+}
+
+#[test]
+fn unpack_rejects_a_truncated_archive_and_rolls_back() {
+    let scratch = Scratch::new();
+    let tar = tar_with(|builder| {
+        tar_file(builder, "first.txt", b"complete");
+        tar_file(builder, "second.bin", &[3u8; 8192]);
+    });
+    let truncated = &tar[..512 + 512 + 512 + 1000];
+    let result = unpack_bytes(&scratch, "cut.tar", truncated, &unpack_defaults());
+    assert_eq!(code_of(result), ERR_INVALID_ARCHIVE);
+    assert!(!scratch.path("out").exists());
+}
+
+#[test]
+fn rollback_leaves_pre_existing_destination_content_alone() {
+    let scratch = Scratch::new();
+    scratch.write("out/keep.txt", b"mine");
+    let bytes = zip_with(&[("new/a.txt", b"a"), ("../evil", b"x")]);
+    let result = unpack_bytes(&scratch, "a.zip", &bytes, &unpack_defaults());
+    assert_eq!(code_of(result), ERR_PATH_ESCAPE);
+    assert_eq!(fs::read(scratch.path("out/keep.txt")).unwrap(), b"mine");
+    assert!(!scratch.path("out/new").exists());
+}
+
+#[test]
+fn unpack_respects_overwrite_for_existing_files() {
+    let scratch = Scratch::new();
+    scratch.write("out/a.txt", b"old");
+    let bytes = zip_with(&[("a.txt", b"new")]);
+    let failure = unpack_bytes(&scratch, "a.zip", &bytes, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_DESTINATION_EXISTS);
+    assert_eq!(failure.entry.as_deref(), Some("a.txt"));
+    assert_eq!(fs::read(scratch.path("out/a.txt")).unwrap(), b"old");
+
+    let overwrite = UnpackOptions {
+        overwrite: true,
+        ..unpack_defaults()
+    };
+    unpack(&scratch.text("a.zip"), &scratch.text("out"), &overwrite).unwrap();
+    assert_eq!(fs::read(scratch.path("out/a.txt")).unwrap(), b"new");
+}
+
+#[test]
+fn unpack_refuses_a_destination_that_is_a_file() {
+    let scratch = Scratch::new();
+    scratch.write("out", b"a file");
+    let bytes = zip_with(&[("a.txt", b"a")]);
+    let result = unpack_bytes(&scratch, "a.zip", &bytes, &unpack_defaults());
+    assert_eq!(code_of(result), ERR_DESTINATION_EXISTS);
+}
+
+#[test]
+fn errors_truncate_long_entry_names() {
+    let failure = ArchiveFailure::at(ERR_PATH_ESCAPE, &"é".repeat(5000));
+    let entry = failure.entry.unwrap();
+    assert!(entry.len() <= MAX_ERROR_ENTRY_BYTES);
+    assert!(entry.chars().all(|character| character == 'é'));
+}
+
+#[test]
+fn every_code_has_its_own_message() {
+    for code in [
+        ERR_NOT_FOUND,
+        ERR_IO,
+        ERR_PERMISSION_DENIED,
+        ERR_UNSUPPORTED_FORMAT,
+        ERR_UNSUPPORTED_EXTENSION,
+        ERR_INVALID_ARCHIVE,
+        ERR_CHECKSUM_MISMATCH,
+        ERR_ENCRYPTED,
+        ERR_INVALID_OPTION,
+        ERR_INVALID_COMPRESSION_LEVEL,
+        ERR_DESTINATION_EXISTS,
+        ERR_PATH_ESCAPE,
+        ERR_INVALID_ENTRY_NAME,
+        ERR_DUPLICATE_ENTRY,
+        ERR_UNSAFE_LINK,
+        ERR_UNSUPPORTED_ENTRY,
+        ERR_ENTRY_LIMIT,
+        ERR_SIZE_LIMIT,
+        ERR_RATIO_LIMIT,
+        ERR_ALLOCATION_FAILED,
+    ] {
+        assert_ne!(message_for(code), message_for("unknown"), "{code}");
+    }
+}

@@ -2715,3 +2715,111 @@ fn native_unknown_parameters_still_accept_composite_values() {
         .collect::<Vec<_>>();
     assert!(!codes.contains(&"E0794"), "got {codes:?}");
 }
+
+fn archive_diagnostics(body: &str) -> Vec<(String, String)> {
+    archive_source_diagnostics(&format!(
+        "import {{ ArchiveEntry, ArchiveError, PackOptions, list, pack }} from \"tyrus:archive\";\nconst main = async (): Promise<void> => {{\n    try {{\n        {body}\n    }} catch (error: ArchiveError) {{\n        printError(error.code);\n    }}\n}};\n"
+    ))
+}
+
+fn archive_source_diagnostics(source: &str) -> Vec<(String, String)> {
+    let mut types = tyrus_core::collections::HashMap::default();
+    let mut interfaces = tyrus_core::collections::HashMap::default();
+    let mut targets = tyrus_core::collections::HashMap::default();
+    let mut throws = tyrus_core::collections::HashMap::default();
+    for name in [
+        "pack",
+        "list",
+        "ArchiveEntry",
+        "ArchiveError",
+        "PackOptions",
+        "ArchiveSummary",
+    ] {
+        let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:archive", name)
+            .expect("archive export metadata");
+        types.insert(name.to_string(), ty);
+        if let Some(fields) = fields {
+            interfaces.insert(name.to_string(), fields);
+        }
+        if let Some(target) = tyrus_core::module_loader::native_export_target("tyrus:archive", name)
+        {
+            targets.insert(name.to_string(), target);
+        }
+    }
+    for function in ["pack", "list"] {
+        throws.insert(
+            function.to_string(),
+            vec![tyrus_core::ast::Type::Named("ArchiveError".to_string())],
+        );
+    }
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            import_throws: Some(&throws),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    analysis
+        .diagnostics
+        .into_iter()
+        .filter(|diagnostic| diagnostic.code.starts_with('E'))
+        .map(|diagnostic| {
+            (
+                diagnostic.code.clone(),
+                source[diagnostic.range.clone()].to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn archive_pack_rejects_a_literal_destination_without_a_known_lowercase_extension() {
+    for destination in [
+        "\"./dist/app.jar\"",
+        "\"./dist/App.ZIP\"",
+        "\"./dist/release\"",
+    ] {
+        let diagnostics = archive_diagnostics(&format!("await pack(\"./src\", {destination});"));
+        assert_eq!(
+            diagnostics,
+            vec![("E3303".to_string(), destination.to_string())],
+            "{destination}"
+        );
+    }
+    for destination in ["./a.zip", "./a.tar", "./a.tar.gz", "./a.tgz"] {
+        let diagnostics =
+            archive_diagnostics(&format!("await pack(\"./src\", \"{destination}\");"));
+        assert!(diagnostics.is_empty(), "{destination}: {diagnostics:?}");
+    }
+}
+
+#[test]
+fn archive_pack_rejects_a_literal_level_the_format_cannot_use() {
+    assert_eq!(
+        archive_diagnostics("await pack(\"./src\", \"./a.zip\", { level: 10 });"),
+        vec![("E3304".to_string(), "10".to_string())]
+    );
+    assert_eq!(
+        archive_diagnostics("await pack(\"./src\", \"./a.tgz\", { level: -1 });"),
+        vec![("E3304".to_string(), "-1".to_string())]
+    );
+    assert_eq!(
+        archive_diagnostics("await pack(\"./src\", \"./a.tar\", { level: 1 });"),
+        vec![("E3304".to_string(), "1".to_string())]
+    );
+    assert!(archive_diagnostics("await pack(\"./src\", \"./a.zip\", { level: 0 });").is_empty());
+    assert!(archive_diagnostics("await pack(\"./src\", \"./a.tgz\", { level: 9 });").is_empty());
+}
+
+#[test]
+fn archive_entries_cross_an_await_without_importing_their_kind_enum() {
+    // `ArchiveEntry.kind` is a payload-free enum; holding the listing across
+    // the next `await` must not require importing `ArchiveEntryKind`.
+    let diagnostics = archive_source_diagnostics(
+        "import { ArchiveEntry, ArchiveError, list, pack } from \"tyrus:archive\";\nasync function inspect(): Promise<void> throws ArchiveError {\n    const entries: ArchiveEntry[] = await list(\"./a.zip\");\n    await pack(\"./src\", \"./b.zip\");\n    print(entries.length);\n}\n",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}

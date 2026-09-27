@@ -127,6 +127,50 @@ pub fn os_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn archive_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+        readonly_field("entry", Type::Optional(Box::new(Type::Str))),
+    ]
+}
+
+pub fn archive_entry_fields() -> Vec<Field> {
+    vec![
+        readonly_field("name", Type::Str),
+        readonly_field("kind", Type::Named("ArchiveEntryKind".to_string())),
+        readonly_field("size", Type::U64),
+        readonly_field("compressedSize", Type::Optional(Box::new(Type::U64))),
+    ]
+}
+
+pub fn archive_summary_fields() -> Vec<Field> {
+    vec![
+        readonly_field("entries", Type::U64),
+        readonly_field("bytes", Type::U64),
+    ]
+}
+
+pub fn pack_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("level", Type::I32),
+        optional_field("overwrite", Type::Bool),
+        optional_field("exclude", Type::Array(Box::new(Type::Str))),
+        optional_field("prefix", Type::Str),
+        optional_field("reproducible", Type::Bool),
+    ]
+}
+
+pub fn unpack_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("overwrite", Type::Bool),
+        optional_field("stripComponents", Type::U32),
+        optional_field("maxEntries", Type::U64),
+        optional_field("maxBytes", Type::U64),
+        optional_field("maxRatio", Type::U32),
+    ]
+}
+
 pub fn zip_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -733,6 +777,7 @@ pub fn native_error_extends_error(name: &str) -> bool {
     matches!(
         name,
         "AlgorithmError"
+            | "ArchiveError"
             | "EncodingError"
             | "FsError"
             | "HttpError"
@@ -1357,6 +1402,11 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("HttpError".to_string(), http_error_fields());
     interfaces.insert("StreamError".to_string(), stream_error_fields());
     interfaces.insert("OsError".to_string(), os_error_fields());
+    interfaces.insert("ArchiveError".to_string(), archive_error_fields());
+    interfaces.insert("ArchiveEntry".to_string(), archive_entry_fields());
+    interfaces.insert("ArchiveSummary".to_string(), archive_summary_fields());
+    interfaces.insert("PackOptions".to_string(), pack_options_fields());
+    interfaces.insert("UnpackOptions".to_string(), unpack_options_fields());
     interfaces.insert("SimdError".to_string(), simd_error_fields());
     interfaces.insert("EncodingError".to_string(), encoding_error_fields());
     interfaces.insert("MemoryError".to_string(), memory_error_fields());
@@ -1483,6 +1533,23 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces
 }
 
+/// Whether `name` is a payload-free enum a native module exports. Such an
+/// enum can reach a program as the field type of an imported interface even
+/// when the program never imports the enum itself.
+pub fn is_builtin_unit_enum(name: &str) -> bool {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES
+        .get_or_init(|| {
+            builtin_enums()
+                .into_iter()
+                .filter(|(_, resolved)| !resolved.is_algebraic)
+                .map(|(name, _)| name)
+                .collect()
+        })
+        .iter()
+        .any(|known| known == name)
+}
+
 pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
     [
         (
@@ -1496,6 +1563,10 @@ pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
         (
             "HttpStatus".to_string(),
             crate::module_loader::http_status_enum(),
+        ),
+        (
+            "ArchiveEntryKind".to_string(),
+            crate::archive::archive_entry_kind_enum(),
         ),
         ("OsPlatform".to_string(), crate::os::os_platform_enum()),
         ("OsArch".to_string(), crate::os::os_arch_enum()),

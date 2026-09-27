@@ -1,0 +1,14 @@
+```tyrus
+import { ArchiveEntry, ArchiveEntryKind, ArchiveError, UnpackOptions, list } from "tyrus:archive";
+
+async function inspect(): Promise<void> throws ArchiveError {
+    const entries: ArchiveEntry[] = await list("./upload.zip", {
+        maxEntries: 1_000, // reject archives with more entries; default 100000
+    });
+    const first: ArchiveEntry = entries[0];
+    print(first.name); // report.pdf
+    print(first.kind === ArchiveEntryKind.File); // true
+    print(first.size); // 20480
+    print(first.compressedSize ?? 0); // 18311
+}
+```

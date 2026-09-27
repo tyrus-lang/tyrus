@@ -1,0 +1,22 @@
+---
+title: list
+description: Lê as entradas de um arquivo sem extraí-lo.
+---
+
+# list
+
+`list` lê as entradas de um arquivo ZIP, TAR ou TAR.GZ sem gravar nada em disco. O formato é identificado pelo conteúdo, nunca pelo nome do arquivo.
+
+Use-o para inspecionar um arquivo não confiável antes de extraí-lo: entradas que o `unpack` recusaria, como links, aparecem com seu tipo, e os nomes são informados exatamente como o arquivo os guarda.
+
+<SignatureBlock>list(archive: string, options?: UnpackOptions): Promise&lt;ArchiveEntry[]&gt; throws ArchiveError</SignatureBlock>
+
+## Exemplo mínimo
+
+<!-- @include: ../../../.fragments/modules/archive/list/minimal.md -->
+
+## Todas as opções
+
+<!-- @include: ../../../.fragments/modules/archive/list/maximal.md -->
+
+`list` lê apenas `maxEntries` de [`UnpackOptions`](./types.md#unpackoptions); as demais opções se aplicam à extração. Um arquivo com mais entradas rejeita com `ERR_ARCHIVE_ENTRY_LIMIT`, e um arquivo ZIP é recusado antes de sua tabela de entradas ser lida.

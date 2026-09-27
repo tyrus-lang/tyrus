@@ -389,6 +389,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Console I/O**, `print`, `printError`, `printWarn`, `printRaw`, `console.log`, `console.error`, `console.warn` share the same codegen emission path: a string-literal argument is written straight to a static buffer at compile time (no runtime string concatenation), and every argument is printed through direct `printf`/`dprintf` calls
 - **HTTP routing**, `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, per-identity token-bucket rate limits with optional shared `globalMax` and temporary `ban`, etc.) with native async request handling
 - **File system**, `tyrus:fs` module (`readFile`, `readFileStream`, `readFileSync`, `writeFile`, `writeFileStream`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, bounded binary streams, async variants, and cross-platform path resolution
+- **Archives**, `tyrus:archive` module (`pack`, `list`, `unpack`) creates ZIP, TAR, and TAR.GZ archives with the format taken from the lowercase destination extension, detects the format of existing archives from their content, streams data through bounded buffers on a blocking pool, and extracts safely by default: entries confined to the destination even past pre-existing links, links and special files refused, case and Unicode collisions rejected, entry, size, and compression-ratio limits enforced, and rollback of everything the call created; failures reject with `ArchiveError` (`code`, `message`, and the offending `entry`)
 - **Operating system**, `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
 - **Networking**, `tyrus:net` module: validated IP and socket addresses, system name resolution with timeouts, asynchronous TCP and UDP sockets with broadcast and TTL options, Linux ICMP `ping` and UDP/ICMP `traceroute`, and capability-gated probe errors for unavailable platforms or denied socket access
 - **Interactive prompts**, `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
@@ -1994,6 +1995,26 @@ The compiler and `tyrus-lint` share the same resolved analysis before diagnostic
 API architecture lint rules are configured through `tyrus-lint.json`. Implemented API rules include `route-no-business-logic`, `controller-no-try-catch`, `service-no-reply`, `repository-no-http-error`, `no-layer-skip`, `no-upward-imports`, `api-no-verb-in-path`, `api-prefer-resource-nouns`, `api-prefer-plural-resources`, and `http-no-raw-status-code`. Database-specific repository rules are intentionally deferred until the native database API is defined.
 
 OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP phase. They remain separate roadmap items so the public HTTP contract can stabilize first.
+
+### Archives (`tyrus:archive`)
+
+`pack(source, destination, options?)` writes a file or directory as `.zip`, `.tar`, `.tar.gz`, or `.tgz`; the lowercase extension decides the format and any other extension rejects with `ERR_ARCHIVE_UNSUPPORTED_EXTENSION` (a literal destination is already reported by the compiler as `E3303`, and a literal `level` the format cannot use as `E3304`). `list(archive, options?)` reads entries without extracting them, and `unpack(archive, destination, options?)` extracts them. Both identify ZIP, TAR, and TAR.GZ from the content, never from the file name.
+
+```typescript
+import { ArchiveError, ArchiveSummary, PackOptions, UnpackOptions, pack, unpack } from "tyrus:archive";
+
+async function release(): Promise<void> {
+    try {
+        const packed: ArchiveSummary = await pack("./release", "./release.tar.gz", { exclude: ["**/*.map"] });
+        print(packed.entries); // 42
+        await unpack("./release.tar.gz", "./preview", { stripComponents: 0 });
+    } catch (error: ArchiveError) {
+        printError(error.code, error.entry ?? ""); // ERR_ARCHIVE_DESTINATION_EXISTS
+    }
+}
+```
+
+`PackOptions` accepts `level` (`0` to `9`, default `6`), `overwrite`, `exclude` globs, a `prefix` directory, and `reproducible` output with fixed timestamps and normalized permissions. `UnpackOptions` accepts `overwrite`, `stripComponents`, and the limits `maxEntries` (default 100,000), `maxBytes` (default 4 GiB), and `maxRatio` (default 200); limits can be raised but not disabled. Extraction validates every entry name, never writes through a link, refuses links, special files, encrypted entries, and colliding names, verifies checksums, keeps only the owner execute bit, and on failure removes what the call created. `ArchiveError` carries a stable `code`, a readable `message`, and `entry`, the offending entry or source path when there is one.
 
 ### Cryptography (`tyrus:crypto`)
 

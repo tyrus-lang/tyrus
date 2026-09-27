@@ -151,6 +151,8 @@ fn exact_codegen_interface_match(expected_fields: &[Field], actual_fields: &[Fie
 
 #[path = "algorithm_calls/algorithm_calls.rs"]
 mod algorithm_calls;
+#[path = "archive_calls/archive_calls.rs"]
+mod archive_calls;
 #[path = "async_values/async_values.rs"]
 mod async_values;
 #[path = "closures/closures.rs"]

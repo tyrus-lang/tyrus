@@ -1,6 +1,9 @@
 use super::*;
 use crate::backend::InitializationOptions;
 
+#[path = "archive_fixes/archive_fixes.rs"]
+mod archive_fixes;
+
 #[tower_lsp::async_trait]
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
@@ -1088,6 +1091,19 @@ pub(super) fn quick_fixes_for_diagnostics(
         }
         if diagnostic_code_is(diagnostic, "E3298") {
             push_function_type_throws_code_action(&mut actions, uri, source, diagnostic);
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E3303") {
+            archive_fixes::push_archive_extension_code_action(
+                &mut actions,
+                uri,
+                source,
+                diagnostic,
+            );
+            continue;
+        }
+        if diagnostic_code_is(diagnostic, "E3304") {
+            archive_fixes::push_remove_tar_level_code_action(&mut actions, uri, source, diagnostic);
             continue;
         }
         if diagnostic_code_is(diagnostic, "E3031") {

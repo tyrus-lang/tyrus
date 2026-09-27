@@ -222,6 +222,7 @@ describe("POST /api/playground/compile", () => {
     // absent because no such module exists, process information lives in the
     // ambient `process` namespace and is reported unavailable at run time.
     const modules = [
+      "tyrus:archive",
       "tyrus:cli",
       "tyrus:crypto",
       "tyrus:fs",

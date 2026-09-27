@@ -42,6 +42,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[path = "abi/abi.rs"]
 mod abi;
+#[path = "archive/archive.rs"]
+mod archive;
 #[path = "arrays/arrays.rs"]
 mod arrays;
 #[path = "async_payload/async_payload.rs"]
@@ -226,6 +228,7 @@ mod union_find;
 mod validation;
 
 pub use abi::*;
+pub use archive::{tyrus_archive_list, tyrus_archive_pack, tyrus_archive_unpack};
 pub use arrays::*;
 pub use avl_tree::*;
 pub use binary_heap::*;

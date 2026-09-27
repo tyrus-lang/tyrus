@@ -600,6 +600,7 @@ pub(crate) fn native_builtins(source: &str) -> Option<&'static HashMap<String, E
 fn build_native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     match source {
         "tyrus:algorithm" => Some(crate::algorithm::algorithm_builtins()),
+        "tyrus:archive" => Some(crate::archive::archive_builtins()),
         "tyrus:fs" => Some(fs_builtins()),
         "tyrus:http" => Some(http_builtins()),
         "tyrus:stream" => Some(stream_builtins()),

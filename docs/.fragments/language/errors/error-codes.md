@@ -224,3 +224,5 @@
 | `E3300` | Protected export outside its folder | Modules |
 | `E3301` | `protect` combined with a default export | Parse |
 | `E3302` | `protect` applied to a re-export | Parse |
+| `E3303` | Unsupported archive extension | Validation |
+| `E3304` | Invalid archive compression level | Validation |

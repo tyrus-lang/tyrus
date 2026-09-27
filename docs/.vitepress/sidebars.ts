@@ -634,6 +634,17 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:archive',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/archive/') },
+            { text: 'pack', link: withLocale('/modules/archive/pack') },
+            { text: 'list', link: withLocale('/modules/archive/list') },
+            { text: 'unpack', link: withLocale('/modules/archive/unpack') },
+            { text: 'Types', link: withLocale('/modules/archive/types') }
+          ]
+        },
+        {
           text: 'tyrus:os',
           collapsed: true,
           items: [

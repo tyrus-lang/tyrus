@@ -1088,6 +1088,30 @@ fn glob_pattern_match(pattern: &str, name: &str) -> bool {
     pattern == name
 }
 
+/// Matches a `/`-separated relative path against a glob with the same segment
+/// rules `glob` walks the file system with: `**` spans any number of
+/// directories and every other segment is matched by `glob_pattern_match`.
+pub(crate) fn glob_path_match(pattern: &str, path: &str) -> bool {
+    let (_, pattern_segments) = glob_pattern_segments(pattern);
+    let path_segments: Vec<&str> = path
+        .split('/')
+        .filter(|segment| !segment.is_empty() && *segment != ".")
+        .collect();
+    glob_segments_match(&pattern_segments, &path_segments)
+}
+
+fn glob_segments_match(pattern: &[&str], path: &[&str]) -> bool {
+    match pattern.split_first() {
+        None => path.is_empty(),
+        Some((&"**", rest)) => {
+            (0..=path.len()).any(|skipped| glob_segments_match(rest, &path[skipped..]))
+        }
+        Some((segment, rest)) => path.split_first().is_some_and(|(name, remaining)| {
+            glob_pattern_match(segment, name) && glob_segments_match(rest, remaining)
+        }),
+    }
+}
+
 fn glob_to_regex(pattern: &str) -> Result<regex::Regex, regex::Error> {
     let mut regex_str = String::from("^");
     for ch in pattern.chars() {
@@ -1708,5 +1732,22 @@ mod stream_tests {
             .expect_err("closing /dev/full must preserve the failed write or flush");
         assert_eq!(error.code, "ERR_STREAM_DESTINATION_FAILED");
         unsafe { crate::stream::tyrus_writable_stream_free(destination) };
+    }
+}
+
+#[cfg(test)]
+mod glob_path_tests {
+    use super::glob_path_match;
+
+    #[test]
+    fn double_star_spans_any_number_of_directories() {
+        assert!(glob_path_match("**/*.map", "app.js.map"));
+        assert!(glob_path_match("**/*.map", "dist/js/app.js.map"));
+        assert!(!glob_path_match("**/*.map", "dist/js/app.js"));
+        assert!(glob_path_match("node_modules", "node_modules"));
+        assert!(!glob_path_match("node_modules", "a/node_modules"));
+        assert!(glob_path_match("**/node_modules", "a/node_modules"));
+        assert!(glob_path_match("src/*.ts", "src/main.ts"));
+        assert!(!glob_path_match("src/*.ts", "src/nested/main.ts"));
     }
 }

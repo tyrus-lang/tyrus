@@ -3460,3 +3460,26 @@ fn accepts_catching_the_rejection_of_an_awaited_call() {
         "#,
     );
 }
+
+#[test]
+fn accepts_an_array_of_objects_with_a_unit_enum_field_across_an_await() {
+    // A payload-free enum is an integer tag, as copyable as the integer the
+    // code generator stores it as; the frame check once refused every
+    // interface that held one, so a list of such records could not outlive
+    // the next `await`.
+    assert_well_typed(
+        r#"
+            enum Color { Red, Green }
+            interface Paint {
+                name: string;
+                color: Color;
+            }
+            const later = async (): Promise<void> => {};
+            const run = async (): Promise<void> => {
+                const paints: Paint[] = [{ name: "leaf", color: Color.Green }];
+                await later();
+                console.log(paints[0].color === Color.Green);
+            };
+        "#,
+    );
+}
