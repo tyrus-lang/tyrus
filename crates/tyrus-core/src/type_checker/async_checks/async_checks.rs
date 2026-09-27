@@ -376,6 +376,20 @@ impl TypeChecker {
                 && !mutable_owned_object
                 && !owned_value
             {
+                if let Some((type_name, module)) = self.unimported_native_element(&ty) {
+                    self.error_at_with_subject(
+                        "E0412",
+                        format!("cannot find type `{type_name}` in this scope"),
+                        statement.span,
+                        name.clone(),
+                    );
+                    if let Some(last) = self.diagnostics.last_mut() {
+                        last.help = vec![format!(
+                            "`{name}` has type `{ty}`, and `{type_name}` is exported by `{module}`; add `import {{ {type_name} }} from \"{module}\";`"
+                        )];
+                    }
+                    continue;
+                }
                 let local_kind = if matches!(ty, Type::Object(_))
                     || matches!(&ty, Type::Named(type_name) if self.interfaces.contains_key(type_name))
                 {
@@ -1226,6 +1240,16 @@ impl TypeChecker {
                 field_type.is_copy() || self.async_owned_value_supported(&field_type)
             })
         })
+    }
+
+    /// An unimported native interface has no field list here, so the frame
+    /// check cannot tell whether it is storable and would blame the frame;
+    /// the missing import is the real cause, arrays and optionals included.
+    fn unimported_native_element(&self, ty: &Type) -> Option<(String, &'static str)> {
+        match ty {
+            Type::Array(inner) | Type::Optional(inner) => self.unimported_native_element(inner),
+            other => self.unimported_native_interface(other),
+        }
     }
 
     pub(super) fn async_owned_value_supported(&mut self, ty: &Type) -> bool {

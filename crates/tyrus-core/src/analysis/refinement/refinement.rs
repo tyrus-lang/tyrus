@@ -27,6 +27,25 @@ pub(crate) struct DiagnosticInputs<'a> {
 
 /// Turns one type checker diagnostic into the published one, narrowing the
 /// range and adding related labels and help per diagnostic code.
+/// The declaration of `name` inside `node`, so a local is found in the
+/// statement that declares it, not wherever the same name first appears in
+/// the file.
+fn declaration_within(
+    name: &str,
+    node: Option<&std::ops::Range<usize>>,
+    symbols: &[Symbol],
+) -> Option<std::ops::Range<usize>> {
+    symbols
+        .iter()
+        .find(|symbol| {
+            symbol.name == name
+                && node.is_none_or(|node| {
+                    symbol.declaration.start >= node.start && symbol.declaration.end <= node.end
+                })
+        })
+        .map(|symbol| symbol.declaration.clone())
+}
+
 #[allow(clippy::too_many_lines)]
 pub(crate) fn push_refined_diagnostic(
     diagnostic: crate::type_checker::CheckDiagnostic,
@@ -316,19 +335,16 @@ pub(crate) fn push_refined_diagnostic(
                 .to_string(),
         );
     }
+    if diagnostic.code == "E0412" {
+        if let (Some(name), Some(node)) = (diagnostic.subject.as_deref(), node.as_ref()) {
+            if let Some(declaration) = declaration_within(name, Some(node), symbols) {
+                range = declaration;
+            }
+        }
+    }
     if diagnostic.code == "E3088" {
         if let Some(name) = diagnostic.subject.as_deref() {
-            let declaration = symbols
-                .iter()
-                .find(|symbol| {
-                    symbol.name == name
-                        && node.as_ref().is_none_or(|node| {
-                            symbol.declaration.start >= node.start
-                                && symbol.declaration.end <= node.end
-                        })
-                })
-                .map(|symbol| symbol.declaration.clone());
-            if let Some(declaration) = declaration {
+            if let Some(declaration) = declaration_within(name, node.as_ref(), symbols) {
                 range = declaration;
             }
             if let Some(await_range) = locate_token_after(Token::Await, tokens, range.end) {

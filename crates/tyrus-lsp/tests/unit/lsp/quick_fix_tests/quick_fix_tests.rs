@@ -1347,3 +1347,53 @@ pub(super) fn an_unimported_native_options_interface_offers_its_import() {
         "expected an import of `PackOptions`: {actions:#?}"
     );
 }
+
+#[test]
+pub(super) fn an_async_local_of_an_unimported_native_interface_offers_its_import() {
+    let source = "import { ArchiveError, list, pack } from \"tyrus:archive\";\n\nasync function inspect(): Promise<void> throws ArchiveError {\n    const entries = await list(\"./a.zip\");\n    await pack(\"./src\", \"./b.zip\");\n    print(entries.length);\n}\n\nconst main = (): void => {};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis = analyze_with_archive_exports(source, &["list", "pack", "ArchiveError"]);
+    let codes: Vec<&str> = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code.starts_with('E'))
+        .map(|diagnostic| diagnostic.code.as_str())
+        .collect();
+    assert_eq!(codes, ["E0412"], "{:#?}", analysis.diagnostics);
+    let diagnostic = &analysis.diagnostics[0];
+    assert_eq!(
+        diagnostic.message,
+        "cannot find type `ArchiveEntry` in this scope"
+    );
+    assert_eq!(
+        diagnostic.help,
+        vec!["`entries` has type `ArchiveEntry[]`, and `ArchiveEntry` is exported by `tyrus:archive`; add `import { ArchiveEntry } from \"tyrus:archive\";`".to_string()]
+    );
+    let diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(start, source.find("entries = ").unwrap());
+    assert_eq!(&source[start..end], "entries");
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        std::slice::from_ref(&diagnostic),
+    );
+    let edits: Vec<String> = actions
+        .iter()
+        .filter_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => action.edit.as_ref(),
+            CodeActionOrCommand::Command(_) => None,
+        })
+        .filter_map(|edit| edit.changes.as_ref())
+        .filter_map(|changes| changes.get(&uri))
+        .flat_map(|edits| edits.iter().map(|edit| edit.new_text.clone()))
+        .collect();
+    assert!(
+        edits.iter().any(|text| text.contains("ArchiveEntry")),
+        "expected an import of `ArchiveEntry`: {actions:#?}"
+    );
+}

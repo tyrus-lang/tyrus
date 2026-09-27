@@ -13,9 +13,9 @@ Returns disk usage information for the filesystem containing the given path.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `total` | `u64` | Total disk space in bytes. |
-| `used` | `u64` | Used disk space in bytes. |
-| `free` | `u64` | Free disk space in bytes. |
+| `total` | `u64` | Espacio total del disco en bytes. |
+| `used` | `u64` | Espacio usado del disco en bytes. |
+| `free` | `u64` | Bytes que este proceso todavía puede escribir. El espacio reservado al superusuario no se incluye, así que `used + free` puede ser menor que `total`. |
 
 ## Example
 

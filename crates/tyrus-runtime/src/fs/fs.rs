@@ -793,13 +793,26 @@ pub unsafe extern "C" fn tyrus_fs_disk_usage(path: TyrusString, out: *mut FsDisk
 
     #[cfg(unix)]
     {
-        let c_path = CString::new(canonical.to_string_lossy().as_ref()).unwrap();
-        let mut stat_buf: libc::statfs = std::mem::zeroed();
-        if libc::statfs(c_path.as_ptr(), &mut stat_buf) == 0 {
+        let Ok(c_path) = CString::new(canonical.to_string_lossy().as_ref()) else {
+            set_fs_error(c"ERR_FS_INVALID_PATH", c"path must not contain NUL bytes");
+            return;
+        };
+        let mut stat_buf: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(c_path.as_ptr(), &mut stat_buf) == 0 {
+            // `free` is `f_bavail`, what this process can still write; the
+            // blocks only root may use are neither free nor used, so
+            // `used + free` can be less than `total`, as in `df`.
+            #[allow(clippy::useless_conversion)]
+            let (fragment, blocks, unused, available) = (
+                u64::from(stat_buf.f_frsize),
+                u64::from(stat_buf.f_blocks),
+                u64::from(stat_buf.f_bfree),
+                u64::from(stat_buf.f_bavail),
+            );
             unsafe {
-                (*out).total = (stat_buf.f_blocks as u64) * (stat_buf.f_bsize as u64);
-                (*out).free = (stat_buf.f_bfree as u64) * (stat_buf.f_bsize as u64);
-                (*out).used = (*out).total - (*out).free;
+                (*out).total = blocks.saturating_mul(fragment);
+                (*out).free = available.saturating_mul(fragment);
+                (*out).used = blocks.saturating_sub(unused).saturating_mul(fragment);
             }
         } else {
             set_fs_error(c"ERR_FS_DISK_USAGE_FAILED", c"failed to read disk usage");
@@ -1749,5 +1762,50 @@ mod glob_path_tests {
         assert!(glob_path_match("**/node_modules", "a/node_modules"));
         assert!(glob_path_match("src/*.ts", "src/main.ts"));
         assert!(!glob_path_match("src/*.ts", "src/nested/main.ts"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod disk_usage_tests {
+    use super::*;
+
+    fn usage(path: &str) -> (FsDiskUsage, Option<String>) {
+        let mut out = FsDiskUsage {
+            total: 0,
+            used: 0,
+            free: 0,
+        };
+        unsafe { tyrus_fs_disk_usage(TyrusString::lend(path).unwrap(), &mut out) };
+        let code = LAST_FS_ERROR.with(|slot| slot.take()).map(|(code, _)| {
+            code.to_str()
+                .expect("a static error literal is UTF-8")
+                .to_owned()
+        });
+        (out, code)
+    }
+
+    #[test]
+    fn free_is_what_an_unprivileged_process_can_still_write() {
+        let directory = std::env::temp_dir();
+        let path = directory.to_string_lossy().into_owned();
+        let (out, code) = usage(&path);
+        assert_eq!(code, None);
+        assert!(out.total > 0);
+        assert!(out.used.saturating_add(out.free) <= out.total);
+
+        let c_path = CString::new(path).unwrap();
+        let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+        assert_eq!(unsafe { libc::statvfs(c_path.as_ptr(), &mut stats) }, 0);
+        #[allow(clippy::useless_conversion)]
+        let available = u64::from(stats.f_bavail) * u64::from(stats.f_frsize);
+        // Other processes write to the same file system between the two
+        // calls; a few MiB of drift is noise, reserved blocks are not.
+        assert!(out.free.abs_diff(available) < 64 * 1024 * 1024);
+    }
+
+    #[test]
+    fn a_path_with_a_nul_byte_is_an_error_not_a_panic() {
+        let (_, code) = usage("/tmp/a\0b/c");
+        assert_eq!(code.as_deref(), Some("ERR_FS_INVALID_PATH"));
     }
 }

@@ -15,7 +15,7 @@ Returns disk usage information for the filesystem containing the given path.
 |-------|------|-------------|
 | `total` | `u64` | Total disk space in bytes. |
 | `used` | `u64` | Used disk space in bytes. |
-| `free` | `u64` | Free disk space in bytes. |
+| `free` | `u64` | Bytes this process can still write. Space reserved for the superuser is not included, so `used + free` can be less than `total`. |
 
 ## Example
 
