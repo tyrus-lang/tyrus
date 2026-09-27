@@ -27,8 +27,46 @@ pub struct SqlToken {
 pub struct SqlProjection {
     pub name: String,
     pub alias: Option<String>,
+    pub aggregate: Option<SqlAggregate>,
     pub span: Range<usize>,
     pub alias_span: Option<Range<usize>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SqlAggregate {
+    Count,
+    Sum,
+    Avg,
+    Min,
+    Max,
+}
+
+impl SqlAggregate {
+    fn from_keyword(value: &str) -> Option<Self> {
+        if value.eq_ignore_ascii_case("COUNT") {
+            Some(Self::Count)
+        } else if value.eq_ignore_ascii_case("SUM") {
+            Some(Self::Sum)
+        } else if value.eq_ignore_ascii_case("AVG") {
+            Some(Self::Avg)
+        } else if value.eq_ignore_ascii_case("MIN") {
+            Some(Self::Min)
+        } else if value.eq_ignore_ascii_case("MAX") {
+            Some(Self::Max)
+        } else {
+            None
+        }
+    }
+
+    fn keyword(self) -> &'static str {
+        match self {
+            Self::Count => "COUNT",
+            Self::Sum => "SUM",
+            Self::Avg => "AVG",
+            Self::Min => "MIN",
+            Self::Max => "MAX",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -341,8 +379,56 @@ impl SqlParser {
         }
         let mut projections = Vec::new();
         loop {
-            let (name, span) = self.parse_column_reference("expected a column name in SELECT")?;
-            let alias = if self.consume_keyword("AS") {
+            let aggregate = self
+                .peek()
+                .filter(|token| {
+                    SqlAggregate::from_keyword(&token.text).is_some()
+                        && self
+                            .tokens
+                            .get(self.cursor + 1)
+                            .is_some_and(|next| next.kind == SqlTokenKind::LeftParen)
+                })
+                .and_then(|token| {
+                    SqlAggregate::from_keyword(&token.text).map(|kind| (kind, token.span.start))
+                });
+            let (name, span, aggregate) = if let Some((kind, start)) = aggregate {
+                self.advance();
+                self.expect_kind(SqlTokenKind::LeftParen, "expected `(` after aggregate")?;
+                let (name, _) = if self.consume_kind(SqlTokenKind::Star) {
+                    if kind != SqlAggregate::Count {
+                        let end = self
+                            .tokens
+                            .get(self.cursor)
+                            .map_or(self.tokens[self.cursor - 1].span.end, |token| {
+                                token.span.end
+                            });
+                        return Err(sql_error(
+                            &format!("{} requires a column argument", kind.keyword()),
+                            start..end,
+                        ));
+                    }
+                    ("*".to_string(), start..start + 1)
+                } else {
+                    self.parse_column_reference("expected a column name in aggregate")?
+                };
+                let closing = self.expect_kind(
+                    SqlTokenKind::RightParen,
+                    "expected `)` after aggregate argument",
+                )?;
+                (name, start..closing.span.end, Some(kind))
+            } else {
+                let (name, span) =
+                    self.parse_column_reference("expected a column name in SELECT")?;
+                (name, span, None)
+            };
+            let has_as = self.consume_keyword("AS");
+            if let Some(aggregate) = aggregate.filter(|_| !has_as) {
+                return Err(sql_error(
+                    &format!("{} requires an `AS` alias", aggregate.keyword()),
+                    span.clone(),
+                ));
+            }
+            let alias = if has_as {
                 let alias_token = self.expect_word("expected a column alias after AS")?;
                 Some((alias_token.text, alias_token.span))
             } else {
@@ -354,6 +440,7 @@ impl SqlParser {
             projections.push(SqlProjection {
                 name,
                 alias,
+                aggregate,
                 span,
                 alias_span,
             });
@@ -587,6 +674,51 @@ pub struct ValidatedSqlSelect {
     pub decoder_fields: Vec<SqlDecoderField>,
 }
 
+pub fn aggregate_projection_type(
+    snapshot: &DbSchemaSnapshot,
+    query: &SqlSelect,
+    projection: &SqlProjection,
+) -> Result<Type, SqlParseError> {
+    let aggregate = projection
+        .aggregate
+        .ok_or_else(|| sql_error("projection is not an aggregate", projection.span.clone()))?;
+    if aggregate == SqlAggregate::Count && projection.name == "*" {
+        return Ok(Type::I64);
+    }
+    let tables = select_tables(snapshot, query)?;
+    let (_, column) = resolve_select_column(&tables, &projection.name, projection.span.clone())?;
+    let input = logical_type(&column.logical_type).ok_or_else(|| {
+        sql_error(
+            &format!(
+                "unsupported logical type `{}` for aggregate column `{}`",
+                column.logical_type, column.name
+            ),
+            projection.span.clone(),
+        )
+    })?;
+    let result = match aggregate {
+        SqlAggregate::Count => return Ok(Type::I64),
+        SqlAggregate::Sum if matches!(input, Type::I64 | Type::F64) => input,
+        SqlAggregate::Avg if matches!(input, Type::I64 | Type::F64) => Type::F64,
+        SqlAggregate::Min | SqlAggregate::Max
+            if matches!(input, Type::I64 | Type::F64 | Type::Str) =>
+        {
+            input
+        }
+        _ => {
+            return Err(sql_error(
+                &format!(
+                    "{} does not support column `{}` of type `{input}`",
+                    aggregate.keyword(),
+                    column.name
+                ),
+                projection.span.clone(),
+            ));
+        }
+    };
+    Ok(Type::Optional(Box::new(result)))
+}
+
 pub fn validate_select_against_snapshot(
     snapshot: &DbSchemaSnapshot,
     query: &SqlSelect,
@@ -648,6 +780,22 @@ pub fn validate_select_against_snapshot(
     }
     let mut selected: Vec<(usize, super::schema::DbColumnSchema)> = Vec::new();
     let mut selected_output_names = crate::collections::HashSet::default();
+    if query
+        .projections
+        .iter()
+        .any(|projection| projection.aggregate.is_some())
+    {
+        if let Some(column) = query
+            .projections
+            .iter()
+            .find(|projection| projection.aggregate.is_none())
+        {
+            return Err(sql_error(
+                "columns and aggregates cannot be mixed without GROUP BY",
+                column.span.clone(),
+            ));
+        }
+    }
     if query.select_all {
         for field in result_fields {
             let (table_index, column) =
@@ -672,9 +820,42 @@ pub fn validate_select_against_snapshot(
                     projection.span.clone(),
                 ));
             }
-            let (table_index, column) =
-                resolve_select_column(&tables, &projection.name, projection.span.clone())?;
-            selected.push((table_index, column.clone()));
+            if projection.aggregate.is_some() {
+                let aggregate_type = aggregate_projection_type(snapshot, query, projection)?;
+                let (base_type, nullable) = match aggregate_type {
+                    Type::Optional(inner) => (*inner, true),
+                    other => (other, false),
+                };
+                let logical_type = match base_type {
+                    Type::I64 => "i64",
+                    Type::F64 => "f64",
+                    Type::Str => "string",
+                    _ => {
+                        return Err(sql_error(
+                            "unsupported aggregate result type",
+                            projection.span.clone(),
+                        ))
+                    }
+                };
+                selected.push((
+                    0,
+                    super::schema::DbColumnSchema {
+                        name: output_name.to_string(),
+                        logical_type: logical_type.to_string(),
+                        nullable,
+                        ordinal: u32::try_from(selected.len()).map_err(|_| {
+                            sql_error(
+                                "selected column ordinal exceeds the supported range",
+                                projection.span.clone(),
+                            )
+                        })?,
+                    },
+                ));
+            } else {
+                let (table_index, column) =
+                    resolve_select_column(&tables, &projection.name, projection.span.clone())?;
+                selected.push((table_index, column.clone()));
+            }
         }
     }
     let mut decoder_fields = Vec::with_capacity(result_fields.len());
@@ -1039,6 +1220,105 @@ mod tests {
         assert_eq!(parsed.order[0].column, "name");
         assert!(parsed.order[0].descending);
         assert_eq!(&sql[parsed.table_span.clone()], "users");
+    }
+
+    #[test]
+    fn aggregate_projections_require_aliases_and_validate_result_types() {
+        let snapshot = DbSchemaSnapshot::new(
+            "./app.db".to_string(),
+            1,
+            vec![DbTableSchema {
+                name: "users".to_string(),
+                columns: vec![
+                    DbColumnSchema {
+                        name: "id".to_string(),
+                        logical_type: "i64".to_string(),
+                        nullable: false,
+                        ordinal: 0,
+                    },
+                    DbColumnSchema {
+                        name: "name".to_string(),
+                        logical_type: "string".to_string(),
+                        nullable: true,
+                        ordinal: 1,
+                    },
+                ],
+                primary_key: vec!["id".to_string()],
+                unique: Vec::new(),
+                foreign_keys: Vec::new(),
+                indexes: Vec::new(),
+            }],
+        );
+        let sql = "SELECT COUNT(*) AS total, COUNT(id) AS matching FROM users WHERE id >= ?";
+        let parsed = parse_select_sql(sql).unwrap();
+        let fields = [field("total", Type::I64), field("matching", Type::I64)];
+        let validated =
+            validate_select_against_snapshot(&snapshot, &parsed, &fields, &[Type::I64]).unwrap();
+        assert_eq!(validated.decoder_fields[0].field_name, "total");
+        assert_eq!(validated.decoder_fields[1].result_ordinal, 1);
+
+        let missing_alias = "SELECT COUNT(*) FROM users";
+        let error = parse_select_sql(missing_alias).unwrap_err();
+        assert_eq!(&missing_alias[error.span], "COUNT(*)");
+        let missing_column = "SELECT COUNT(missing) AS total FROM users";
+        let parsed = parse_select_sql(missing_column).unwrap();
+        let error =
+            validate_select_against_snapshot(&snapshot, &parsed, &fields[..1], &[]).unwrap_err();
+        assert_eq!(&missing_column[error.span], "COUNT(missing)");
+        let wrong_type = validate_select_against_snapshot(
+            &snapshot,
+            &parse_select_sql("SELECT COUNT(*) AS total FROM users").unwrap(),
+            &[field("total", Type::Str)],
+            &[],
+        )
+        .unwrap_err();
+        assert!(wrong_type.message.contains("type `i64`"));
+        let mixed = "SELECT COUNT(*) AS total, id FROM users";
+        let parsed = parse_select_sql(mixed).unwrap();
+        let error = validate_select_against_snapshot(
+            &snapshot,
+            &parsed,
+            &[field("total", Type::I64), field("id", Type::I64)],
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(&mixed[error.span], "id");
+
+        let aggregate_sql = "SELECT SUM(id) AS sum, AVG(id) AS average, MIN(name) AS firstName, MAX(id) AS maximum FROM users";
+        let parsed = parse_select_sql(aggregate_sql).unwrap();
+        let aggregate_fields = [
+            field("sum", Type::Optional(Box::new(Type::I64))),
+            field("average", Type::Optional(Box::new(Type::F64))),
+            field("firstName", Type::Optional(Box::new(Type::Str))),
+            field("maximum", Type::Optional(Box::new(Type::I64))),
+        ];
+        validate_select_against_snapshot(&snapshot, &parsed, &aggregate_fields, &[]).unwrap();
+        let wrong_nullability = validate_select_against_snapshot(
+            &snapshot,
+            &parsed,
+            &[
+                field("sum", Type::I64),
+                aggregate_fields[1].clone(),
+                aggregate_fields[2].clone(),
+                aggregate_fields[3].clone(),
+            ],
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(&aggregate_sql[wrong_nullability.span], "SUM(id)");
+        let invalid_sum = "SELECT SUM(name) AS sum FROM users";
+        let parsed = parse_select_sql(invalid_sum).unwrap();
+        let error = validate_select_against_snapshot(
+            &snapshot,
+            &parsed,
+            &[field("sum", Type::Optional(Box::new(Type::I64)))],
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(&invalid_sum[error.span], "SUM(name)");
+        let invalid_star = "SELECT SUM(*) AS sum FROM users";
+        let error = parse_select_sql(invalid_star).unwrap_err();
+        assert_eq!(&invalid_star[error.span], "SUM(*)");
     }
 
     #[test]

@@ -164,7 +164,7 @@ fn row_json(row: &DbRow) -> Result<Value, SqliteDbError> {
     let mut object = serde_json::Map::with_capacity(row.values().len());
     for (name, value) in row.columns().iter().zip(row.values()) {
         let value = match value {
-            DbValue::Null => Value::Null,
+            DbValue::Null => continue,
             DbValue::Bool(value) => Value::Bool(*value),
             DbValue::Signed(value) => Value::from(*value),
             DbValue::Unsigned(value) => Value::from(*value),
@@ -211,6 +211,15 @@ unsafe fn write_error(output: *mut DbErrorTaken, failure: SqliteDbError) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn null_database_columns_decode_as_absent_optional_fields() {
+        let row = DbRow::with_columns(
+            vec!["total".to_string(), "sum".to_string()],
+            vec![DbValue::Signed(0), DbValue::Null],
+        );
+        assert_eq!(row_json(&row).unwrap().to_string(), "{\"total\":0}");
+    }
 
     fn error_slot() -> DbErrorTaken {
         DbErrorTaken {

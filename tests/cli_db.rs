@@ -144,7 +144,7 @@ fn check_requires_a_snapshot_without_leaking_configuration_values() {
 }
 
 #[test]
-fn query_executes_parameterized_insert_and_returns_success() {
+fn query_executes_typed_crud_join_and_count() {
     let project = TestProject::new();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -173,6 +173,18 @@ interface UserRow {
 interface JoinedRow {
     label: string;
     title: string;
+}
+
+interface CountRow {
+    total: i64;
+}
+
+interface AggregateRow {
+    total: i64;
+    sum: i64?;
+    average: f64?;
+    minimum: i64?;
+    maximum: i64?;
 }
 
 const main = (): void => {
@@ -210,12 +222,28 @@ const main = (): void => {
         Err(error) => { printError(error.code); }
     }
     const firstId: i64 = 1;
+    match (db.query<CountRow>("SELECT COUNT(*) AS total FROM users WHERE id >= ?", [firstId])) {
+        Ok(rows) => { print(rows[0].total); }
+        Err(error) => { printError(error.code); }
+    }
+    match (db.query<CountRow>("SELECT COUNT(id) AS total FROM users", [])) {
+        Ok(rows) => { print(rows[0].total); }
+        Err(error) => { printError(error.code); }
+    }
+    match (db.query<AggregateRow>("SELECT COUNT(*) AS total, SUM(id) AS sum, AVG(id) AS average, MIN(id) AS minimum, MAX(id) AS maximum FROM users", [])) {
+        Ok(rows) => { print(rows[0].total); print(rows[0].sum ?? 0); print(rows[0].average ?? 0.0); print(rows[0].minimum ?? 0); print(rows[0].maximum ?? 0); }
+        Err(error) => { printError(error.code); }
+    }
     match (db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [firstId])) {
         Ok(rows) => { print(rows.length); }
         Err(error) => { printError(error.code); }
     }
     match (db.query("DELETE FROM users WHERE id = ?", [selectedId])) {
         Ok(result) => { print(result.rowsAffected); }
+        Err(error) => { printError(error.code); }
+    }
+    match (db.query<AggregateRow>("SELECT COUNT(*) AS total, SUM(id) AS sum, AVG(id) AS average, MIN(id) AS minimum, MAX(id) AS maximum FROM users WHERE id = ?", [selectedId])) {
+        Ok(rows) => { print(rows[0].total); print(rows[0].sum ?? 0); }
         Err(error) => { printError(error.code); }
     }
 };
@@ -231,7 +259,7 @@ const main = (): void => {
     );
     assert!(
         String::from_utf8_lossy(&output.stdout)
-            .ends_with("1\n2\nGrace\n1\nGrace\nWriter\nGrace\nWriter\n1\nGrace'); DELETE FROM users; --\n1\n1\n"),
+            .ends_with("1\n2\nGrace\n1\nGrace\nWriter\nGrace\nWriter\n1\nGrace'); DELETE FROM users; --\n2\n2\n2\n3\n1.5\n1\n2\n1\n1\n0\n0\n"),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)

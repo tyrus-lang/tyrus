@@ -3,9 +3,9 @@ use std::path::Path;
 
 use tyrus_core::ast::{Field, Type};
 use tyrus_core::db::{
-    parse_exec_sql, parse_select_sql, tokenize_sql, validate_exec_against_snapshot,
-    validate_select_against_snapshot, DbColumnSchema, DbSchemaCache, DbSchemaSnapshot,
-    SqlTokenKind,
+    aggregate_projection_type, parse_exec_sql, parse_select_sql, tokenize_sql,
+    validate_exec_against_snapshot, validate_select_against_snapshot, DbColumnSchema,
+    DbSchemaCache, DbSchemaSnapshot, SqlTokenKind,
 };
 use tyrus_core::project;
 use tyrus_core::span::Span;
@@ -112,7 +112,7 @@ fn select_result_fields(
                     .2
                     .columns
                     .iter()
-                    .map(|column| (column, column.name.as_str()))
+                    .map(|column| (Some(column), None, column.name.to_string()))
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>()
@@ -121,20 +121,40 @@ fn select_result_fields(
             .projections
             .iter()
             .map(|projection| {
+                if projection.aggregate.is_some() {
+                    let ty = aggregate_projection_type(snapshot, query, projection)
+                        .map_err(|error| error.message)?;
+                    return Ok((
+                        None,
+                        Some(ty),
+                        projection_output_name(projection).to_string(),
+                    ));
+                }
                 let (_, column) = resolve_select_column(snapshot, query, &projection.name)?;
-                Ok((column, projection_output_name(projection)))
+                Ok((
+                    Some(column),
+                    None,
+                    projection_output_name(projection).to_string(),
+                ))
             })
             .collect::<Result<Vec<_>, String>>()?
     };
     selected
         .into_iter()
-        .map(|(column, output_name)| {
-            let mut ty = column_type(column)?;
-            if column.nullable {
-                ty = Type::Optional(Box::new(ty));
-            }
+        .map(|(column, aggregate_type, output_name)| {
+            let ty = if let Some(ty) = aggregate_type {
+                ty
+            } else if let Some(column) = column {
+                let mut ty = column_type(column)?;
+                if column.nullable {
+                    ty = Type::Optional(Box::new(ty));
+                }
+                ty
+            } else {
+                return Err("aggregate projection has no result type".to_string());
+            };
             Ok(Field {
-                name: output_name.to_string(),
+                name: output_name,
                 ty,
                 readonly: false,
                 optional: false,

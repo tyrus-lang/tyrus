@@ -11,6 +11,8 @@ description: Executa consultas tipadas e mutações SQLite parametrizadas.
 
 `db.query<T>` executa um `SELECT` validado e decodifica cada linha retornada na interface `T`, que deve ser citada explicitamente. Uma consulta sem linhas correspondentes retorna um array vazio. Para `INSERT`, `UPDATE` e `DELETE`, chame `db.query` sem argumento de tipo; o retorno é `ExecResult`, com a quantidade de linhas afetadas e o ID da última inserção.
 
+`COUNT(*)` e `COUNT(column)` retornam `i64`. `SUM(column)` aceita `i64` ou `f64` e retorna o tipo opcional correspondente. `AVG(column)` aceita `i64` ou `f64` e retorna `f64?`. `MIN(column)` e `MAX(column)` aceitam `i64`, `f64` ou `string` e retornam o tipo opcional correspondente. Toda agregação exige alias explícito com `AS`, como em `COUNT(*) AS total`. Múltiplas projeções de agregação são aceitas, mas agregações e colunas comuns não podem ser misturadas porque `GROUP BY` ainda não é aceito. Exceto `COUNT`, uma agregação retorna um opcional vazio quando nenhum valor corresponde à consulta.
+
 ```tyrus
 import { db } from "tyrus:db";
 

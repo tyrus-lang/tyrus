@@ -11,6 +11,8 @@ description: Execute typed SQLite queries and parameterized mutations.
 
 `db.query<T>` executes a validated `SELECT` and decodes each returned row into the explicitly named interface `T`. A query with no matching rows returns an empty array. For `INSERT`, `UPDATE`, and `DELETE`, call `db.query` without a type argument; it returns `ExecResult` with the affected-row count and last inserted row ID.
 
+`COUNT(*)` and `COUNT(column)` return `i64`. `SUM(column)` accepts `i64` or `f64` and returns the corresponding optional type. `AVG(column)` accepts `i64` or `f64` and returns `f64?`. `MIN(column)` and `MAX(column)` accept `i64`, `f64`, or `string` and return the corresponding optional type. Every aggregate requires an explicit `AS` alias, such as `COUNT(*) AS total`. Multiple aggregate projections are supported, but aggregates and plain columns cannot be mixed because `GROUP BY` is not supported yet. Except for `COUNT`, an aggregate returns an empty optional when no values match.
+
 ```tyrus
 import { db } from "tyrus:db";
 
