@@ -2,9 +2,9 @@ use super::*;
 
 impl<'ctx> Codegen<'ctx> {
     /// `pack`, `list` and `unpack` all take their paths first and an optional
-    /// options interface last, and all return a `Promise` the runtime settles
-    /// from its blocking pool. Failures reject that promise; nothing here
-    /// guards a synchronous error slot.
+    /// options interface last, and all return a `Promise` the runtime fulfils
+    /// from its blocking pool with a `Result<T, ArchiveError>`. Failures are
+    /// `Err` values, so nothing here guards a synchronous error slot.
     pub(super) fn emit_archive_fn_call(
         &mut self,
         callee: &str,

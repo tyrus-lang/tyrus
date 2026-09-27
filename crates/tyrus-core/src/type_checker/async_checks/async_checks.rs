@@ -376,6 +376,14 @@ impl TypeChecker {
                 && !mutable_owned_object
                 && !owned_value
             {
+                // A hidden local only carries an awaited value to the next
+                // statement; code generation knows the layout of every native
+                // interface, so it needs no import of its own.
+                if crate::await_hoist::is_hoisted_await_name(name)
+                    && self.unimported_native_element(&ty).is_some()
+                {
+                    continue;
+                }
                 if let Some((type_name, module)) = self.unimported_native_element(&ty) {
                     self.error_at_with_subject(
                         "E0412",
@@ -844,7 +852,8 @@ impl TypeChecker {
         // Mirrors the one gap in the code generator's frame storage: an array
         // whose elements are neither Copy nor strings (an array of interfaces,
         // say) is adopted only from a literal, a repetition or a call to a
-        // module-level function of the program. Strings, Copy arrays, string
+        // module-level function of the program, or cloned from a value read out
+        // of other storage (`tyrus_core::ast::is_borrowed_place`). Strings, Copy arrays, string
         // arrays and every other shape have storage of their own, whatever
         // produced them. A native call, a method call or a local closure
         // producing such an array used to pass here and fail in code
@@ -859,6 +868,9 @@ impl TypeChecker {
         };
         let element = self.resolve_type_annotation(element);
         if element.is_copy() || matches!(element, Type::Str) || self.is_unit_enum(&element) {
+            return true;
+        }
+        if crate::ast::is_borrowed_place(expression) {
             return true;
         }
         match expression.kind() {
@@ -1260,10 +1272,14 @@ impl TypeChecker {
 
     /// An unimported native interface has no field list here, so the frame
     /// check cannot tell whether it is storable and would blame the frame;
-    /// the missing import is the real cause, arrays and optionals included.
+    /// the missing import is the real cause, arrays, optionals and both sides
+    /// of a `Result` included.
     fn unimported_native_element(&self, ty: &Type) -> Option<(String, &'static str)> {
         match ty {
             Type::Array(inner) | Type::Optional(inner) => self.unimported_native_element(inner),
+            Type::Result { success, error } => self
+                .unimported_native_element(success)
+                .or_else(|| self.unimported_native_element(error)),
             other => self.unimported_native_interface(other),
         }
     }
@@ -1315,7 +1331,9 @@ impl TypeChecker {
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
             Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
             Type::Result { success, error } => {
-                (success.is_copy() || self.async_owned_value_supported(success))
+                (matches!(success.as_ref(), Type::Void)
+                    || success.is_copy()
+                    || self.async_owned_value_supported(success))
                     && (error.is_copy() || self.async_owned_value_supported(error))
             }
             Type::Union(variants) => variants

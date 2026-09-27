@@ -9,7 +9,7 @@ description: Read the entries of an archive without extracting it.
 
 Use it to inspect an untrusted archive before extracting it: entries that `unpack` would refuse, such as links, are listed with their kind, and names are reported exactly as the archive stores them.
 
-<SignatureBlock>list(archive: string, options?: UnpackOptions): Promise&lt;ArchiveEntry[]&gt; throws ArchiveError</SignatureBlock>
+<SignatureBlock>list(archive: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveEntry[], ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Minimal example
 
@@ -19,4 +19,4 @@ Use it to inspect an untrusted archive before extracting it: entries that `unpac
 
 <!-- @include: ../../.fragments/modules/archive/list/maximal.md -->
 
-`list` reads only `maxEntries` and `timeoutMs` from [`UnpackOptions`](./types.md#unpackoptions); the other options apply to extraction. An archive with more entries rejects with `ERR_ARCHIVE_ENTRY_LIMIT`, and a ZIP archive is rejected before its entry table is read.
+`list` reads only `maxEntries` and `timeoutMs` from [`UnpackOptions`](./types.md#unpackoptions); the other options apply to extraction. An archive with more entries fails with `ERR_ARCHIVE_ENTRY_LIMIT`, and a ZIP archive fails before its entry table is read.

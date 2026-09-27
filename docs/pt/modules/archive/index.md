@@ -17,9 +17,9 @@ A extração é segura por padrão: nenhuma entrada pode ser gravada fora do dir
 
 | Item | Assinatura | Finalidade |
 |------|-----------|---------|
-| [`pack`](./pack.md) | `(source: string, destination: string, options?: PackOptions) => Promise<ArchiveSummary> throws ArchiveError` | Cria um arquivo a partir de um arquivo ou diretório. |
-| [`list`](./list.md) | `(archive: string, options?: UnpackOptions) => Promise<ArchiveEntry[]> throws ArchiveError` | Lê as entradas de um arquivo sem extraí-lo. |
-| [`unpack`](./unpack.md) | `(archive: string, destination: string, options?: UnpackOptions) => Promise<ArchiveSummary> throws ArchiveError` | Extrai um arquivo para um diretório. |
+| [`pack`](./pack.md) | `(source: string, destination: string, options?: PackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>` | Cria um arquivo a partir de um arquivo ou diretório. |
+| [`list`](./list.md) | `(archive: string, options?: UnpackOptions) => Promise<Result<ArchiveEntry[], ArchiveError>>` | Lê as entradas de um arquivo sem extraí-lo. |
+| [`unpack`](./unpack.md) | `(archive: string, destination: string, options?: UnpackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>` | Extrai um arquivo para um diretório. |
 
 ## Formatos
 
@@ -33,7 +33,7 @@ A extração é segura por padrão: nenhuma entrada pode ser gravada fora do dir
 
 ## Códigos de erro
 
-Toda falha rejeita com um [`ArchiveError`](./types.md#archiveerror). Seu `code` é estável, seu `message` é legível e seu `entry` nomeia a entrada do arquivo que causou a falha, quando houver uma.
+Toda função resolve com um `Result` e nunca rejeita: o sucesso é `Ok` com o valor, e uma falha é `Err` com um [`ArchiveError`](./types.md#archiveerror). Seu `code` é estável, seu `message` é legível e seu `entry` nomeia a entrada do arquivo que causou a falha, quando houver uma. Dentro de uma função que retorna um `Result` com o mesmo erro, `await pack(...)?` entrega o valor ou retorna o erro.
 
 | Código | Significado |
 |------|---------|

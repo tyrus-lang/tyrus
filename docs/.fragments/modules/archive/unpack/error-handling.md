@@ -1,12 +1,13 @@
 ```tyrus
-import { ArchiveError, unpack } from "tyrus:archive";
+import { ArchiveError, ArchiveSummary, unpack } from "tyrus:archive";
 
 async function extractUpload(): Promise<void> {
-    try {
-        await unpack("./untrusted.zip", "./workspace/upload");
-    } catch (error: ArchiveError) {
-        printError(error.code); // ERR_ARCHIVE_PATH_ESCAPE
-        printError(error.entry ?? ""); // ../../.bashrc
+    match (await unpack("./untrusted.zip", "./workspace/upload")) {
+        Ok(summary) => { print(summary.entries); }
+        Err(error) => {
+            printError(error.code); // ERR_ARCHIVE_PATH_ESCAPE
+            printError(error.entry ?? ""); // ../../.bashrc
+        }
     }
 }
 ```

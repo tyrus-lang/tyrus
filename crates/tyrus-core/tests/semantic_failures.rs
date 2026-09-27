@@ -2726,7 +2726,7 @@ fn archive_source_diagnostics(source: &str) -> Vec<(String, String)> {
     let mut types = tyrus_core::collections::HashMap::default();
     let mut interfaces = tyrus_core::collections::HashMap::default();
     let mut targets = tyrus_core::collections::HashMap::default();
-    let mut throws = tyrus_core::collections::HashMap::default();
+    let throws = tyrus_core::collections::HashMap::default();
     for name in [
         "pack",
         "list",
@@ -2745,12 +2745,6 @@ fn archive_source_diagnostics(source: &str) -> Vec<(String, String)> {
         {
             targets.insert(name.to_string(), target);
         }
-    }
-    for function in ["pack", "list"] {
-        throws.insert(
-            function.to_string(),
-            vec![tyrus_core::ast::Type::Named("ArchiveError".to_string())],
-        );
     }
     let analysis = tyrus_core::analysis::analyze_with_context(
         source,
@@ -2819,14 +2813,14 @@ fn archive_entries_cross_an_await_without_importing_their_kind_enum() {
     // `ArchiveEntry.kind` is a payload-free enum; holding the listing across
     // the next `await` must not require importing `ArchiveEntryKind`.
     let diagnostics = archive_source_diagnostics(
-        "import { ArchiveEntry, ArchiveError, list, pack } from \"tyrus:archive\";\nasync function inspect(): Promise<void> throws ArchiveError {\n    const entries: ArchiveEntry[] = await list(\"./a.zip\");\n    await pack(\"./src\", \"./b.zip\");\n    print(entries.length);\n}\n",
+        "import { ArchiveEntry, ArchiveError, ArchiveSummary, list, pack } from \"tyrus:archive\";\nasync function inspect(): Promise<Result<void, ArchiveError>> {\n    const entries: ArchiveEntry[] = await list(\"./a.zip\")?;\n    await pack(\"./src\", \"./b.zip\")?;\n    print(entries.length);\n    return Ok();\n}\n",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]
 fn an_unimported_native_options_interface_names_the_missing_import_at_the_argument() {
-    let source = "import { ArchiveError, list } from \"tyrus:archive\";\nasync function inspect(): Promise<void> throws ArchiveError {\n    await list(\"./a.zip\", { maxEntries: 10 });\n}\n";
+    let source = "import { ArchiveError, list } from \"tyrus:archive\";\nasync function inspect(): Promise<Result<void, ArchiveError>> {\n    await list(\"./a.zip\", { maxEntries: 10 })?;\n    return Ok();\n}\n";
     let mut types = tyrus_core::collections::HashMap::default();
     let mut interfaces = tyrus_core::collections::HashMap::default();
     let mut targets = tyrus_core::collections::HashMap::default();
@@ -2842,11 +2836,7 @@ fn an_unimported_native_options_interface_names_the_missing_import_at_the_argume
             targets.insert(name.to_string(), target);
         }
     }
-    let mut throws = tyrus_core::collections::HashMap::default();
-    throws.insert(
-        "list".to_string(),
-        vec![tyrus_core::ast::Type::Named("ArchiveError".to_string())],
-    );
+    let throws = tyrus_core::collections::HashMap::default();
     let analysis = tyrus_core::analysis::analyze_with_context(
         source,
         tyrus_core::analysis::AnalyzeContext {

@@ -1,12 +1,11 @@
 ```tyrus
-import { ArchiveError, pack } from "tyrus:archive";
+import { ArchiveError, ArchiveSummary, pack } from "tyrus:archive";
 
 async function packTwice(): Promise<void> {
-    try {
-        await pack("./release", "./release.zip");
-        await pack("./release", "./release.zip");
-    } catch (error: ArchiveError) {
-        printError(error.code); // ERR_ARCHIVE_DESTINATION_EXISTS
+    const first = await pack("./release", "./release.zip");
+    match (await pack("./release", "./release.zip")) {
+        Ok(summary) => { print(summary.entries); }
+        Err(error) => { printError(error.code); } // ERR_ARCHIVE_DESTINATION_EXISTS
     }
 }
 ```

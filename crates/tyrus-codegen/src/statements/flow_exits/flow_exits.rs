@@ -590,3 +590,20 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 }
+
+impl<'ctx> Codegen<'ctx> {
+    /// The value `?` yields on success. `Ok()` of a `Result<void, E>` carries
+    /// nothing, so the expression's value is the same placeholder a call to a
+    /// `void` function produces.
+    pub(crate) fn try_success_value(
+        &mut self,
+        variants: &[Type],
+        slot: PointerValue<'ctx>,
+        success: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if matches!(success, Type::Void) {
+            return Ok(self.context.i32_type().const_zero().into());
+        }
+        self.load_union_payload(variants, slot, success, "result.success.value")
+    }
+}

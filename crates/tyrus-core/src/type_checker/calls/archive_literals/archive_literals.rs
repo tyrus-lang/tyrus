@@ -44,16 +44,15 @@ impl TypeChecker {
         params: &[Type],
         ret: &Type,
     ) {
-        let is_pack = matches!(
-            params,
-            [Type::Str, Type::Str, Type::Optional(options)]
-                if matches!(options.as_ref(), Type::Named(name) if name == "PackOptions")
-        ) && matches!(
-            ret,
-            Type::Apply { name, args } if name == "Promise"
-                && matches!(args.as_slice(), [Type::Named(summary)] if summary == "ArchiveSummary")
-        );
-        if !is_pack {
+        // Compared with the registered signature, the single source of `pack`'s
+        // type, so a change to that signature cannot silently turn this off.
+        let signature = Type::Function {
+            params: params.to_vec(),
+            ret: Box::new(ret.clone()),
+        };
+        if crate::archive::archive_target_type(crate::archive::PACK_TARGET).as_ref()
+            != Some(&signature)
+        {
             return;
         }
         let extension = match args.get(1).map(Expr::kind) {

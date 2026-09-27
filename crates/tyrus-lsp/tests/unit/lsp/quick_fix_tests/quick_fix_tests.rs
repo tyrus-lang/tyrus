@@ -1192,7 +1192,7 @@ fn analyze_with_archive_exports(
     let mut types = tyrus_core::collections::HashMap::default();
     let mut interfaces = tyrus_core::collections::HashMap::default();
     let mut targets = tyrus_core::collections::HashMap::default();
-    let mut throws = tyrus_core::collections::HashMap::default();
+    let throws = tyrus_core::collections::HashMap::default();
     for &name in names {
         let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:archive", name)
             .expect("archive native export metadata");
@@ -1205,10 +1205,6 @@ fn analyze_with_archive_exports(
             targets.insert(name.to_string(), target);
         }
     }
-    throws.insert(
-        "pack".to_string(),
-        vec![tyrus_core::ast::Type::Named("ArchiveError".to_string())],
-    );
     tyrus_core::analysis::analyze_with_context(
         source,
         tyrus_core::analysis::AnalyzeContext {
@@ -1260,7 +1256,7 @@ fn apply_single_quick_fix(
 
 #[test]
 pub(super) fn archive_extension_diagnostic_points_at_the_literal_and_fixes_only_the_case() {
-    let source = "import { ArchiveError, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    try {\n        await pack(\"./src\", \"./dist/App.ZIP\");\n    } catch (error: ArchiveError) {\n        printError(error.code);\n    }\n};\n";
+    let source = "import { ArchiveError, ArchiveSummary, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    match (await pack(\"./src\", \"./dist/App.ZIP\")) {\n        Ok(summary) => { print(summary.entries); }\n        Err(error) => { printError(error.code); }\n    }\n};\n";
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
     let (diagnostic, actions, fixed) = apply_single_quick_fix(source, &uri, "E3303");
     let start = position_to_byte_offset(source, diagnostic.range.start);
@@ -1272,7 +1268,7 @@ pub(super) fn archive_extension_diagnostic_points_at_the_literal_and_fixes_only_
     };
     assert_eq!(action.title, "Write the extension as `.zip`");
     assert!(
-        fixed.contains("await pack(\"./src\", \"./dist/App.zip\");"),
+        fixed.contains("await pack(\"./src\", \"./dist/App.zip\"))"),
         "{fixed}"
     );
 
@@ -1286,7 +1282,7 @@ pub(super) fn archive_extension_diagnostic_points_at_the_literal_and_fixes_only_
 
 #[test]
 pub(super) fn archive_level_on_tar_offers_removing_the_property() {
-    let source = "import { ArchiveError, PackOptions, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    try {\n        await pack(\"./src\", \"./dist/a.tar\", { level: 6, overwrite: true });\n    } catch (error: ArchiveError) {\n        printError(error.code);\n    }\n};\n";
+    let source = "import { ArchiveError, ArchiveSummary, PackOptions, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    match (await pack(\"./src\", \"./dist/a.tar\", { level: 6, overwrite: true })) {\n        Ok(summary) => { print(summary.entries); }\n        Err(error) => { printError(error.code); }\n    }\n};\n";
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
     let (diagnostic, actions, fixed) = apply_single_quick_fix(source, &uri, "E3304");
     let start = position_to_byte_offset(source, diagnostic.range.start);
@@ -1294,7 +1290,7 @@ pub(super) fn archive_level_on_tar_offers_removing_the_property() {
     assert_eq!(&source[start..end], "6");
     assert_eq!(actions.len(), 1, "{actions:#?}");
     assert!(
-        fixed.contains("await pack(\"./src\", \"./dist/a.tar\", { overwrite: true });"),
+        fixed.contains("await pack(\"./src\", \"./dist/a.tar\", { overwrite: true }))"),
         "{fixed}"
     );
 
@@ -1311,7 +1307,7 @@ pub(super) fn archive_level_on_tar_offers_removing_the_property() {
 
 #[test]
 pub(super) fn an_unimported_native_options_interface_offers_its_import() {
-    let source = "import { ArchiveError, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    try {\n        await pack(\"./src\", \"./a.zip\", { level: 9 });\n    } catch (error: ArchiveError) {\n        printError(error.code);\n    }\n};\n";
+    let source = "import { ArchiveError, ArchiveSummary, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    match (await pack(\"./src\", \"./a.zip\", { level: 9 })) {\n        Ok(summary) => { print(summary.entries); }\n        Err(error) => { printError(error.code); }\n    }\n};\n";
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
     let analysis =
         analyze_with_archive_exports(source, &["pack", "ArchiveError", "ArchiveSummary"]);
@@ -1350,7 +1346,7 @@ pub(super) fn an_unimported_native_options_interface_offers_its_import() {
 
 #[test]
 pub(super) fn an_async_local_of_an_unimported_native_interface_offers_its_import() {
-    let source = "import { ArchiveError, list, pack } from \"tyrus:archive\";\n\nasync function inspect(): Promise<void> throws ArchiveError {\n    const entries = await list(\"./a.zip\");\n    await pack(\"./src\", \"./b.zip\");\n    print(entries.length);\n}\n\nconst main = (): void => {};\n";
+    let source = "import { ArchiveError, list, pack } from \"tyrus:archive\";\n\nasync function inspect(): Promise<Result<void, ArchiveError>> {\n    const entries = await list(\"./a.zip\")?;\n    await pack(\"./src\", \"./b.zip\")?;\n    print(entries.length);\n    return Ok();\n}\n\nconst main = (): void => {};\n";
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
     let analysis = analyze_with_archive_exports(source, &["list", "pack", "ArchiveError"]);
     let codes: Vec<&str> = analysis

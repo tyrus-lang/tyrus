@@ -1299,12 +1299,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.position_at_end(success_block);
                     let slot =
                         self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
-                    return self.load_union_payload(
-                        &variants,
-                        slot,
-                        &success,
-                        "result.success.value",
-                    );
+                    return self.try_success_value(&variants, slot, &success);
                 }
                 self.emit_deferred_finalizers_since(
                     current_fn,
@@ -1316,12 +1311,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.position_at_end(success_block);
                     let slot =
                         self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
-                    return self.load_union_payload(
-                        &variants,
-                        slot,
-                        &success,
-                        "result.success.value",
-                    );
+                    return self.try_success_value(&variants, slot, &success);
                 }
                 self.emit_pending_validation_cleanups(None);
                 self.emit_owned_closure_cleanups(None)?;
@@ -1331,7 +1321,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.position_at_end(success_block);
                 let slot =
                     self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
-                self.load_union_payload(&variants, slot, &success, "result.success.value")
+                self.try_success_value(&variants, slot, &success)
             }
             Expr {
                 kind: ExprKind::CallValue { callee, args, .. },

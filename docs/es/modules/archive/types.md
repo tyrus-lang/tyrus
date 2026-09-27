@@ -69,7 +69,7 @@ Consulte en [`unpack`](./unpack.md#todas-las-opciones) qué hace cada opción.
 
 ## ArchiveError
 
-`ArchiveError` es el error recuperable de toda operación de archivo. También es un `Error`, así que `catch (error)` lo recibe y `error is ArchiveError` lo identifica.
+`ArchiveError` es el error recuperable de toda operación de archivo, entregado como el `Err` del `Result` con que resuelve cada función.
 
 | Campo | Tipo | Descripción |
 |-------|------|-------------|

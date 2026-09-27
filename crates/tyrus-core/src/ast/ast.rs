@@ -442,6 +442,21 @@ pub fn place_path(expr: &Expr) -> Option<String> {
     }
 }
 
+/// A value read from storage something else owns: a name, a field or an
+/// element of one, or the success of `?` applied to one. An async frame that
+/// keeps such a value stores a clone of it, never the value itself. Shared by
+/// the type checker and code generation so the two accept the same locals.
+pub fn is_borrowed_place(expr: &Expr) -> bool {
+    match expr.kind() {
+        ExprKind::Ident(_) => true,
+        ExprKind::FieldAccess { object, .. } | ExprKind::IndexAccess { object, .. } => {
+            is_borrowed_place(object)
+        }
+        ExprKind::Try(inner) => is_borrowed_place(inner),
+        _ => false,
+    }
+}
+
 pub fn place_root_ident(expr: &Expr) -> Option<&str> {
     match expr.kind() {
         ExprKind::Ident(name) => Some(name),

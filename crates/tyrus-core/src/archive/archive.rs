@@ -33,6 +33,15 @@ fn promise_of(ty: Type) -> Type {
     }
 }
 
+/// Every archive function resolves with a `Result`: failures are values of
+/// `ArchiveError`, never rejections.
+fn promise_of_result(success: Type) -> Type {
+    promise_of(Type::Result {
+        success: Box::new(success),
+        error: Box::new(Type::Named("ArchiveError".to_string())),
+    })
+}
+
 fn optional_named(name: &str) -> Type {
     Type::Optional(Box::new(Type::Named(name.to_string())))
 }
@@ -43,17 +52,17 @@ pub fn archive_target_type(target: &str) -> Option<Type> {
     let ty = match target {
         PACK_TARGET => Type::Function {
             params: vec![Type::Str, Type::Str, optional_named("PackOptions")],
-            ret: Box::new(promise_of(Type::Named("ArchiveSummary".to_string()))),
+            ret: Box::new(promise_of_result(Type::Named("ArchiveSummary".to_string()))),
         },
         LIST_TARGET => Type::Function {
             params: vec![Type::Str, optional_named("UnpackOptions")],
-            ret: Box::new(promise_of(Type::Array(Box::new(Type::Named(
+            ret: Box::new(promise_of_result(Type::Array(Box::new(Type::Named(
                 "ArchiveEntry".to_string(),
             ))))),
         },
         UNPACK_TARGET => Type::Function {
             params: vec![Type::Str, Type::Str, optional_named("UnpackOptions")],
-            ret: Box::new(promise_of(Type::Named("ArchiveSummary".to_string()))),
+            ret: Box::new(promise_of_result(Type::Named("ArchiveSummary".to_string()))),
         },
         _ => return None,
     };
@@ -68,7 +77,7 @@ fn function_export(target: &str) -> ExportInfo {
         behavior_info: None,
         type_alias_ty: None,
         enum_info: None,
-        throws: vec![Type::Named("ArchiveError".to_string())],
+        throws: Vec::new(),
     }
 }
 

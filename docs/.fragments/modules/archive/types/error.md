@@ -1,11 +1,11 @@
 ```tyrus
-import { ArchiveError, unpack } from "tyrus:archive";
+import { ArchiveError, ArchiveSummary, unpack } from "tyrus:archive";
 
 async function extract(): Promise<void> {
-    try {
-        await unpack("./upload.zip", "./out");
-    } catch (error) {
-        if (error is ArchiveError) {
+    const result: Result<ArchiveSummary, ArchiveError> = await unpack("./upload.zip", "./out");
+    match (result) {
+        Ok(summary) => { print(summary.entries); }
+        Err(error) => {
             printError(error.code); // ERR_ARCHIVE_UNSAFE_LINK
             printError(error.entry ?? ""); // docs/latest
         }

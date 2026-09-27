@@ -619,3 +619,9 @@ fn hoisted_awaits_and_strings_read_from_fields_reach_code_generation() {
     let source = "const load = async (ok: boolean): Promise<Result<i32, string>> => { return Ok(1); };\nconst next = async (ok: boolean): Promise<Result<i32, string>> => { return Ok(await load(ok)? + 1); };\nconst main = async (): Promise<void> => { const result = await next(true); match (result) { Ok(value) => { print(value); } Err(error) => { print(error); } } };\n";
     assert!(check_implies_codegen("await-then-try", source));
 }
+
+#[test]
+fn void_results_and_borrowed_arrays_in_async_functions_reach_code_generation() {
+    let source = "import { sleepAsync } from \"tyrus:task\";\ninterface Paint {\n    name: string;\n}\ninterface Palette {\n    paints: Paint[];\n}\nconst load = async (): Promise<Result<Paint[], string>> => { const paints: Paint[] = [{ name: `a${1}` }]; return Ok(paints); };\nconst check = async (): Promise<Result<void, string>> => { const paints = await load()?; const palette: Palette = { paints: paints }; const copy = palette.paints; await sleepAsync(1); print(copy.length); return Ok(); };\nconst main = async (): Promise<void> => { match (await check()) { Ok() => {} Err(error) => { print(error); } } };\n";
+    assert!(check_implies_codegen("void-result-borrowed-array", source));
+}

@@ -7,7 +7,7 @@ description: Extrae de forma segura un archivo ZIP, TAR o TAR.GZ en un directori
 
 `unpack` extrae un archivo ZIP, TAR o TAR.GZ en un directorio de destino y lo crea cuando no existe. El formato se identifica por el contenido, nunca por el nombre del archivo.
 
-<SignatureBlock>unpack(archive: string, destination: string, options?: UnpackOptions): Promise&lt;ArchiveSummary&gt; throws ArchiveError</SignatureBlock>
+<SignatureBlock>unpack(archive: string, destination: string, options?: UnpackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Ejemplo mínimo
 
@@ -26,7 +26,7 @@ description: Extrae de forma segura un archivo ZIP, TAR o TAR.GZ en un directori
 | `maxRatio` | `u32` | `200` | Rechaza una entrada ZIP que se expande más de esa cantidad de veces su tamaño comprimido, y un archivo TAR.GZ cuyos bytes escritos superan esa cantidad de veces los bytes comprimidos leídos hasta ese momento, una vez escrito más de 1 MiB. |
 | `timeoutMs` | `u64` | `600000` (10 minutos) | Desiste con `ERR_ARCHIVE_TIMEOUT` cuando la operación tarda más, eliminando lo que creó. |
 
-Los límites pueden aumentarse, pero nunca desactivarse: `0` rechaza con `ERR_ARCHIVE_INVALID_OPTION`.
+Los límites pueden aumentarse, pero nunca desactivarse: `0` falla con `ERR_ARCHIVE_INVALID_OPTION`.
 
 ## Seguridad
 

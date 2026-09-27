@@ -411,6 +411,12 @@ impl<'ctx> Codegen<'ctx> {
                         .build_conditional_branch(is_variant, clone, otherwise)
                         .unwrap();
                     self.builder.position_at_end(clone);
+                    // `Ok()` of a `Result<void, E>` has no payload to copy.
+                    if matches!(variant, Type::Void) {
+                        self.builder.build_unconditional_branch(merge).unwrap();
+                        next = otherwise;
+                        continue;
+                    }
                     let source_value = self.load_union_payload(
                         variants,
                         source,
@@ -1460,6 +1466,11 @@ impl<'ctx> Codegen<'ctx> {
                         .build_conditional_branch(is_variant, release, otherwise)
                         .unwrap();
                     self.builder.position_at_end(release);
+                    if matches!(variant, Type::Void) {
+                        self.builder.build_unconditional_branch(merge).unwrap();
+                        next = otherwise;
+                        continue;
+                    }
                     let variant_slot =
                         self.union_payload_slot(variants, slot, variant, "drop.union.payload")?;
                     self.emit_async_drop_value_in_place(function, variant_slot, variant)?;

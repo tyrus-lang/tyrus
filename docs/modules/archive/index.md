@@ -17,9 +17,9 @@ Extraction is safe by default: an entry can never be written outside the destina
 
 | Item | Signature | Purpose |
 |------|-----------|---------|
-| [`pack`](./pack.md) | `(source: string, destination: string, options?: PackOptions) => Promise<ArchiveSummary> throws ArchiveError` | Creates an archive from a file or directory. |
-| [`list`](./list.md) | `(archive: string, options?: UnpackOptions) => Promise<ArchiveEntry[]> throws ArchiveError` | Reads the entries of an archive without extracting it. |
-| [`unpack`](./unpack.md) | `(archive: string, destination: string, options?: UnpackOptions) => Promise<ArchiveSummary> throws ArchiveError` | Extracts an archive into a directory. |
+| [`pack`](./pack.md) | `(source: string, destination: string, options?: PackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>` | Creates an archive from a file or directory. |
+| [`list`](./list.md) | `(archive: string, options?: UnpackOptions) => Promise<Result<ArchiveEntry[], ArchiveError>>` | Reads the entries of an archive without extracting it. |
+| [`unpack`](./unpack.md) | `(archive: string, destination: string, options?: UnpackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>` | Extracts an archive into a directory. |
 
 ## Formats
 
@@ -33,7 +33,7 @@ Extraction is safe by default: an entry can never be written outside the destina
 
 ## Error codes
 
-Every failure rejects with an [`ArchiveError`](./types.md#archiveerror). Its `code` is stable, its `message` is readable, and its `entry` names the archive entry that caused the failure when there is one.
+Every function resolves with a `Result` and never rejects: success is `Ok` with the value, and a failure is `Err` with an [`ArchiveError`](./types.md#archiveerror). Its `code` is stable, its `message` is readable, and its `entry` names the archive entry that caused the failure when there is one. Inside a function that returns a `Result` with the same error, `await pack(...)?` hands the value over or returns the error.
 
 | Code | Meaning |
 |------|---------|

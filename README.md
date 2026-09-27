@@ -389,7 +389,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Console I/O**, `print`, `printError`, `printWarn`, `printRaw`, `console.log`, `console.error`, `console.warn` share the same codegen emission path: a string-literal argument is written straight to a static buffer at compile time (no runtime string concatenation), and every argument is printed through direct `printf`/`dprintf` calls
 - **HTTP routing**, `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, per-identity token-bucket rate limits with optional shared `globalMax` and temporary `ban`, etc.) with native async request handling
 - **File system**, `tyrus:fs` module (`readFile`, `readFileStream`, `readFileSync`, `writeFile`, `writeFileStream`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, bounded binary streams, async variants, and cross-platform path resolution
-- **Archives**, `tyrus:archive` module (`pack`, `list`, `unpack`) creates ZIP, TAR, and TAR.GZ archives with the format taken from the lowercase destination extension, detects the format of existing archives from their content, streams data through bounded buffers on a blocking pool, and extracts safely by default: entries confined to the destination even past pre-existing links, links and special files refused, case and Unicode collisions rejected, entry, size, compression-ratio (per ZIP entry and across a whole TAR.GZ stream), free-space, and time limits enforced, and rollback of everything the call created; failures reject with `ArchiveError` (`code`, `message`, and the offending `entry`)
+- **Archives**, `tyrus:archive` module (`pack`, `list`, `unpack`) creates ZIP, TAR, and TAR.GZ archives with the format taken from the lowercase destination extension, detects the format of existing archives from their content, streams data through bounded buffers on a blocking pool, and extracts safely by default: entries confined to the destination even past pre-existing links, links and special files refused, case and Unicode collisions rejected, entry, size, compression-ratio (per ZIP entry and across a whole TAR.GZ stream), free-space, and time limits enforced, and rollback of everything the call created; every function resolves with `Result<T, ArchiveError>` (`code`, `message`, and the offending `entry`) instead of rejecting
 - **Operating system**, `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
 - **Networking**, `tyrus:net` module: validated IP and socket addresses, system name resolution with timeouts, asynchronous TCP and UDP sockets with broadcast and TTL options, Linux ICMP `ping` and UDP/ICMP `traceroute`, and capability-gated probe errors for unavailable platforms or denied socket access
 - **Interactive prompts**, `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
@@ -2000,23 +2000,27 @@ OpenAPI, Swagger UI, Redis, and cache integrations are not part of this HTTP pha
 
 ### Archives (`tyrus:archive`)
 
-`pack(source, destination, options?)` writes a file or directory as `.zip`, `.tar`, `.tar.gz`, or `.tgz`; the lowercase extension decides the format and any other extension rejects with `ERR_ARCHIVE_UNSUPPORTED_EXTENSION` (a literal destination is already reported by the compiler as `E3303`, and a literal `level` the format cannot use as `E3304`). `list(archive, options?)` reads entries without extracting them, and `unpack(archive, destination, options?)` extracts them. Both identify ZIP, TAR, and TAR.GZ from the content, never from the file name.
+`pack(source, destination, options?)` writes a file or directory as `.zip`, `.tar`, `.tar.gz`, or `.tgz`; the lowercase extension decides the format and any other extension fails with `ERR_ARCHIVE_UNSUPPORTED_EXTENSION` (a literal destination is already reported by the compiler as `E3303`, and a literal `level` the format cannot use as `E3304`). `list(archive, options?)` reads entries without extracting them, and `unpack(archive, destination, options?)` extracts them. Both identify ZIP, TAR, and TAR.GZ from the content, never from the file name. All three resolve with `Result<T, ArchiveError>` and never reject, so `await pack(...)?` propagates a failure and `match` handles it.
 
 ```typescript
 import { ArchiveError, ArchiveSummary, PackOptions, UnpackOptions, pack, unpack } from "tyrus:archive";
 
-async function release(): Promise<void> {
-    try {
-        const packed: ArchiveSummary = await pack("./release", "./release.tar.gz", { exclude: ["**/*.map"] });
-        print(packed.entries); // 42
-        await unpack("./release.tar.gz", "./preview", { stripComponents: 0 });
-    } catch (error: ArchiveError) {
-        printError(error.code, error.entry ?? ""); // ERR_ARCHIVE_DESTINATION_EXISTS
-    }
+async function release(): Promise<Result<void, ArchiveError>> {
+    const packed: ArchiveSummary = await pack("./release", "./release.tar.gz", { exclude: ["**/*.map"] })?;
+    print(packed.entries); // 42
+    await unpack("./release.tar.gz", "./preview", { stripComponents: 0 })?;
+    return Ok();
 }
+
+const main = async (): Promise<void> => {
+    match (await release()) {
+        Ok() => { print("released"); } // released
+        Err(error) => { printError(error.code, error.entry ?? ""); } // ERR_ARCHIVE_DESTINATION_EXISTS
+    }
+};
 ```
 
-`PackOptions` accepts `level` (`0` to `9`, default `6`), `overwrite`, `exclude` globs, a `prefix` directory, `reproducible` output with fixed timestamps and normalized permissions, and `timeoutMs` (default 10 minutes). `UnpackOptions` accepts `overwrite`, `stripComponents`, and the limits `maxEntries` (default 100,000), `maxBytes` (default 4 GiB), `maxRatio` (default 200, per ZIP entry and across the whole TAR.GZ stream), and `timeoutMs` (default 10 minutes, also honored by `list`); limits can be raised but not disabled. A ZIP archive whose declared contents do not fit in the destination's free space is refused before anything is written, and a disk that fills up mid-extraction rejects with `ERR_ARCHIVE_NO_SPACE`; archives nested inside an archive are written as plain files, and nothing extracted is ever executed. Extraction validates every entry name, never writes through a link, refuses links, special files, encrypted entries, and colliding names, verifies checksums, keeps only the owner execute bit, and on failure removes what the call created. `ArchiveError` carries a stable `code`, a readable `message`, and `entry`, the offending entry or source path when there is one.
+`PackOptions` accepts `level` (`0` to `9`, default `6`), `overwrite`, `exclude` globs, a `prefix` directory, `reproducible` output with fixed timestamps and normalized permissions, and `timeoutMs` (default 10 minutes). `UnpackOptions` accepts `overwrite`, `stripComponents`, and the limits `maxEntries` (default 100,000), `maxBytes` (default 4 GiB), `maxRatio` (default 200, per ZIP entry and across the whole TAR.GZ stream), and `timeoutMs` (default 10 minutes, also honored by `list`); limits can be raised but not disabled. A ZIP archive whose declared contents do not fit in the destination's free space is refused before anything is written, and a disk that fills up mid-extraction fails with `ERR_ARCHIVE_NO_SPACE`; archives nested inside an archive are written as plain files, and nothing extracted is ever executed. Extraction validates every entry name, never writes through a link, refuses links, special files, encrypted entries, and colliding names, verifies checksums, keeps only the owner execute bit, and on failure removes what the call created. `ArchiveError` carries a stable `code`, a readable `message`, and `entry`, the offending entry or source path when there is one.
 
 ### Cryptography (`tyrus:crypto`)
 

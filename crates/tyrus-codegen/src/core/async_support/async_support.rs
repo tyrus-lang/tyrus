@@ -2088,7 +2088,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.is_copy_for_async(inner) || self.async_owned_value_supported(inner)
             }
             Type::Result { success, error } => {
-                (self.is_copy_for_async(success) || self.async_owned_value_supported(success))
+                (matches!(success.as_ref(), Type::Void)
+                    || self.is_copy_for_async(success)
+                    || self.async_owned_value_supported(success))
                     && (self.is_copy_for_async(error) || self.async_owned_value_supported(error))
             }
             Type::Union(variants) if Self::union_is_payload_free(variants) => false,
@@ -2111,6 +2113,10 @@ impl<'ctx> Codegen<'ctx> {
         }
         if !self.async_owned_value_supported(ty) {
             return false;
+        }
+        if tyrus_core::ast::is_borrowed_place(expression) {
+            // The declaration stores a clone; the storage read from keeps its own.
+            return true;
         }
         match (transparent_codegen_type(ty), expression.kind()) {
             (_, ExprKind::FnCall { .. }) if self.owned_user_function_call(expression) => true,

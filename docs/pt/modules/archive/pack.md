@@ -9,7 +9,7 @@ description: Cria um arquivo ZIP, TAR ou TAR.GZ a partir de um arquivo ou diret�
 
 As entradas são gravadas em ordem estável com separadores `/`, e o arquivo é gravado primeiro num arquivo temporário ao lado do destino e depois renomeado para o nome final, então uma falha nunca deixa um arquivo truncado. Quando o destino fica dentro do diretório de origem, ele fica de fora do arquivo.
 
-<SignatureBlock>pack(source: string, destination: string, options?: PackOptions): Promise&lt;ArchiveSummary&gt; throws ArchiveError</SignatureBlock>
+<SignatureBlock>pack(source: string, destination: string, options?: PackOptions): Promise&lt;Result&lt;ArchiveSummary, ArchiveError&gt;&gt;</SignatureBlock>
 
 ## Exemplo mínimo
 
@@ -26,7 +26,7 @@ As entradas são gravadas em ordem estável com separadores `/`, e o arquivo é 
 | `exclude` | `string[]` | nenhum | Padrões glob, relativos à origem, de arquivos e diretórios a deixar de fora. `**` abrange qualquer quantidade de diretórios. |
 | `prefix` | `string` | nenhum | Diretório que contém todas as entradas, como `release-1.0.0`. |
 | `reproducible` | `boolean` | `false` | Grava datas fixas e permissões normalizadas, para que a mesma entrada produza os mesmos bytes. |
-| `timeoutMs` | `u64` | `600000` (10 minutos) | Desiste com `ERR_ARCHIVE_TIMEOUT` quando a criação demora mais, sem deixar arquivo parcial. `0` é recusado com `ERR_ARCHIVE_INVALID_OPTION`. |
+| `timeoutMs` | `u64` | `600000` (10 minutos) | Desiste com `ERR_ARCHIVE_TIMEOUT` quando a criação demora mais, sem deixar arquivo parcial. `0` falha com `ERR_ARCHIVE_INVALID_OPTION`. |
 
 Links simbólicos e arquivos especiais na origem são recusados com `ERR_ARCHIVE_UNSUPPORTED_ENTRY`, que informa o caminho em `entry`, em vez de serem ignorados em silêncio.
 

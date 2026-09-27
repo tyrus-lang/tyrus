@@ -1,6 +1,6 @@
 //! Native end-to-end coverage for `tyrus:archive`: programs that pack, list
 //! and unpack real archives, and that read every field of `ArchiveError`,
-//! including the offending entry, through each form of `catch`.
+//! including the offending entry, from the `Err` every function resolves with.
 
 use std::fs;
 use std::path::PathBuf;
@@ -115,23 +115,27 @@ const countFiles = (entries: ArchiveEntry[]): i32 => {
     return files;
 };
 
-const roundTrip = async (destination: string, restored: string): Promise<void> => {
-    try {
-        const packed = await pack("./data", destination, { exclude: ["**/*.log"], prefix: "bundle" });
-        print(packed.entries, packed.bytes);
-        const entries: ArchiveEntry[] = await list(destination);
-        const done = await unpack(destination, restored, { stripComponents: 1 });
-        print(countFiles(entries));
-        print(done.entries, done.bytes);
-    } catch (error: ArchiveError) {
-        printError(error.code);
+const roundTrip = async (destination: string, restored: string): Promise<Result<void, ArchiveError>> => {
+    const packed = await pack("./data", destination, { exclude: ["**/*.log"], prefix: "bundle" })?;
+    print(packed.entries, packed.bytes);
+    const entries: ArchiveEntry[] = await list(destination)?;
+    const done = await unpack(destination, restored, { stripComponents: 1 })?;
+    print(countFiles(entries));
+    print(done.entries, done.bytes);
+    return Ok();
+};
+
+const report = (result: Result<void, ArchiveError>): void => {
+    match (result) {
+        Ok() => {}
+        Err(error) => { printError(error.code); }
     }
 };
 
 const main = async (): Promise<void> => {
-    await roundTrip("./out.zip", "./zip");
-    await roundTrip("./out.tar", "./tar");
-    await roundTrip("./out.tgz", "./tgz");
+    report(await roundTrip("./out.zip", "./zip"));
+    report(await roundTrip("./out.tar", "./tar"));
+    report(await roundTrip("./out.tgz", "./tgz"));
 };
 "#,
     );
@@ -154,27 +158,28 @@ const main = async (): Promise<void> => {
 }
 
 #[test]
-fn every_catch_form_reads_the_archive_error_and_its_entry() {
+fn every_err_carries_the_archive_error_and_its_entry() {
     let project = ArchiveProject::new(
-        r#"import { ArchiveError, unpack } from "tyrus:archive";
+        r#"import { ArchiveError, ArchiveSummary, unpack } from "tyrus:archive";
+
+const extract = async (): Promise<Result<u64, ArchiveError>> => {
+    const done = await unpack("./evil.tar", "./out")?;
+    return Ok(done.entries);
+};
 
 const main = async (): Promise<void> => {
-    try {
-        await unpack("./evil.tar", "./out");
-    } catch (error: ArchiveError) {
-        print(error.code, error.entry ?? "none");
+    match (await unpack("./evil.tar", "./out")) {
+        Ok(summary) => { print(summary.entries); }
+        Err(error) => { print(error.code, error.entry ?? "none"); }
     }
-    try {
-        await unpack("./evil.tar", "./out");
-    } catch (error) {
-        if (error is ArchiveError) {
-            print(error.message, error.entry ?? "none");
-        }
+    match (await extract()) {
+        Ok(entries) => { print(entries); }
+        Err(error) => { print(error.message, error.entry ?? "none"); }
     }
-    try {
-        await unpack("./missing.zip", "./out");
-    } catch (error: Error) {
-        print(error.code);
+    const missing = await unpack("./missing.zip", "./out");
+    match (missing) {
+        Ok(summary) => { print(summary.entries); }
+        Err(error) => { print(error.code, error.entry ?? "none"); }
     }
 };
 "#,
@@ -186,7 +191,7 @@ const main = async (): Promise<void> => {
         String::from_utf8(output.stdout).unwrap(),
         "ERR_ARCHIVE_PATH_ESCAPE ../escaped.txt\n\
          an archive entry resolves outside the destination directory ../escaped.txt\n\
-         ERR_ARCHIVE_NOT_FOUND\n"
+         ERR_ARCHIVE_NOT_FOUND none\n"
     );
     assert!(!project.root.join("escaped.txt").exists());
     assert!(!project.root.join("out").exists());
@@ -197,28 +202,29 @@ fn timeout_ms_reaches_the_runtime_for_every_operation() {
     let project = ArchiveProject::new(
         r#"import { ArchiveError, ArchiveSummary, PackOptions, UnpackOptions, list, pack, unpack } from "tyrus:archive";
 
+const code = (result: Result<ArchiveSummary, ArchiveError>): string => {
+    match (result) {
+        Ok(summary) => { return `ok ${summary.entries}`; }
+        Err(error) => { return error.code; }
+    }
+};
+
+const both = async (): Promise<Result<u64, ArchiveError>> => {
+    const packed = await pack("./data", "./ok.tgz", { reproducible: true, timeoutMs: 60000 })?;
+    const done = await unpack("./ok.tgz", "./out", { maxRatio: 500, timeoutMs: 60000 })?;
+    return Ok(packed.entries + done.entries);
+};
+
 const main = async (): Promise<void> => {
-    try {
-        await pack("./data", "./zero.zip", { level: 9, reproducible: true, timeoutMs: 0 });
-    } catch (error: ArchiveError) {
-        print(error.code);
+    print(code(await pack("./data", "./zero.zip", { level: 9, reproducible: true, timeoutMs: 0 })));
+    match (await list("./data/readme.txt", { maxRatio: 500, timeoutMs: 0 })) {
+        Ok(entries) => { print(entries.length); }
+        Err(error) => { print(error.code); }
     }
-    try {
-        await list("./data/readme.txt", { maxRatio: 500, timeoutMs: 0 });
-    } catch (error: ArchiveError) {
-        print(error.code);
-    }
-    try {
-        await unpack("./data/readme.txt", "./out", { maxRatio: 500, timeoutMs: 0 });
-    } catch (error: ArchiveError) {
-        print(error.code);
-    }
-    try {
-        const packed = await pack("./data", "./ok.tgz", { reproducible: true, timeoutMs: 60000 });
-        const done = await unpack("./ok.tgz", "./out", { maxRatio: 500, timeoutMs: 60000 });
-        print(packed.entries, done.entries);
-    } catch (error: ArchiveError) {
-        printError(error.code);
+    print(code(await unpack("./data/readme.txt", "./out", { maxRatio: 500, timeoutMs: 0 })));
+    match (await both()) {
+        Ok(total) => { print(total); }
+        Err(error) => { printError(error.code); }
     }
 };
 "#,
@@ -228,7 +234,7 @@ const main = async (): Promise<void> => {
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "ERR_ARCHIVE_INVALID_OPTION\nERR_ARCHIVE_INVALID_OPTION\nERR_ARCHIVE_INVALID_OPTION\n1 1\n"
+        "ERR_ARCHIVE_INVALID_OPTION\nERR_ARCHIVE_INVALID_OPTION\nERR_ARCHIVE_INVALID_OPTION\n2\n"
     );
     assert!(!project.root.join("zero.zip").exists());
 }

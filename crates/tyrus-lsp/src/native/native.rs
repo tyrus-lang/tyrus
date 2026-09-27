@@ -710,13 +710,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:net", "parseSocketAddress") => Some("(value: string) => SocketAddress?"),
         ("tyrus:net", "NetError") => Some("type NetError { code: string, message: string }"),
         ("tyrus:archive", "pack") => Some(
-            "(source: string, destination: string, options?: PackOptions) => Promise<ArchiveSummary> throws ArchiveError",
+            "(source: string, destination: string, options?: PackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>",
         ),
         ("tyrus:archive", "list") => Some(
-            "(archive: string, options?: UnpackOptions) => Promise<ArchiveEntry[]> throws ArchiveError",
+            "(archive: string, options?: UnpackOptions) => Promise<Result<ArchiveEntry[], ArchiveError>>",
         ),
         ("tyrus:archive", "unpack") => Some(
-            "(archive: string, destination: string, options?: UnpackOptions) => Promise<ArchiveSummary> throws ArchiveError",
+            "(archive: string, destination: string, options?: UnpackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>",
         ),
         ("tyrus:archive", "ArchiveEntryKind") => {
             Some("enum ArchiveEntryKind { File, Directory, Symlink, HardLink, Other }")
@@ -1717,25 +1717,25 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             "const handle = {local}(async (): Promise<i32> => {{ return 42; }});"
         )),
         ("tyrus:archive", "pack") => Some(format!(
-            "const summary: ArchiveSummary = await {local}(\"./release\", \"./dist/release.tar.gz\");"
+            "const summary: ArchiveSummary = await {local}(\"./release\", \"./dist/release.tar.gz\")?;"
         )),
         ("tyrus:archive", "list") => Some(format!(
-            "const entries: ArchiveEntry[] = await {local}(\"./incoming/upload.zip\");"
+            "const entries: ArchiveEntry[] = await {local}(\"./incoming/upload.zip\")?;"
         )),
         ("tyrus:archive", "unpack") => Some(format!(
-            "const summary: ArchiveSummary = await {local}(\"./incoming/upload.zip\", \"./workspace\");"
+            "const summary: ArchiveSummary = await {local}(\"./incoming/upload.zip\", \"./workspace\")?;"
         )),
         ("tyrus:archive", "ArchiveEntryKind") => {
             Some(format!("const kind: {local} = {local}.File;"))
         }
         ("tyrus:archive", "ArchiveEntry") => {
-            Some(format!("const entries: {local}[] = await list(\"./a.zip\");"))
+            Some(format!("const entries: {local}[] = await list(\"./a.zip\")?;"))
         }
         ("tyrus:archive", "ArchiveSummary") => Some(format!(
-            "const summary: {local} = await pack(\"./src\", \"./dist/src.zip\");"
+            "const summary: {local} = await pack(\"./src\", \"./dist/src.zip\")?;"
         )),
         ("tyrus:archive", "ArchiveError") => Some(format!(
-            "catch (error: {local}) {{ printError(error.code); }}"
+            "match (await unpack(\"./a.zip\", \"./out\")) {{ Ok(summary) => {{ print(summary.entries); }} Err(error) => {{ const failure: {local} = error; printError(failure.code); }} }}"
         )),
         ("tyrus:archive", "PackOptions") => Some(format!(
             "const options: {local} = {{ level: 9, exclude: [\"**/*.map\"] }};"
