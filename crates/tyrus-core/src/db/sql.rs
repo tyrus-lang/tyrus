@@ -1,4 +1,4 @@
-use super::schema::{DbSchemaSnapshot, DbTableSchema};
+use super::schema::DbSchemaSnapshot;
 use crate::ast::{Field, Type};
 use std::ops::Range;
 
@@ -52,7 +52,10 @@ pub struct SqlSelect {
     pub projections: Vec<SqlProjection>,
     pub select_all: bool,
     pub table: String,
+    pub table_alias: Option<String>,
+    pub table_alias_span: Option<Range<usize>>,
     pub table_span: Range<usize>,
+    pub joins: Vec<SqlJoin>,
     pub predicates: Vec<SqlPredicate>,
     pub order: Vec<SqlOrder>,
     pub limit_placeholder: Option<usize>,
@@ -60,6 +63,17 @@ pub struct SqlSelect {
     pub parameter_count: usize,
     pub parameter_spans: Vec<Range<usize>>,
     pub source_len: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SqlJoin {
+    pub table: String,
+    pub table_span: Range<usize>,
+    pub alias: Option<String>,
+    pub alias_span: Option<Range<usize>>,
+    pub left_column: String,
+    pub right_column: String,
+    pub span: Range<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -221,12 +235,40 @@ impl SqlParser {
         self.expect_keyword("FROM")?;
         let table_token = self.expect_word("expected a table name after FROM")?;
         let table = table_token.text.clone();
-        if self.consume_keyword("AS") {
-            self.expect_word("expected a table alias")?;
-        } else if self.peek().is_some_and(|token| {
-            token.kind == SqlTokenKind::Word && !is_clause_keyword(&token.text)
-        }) {
-            self.advance();
+        let (table_alias, table_alias_span) = self.parse_table_alias()?;
+        let mut joins = Vec::new();
+        loop {
+            let is_inner = self.consume_keyword("INNER");
+            if !is_inner && !self.consume_keyword("JOIN") {
+                break;
+            }
+            if is_inner {
+                self.expect_keyword("JOIN")?;
+            }
+            let joined_table = self.expect_word("expected a table name after JOIN")?;
+            let (alias, alias_span) = self.parse_table_alias()?;
+            self.expect_keyword("ON")?;
+            let (left_column, left_span) =
+                self.parse_column_reference("expected a column in JOIN ON")?;
+            let operator =
+                self.expect_kind(SqlTokenKind::Operator, "expected `=` between JOIN columns")?;
+            if operator.text != "=" {
+                return Err(sql_error(
+                    "JOIN ON currently supports equality comparisons only",
+                    operator.span,
+                ));
+            }
+            let (right_column, right_span) =
+                self.parse_column_reference("expected a column in JOIN ON")?;
+            joins.push(SqlJoin {
+                table: joined_table.text,
+                table_span: joined_table.span,
+                alias,
+                alias_span,
+                left_column,
+                right_column,
+                span: left_span.start..right_span.end,
+            });
         }
         let mut predicates = Vec::new();
         if self.consume_keyword("WHERE") {
@@ -241,7 +283,8 @@ impl SqlParser {
         if self.consume_keyword("ORDER") {
             self.expect_keyword("BY")?;
             loop {
-                let column = self.expect_word("expected a column name after ORDER BY")?;
+                let (column, span) =
+                    self.parse_column_reference("expected a column name after ORDER BY")?;
                 let descending = if self.consume_keyword("DESC") {
                     true
                 } else {
@@ -249,9 +292,9 @@ impl SqlParser {
                     false
                 };
                 order.push(SqlOrder {
-                    column: column.text,
+                    column,
                     descending,
-                    span: column.span,
+                    span,
                 });
                 if !self.consume_kind(SqlTokenKind::Comma) {
                     break;
@@ -278,7 +321,10 @@ impl SqlParser {
             projections,
             select_all,
             table,
+            table_alias,
+            table_alias_span,
             table_span: table_token.span,
+            joins,
             predicates,
             order,
             limit_placeholder,
@@ -295,7 +341,7 @@ impl SqlParser {
         }
         let mut projections = Vec::new();
         loop {
-            let name = self.expect_word("expected a column name in SELECT")?;
+            let (name, span) = self.parse_column_reference("expected a column name in SELECT")?;
             let alias = if self.consume_keyword("AS") {
                 let alias_token = self.expect_word("expected a column alias after AS")?;
                 Some((alias_token.text, alias_token.span))
@@ -306,9 +352,9 @@ impl SqlParser {
                 .map(|(alias, span)| (Some(alias), Some(span)))
                 .unwrap_or((None, None));
             projections.push(SqlProjection {
-                name: name.text,
+                name,
                 alias,
-                span: name.span,
+                span,
                 alias_span,
             });
             if !self.consume_kind(SqlTokenKind::Comma) {
@@ -319,7 +365,8 @@ impl SqlParser {
     }
 
     fn parse_predicate(&mut self) -> Result<SqlPredicate, SqlParseError> {
-        let column = self.expect_word("expected a column name in WHERE")?;
+        let (column, column_span) =
+            self.parse_column_reference("expected a column name in WHERE")?;
         let operator = self.expect_kind(
             SqlTokenKind::Operator,
             "expected a comparison operator in WHERE",
@@ -363,12 +410,49 @@ impl SqlParser {
             .get(self.cursor.saturating_sub(1))
             .map_or(operator.span.end, |token| token.span.end);
         Ok(SqlPredicate {
-            column: column.text,
+            column,
             operator: operator.text,
             placeholder,
             placeholder_span,
-            span: column.span.start..end,
+            span: column_span.start..end,
         })
+    }
+
+    fn parse_table_alias(
+        &mut self,
+    ) -> Result<(Option<String>, Option<Range<usize>>), SqlParseError> {
+        if self.consume_keyword("AS") {
+            return self
+                .expect_word("expected a table alias")
+                .map(|alias| (Some(alias.text), Some(alias.span)));
+        }
+        if self.peek().is_some_and(|token| {
+            token.kind == SqlTokenKind::Word
+                && !is_clause_keyword(&token.text)
+                && !token.text.eq_ignore_ascii_case("JOIN")
+                && !token.text.eq_ignore_ascii_case("INNER")
+                && !token.text.eq_ignore_ascii_case("ON")
+        }) {
+            return Ok(self
+                .advance()
+                .map_or((None, None), |alias| (Some(alias.text), Some(alias.span))));
+        }
+        Ok((None, None))
+    }
+
+    fn parse_column_reference(
+        &mut self,
+        message: &str,
+    ) -> Result<(String, Range<usize>), SqlParseError> {
+        let first = self.expect_word(message)?;
+        if !self.consume_kind(SqlTokenKind::Dot) {
+            return Ok((first.text, first.span));
+        }
+        let second = self.expect_word("expected a column name after `.`")?;
+        Ok((
+            format!("{}.{}", first.text, second.text),
+            first.span.start..second.span.end,
+        ))
     }
 
     fn parse_bound_value(&mut self, clause: &str) -> Result<Option<usize>, SqlParseError> {
@@ -509,16 +593,7 @@ pub fn validate_select_against_snapshot(
     result_fields: &[Field],
     parameter_types: &[Type],
 ) -> Result<ValidatedSqlSelect, SqlParseError> {
-    let table = snapshot
-        .tables
-        .iter()
-        .find(|table| table.name == query.table)
-        .ok_or_else(|| {
-            sql_error(
-                &format!("unknown table `{}`", query.table),
-                query.table_span.clone(),
-            )
-        })?;
+    let tables = select_tables(snapshot, query)?;
     if query.parameter_count != parameter_types.len() {
         let span = query
             .parameter_spans
@@ -534,24 +609,54 @@ pub fn validate_select_against_snapshot(
             span,
         ));
     }
-    let mut selected = Vec::new();
+    for (join_index, join) in query.joins.iter().enumerate() {
+        let (left_table, left) =
+            resolve_select_column(&tables, &join.left_column, join.span.clone())?;
+        let (right_table, right) =
+            resolve_select_column(&tables, &join.right_column, join.span.clone())?;
+        let current_table = join_index + 1;
+        if (left_table == current_table) == (right_table == current_table) {
+            return Err(sql_error(
+                "JOIN ON must compare one joined-table column with one previously joined column",
+                join.span.clone(),
+            ));
+        }
+        let left_type = logical_type(&left.logical_type).ok_or_else(|| {
+            sql_error(
+                &format!(
+                    "unsupported logical type `{}` for JOIN column `{}`",
+                    left.logical_type, left.name
+                ),
+                join.span.clone(),
+            )
+        })?;
+        let right_type = logical_type(&right.logical_type).ok_or_else(|| {
+            sql_error(
+                &format!(
+                    "unsupported logical type `{}` for JOIN column `{}`",
+                    right.logical_type, right.name
+                ),
+                join.span.clone(),
+            )
+        })?;
+        if left_type != right_type {
+            return Err(sql_error(
+                &format!("JOIN columns `{}` and `{}` have incompatible types `{left_type}` and `{right_type}`", join.left_column, join.right_column),
+                join.span.clone(),
+            ));
+        }
+    }
+    let mut selected: Vec<(usize, super::schema::DbColumnSchema)> = Vec::new();
     let mut selected_output_names = crate::collections::HashSet::default();
     if query.select_all {
         for field in result_fields {
-            let column = find_column(table, &field.name).ok_or_else(|| {
-                sql_error(
-                    &format!(
-                        "result field `{}` has no matching column in `{}`",
-                        field.name, table.name
-                    ),
-                    query.table_span.clone(),
-                )
-            })?;
-            selected.push(column.clone());
+            let (table_index, column) =
+                resolve_select_column(&tables, &field.name, query.table_span.clone())?;
+            selected.push((table_index, column.clone()));
         }
     } else {
         for projection in &query.projections {
-            let output_name = projection.alias.as_deref().unwrap_or(&projection.name);
+            let output_name = projection_output_name(projection);
             if !selected_output_names.insert(output_name.to_string()) {
                 return Err(sql_error(
                     &format!("selected column name `{output_name}` is ambiguous"),
@@ -567,13 +672,9 @@ pub fn validate_select_against_snapshot(
                     projection.span.clone(),
                 ));
             }
-            let column = find_column(table, &projection.name).ok_or_else(|| {
-                sql_error(
-                    &format!("unknown column `{}` in `{}`", projection.name, table.name),
-                    projection.span.clone(),
-                )
-            })?;
-            selected.push(column.clone());
+            let (table_index, column) =
+                resolve_select_column(&tables, &projection.name, projection.span.clone())?;
+            selected.push((table_index, column.clone()));
         }
     }
     let mut decoder_fields = Vec::with_capacity(result_fields.len());
@@ -581,14 +682,11 @@ pub fn validate_select_against_snapshot(
         let selected_entry = selected
             .iter()
             .enumerate()
-            .find(|(index, column)| {
+            .find(|(index, (_, column))| {
                 let output_name = if query.select_all {
                     column.name.as_str()
                 } else {
-                    query.projections[*index]
-                        .alias
-                        .as_deref()
-                        .unwrap_or(&query.projections[*index].name)
+                    projection_output_name(&query.projections[*index])
                 };
                 output_name == field.name
             })
@@ -602,28 +700,52 @@ pub fn validate_select_against_snapshot(
                     span,
                 )
             })?;
-        let (selected_ordinal, column) = selected_entry;
+        let (selected_ordinal, (table_index, column)) = selected_entry;
+        let table_index = *table_index;
         let span = if query.select_all {
             query.table_span.clone()
         } else {
             query
                 .projections
                 .iter()
-                .find(|projection| {
-                    projection.alias.as_deref().unwrap_or(&projection.name) == field.name
-                })
+                .find(|projection| projection_output_name(projection) == field.name)
                 .map_or_else(
                     || query.table_span.clone(),
                     |projection| projection.span.clone(),
                 )
         };
-        validate_column_type(column, &field.ty, span)?;
-        let result_ordinal = u32::try_from(selected_ordinal).map_err(|_| {
-            sql_error(
-                "selected column ordinal exceeds the supported range",
-                column_span(query, selected_ordinal),
-            )
-        })?;
+        validate_column_type(column, &field.ty, span.clone())?;
+        let result_ordinal = if query.select_all && !query.joins.is_empty() {
+            let preceding_columns = tables
+                .iter()
+                .take(table_index)
+                .map(|binding| binding.table.columns.len())
+                .sum::<usize>();
+            let local_ordinal = tables[table_index]
+                .table
+                .columns
+                .iter()
+                .position(|candidate| candidate.name == column.name)
+                .ok_or_else(|| {
+                    sql_error(
+                        "selected JOIN column is missing from the snapshot",
+                        span.clone(),
+                    )
+                })?;
+            u32::try_from(preceding_columns + local_ordinal).map_err(|_| {
+                sql_error(
+                    "selected column ordinal exceeds the supported range",
+                    span.clone(),
+                )
+            })?
+        } else {
+            u32::try_from(selected_ordinal).map_err(|_| {
+                sql_error(
+                    "selected column ordinal exceeds the supported range",
+                    column_span(query, selected_ordinal),
+                )
+            })?
+        };
         decoder_fields.push(SqlDecoderField {
             field_name: field.name.clone(),
             field_type: field.ty.clone(),
@@ -632,12 +754,8 @@ pub fn validate_select_against_snapshot(
         });
     }
     for predicate in &query.predicates {
-        let column = find_column(table, &predicate.column).ok_or_else(|| {
-            sql_error(
-                &format!("unknown column `{}` in `{}`", predicate.column, table.name),
-                predicate.span.clone(),
-            )
-        })?;
+        let (_, column) =
+            resolve_select_column(&tables, &predicate.column, predicate.span.clone())?;
         if let Some(index) = predicate.placeholder {
             let actual = parameter_types
                 .get(index)
@@ -684,18 +802,131 @@ pub fn validate_select_against_snapshot(
         }
     }
     for order in &query.order {
-        if find_column(table, &order.column).is_none() {
-            return Err(sql_error(
-                &format!("unknown ORDER BY column `{}`", order.column),
-                order.span.clone(),
-            ));
-        }
+        resolve_select_column(&tables, &order.column, order.span.clone())?;
     }
     Ok(ValidatedSqlSelect {
         table: query.table.clone(),
         output_fields: result_fields.to_vec(),
-        selected_columns: selected,
+        selected_columns: selected.into_iter().map(|(_, column)| column).collect(),
         decoder_fields,
+    })
+}
+
+struct SqlTableBinding<'a> {
+    table: &'a super::schema::DbTableSchema,
+    name: &'a str,
+    alias: Option<&'a str>,
+    alias_span: Option<Range<usize>>,
+    table_span: Range<usize>,
+}
+
+fn select_tables<'a>(
+    snapshot: &'a DbSchemaSnapshot,
+    query: &'a SqlSelect,
+) -> Result<Vec<SqlTableBinding<'a>>, SqlParseError> {
+    let mut bindings = Vec::with_capacity(query.joins.len() + 1);
+    let base = snapshot
+        .tables
+        .iter()
+        .find(|table| table.name == query.table)
+        .ok_or_else(|| {
+            sql_error(
+                &format!("unknown table `{}`", query.table),
+                query.table_span.clone(),
+            )
+        })?;
+    bindings.push(SqlTableBinding {
+        table: base,
+        name: &query.table,
+        alias: query.table_alias.as_deref(),
+        alias_span: query.table_alias_span.clone(),
+        table_span: query.table_span.clone(),
+    });
+    for join in &query.joins {
+        let table = snapshot
+            .tables
+            .iter()
+            .find(|table| table.name == join.table)
+            .ok_or_else(|| {
+                sql_error(
+                    &format!("unknown table `{}`", join.table),
+                    join.table_span.clone(),
+                )
+            })?;
+        bindings.push(SqlTableBinding {
+            table,
+            name: &join.table,
+            alias: join.alias.as_deref(),
+            alias_span: join.alias_span.clone(),
+            table_span: join.table_span.clone(),
+        });
+    }
+    for index in 0..bindings.len() {
+        let left = bindings[index].alias.unwrap_or(bindings[index].name);
+        if bindings[..index].iter().any(|previous| {
+            previous
+                .alias
+                .unwrap_or(previous.name)
+                .eq_ignore_ascii_case(left)
+        }) {
+            return Err(sql_error(
+                &format!("duplicate table alias `{left}`"),
+                bindings[index]
+                    .alias_span
+                    .clone()
+                    .unwrap_or_else(|| bindings[index].table_span.clone()),
+            ));
+        }
+    }
+    Ok(bindings)
+}
+
+fn resolve_select_column<'a>(
+    tables: &[SqlTableBinding<'a>],
+    reference: &str,
+    span: Range<usize>,
+) -> Result<(usize, &'a super::schema::DbColumnSchema), SqlParseError> {
+    let (qualifier, column_name) = reference
+        .split_once('.')
+        .map_or((None, reference), |(qualifier, column)| {
+            (Some(qualifier), column)
+        });
+    let matches = tables
+        .iter()
+        .enumerate()
+        .filter(|(_, binding)| {
+            qualifier.is_none_or(|qualifier| {
+                binding
+                    .alias
+                    .unwrap_or(binding.name)
+                    .eq_ignore_ascii_case(qualifier)
+            })
+        })
+        .filter_map(|(index, binding)| {
+            binding
+                .table
+                .columns
+                .iter()
+                .find(|column| column.name.eq_ignore_ascii_case(column_name))
+                .map(|column| (index, column))
+        })
+        .collect::<Vec<_>>();
+    match matches.as_slice() {
+        [matched] => Ok(*matched),
+        [] => Err(sql_error(&format!("unknown column `{reference}`"), span)),
+        _ => Err(sql_error(
+            &format!("column `{reference}` is ambiguous; qualify it with a table name or alias"),
+            span,
+        )),
+    }
+}
+
+fn projection_output_name(projection: &SqlProjection) -> &str {
+    projection.alias.as_deref().unwrap_or_else(|| {
+        projection
+            .name
+            .rsplit_once('.')
+            .map_or(projection.name.as_str(), |(_, column)| column)
     })
 }
 
@@ -704,13 +935,6 @@ fn column_span(query: &SqlSelect, ordinal: usize) -> Range<usize> {
         || query.table_span.clone(),
         |projection| projection.span.clone(),
     )
-}
-
-fn find_column<'a>(
-    table: &'a DbTableSchema,
-    name: &str,
-) -> Option<&'a super::schema::DbColumnSchema> {
-    table.columns.iter().find(|column| column.name == name)
 }
 
 fn validate_column_type(

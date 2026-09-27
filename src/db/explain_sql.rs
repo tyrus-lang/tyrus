@@ -62,17 +62,12 @@ fn explain(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, String> 
 
 fn explain_select(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, String> {
     let query = parse_select_sql(sql).map_err(|error| error.message)?;
-    let table = snapshot
-        .tables
-        .iter()
-        .find(|table| table.name == query.table)
-        .ok_or_else(|| format!("unknown table `{}`", query.table))?;
     let mut parameters = vec![None; query.parameter_count];
     for predicate in &query.predicates {
         let Some(index) = predicate.placeholder else {
             continue;
         };
-        let column = find_column(table.columns.as_slice(), &predicate.column)?;
+        let (_, column) = resolve_select_column(snapshot, &query, &predicate.column)?;
         parameters[index] = Some(column_type(column)?);
     }
     for index in [query.limit_placeholder, query.offset_placeholder]
@@ -82,7 +77,7 @@ fn explain_select(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, S
         parameters[index] = Some(Type::I64);
     }
     let parameter_types = complete_parameters(parameters)?;
-    let fields = select_result_fields(table, &query)?;
+    let fields = select_result_fields(snapshot, &query)?;
     validate_select_against_snapshot(snapshot, &query, &fields, &parameter_types)
         .map_err(|error| error.message)?;
     Ok(parameter_types)
@@ -106,25 +101,28 @@ fn explain_exec(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, Str
 }
 
 fn select_result_fields(
-    table: &tyrus_core::db::DbTableSchema,
+    snapshot: &DbSchemaSnapshot,
     query: &tyrus_core::db::SqlSelect,
 ) -> Result<Vec<Field>, String> {
     let selected = if query.select_all {
-        table
-            .columns
-            .iter()
-            .map(|column| (column, column.name.as_str()))
+        select_tables(snapshot, query)?
+            .into_iter()
+            .flat_map(|table| {
+                table
+                    .2
+                    .columns
+                    .iter()
+                    .map(|column| (column, column.name.as_str()))
+                    .collect::<Vec<_>>()
+            })
             .collect::<Vec<_>>()
     } else {
         query
             .projections
             .iter()
             .map(|projection| {
-                let column = find_column(table.columns.as_slice(), &projection.name)?;
-                Ok((
-                    column,
-                    projection.alias.as_deref().unwrap_or(&projection.name),
-                ))
+                let (_, column) = resolve_select_column(snapshot, query, &projection.name)?;
+                Ok((column, projection_output_name(projection)))
             })
             .collect::<Result<Vec<_>, String>>()?
     };
@@ -145,6 +143,70 @@ fn select_result_fields(
             })
         })
         .collect()
+}
+
+fn select_tables<'a>(
+    snapshot: &'a DbSchemaSnapshot,
+    query: &'a tyrus_core::db::SqlSelect,
+) -> Result<Vec<(&'a str, Option<&'a str>, &'a tyrus_core::db::DbTableSchema)>, String> {
+    let mut tables = Vec::with_capacity(query.joins.len() + 1);
+    let base = snapshot
+        .tables
+        .iter()
+        .find(|table| table.name == query.table)
+        .ok_or_else(|| format!("unknown table `{}`", query.table))?;
+    tables.push((query.table.as_str(), query.table_alias.as_deref(), base));
+    for join in &query.joins {
+        let table = snapshot
+            .tables
+            .iter()
+            .find(|table| table.name == join.table)
+            .ok_or_else(|| format!("unknown table `{}`", join.table))?;
+        tables.push((join.table.as_str(), join.alias.as_deref(), table));
+    }
+    Ok(tables)
+}
+
+fn resolve_select_column<'a>(
+    snapshot: &'a DbSchemaSnapshot,
+    query: &'a tyrus_core::db::SqlSelect,
+    reference: &str,
+) -> Result<(&'a tyrus_core::db::DbTableSchema, &'a DbColumnSchema), String> {
+    let (qualifier, name) = reference
+        .split_once('.')
+        .map_or((None, reference), |(qualifier, name)| {
+            (Some(qualifier), name)
+        });
+    let matches = select_tables(snapshot, query)?
+        .into_iter()
+        .filter(|(table_name, alias, _)| {
+            qualifier
+                .is_none_or(|qualifier| alias.unwrap_or(table_name).eq_ignore_ascii_case(qualifier))
+        })
+        .filter_map(|(_, _, table)| {
+            table
+                .columns
+                .iter()
+                .find(|column| column.name.eq_ignore_ascii_case(name))
+                .map(|column| (table, column))
+        })
+        .collect::<Vec<_>>();
+    match matches.as_slice() {
+        [matched] => Ok(*matched),
+        [] => Err(format!("unknown column `{reference}`")),
+        _ => Err(format!(
+            "column `{reference}` is ambiguous; qualify it with a table name or alias"
+        )),
+    }
+}
+
+fn projection_output_name(projection: &tyrus_core::db::SqlProjection) -> &str {
+    projection.alias.as_deref().unwrap_or_else(|| {
+        projection
+            .name
+            .rsplit_once('.')
+            .map_or(projection.name.as_str(), |(_, column)| column)
+    })
 }
 
 fn find_column<'a>(

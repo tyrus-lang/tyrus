@@ -98,7 +98,7 @@ impl<'ctx> Codegen<'ctx> {
                 error.message
             )
         })?;
-        if !query.select_all {
+        if !query.select_all || !query.joins.is_empty() {
             return Ok(self
                 .emit_expr_as(expression, &Type::Str)?
                 .into_struct_value());
