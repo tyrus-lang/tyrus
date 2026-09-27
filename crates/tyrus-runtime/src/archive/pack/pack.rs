@@ -1,8 +1,8 @@
 use super::entry_name::{normalize_entry_name, EntryNameError};
 use super::format::kind_from_destination;
 use super::{
-    io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, GuardedReader,
-    PackOptions, Summary, ERR_DESTINATION_EXISTS, ERR_INVALID_COMPRESSION_LEVEL,
+    io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, DiskWriter,
+    GuardedReader, PackOptions, Summary, ERR_DESTINATION_EXISTS, ERR_INVALID_COMPRESSION_LEVEL,
     ERR_INVALID_ENTRY_NAME, ERR_INVALID_OPTION, ERR_PATH_ESCAPE, ERR_UNSUPPORTED_ENTRY,
 };
 use std::fs::{self, File, Metadata};
@@ -288,7 +288,7 @@ fn write_archive(
     file: File,
     entries: &[PackEntry],
 ) -> ArchiveResult<Summary> {
-    let writer = BufWriter::with_capacity(WRITE_BUFFER, file);
+    let writer = BufWriter::with_capacity(WRITE_BUFFER, DiskWriter::new(file));
     let (summary, file) = match kind {
         ArchiveKind::Zip => write_zip(writer, settings, entries)?,
         ArchiveKind::Tar => {
@@ -307,9 +307,12 @@ fn write_archive(
     Ok(summary)
 }
 
-fn into_file(writer: BufWriter<File>) -> ArchiveResult<File> {
+type ArchiveWriter = BufWriter<DiskWriter<File>>;
+
+fn into_file(writer: ArchiveWriter) -> ArchiveResult<File> {
     writer
         .into_inner()
+        .map(DiskWriter::into_inner)
         .map_err(|error| io_failure(error.error()))
 }
 
@@ -332,7 +335,7 @@ fn zip_write_failure(error: &zip::result::ZipError, entry: Option<&str>) -> Arch
 }
 
 fn write_zip(
-    writer: BufWriter<File>,
+    writer: ArchiveWriter,
     settings: &WriteSettings,
     entries: &[PackEntry],
 ) -> ArchiveResult<(Summary, File)> {

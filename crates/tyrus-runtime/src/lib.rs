@@ -44,6 +44,9 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod abi;
 #[path = "archive/archive.rs"]
 mod archive;
+#[cfg(feature = "fuzzing")]
+#[path = "archive_fuzz/archive_fuzz.rs"]
+pub mod archive_fuzz;
 #[path = "arrays/arrays.rs"]
 mod arrays;
 #[path = "async_payload/async_payload.rs"]

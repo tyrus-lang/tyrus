@@ -910,3 +910,103 @@ fn a_full_disk_and_a_timeout_have_their_own_codes() {
         assert_eq!(io_failure_at(&kind.into(), "a").entry.as_deref(), Some("a"));
     }
 }
+
+/// Every path below `root`, relative and sorted, so a test can assert that a
+/// failed call left the tree exactly as it found it.
+fn tree(root: &Path) -> Vec<String> {
+    fn walk(root: &Path, directory: &Path, paths: &mut Vec<String>) {
+        let Ok(listing) = fs::read_dir(directory) else {
+            return;
+        };
+        for entry in listing {
+            let path = entry.unwrap().path();
+            paths.push(
+                path.strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            if path.is_dir() && !path.is_symlink() {
+                walk(root, &path, paths);
+            }
+        }
+    }
+    let mut paths = Vec::new();
+    walk(root, root, &mut paths);
+    paths.sort();
+    paths
+}
+
+fn larger_tree(scratch: &Scratch) {
+    for index in 0..8 {
+        scratch.write(&format!("src/part-{index}.bin"), &[index as u8; 16 * 1024]);
+    }
+}
+
+#[test]
+fn a_disk_that_fills_up_during_unpack_rolls_back_every_format() {
+    let scratch = Scratch::new();
+    larger_tree(&scratch);
+    fs::create_dir_all(scratch.path("archives")).unwrap();
+    for extension in [".zip", ".tar", ".tgz"] {
+        let archive = scratch.text(&format!("archives/a{extension}"));
+        pack(&scratch.text("src"), &archive, &PackOptions::default()).unwrap();
+
+        let fresh = scratch.text(&format!("fresh{extension}"));
+        let failure = with_write_budget(40 * 1024, || unpack(&archive, &fresh, &unpack_defaults()))
+            .unwrap_err();
+        assert_eq!(failure.code, ERR_NO_SPACE, "{extension}");
+        assert!(failure.entry.is_some(), "{extension}");
+        assert!(!Path::new(&fresh).exists(), "{extension}");
+
+        let existing = scratch.path(&format!("existing{extension}"));
+        fs::create_dir_all(existing.join("kept")).unwrap();
+        fs::write(existing.join("kept/note.txt"), b"mine").unwrap();
+        let before = tree(&existing);
+        let failure = with_write_budget(40 * 1024, || {
+            unpack(&archive, &existing.to_string_lossy(), &unpack_defaults())
+        })
+        .unwrap_err();
+        assert_eq!(failure.code, ERR_NO_SPACE, "{extension}");
+        assert_eq!(tree(&existing), before, "{extension}");
+        assert_eq!(fs::read(existing.join("kept/note.txt")).unwrap(), b"mine");
+    }
+}
+
+#[test]
+fn a_disk_that_fills_up_during_pack_leaves_no_archive_or_temporary_file() {
+    let scratch = Scratch::new();
+    larger_tree(&scratch);
+    fs::create_dir_all(scratch.path("out")).unwrap();
+    for extension in [".zip", ".tar", ".tgz"] {
+        let destination = scratch.text(&format!("out/a{extension}"));
+        // Level 0 keeps the gzip and deflate output as large as the input, so
+        // the budget runs out mid-archive for every format.
+        let options = PackOptions {
+            level: (extension != ".tar").then_some(0),
+            ..PackOptions::default()
+        };
+        let failure = with_write_budget(40 * 1024, || {
+            pack(&scratch.text("src"), &destination, &options)
+        })
+        .unwrap_err();
+        assert_eq!(failure.code, ERR_NO_SPACE, "{extension}");
+        assert!(tree(&scratch.path("out")).is_empty(), "{extension}");
+    }
+}
+
+#[test]
+fn the_write_budget_is_scoped_to_the_call() {
+    let scratch = Scratch::new();
+    larger_tree(&scratch);
+    let archive = scratch.text("a.tar");
+    assert_eq!(
+        code_of(with_write_budget(0, || pack(
+            &scratch.text("src"),
+            &archive,
+            &PackOptions::default()
+        ))),
+        ERR_NO_SPACE
+    );
+    pack(&scratch.text("src"), &archive, &PackOptions::default()).unwrap();
+}

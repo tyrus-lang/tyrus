@@ -2,12 +2,12 @@ use super::entry_name::{normalize_entry_name, EntryNameError};
 use super::format::{detect_kind, zip_declared_entries};
 use super::tar_reader::for_each_member;
 use super::{
-    io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, EntryInfo,
-    EntryKind, GuardedReader, Summary, UnpackOptions, DEFAULT_MAX_BYTES, DEFAULT_MAX_ENTRIES,
-    DEFAULT_MAX_RATIO, ERR_CHECKSUM_MISMATCH, ERR_DESTINATION_EXISTS, ERR_DUPLICATE_ENTRY,
-    ERR_ENCRYPTED, ERR_ENTRY_LIMIT, ERR_INVALID_ARCHIVE, ERR_INVALID_ENTRY_NAME,
-    ERR_INVALID_OPTION, ERR_NO_SPACE, ERR_PATH_ESCAPE, ERR_RATIO_LIMIT, ERR_SIZE_LIMIT,
-    ERR_UNSAFE_LINK, ERR_UNSUPPORTED_ENTRY,
+    io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, DiskWriter,
+    EntryInfo, EntryKind, GuardedReader, Summary, UnpackOptions, DEFAULT_MAX_BYTES,
+    DEFAULT_MAX_ENTRIES, DEFAULT_MAX_RATIO, ERR_CHECKSUM_MISMATCH, ERR_DESTINATION_EXISTS,
+    ERR_DUPLICATE_ENTRY, ERR_ENCRYPTED, ERR_ENTRY_LIMIT, ERR_INVALID_ARCHIVE,
+    ERR_INVALID_ENTRY_NAME, ERR_INVALID_OPTION, ERR_NO_SPACE, ERR_PATH_ESCAPE, ERR_RATIO_LIMIT,
+    ERR_SIZE_LIMIT, ERR_UNSAFE_LINK, ERR_UNSUPPORTED_ENTRY,
 };
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -549,7 +549,7 @@ impl Extractor {
     }
 
     fn copy_entry(&self, file: File, name: &str, source: EntrySource<'_>) -> ArchiveResult<u64> {
-        let mut writer = std::io::BufWriter::with_capacity(COPY_BUFFER, file);
+        let mut writer = std::io::BufWriter::with_capacity(COPY_BUFFER, DiskWriter::new(file));
         let mut buffer = vec![0u8; COPY_BUFFER];
         let mut hasher = source.crc.map(|_| crc32fast::Hasher::new());
         let mut written: u64 = 0;

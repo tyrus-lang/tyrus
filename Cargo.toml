@@ -63,7 +63,7 @@ dark-light = "3"
 jiff = "0.2"
 directories = "6"
 figlet-rs = "1"
-flate2 = "1"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 fontdb = "0"
 hostname = "0.4"
 if-addrs = "0.10"

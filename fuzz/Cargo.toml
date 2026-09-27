@@ -11,7 +11,9 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-tyrus-runtime = { path = "../crates/tyrus-runtime", features = ["fuzzing"] }
+# `system-allocator` keeps mimalloc out: AddressSanitizer must own `malloc`,
+# and with mimalloc as the global allocator every target crashes at startup.
+tyrus-runtime = { path = "../crates/tyrus-runtime", features = ["fuzzing", "system-allocator"] }
 
 [[bin]]
 name = "crypto_phc"
@@ -37,6 +39,13 @@ bench = false
 [[bin]]
 name = "crypto_utf8_ffi"
 path = "fuzz_targets/crypto_utf8_ffi.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "archive_list_unpack"
+path = "fuzz_targets/archive_list_unpack.rs"
 test = false
 doc = false
 bench = false

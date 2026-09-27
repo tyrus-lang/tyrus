@@ -1848,7 +1848,7 @@ impl HttpResponseStreamSource {
 
 enum HttpResponseStreamEncoder {
     Gzip {
-        encoder: flate2::write::GzEncoder<Vec<u8>>,
+        encoder: Box<flate2::write::GzEncoder<Vec<u8>>>,
         emitted: usize,
     },
     Brotli {
@@ -1861,7 +1861,10 @@ impl HttpResponseStreamEncoder {
     fn new(encoding: Option<ResponseEncoding>) -> Option<Self> {
         match encoding {
             Some(ResponseEncoding::Gzip) => Some(Self::Gzip {
-                encoder: flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default()),
+                encoder: Box::new(flate2::write::GzEncoder::new(
+                    Vec::new(),
+                    flate2::Compression::default(),
+                )),
                 emitted: 0,
             }),
             Some(ResponseEncoding::Brotli) => Some(Self::Brotli {

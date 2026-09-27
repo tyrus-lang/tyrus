@@ -12,13 +12,16 @@ mod tar_reader;
 mod unpack;
 
 #[cfg(test)]
+#[path = "interop_tests/interop_tests.rs"]
+mod interop_tests;
+#[cfg(test)]
 #[path = "tests/tests.rs"]
 mod tests;
 
 pub use ffi::*;
 pub(crate) use pack::pack;
 use std::cell::Cell;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 pub(crate) use unpack::{list, unpack};
@@ -281,4 +284,65 @@ impl<R: Seek> Seek for GuardedReader<R> {
     fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
         self.inner.seek(position)
     }
+}
+
+/// Every file the module writes goes through this. It only forwards, except
+/// in tests, where `with_write_budget` makes it fail like a full disk once a
+/// byte budget is spent, so the `ENOSPC` paths of `pack` and `unpack` run
+/// without filling a real disk.
+pub(crate) struct DiskWriter<W> {
+    inner: W,
+}
+
+impl<W> DiskWriter<W> {
+    pub(crate) fn new(inner: W) -> Self {
+        Self { inner }
+    }
+
+    pub(crate) fn into_inner(self) -> W {
+        self.inner
+    }
+}
+
+impl<W: Write> Write for DiskWriter<W> {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        #[cfg(test)]
+        let buffer = match WRITE_BUDGET.with(Cell::get) {
+            Some(0) => return Err(std::io::ErrorKind::StorageFull.into()),
+            Some(budget) => {
+                let allowed = buffer
+                    .len()
+                    .min(usize::try_from(budget).unwrap_or(usize::MAX));
+                WRITE_BUDGET.with(|slot| slot.set(Some(budget - allowed as u64)));
+                &buffer[..allowed]
+            }
+            None => buffer,
+        };
+        self.inner.write(buffer)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<W: Seek> Seek for DiskWriter<W> {
+    fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(position)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static WRITE_BUDGET: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Runs `work` with every `DiskWriter` on this thread limited to `bytes` in
+/// total, as if the disk filled up after them.
+#[cfg(test)]
+pub(crate) fn with_write_budget<T>(bytes: u64, work: impl FnOnce() -> T) -> T {
+    WRITE_BUDGET.with(|slot| slot.set(Some(bytes)));
+    let result = work();
+    WRITE_BUDGET.with(|slot| slot.set(None));
+    result
 }
