@@ -399,3 +399,209 @@ function main(): void {
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "7\nFAILED\nFAILED\n");
 }
+
+#[test]
+fn question_mark_propagates_inside_async_functions() {
+    let project = ResultProject::new(
+        r#"const parse = (ok: boolean): Result<i32, string> => {
+    if (ok) {
+        return Ok(40);
+    }
+    return Err(`bad ${"input"}`);
+};
+
+const load = async (ok: boolean): Promise<Result<i32, string>> => {
+    if (ok) {
+        return Ok(1);
+    }
+    return Err(`load ${"failed"}`);
+};
+
+const direct = async (ok: boolean): Promise<Result<i32, string>> => {
+    const value = parse(ok)?;
+    return Ok(value + 1);
+};
+
+const viaLocal = async (ok: boolean): Promise<Result<i32, string>> => {
+    const result = await load(ok);
+    const value = result?;
+    return Ok(value + 100);
+};
+
+const retyped = async (ok: boolean): Promise<Result<string, string>> => {
+    const value = parse(ok)?;
+    await load(true);
+    return Ok(`value ${value}`);
+};
+
+const withFinally = async (ok: boolean): Promise<Result<i32, string>> => {
+    try {
+        const value = parse(ok)?;
+        return Ok(value);
+    } catch (error) {
+        printError(error.message);
+        return Err("caught");
+    } finally {
+        await load(true);
+        print("finally ran");
+    }
+};
+
+const show = (label: string, result: Result<i32, string>): void => {
+    match (result) {
+        Ok(value) => { print(label, value); }
+        Err(error) => { print(label, error); }
+    }
+};
+
+const showText = (label: string, result: Result<string, string>): void => {
+    match (result) {
+        Ok(value) => { print(label, value); }
+        Err(error) => { print(label, error); }
+    }
+};
+const main = async (): Promise<void> => {
+    show("direct", await direct(true));
+    show("direct", await direct(false));
+    show("local", await viaLocal(true));
+    show("local", await viaLocal(false));
+    showText("retyped", await retyped(true));
+    showText("retyped", await retyped(false));
+    show("finally", await withFinally(true));
+    show("finally", await withFinally(false));
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "direct 41\ndirect bad input\nlocal 101\nlocal load failed\nretyped value 40\nretyped bad input\nfinally ran\nfinally 40\nfinally ran\nfinally bad input\n"
+    );
+}
+
+#[test]
+fn question_mark_over_a_local_propagates_a_copy_of_its_error() {
+    let project = ResultProject::new(
+        r#"
+const parse = (ok: boolean): Result<i32, string> => {
+    if (ok) {
+        return Ok(40);
+    }
+    return Err(`bad ${"input"}`);
+};
+
+const widen = (ok: boolean): Result<i32[], string> => {
+    const result = parse(ok);
+    const value = result?;
+    return Ok([value, value, value]);
+};
+
+const main = (): void => {
+    match (widen(true)) {
+        Ok(values) => { print(values.length, values[0]); }
+        Err(error) => { print(error); }
+    }
+    match (widen(false)) {
+        Ok(values) => { print(values.length); }
+        Err(error) => { print(error); }
+    }
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "3 40\nbad input\n");
+}
+
+#[test]
+fn await_then_question_mark_and_hoisted_awaits_run_natively() {
+    let project = ResultProject::new(
+        r#"interface User {
+    name: string;
+}
+
+const load = async (ok: boolean): Promise<Result<i32, string>> => {
+    if (ok) {
+        return Ok(40);
+    }
+    return Err(`load ${"failed"}`);
+};
+
+const user = async (ok: boolean): Promise<Result<User, string>> => {
+    if (ok) {
+        const found: User = { name: `Ada ${"L"}` };
+        return Ok(found);
+    }
+    return Err("no user");
+};
+
+const next = async (ok: boolean): Promise<Result<i32, string>> => {
+    const value = await load(ok)?;
+    return Ok(value + 1);
+};
+
+const inline = async (ok: boolean): Promise<Result<i32, string>> => {
+    return Ok(await load(ok)? + 2);
+};
+
+const field = async (ok: boolean): Promise<Result<string, string>> => {
+    const name = (await user(ok)?).name;
+    return Ok(name);
+};
+
+const main = async (): Promise<void> => {
+    for (let round = 0; round < 2; round += 1) {
+        match (await next(round === 0)) {
+            Ok(value) => { print("next", value); }
+            Err(error) => { print("next", error); }
+        }
+        match (await inline(round === 0)) {
+            Ok(value) => { print("inline", value); }
+            Err(error) => { print("inline", error); }
+        }
+        match (await field(round === 0)) {
+            Ok(value) => { print("field", value); }
+            Err(error) => { print("field", error); }
+        }
+    }
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "next 41\ninline 42\nfield Ada L\nnext load failed\ninline load failed\nfield no user\n"
+    );
+}

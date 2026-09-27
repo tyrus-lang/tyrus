@@ -60,8 +60,11 @@ impl Parser {
             if !self.peek().is_some_and(Self::can_start_unary_expression) {
                 return Err(self.stash_await_missing_expression_error(span));
             }
-            let expr = self.parse_unary()?;
-            return Ok(ExprKind::Await(Box::new(expr)).spanned(self.finish_span(__start)));
+            self.await_operand = true;
+            let expr = self.parse_unary();
+            self.await_operand = false;
+            let awaited = ExprKind::Await(Box::new(expr?)).spanned(self.finish_span(__start));
+            return self.parse_postfix_chain(awaited, __start, false);
         }
 
         if matches!(self.peek(), Some(Token::Ident(name)) if name == "Set" || name == "Map")

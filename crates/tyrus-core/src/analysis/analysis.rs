@@ -605,6 +605,11 @@ fn analyze_parsed_program(
             .map(|symbol| symbol.declaration.clone());
     }
 
+    // After the spans above are collected from the source as written, and
+    // before any checker runs: the module loader applies the same rewrite to
+    // the program it hands to code generation, so both see one program.
+    let mut program = program;
+    crate::await_hoist::hoist_nested_awaits(&mut program);
     let mut checker = TypeChecker::new();
     if let Some(schema) = context.env_schema {
         checker.set_env_schema(schema.object_type());

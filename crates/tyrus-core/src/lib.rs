@@ -14,6 +14,8 @@ pub mod async_shapes;
 pub mod async_types;
 #[path = "automatic_data_methods/automatic_data_methods.rs"]
 pub mod automatic_data_methods;
+#[path = "await_hoist/await_hoist.rs"]
+pub mod await_hoist;
 #[path = "borrow_checker/borrow_checker.rs"]
 pub mod borrow_checker;
 #[path = "bounds_check/bounds_check.rs"]

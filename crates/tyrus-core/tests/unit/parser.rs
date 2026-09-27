@@ -3657,3 +3657,53 @@ fn keyword_validator_remains_available_as_a_member_name() {
         parse("const readRule = (error: ValidationError): string => error.issues[0].validator;");
     assert_eq!(program.items.len(), 1);
 }
+
+/// `await` covers its operand up to the first propagating `?`, which then
+/// applies to the awaited `Result`; explicit parentheses keep their meaning.
+#[test]
+fn await_binds_before_the_try_operator() {
+    let value = initializer_of("const a = await load()?;");
+    let ExprKind::Try(inner) = value.kind() else {
+        panic!("`await load()?` should be a try of the await, got {value:?}");
+    };
+    assert!(matches!(inner.kind(), ExprKind::Await(_)), "{inner:?}");
+
+    let value = initializer_of("const a = await load()? + 1;");
+    let ExprKind::BinOp { left, .. } = value.kind() else {
+        panic!("expected an addition, got {value:?}");
+    };
+    let ExprKind::Try(inner) = left.kind() else {
+        panic!("the left operand should be the try, got {left:?}");
+    };
+    assert!(matches!(inner.kind(), ExprKind::Await(_)), "{inner:?}");
+
+    let value = initializer_of("const a = (await load()?).name;");
+    let ExprKind::FieldAccess { object, .. } = value.kind() else {
+        panic!("expected a field access, got {value:?}");
+    };
+    assert!(matches!(object.kind(), ExprKind::Try(_)), "{object:?}");
+
+    let value = initializer_of("const a = await (load()?);");
+    let ExprKind::Await(inner) = value.kind() else {
+        panic!("parentheses should keep the await outside, got {value:?}");
+    };
+    assert!(matches!(inner.kind(), ExprKind::Try(_)), "{inner:?}");
+
+    let value = initializer_of("const a = await load(check()?);");
+    let ExprKind::Await(inner) = value.kind() else {
+        panic!("a try inside an argument stays inside, got {value:?}");
+    };
+    assert!(matches!(inner.kind(), ExprKind::FnCall { .. }), "{inner:?}");
+
+    let value = initializer_of("const a = await client.fetch().json()?;");
+    let ExprKind::Try(inner) = value.kind() else {
+        panic!("the whole call chain is awaited first, got {value:?}");
+    };
+    let ExprKind::Await(chain) = inner.kind() else {
+        panic!("expected the await under the try, got {inner:?}");
+    };
+    assert!(
+        matches!(chain.kind(), ExprKind::MethodCall { .. }),
+        "{chain:?}"
+    );
+}

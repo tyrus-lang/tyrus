@@ -92,6 +92,13 @@ impl TypeChecker {
                     }
                     ValueType::Error => ValueType::Error,
                     other => {
+                        let awaits_a_result = matches!(
+                            &other,
+                            ValueType::Known(Type::Apply { name, args })
+                                if name == "Promise"
+                                    && args.len() == 1
+                                    && matches!(args[0], Type::Result { .. })
+                        );
                         self.error(
                             "E3076",
                             format!(
@@ -100,6 +107,18 @@ impl TypeChecker {
                             ),
                             expression_subject(inner),
                         );
+                        if awaits_a_result {
+                            let written = match inner.kind() {
+                                ExprKind::FnCall { callee, .. } => format!("{callee}(...)"),
+                                ExprKind::MethodCall { method, .. } => format!("...{method}(...)"),
+                                _ => crate::ast::expr_display(inner),
+                            };
+                            if let Some(last) = self.diagnostics.last_mut() {
+                                last.help = vec![format!(
+                                    "await the promise before propagating its result: `await {written}?` awaits first, then applies `?` to the `Result`"
+                                )];
+                            }
+                        }
                         ValueType::Error
                     }
                 }

@@ -69,6 +69,14 @@ impl Codegen<'_> {
                         .is_some_and(|value| self.async_owned_string_expression(value))
                     {
                         AsyncLocalStorage::OwnedString
+                    } else if value
+                        .as_ref()
+                        .is_some_and(|value| !matches!(value.kind(), ExprKind::StrLit(_)))
+                    {
+                        // A string read from somewhere the frame does not own,
+                        // such as `const name = user.name;`: the declaration
+                        // stores a clone, and the frame releases that clone.
+                        AsyncLocalStorage::OwnedValue
                     } else {
                         AsyncLocalStorage::None
                     }

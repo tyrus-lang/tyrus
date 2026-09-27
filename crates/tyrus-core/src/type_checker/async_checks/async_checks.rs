@@ -397,6 +397,22 @@ impl TypeChecker {
                 } else {
                     "local"
                 };
+                // A type that did not resolve comes from an error already
+                // reported on the initializer; blaming the frame would point
+                // at the wrong cause.
+                if matches!(ty, Type::Unknown) {
+                    continue;
+                }
+                if crate::await_hoist::is_hoisted_await_name(name) {
+                    self.error_at(
+                        "E3088",
+                        format!(
+                            "the result of this `await` has type `{ty}`, which requires owned frame storage that is not implemented yet"
+                        ),
+                        statement.span,
+                    );
+                    continue;
+                }
                 self.error_at_with_subject(
                     "E3088",
                     format!(

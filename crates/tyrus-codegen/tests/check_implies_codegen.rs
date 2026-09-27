@@ -568,3 +568,54 @@ fn async_for_of_over_non_copy_elements_reaches_code_generation() {
         );
     }
 }
+
+#[test]
+fn question_mark_inside_an_async_function_reaches_code_generation() {
+    for (label, body) in [
+        (
+            "sync-result",
+            "const value = parse(ok)?; return Ok(value + 1);",
+        ),
+        (
+            "awaited-local",
+            "const result = await load(ok); const value = result?; return Ok(value);",
+        ),
+    ] {
+        let source = format!(
+            "const parse = (ok: boolean): Result<i32, string> => {{ if (ok) {{ return Ok(1); }} return Err(\"no\"); }};\nconst load = async (ok: boolean): Promise<Result<i32, string>> => {{ return parse(ok); }};\nconst run = async (ok: boolean): Promise<Result<i32, string>> => {{ {body} }};\nconst main = async (): Promise<void> => {{ const result = await run(true); match (result) {{ Ok(value) => {{ print(value); }} Err(error) => {{ print(error); }} }} }};\n"
+        );
+        assert!(
+            check_implies_codegen(label, &source),
+            "`{label}` must reach code generation"
+        );
+    }
+}
+
+#[test]
+fn hoisted_awaits_and_strings_read_from_fields_reach_code_generation() {
+    for (label, body) in [
+        (
+            "match-subject",
+            "match (await load(true)) { Ok(value) => { print(value); } Err(error) => { print(error); } }",
+        ),
+        (
+            "argument-in-a-loop",
+            "for (let i = 0; i < 2; i += 1) { show(await load(i === 0)); }",
+        ),
+        ("if-condition", "if (await ready()) { print(1); }"),
+        (
+            "string-from-a-field",
+            "const user: User = { name: `a${1}` }; const name = user.name; await ready(); print(name);",
+        ),
+    ] {
+        let source = format!(
+            "interface User {{\n    name: string;\n}}\nconst load = async (ok: boolean): Promise<Result<i32, string>> => {{ if (ok) {{ return Ok(1); }} return Err(\"no\"); }};\nconst ready = async (): Promise<boolean> => {{ return true; }};\nconst show = (result: Result<i32, string>): void => {{ match (result) {{ Ok(value) => {{ print(value); }} Err(error) => {{ print(error); }} }} }};\nconst main = async (): Promise<void> => {{ {body} }};\n"
+        );
+        assert!(
+            check_implies_codegen(label, &source),
+            "`{label}` must reach code generation"
+        );
+    }
+    let source = "const load = async (ok: boolean): Promise<Result<i32, string>> => { return Ok(1); };\nconst next = async (ok: boolean): Promise<Result<i32, string>> => { return Ok(await load(ok)? + 1); };\nconst main = async (): Promise<void> => { const result = await next(true); match (result) { Ok(value) => { print(value); } Err(error) => { print(error); } } };\n";
+    assert!(check_implies_codegen("await-then-try", source));
+}

@@ -1283,6 +1283,29 @@ impl<'ctx> Codegen<'ctx> {
                     .build_conditional_branch(is_success, success_block, error_block)
                     .map_err(|error| error.to_string())?;
                 self.builder.position_at_end(error_block);
+                let borrowed = matches!(
+                    inner.kind(),
+                    ExprKind::Ident(_)
+                        | ExprKind::FieldAccess { .. }
+                        | ExprKind::IndexAccess { .. }
+                        | ExprKind::Topic
+                );
+                let (propagated, expected) =
+                    self.propagated_error_result(&source_ty, value, borrowed)?;
+                if !self.async_results.is_empty()
+                    || !self.async_finally_completion_scopes.is_empty()
+                {
+                    self.emit_async_try_propagation(current_fn, propagated, &expected)?;
+                    self.builder.position_at_end(success_block);
+                    let slot =
+                        self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
+                    return self.load_union_payload(
+                        &variants,
+                        slot,
+                        &success,
+                        "result.success.value",
+                    );
+                }
                 self.emit_deferred_finalizers_since(
                     current_fn,
                     0,
@@ -1303,7 +1326,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_pending_validation_cleanups(None);
                 self.emit_owned_closure_cleanups(None)?;
                 self.builder
-                    .build_return(Some(&result_struct))
+                    .build_return(Some(&propagated))
                     .map_err(|error| error.to_string())?;
                 self.builder.position_at_end(success_block);
                 let slot =

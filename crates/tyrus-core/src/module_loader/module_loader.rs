@@ -718,6 +718,7 @@ impl ModuleLoader<'_> {
             })?;
         let analysis_program = program.clone();
         desugar_namespace_imports(&mut program);
+        crate::await_hoist::hoist_nested_awaits(&mut program);
 
         let module_id = self.next_module_id;
         self.next_module_id += 1;

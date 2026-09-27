@@ -5492,33 +5492,37 @@ async function main(): Promise<void> {
 /// The boundary of the rule above: only a number rendering itself allocates.
 /// A `string` receiver returns an alias of its own buffer and a `boolean` a
 /// static constant, so neither may ever be claimed by the frame, claiming one
-/// would free a buffer the binding does not own. Neither shape has frame
-/// storage at all today, and this test pins that: whoever gives them one has to
-/// answer the ownership question deliberately rather than inherit the numeric
-/// answer by accident.
+/// would free a buffer the binding does not own. The frame answers that by
+/// storing a clone of the value, which it then owns outright, and never the
+/// alias itself: the source keeps its buffer and each side releases its own.
 #[test]
-fn an_async_frame_still_refuses_a_string_local_it_cannot_prove_it_owns() {
+fn an_async_frame_stores_a_clone_of_a_string_local_it_does_not_own() {
     let project = AsyncProject::new(
         r#"import { sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     await sleepAsync(1);
-    const source: string = "text";
+    const source: string = `text ${1}`;
+    const flag: boolean = true;
     const same: string = source.toString();
-    console.log(same);
+    const shown: string = flag.toString();
+    await sleepAsync(1);
+    console.log(same, shown, source);
 }
 "#,
     );
     let build = project.build();
     assert!(
-        !build.status.success(),
-        "an unprovable string local must be refused rather than guessed at"
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
     );
-    let stderr = String::from_utf8_lossy(&build.stderr);
-    let stdout = String::from_utf8_lossy(&build.stdout);
-    assert!(
-        stderr.contains("async frame storage") || stdout.contains("async frame storage"),
-        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    let output = project.run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "text 1 true text 1\n"
     );
 }
 

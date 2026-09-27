@@ -96,6 +96,12 @@ pub struct Parser {
     /// Whether the postfix `?` at a token index propagates a failure, once it
     /// has been decided. See `question_is_try`.
     question_decisions: HashMap<usize, bool>,
+    /// Set while the operand of an `await` is read, and consumed by the first
+    /// postfix chain that starts, so parentheses and arguments nested inside
+    /// never see it. That chain stops before its first propagating `?`, which
+    /// then applies to the awaited value: `await load()?` is
+    /// `(await load())?`, while `await (load()?)` keeps its parentheses.
+    await_operand: bool,
 }
 
 const MAX_RECURSION_DEPTH: usize = 32;
@@ -262,6 +268,7 @@ impl Parser {
             depth: 0,
             omitted_terminators: 0,
             question_decisions: HashMap::default(),
+            await_operand: false,
         }
     }
 
@@ -2247,8 +2254,9 @@ impl Parser {
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
+        let stop_before_try = std::mem::take(&mut self.await_operand);
         let expr = self.parse_primary()?;
-        self.parse_postfix_from_at(expr, __start)
+        self.parse_postfix_chain(expr, __start, stop_before_try)
     }
 
     fn parse_postfix_from(&mut self, base: Expr) -> Result<Expr, String> {
@@ -2257,11 +2265,23 @@ impl Parser {
     }
 
     fn parse_postfix_from_at(&mut self, base: Expr, __start: Span) -> Result<Expr, String> {
+        self.parse_postfix_chain(base, __start, false)
+    }
+
+    pub(crate) fn parse_postfix_chain(
+        &mut self,
+        base: Expr,
+        __start: Span,
+        stop_before_try: bool,
+    ) -> Result<Expr, String> {
         let mut expr = base;
 
         loop {
             let question_is_try =
                 matches!(self.peek(), Some(Token::Question)) && self.question_is_try();
+            if question_is_try && stop_before_try {
+                return Ok(expr);
+            }
             match self.peek() {
                 Some(Token::Dot) => {
                     self.advance();

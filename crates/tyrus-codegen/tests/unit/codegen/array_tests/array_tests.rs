@@ -563,7 +563,10 @@ pub(super) fn clones_and_drops_owned_string_array_async_payloads() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload.string.array.clone"));
     assert!(ir.contains("tyrus_drop_async_string_array"));
-    assert!(ir.contains("async.return.source.array.data"));
+    // The payload is cloned into the promise before the returned
+    // temporary is released, so a value built inside the `return` is never
+    // read after it was freed.
+    assert!(ir.contains("owned.async.return"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

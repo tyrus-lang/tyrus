@@ -644,7 +644,10 @@ pub(super) fn clones_and_drops_nested_object_async_payloads() {
     assert!(ir.contains("async.payload.aliases.value"));
     assert!(ir.contains("__tyrus_drop_async_payload_"));
     assert!(ir.contains("tyrus_array_drop_string_contents"));
-    assert!(ir.contains("async.return.source.aliases"));
+    // The payload is cloned into the promise before the returned
+    // temporary is released, so a value built inside the `return` is never
+    // read after it was freed.
+    assert!(ir.contains("owned.async.return"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

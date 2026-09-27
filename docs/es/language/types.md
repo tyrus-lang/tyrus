@@ -165,6 +165,10 @@ Los tipos de los payloads deben ser exactos, y los payloads opcionales como `Res
 
 <!-- @include: ../../.fragments/language/types/try-in-expressions.md -->
 
+En una función `async`, el `await` abarca su operando hasta el primer `?`, así que `await loadUser(id)?` espera la promesa y luego propaga el `Result`: `const user = await loadUser(id)?;` o `return Ok(await load()? + 1);`. Los paréntesis mantienen su significado, así que `await (load()?)` aplica el `?` a la propia promesa, lo que se rechaza con un `help` que apunta a `await load()?`. Un `await` también puede ser el sujeto de un `match` o de un `if`, o el argumento de una llamada, incluso dentro de un bucle.
+
+<!-- @include: ../../.fragments/language/types/result-in-async.md -->
+
 ## Manejo de fallos en línea
 
 `onfail` es una guarda terminal adjunta al inicializador de un `const` o `let` simple. Maneja `Result<T, E>`, una llamada directa con un único efecto `throws E` declarado o un rechazo esperado. El nombre declarado es el error dentro del handler y el valor de éxito después de él. Un handler devuelve `Err(name)`, retorna de una función `void` o propaga automáticamente la excepción permitida; nunca continúa con un valor de reemplazo.
