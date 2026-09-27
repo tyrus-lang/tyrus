@@ -474,7 +474,7 @@ impl Codegen<'_> {
             })
         });
         let element_type = iterable_type.and_then(|ty| match transparent_codegen_type(&ty) {
-            Type::Array(element) if element.is_copy() => Some(self.resolve_type(element)),
+            Type::Array(element) => Some(self.resolve_type(element)),
             _ => None,
         });
         element_type

@@ -511,14 +511,25 @@ impl TypeChecker {
             if let Some(expected) = expected {
                 let label = format!("argument {} of `{callee}`", index + 1);
                 if !reported_specifically && !self.is_assignable(expected, &actual) {
-                    self.error(
-                        "E0308",
-                        format!(
-                            "type mismatch for `{label}`: expected `{expected}`, found `{}`",
-                            actual.display()
-                        ),
-                        expression_subject(arg).or(Some(callee)),
-                    );
+                    if let Some((name, module)) = self.unimported_native_interface(expected) {
+                        self.error_at_with_help(
+                            "E0412",
+                            format!("cannot find type `{name}` in this scope"),
+                            arg.span,
+                            vec![format!(
+                                "{label} expects `{name}`, which is exported by `{module}`; add `import {{ {name} }} from \"{module}\";`"
+                            )],
+                        );
+                    } else {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "type mismatch for `{label}`: expected `{expected}`, found `{}`",
+                                actual.display()
+                            ),
+                            expression_subject(arg).or(Some(callee)),
+                        );
+                    }
                 }
                 let expected = expected.clone();
                 self.require_integer_literal_fits(&expected, arg);
@@ -1678,5 +1689,28 @@ impl TypeChecker {
                 }
             }
         }
+    }
+}
+
+impl TypeChecker {
+    /// A parameter typed by a native interface the file never imported: the
+    /// interface is unknown here, so any argument, an object literal above
+    /// all, can only mismatch. Naming the missing import is the actionable
+    /// report; a bare type mismatch against `object` is not.
+    pub(super) fn unimported_native_interface(
+        &self,
+        expected: &Type,
+    ) -> Option<(String, &'static str)> {
+        let inner = match expected {
+            Type::Optional(inner) => inner.as_ref(),
+            other => other,
+        };
+        let Type::Named(name) = inner else {
+            return None;
+        };
+        if self.interfaces.contains_key(name) || self.enums.contains_key(name) {
+            return None;
+        }
+        crate::module_loader::native_module_exporting(name).map(|module| (name.clone(), module))
     }
 }

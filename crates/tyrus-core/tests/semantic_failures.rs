@@ -2823,3 +2823,92 @@ fn archive_entries_cross_an_await_without_importing_their_kind_enum() {
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
+
+#[test]
+fn an_unimported_native_options_interface_names_the_missing_import_at_the_argument() {
+    let source = "import { ArchiveError, list } from \"tyrus:archive\";\nasync function inspect(): Promise<void> throws ArchiveError {\n    await list(\"./a.zip\", { maxEntries: 10 });\n}\n";
+    let mut types = tyrus_core::collections::HashMap::default();
+    let mut interfaces = tyrus_core::collections::HashMap::default();
+    let mut targets = tyrus_core::collections::HashMap::default();
+    for name in ["list", "ArchiveError"] {
+        let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:archive", name)
+            .expect("archive export metadata");
+        types.insert(name.to_string(), ty);
+        if let Some(fields) = fields {
+            interfaces.insert(name.to_string(), fields);
+        }
+        if let Some(target) = tyrus_core::module_loader::native_export_target("tyrus:archive", name)
+        {
+            targets.insert(name.to_string(), target);
+        }
+    }
+    let mut throws = tyrus_core::collections::HashMap::default();
+    throws.insert(
+        "list".to_string(),
+        vec![tyrus_core::ast::Type::Named("ArchiveError".to_string())],
+    );
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            import_throws: Some(&throws),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    let errors: Vec<_> = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.code.starts_with('E'))
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert_eq!(errors[0].code, "E0412");
+    assert_eq!(
+        errors[0].message,
+        "cannot find type `UnpackOptions` in this scope"
+    );
+    assert_eq!(&source[errors[0].range.clone()], "{ maxEntries: 10 }");
+    assert_eq!(
+        errors[0].help,
+        vec!["argument 2 of `list` expects `UnpackOptions`, which is exported by `tyrus:archive`; add `import { UnpackOptions } from \"tyrus:archive\";`".to_string()]
+    );
+}
+
+#[test]
+fn an_async_local_from_a_native_call_is_rejected_with_a_working_rewrite() {
+    let source = "import { CpuInfo, cpus } from \"tyrus:os\";\nconst later = async (): Promise<void> => {};\nasync function run(): Promise<void> {\n    const cores: CpuInfo[] = cpus();\n    await later();\n    print(cores.length);\n}\n";
+    let mut types = tyrus_core::collections::HashMap::default();
+    let mut interfaces = tyrus_core::collections::HashMap::default();
+    let mut targets = tyrus_core::collections::HashMap::default();
+    for name in ["cpus", "CpuInfo"] {
+        let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:os", name)
+            .expect("os export metadata");
+        types.insert(name.to_string(), ty);
+        if let Some(fields) = fields {
+            interfaces.insert(name.to_string(), fields);
+        }
+        if let Some(target) = tyrus_core::module_loader::native_export_target("tyrus:os", name) {
+            targets.insert(name.to_string(), target);
+        }
+    }
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    let error = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3088")
+        .unwrap_or_else(|| panic!("expected E3088: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[error.range.clone()], "cores");
+    assert_eq!(
+        error.help.first().map(String::as_str),
+        Some("return the `cpus(...)` result from a module-level function, such as `const load = (): CpuInfo[] => ...;`, and initialize `cores` with `load()`")
+    );
+}

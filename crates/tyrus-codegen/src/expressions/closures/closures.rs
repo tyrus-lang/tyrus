@@ -1,6 +1,43 @@
 use super::*;
 
+/// The enclosing function's `try`, `catch`, `finally` and loop bookkeeping.
+/// It holds values and blocks of that function, so a nested function must not
+/// see it: a `return` inside a closure written in a `try` used to restore the
+/// outer `try` context from it, which referred to an instruction of another
+/// function and made the whole module invalid.
+pub(super) struct EnclosingTryState<'ctx> {
+    catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>, usize)>,
+    catch_binding_types: Vec<Type>,
+    catch_error_owned_slots: Vec<(String, PointerValue<'ctx>)>,
+    catch_binding_releases: Vec<crate::statements::CatchBindingRelease<'ctx>>,
+    catch_error_subtypes: Vec<crate::statements::ErrorSubtypeStorage<'ctx>>,
+    finally_scopes: Vec<crate::FinallyScope>,
+    loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>, usize)>,
+}
+
 impl<'ctx> Codegen<'ctx> {
+    pub(super) fn take_enclosing_try_state(&mut self) -> EnclosingTryState<'ctx> {
+        EnclosingTryState {
+            catch_context_restores: std::mem::take(&mut self.catch_context_restores),
+            catch_binding_types: std::mem::take(&mut self.catch_binding_types),
+            catch_error_owned_slots: std::mem::take(&mut self.catch_error_owned_slots),
+            catch_binding_releases: std::mem::take(&mut self.catch_binding_releases),
+            catch_error_subtypes: std::mem::take(&mut self.catch_error_subtypes),
+            finally_scopes: std::mem::take(&mut self.finally_scopes),
+            loop_stack: std::mem::take(&mut self.loop_stack),
+        }
+    }
+
+    pub(super) fn restore_enclosing_try_state(&mut self, state: EnclosingTryState<'ctx>) {
+        self.catch_context_restores = state.catch_context_restores;
+        self.catch_binding_types = state.catch_binding_types;
+        self.catch_error_owned_slots = state.catch_error_owned_slots;
+        self.catch_binding_releases = state.catch_binding_releases;
+        self.catch_error_subtypes = state.catch_error_subtypes;
+        self.finally_scopes = state.finally_scopes;
+        self.loop_stack = state.loop_stack;
+    }
+
     #[allow(clippy::too_many_lines)]
     pub(super) fn emit_arrow_fn(
         &mut self,
@@ -143,6 +180,7 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::replace(&mut self.string_array_ownership, vec![HashMap::default()]);
         let outer_async_results = std::mem::take(&mut self.async_results);
         let outer_deferred_scopes = std::mem::replace(&mut self.deferred_scopes, vec![Vec::new()]);
+        let outer_try_state = self.take_enclosing_try_state();
         self.return_types.push(ret_type.clone());
         self.push_throw_frame(Vec::new());
         self.builder.position_at_end(entry);
@@ -326,6 +364,7 @@ impl<'ctx> Codegen<'ctx> {
         })();
 
         self.deferred_scopes = outer_deferred_scopes;
+        self.restore_enclosing_try_state(outer_try_state);
         self.vars = outer_vars;
         self.owned_closure_vars = outer_owned_closures;
         self.owned_closure_drop_fns = outer_owned_closure_drops;

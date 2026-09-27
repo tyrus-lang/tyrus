@@ -1,5 +1,6 @@
 use super::entry_name::{normalize_entry_name, EntryNameError};
 use super::format::{detect_kind, zip_declared_entries};
+use super::tar_reader::for_each_member;
 use super::{
     io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, EntryInfo, EntryKind,
     Summary, UnpackOptions, DEFAULT_MAX_BYTES, DEFAULT_MAX_ENTRIES, DEFAULT_MAX_RATIO,
@@ -96,19 +97,6 @@ fn io_or_invalid(error: &std::io::Error, entry: Option<&str>) -> ArchiveFailure 
     }
 }
 
-/// The `tar` crate reports every malformed header or truncated block as
-/// `ErrorKind::Other`, so inside tar parsing that kind means a bad archive,
-/// not a failing disk.
-fn tar_failure(error: &std::io::Error, entry: Option<&str>) -> ArchiveFailure {
-    if error.kind() == std::io::ErrorKind::Other {
-        return match entry {
-            Some(entry) => ArchiveFailure::at(ERR_INVALID_ARCHIVE, entry),
-            None => ArchiveFailure::new(ERR_INVALID_ARCHIVE),
-        };
-    }
-    io_or_invalid(error, entry)
-}
-
 fn zip_entry_kind(file: &zip::read::ZipFile<'_, BufReader<File>>) -> EntryKind {
     match file.unix_mode().map(|mode| mode & ZIP_FILE_TYPE_MASK) {
         Some(ZIP_SYMLINK) => EntryKind::Symlink,
@@ -116,16 +104,6 @@ fn zip_entry_kind(file: &zip::read::ZipFile<'_, BufReader<File>>) -> EntryKind {
         Some(0 | ZIP_REGULAR) | None if file.is_dir() => EntryKind::Directory,
         Some(0 | ZIP_REGULAR) | None => EntryKind::File,
         Some(_) => EntryKind::Other,
-    }
-}
-
-fn tar_entry_kind(entry_type: tar::EntryType) -> EntryKind {
-    match entry_type {
-        tar::EntryType::Regular | tar::EntryType::Continuous => EntryKind::File,
-        tar::EntryType::Directory => EntryKind::Directory,
-        tar::EntryType::Symlink => EntryKind::Symlink,
-        tar::EntryType::Link => EntryKind::HardLink,
-        _ => EntryKind::Other,
     }
 }
 
@@ -159,24 +137,19 @@ fn gzip_reader(file: File) -> flate2::read::GzDecoder<BufReader<File>> {
 }
 
 fn list_tar<R: Read>(reader: R, limits: &Limits) -> ArchiveResult<Vec<EntryInfo>> {
-    let mut archive = tar::Archive::new(reader);
     let mut entries = Vec::new();
-    for entry in archive
-        .entries()
-        .map_err(|error| tar_failure(&error, None))?
-    {
-        let entry = entry.map_err(|error| tar_failure(&error, None))?;
+    for_each_member(reader, limits.entries, |member| {
         if entries.len() as u64 >= limits.entries {
             return Err(ArchiveFailure::new(ERR_ENTRY_LIMIT));
         }
-        let header = entry.header();
         entries.push(EntryInfo {
-            name: String::from_utf8_lossy(&entry.path_bytes()).into_owned(),
-            kind: tar_entry_kind(header.entry_type()),
-            size: header.size().map_err(|error| tar_failure(&error, None))?,
+            name: String::from_utf8_lossy(&member.name).into_owned(),
+            kind: member.kind,
+            size: member.size,
             compressed_size: None,
         });
-    }
+        Ok(())
+    })?;
     Ok(entries)
 }
 
@@ -319,41 +292,31 @@ fn reject_overlapping_entries(zip: &mut zip::ZipArchive<BufReader<File>>) -> Arc
 }
 
 fn extract_tar<R: Read>(extractor: &mut Extractor, reader: R) -> ArchiveResult<()> {
-    let mut archive = tar::Archive::new(reader);
-    let entries = archive
-        .entries()
-        .map_err(|error| tar_failure(&error, None))?;
-    for entry in entries {
-        let mut entry = entry.map_err(|error| tar_failure(&error, None))?;
-        let path = entry.path_bytes().into_owned();
-        let Ok(name) = String::from_utf8(path) else {
-            let lossy = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
-            return Err(ArchiveFailure::at(ERR_INVALID_ENTRY_NAME, &lossy));
+    let max_entries = extractor.limits.entries;
+    for_each_member(reader, max_entries, |member| {
+        let name = match String::from_utf8(member.name) {
+            Ok(name) => name,
+            Err(error) => {
+                let lossy = String::from_utf8_lossy(error.as_bytes()).into_owned();
+                return Err(ArchiveFailure::at(ERR_INVALID_ENTRY_NAME, &lossy));
+            }
         };
-        let header = entry.header();
-        let kind = tar_entry_kind(header.entry_type());
-        let executable = header.mode().is_ok_and(|mode| mode & 0o100 != 0);
-        let declared_size = header
-            .size()
-            .map_err(|error| tar_failure(&error, Some(&name)))?;
-        let Some(target) = extractor.begin_entry(&name, kind)? else {
-            continue;
+        let Some(target) = extractor.begin_entry(&name, member.kind)? else {
+            return Ok(());
         };
-        if kind == EntryKind::Directory {
-            extractor.make_directory(&target, &name)?;
-            continue;
+        if member.kind == EntryKind::Directory {
+            return extractor.make_directory(&target, &name);
         }
-        extractor.check_declared_size(declared_size, &name)?;
+        extractor.check_declared_size(member.size, &name)?;
         let source = EntrySource {
-            reader: &mut entry,
-            declared_size,
+            reader: member.data,
+            declared_size: member.size,
             compressed: None,
             crc: None,
-            executable,
+            executable: member.executable,
         };
-        extractor.write_file(&target, &name, source)?;
-    }
-    Ok(())
+        extractor.write_file(&target, &name, source)
+    })
 }
 
 struct EntrySource<'a> {

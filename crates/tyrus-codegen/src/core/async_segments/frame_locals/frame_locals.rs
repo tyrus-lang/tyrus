@@ -226,7 +226,26 @@ impl Codegen<'_> {
                     }
                 }
             }
-            if let StmtKind::ForOf { name, iterable, .. } = stmt.kind() {
+            if let StmtKind::ForOf {
+                name,
+                iterable,
+                body: loop_body,
+                ..
+            } = stmt.kind()
+            {
+                // A loop whose body never suspends runs inside one segment, so
+                // its binding lives on the stack of that segment like any
+                // synchronous loop's; only a binding that has to survive an
+                // `await` inside the loop needs a frame slot. Either way the
+                // binding is a view of the element, as in a synchronous loop:
+                // the frame slot is never released, the array still owns it.
+                if first_await_in_block(loop_body).is_none()
+                    && !self
+                        .for_of_element_type(iterable, frame_locals)
+                        .is_some_and(|element| element.is_copy())
+                {
+                    continue;
+                }
                 let element_type = self
                     .expr_type_hint(iterable)
                     .or_else(|| {
@@ -239,15 +258,11 @@ impl Codegen<'_> {
                             .map(|(_, ty, _)| ty.clone())
                     })
                     .and_then(|ty| match transparent_codegen_type(&ty) {
-                        Type::Array(element) if element.is_copy() => {
-                            Some(self.resolve_type(element))
-                        }
+                        Type::Array(element) => Some(self.resolve_type(element)),
                         _ => None,
                     })
                     .ok_or_else(|| {
-                        format!(
-                            "error: async for...of binding `{name}` requires a Copy array element"
-                        )
+                        format!("error: async for...of binding `{name}` requires an array iterable")
                     })?;
                 if !frame_locals
                     .iter()
@@ -258,5 +273,26 @@ impl Codegen<'_> {
             }
         }
         Ok(())
+    }
+
+    fn for_of_element_type(
+        &self,
+        iterable: &Expr,
+        frame_locals: &[(String, Type, AsyncLocalStorage)],
+    ) -> Option<Type> {
+        self.expr_type_hint(iterable)
+            .or_else(|| {
+                let ExprKind::Ident(iterable_name) = iterable.kind() else {
+                    return None;
+                };
+                frame_locals
+                    .iter()
+                    .find(|(local_name, _, _)| local_name == iterable_name)
+                    .map(|(_, ty, _)| ty.clone())
+            })
+            .and_then(|ty| match transparent_codegen_type(&ty) {
+                Type::Array(element) => Some(self.resolve_type(element)),
+                _ => None,
+            })
     }
 }

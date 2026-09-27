@@ -1820,3 +1820,37 @@ async function main(): Promise<void> {
         "plain finally\nplain caller ERR_WRITE\nbranch finally true\nbranch caller ERR_WRITE\nbranch no error\nbranch finally false\nnested finally\nnested outer ERR_WRITE\nrethrow finally\nrethrow caller rethrown ERR_READ\n"
     );
 }
+
+#[test]
+fn a_closure_inside_a_try_runs_and_throws_to_the_enclosing_catch() {
+    // A closure's own `return` must neither restore the enclosing `try`
+    // context nor run its `finally`; a `throw` from the closure still reaches
+    // the enclosing `catch`, and that `finally` runs exactly once.
+    let project = CatchProject::new(
+        r#"const main = (): void => {
+    try {
+        const values: i32[] = [1, 2, 3];
+        console.log(values.filter((value: i32): boolean => { return value > 1; }).length);
+        const check = (value: i32): i32 throws string => {
+            if (value > 1) {
+                throw "too big";
+            }
+            return value;
+        };
+        console.log(check(1));
+        console.log(check(5));
+    } catch (error: string) {
+        console.log("caught", error);
+    } finally {
+        console.log("finally");
+    }
+};
+"#,
+    );
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "2\n1\ncaught too big\nfinally\n"
+    );
+}

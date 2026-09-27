@@ -402,3 +402,169 @@ fn invalid_programs_are_rejected_by_the_front_end_and_not_by_the_backend() {
         }
     }
 }
+
+#[test]
+fn async_locals_the_frame_cannot_adopt_are_diagnosed_by_the_front_end() {
+    // A non-Copy array local that lives across an `await` is adopted by the
+    // frame only from a literal or a call to a module-level function. The
+    // front end once accepted any initializer, and a native call, a method
+    // call or a local closure reached code generation and failed there.
+    let prelude = r#"
+        import { CpuInfo, cpus } from "tyrus:os";
+        import { sleepAsync } from "tyrus:task";
+
+        interface Paint {
+            name: string;
+            shade: i32;
+        }
+
+        function declared(): Paint[] {
+            return [{ name: "declared", shade: 2 }];
+        }
+
+        const loadCores = (): CpuInfo[] => cpus();
+    "#;
+    let mut reached_codegen = 0;
+    for (label, body) in [
+        ("native-call", "const v: CpuInfo[] = cpus(); await sleepAsync(1); print(v.length);"),
+        (
+            "method-call",
+            "const all: Paint[] = declared(); const v: Paint[] = all.filter((p: Paint): boolean => p.shade > 0); await sleepAsync(1); print(v.length);",
+        ),
+        (
+            "local-closure",
+            "const local = (): Paint[] => [{ name: \"l\", shade: 1 }]; const v: Paint[] = local(); await sleepAsync(1); print(v[0].name);",
+        ),
+        ("declared-function", "const v: Paint[] = declared(); await sleepAsync(1); print(v[0].name);"),
+        ("wrapped-native-call", "const v: CpuInfo[] = loadCores(); await sleepAsync(1); print(v.length);"),
+        (
+            "literal",
+            "const v: Paint[] = [{ name: \"lit\", shade: 5 }]; await sleepAsync(1); print(v[0].name);",
+        ),
+    ] {
+        let source = format!(
+            "{prelude}\nasync function run(): Promise<void> {{ {body} }}\nconst main = async (): Promise<void> => {{ await run(); }};\n"
+        );
+        if check_implies_codegen(label, &source) {
+            reached_codegen += 1;
+        }
+    }
+    assert_eq!(
+        reached_codegen, 3,
+        "the declared-function, wrapped-native-call and literal forms must reach code generation"
+    );
+}
+
+#[test]
+fn closures_written_inside_a_try_generate_valid_code() {
+    // A closure is a function of its own, but it inherited the enclosing
+    // `try` bookkeeping: its `return` restored the outer `try` context from a
+    // value of the enclosing function, and LLVM rejected the whole module.
+    for (label, source) in [
+        (
+            "sync-closure",
+            r#"
+                const main = (): void => {
+                    try {
+                        const add = (value: i32): i32 => value + 1;
+                        print(add(1));
+                    } catch (error) {
+                        printError(error.message);
+                    }
+                };
+            "#,
+        ),
+        (
+            "callback-with-finally",
+            r#"
+                const main = (): void => {
+                    try {
+                        const values: i32[] = [1, 2, 3];
+                        print(values.filter((value: i32): boolean => { return value > 1; }).length);
+                    } catch (error) {
+                        printError(error.message);
+                    } finally {
+                        print("finally");
+                    }
+                };
+            "#,
+        ),
+        (
+            "closure-in-catch",
+            r#"
+                function fail(): void throws string {
+                    throw "boom";
+                }
+                const main = (): void => {
+                    try {
+                        fail();
+                    } catch (error: string) {
+                        const shout = (text: string): string => text.toUpperCase();
+                        print(shout(error));
+                    }
+                };
+            "#,
+        ),
+        (
+            "async-try-callback",
+            r#"
+                import { sleepAsync } from "tyrus:task";
+                const main = async (): Promise<void> => {
+                    try {
+                        await sleepAsync(1);
+                        const values: i32[] = [1, 2, 3];
+                        print(values.filter((value: i32): boolean => value > 1).length);
+                        await sleepAsync(1);
+                    } catch (error) {
+                        printError(error.message);
+                    }
+                };
+            "#,
+        ),
+        (
+            "async-closure-in-try",
+            r#"
+                const main = async (): Promise<void> => {
+                    try {
+                        const compute = async (value: i32): Promise<i32> => { return value * 3; };
+                        const value: i32 = await compute(2);
+                        print(value);
+                    } catch (error) {
+                        printError(error.message);
+                    }
+                };
+            "#,
+        ),
+    ] {
+        assert!(
+            check_implies_codegen(label, source),
+            "`{label}` must reach code generation"
+        );
+    }
+}
+
+#[test]
+fn async_for_of_over_non_copy_elements_reaches_code_generation() {
+    for (label, body) in [
+        (
+            "no-await-in-body",
+            "const paints: Paint[] = [{ name: \"a\", shade: 1 }]; for (const paint of paints) { print(paint.name); } await sleepAsync(1);",
+        ),
+        (
+            "await-in-body",
+            "const paints: Paint[] = [{ name: \"a\", shade: 1 }]; for (const paint of paints) { await sleepAsync(1); print(paint.name); }",
+        ),
+        (
+            "string-elements",
+            "const words: string[] = [\"a\", \"b\"]; for (const word of words) { await sleepAsync(1); print(word); }",
+        ),
+    ] {
+        let source = format!(
+            "import {{ sleepAsync }} from \"tyrus:task\";\ninterface Paint {{\n    name: string;\n    shade: i32;\n}}\nasync function run(): Promise<void> {{ {body} }}\nconst main = async (): Promise<void> => {{ await run(); }};\n"
+        );
+        assert!(
+            check_implies_codegen(label, &source),
+            "`{label}` must reach code generation"
+        );
+    }
+}

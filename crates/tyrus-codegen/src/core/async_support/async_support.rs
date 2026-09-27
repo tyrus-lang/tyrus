@@ -577,9 +577,6 @@ impl<'ctx> Codegen<'ctx> {
                 let Type::Array(element_type) = transparent_codegen_type(&iterable_type) else {
                     return None;
                 };
-                if !element_type.is_copy() {
-                    return None;
-                }
                 (
                     AsyncControlContext::ForOf {
                         name: name.clone(),

@@ -1179,11 +1179,21 @@ pub(super) fn a_protected_import_offers_to_unprotect_the_declaration() {
 }
 
 fn analyze_with_archive_imports(source: &str) -> tyrus_core::analysis::DocumentAnalysis {
+    analyze_with_archive_exports(
+        source,
+        &["pack", "ArchiveError", "PackOptions", "ArchiveSummary"],
+    )
+}
+
+fn analyze_with_archive_exports(
+    source: &str,
+    names: &[&str],
+) -> tyrus_core::analysis::DocumentAnalysis {
     let mut types = tyrus_core::collections::HashMap::default();
     let mut interfaces = tyrus_core::collections::HashMap::default();
     let mut targets = tyrus_core::collections::HashMap::default();
     let mut throws = tyrus_core::collections::HashMap::default();
-    for name in ["pack", "ArchiveError", "PackOptions", "ArchiveSummary"] {
+    for &name in names {
         let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:archive", name)
             .expect("archive native export metadata");
         types.insert(name.to_string(), ty);
@@ -1296,5 +1306,44 @@ pub(super) fn archive_level_on_tar_offers_removing_the_property() {
     assert!(
         actions.is_empty(),
         "a level must not be guessed: {actions:#?}"
+    );
+}
+
+#[test]
+pub(super) fn an_unimported_native_options_interface_offers_its_import() {
+    let source = "import { ArchiveError, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    try {\n        await pack(\"./src\", \"./a.zip\", { level: 9 });\n    } catch (error: ArchiveError) {\n        printError(error.code);\n    }\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let analysis =
+        analyze_with_archive_exports(source, &["pack", "ArchiveError", "ArchiveSummary"]);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0412")
+        .map(|diagnostic| diagnostic_to_lsp(&uri, source, diagnostic))
+        .unwrap_or_else(|| panic!("expected E0412: {:#?}", analysis.diagnostics));
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(&source[start..end], "{ level: 9 }");
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        std::slice::from_ref(&diagnostic),
+    );
+    let edits: Vec<String> = actions
+        .iter()
+        .filter_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => action.edit.as_ref(),
+            CodeActionOrCommand::Command(_) => None,
+        })
+        .filter_map(|edit| edit.changes.as_ref())
+        .filter_map(|changes| changes.get(&uri))
+        .flat_map(|edits| edits.iter().map(|edit| edit.new_text.clone()))
+        .collect();
+    assert!(
+        edits.iter().any(|text| text.contains("PackOptions")),
+        "expected an import of `PackOptions`: {actions:#?}"
     );
 }

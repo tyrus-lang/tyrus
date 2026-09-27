@@ -6,6 +6,8 @@ mod ffi;
 mod format;
 #[path = "pack/pack.rs"]
 mod pack;
+#[path = "tar_reader/tar_reader.rs"]
+mod tar_reader;
 #[path = "unpack/unpack.rs"]
 mod unpack;
 

@@ -7113,3 +7113,56 @@ export async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "boom ERR_BOOM\n");
 }
+
+#[test]
+fn for_of_over_non_copy_elements_works_with_and_without_an_await_in_the_body() {
+    // The binding of an async `for...of` is a view of the element, as in a
+    // synchronous loop, so it needs no Copy element: the loop once refused
+    // strings and interfaces, even in a body that never suspends.
+    let project = AsyncProject::new(
+        r#"interface Paint {
+    name: string;
+    shade: i32;
+}
+
+async function main(): Promise<void> {
+    const paints: Paint[] = [{ name: "sky", shade: 1 }, { name: "leaf", shade: 2 }, { name: "sun", shade: 3 }];
+    let total: i32 = 0;
+    for (const paint of paints) {
+        total = total + paint.shade;
+    }
+    await Promise.resolve<void>();
+    console.log(total);
+    for (const paint of paints) {
+        await Promise.resolve<void>();
+        if (paint.shade === 3) {
+            break;
+        }
+        console.log(paint.name);
+    }
+    const words: string[] = ["a".repeat(2), "b".repeat(2)];
+    for (const word of words) {
+        await Promise.resolve<void>();
+        console.log(word.toUpperCase());
+    }
+    console.log(paints[2].name, words[1]);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "6\nsky\nleaf\nAA\nBB\nsun bb\n"
+    );
+}

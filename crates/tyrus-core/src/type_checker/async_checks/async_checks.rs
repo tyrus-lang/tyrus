@@ -391,8 +391,40 @@ impl TypeChecker {
                     statement.span,
                     name.clone(),
                 );
+                if let Some(help) = value
+                    .as_ref()
+                    .and_then(|value| self.adoptable_initializer_help(name, &ty, value))
+                {
+                    if let Some(last) = self.diagnostics.last_mut() {
+                        last.help = vec![help];
+                    }
+                }
             }
         }
+    }
+
+    /// A native or method call whose result the frame cannot adopt yet has a
+    /// working rewrite: the same call returned from a module-level function,
+    /// whose result the frame does adopt.
+    fn adoptable_initializer_help(
+        &mut self,
+        name: &str,
+        ty: &Type,
+        value: &Expr,
+    ) -> Option<String> {
+        let call = match value.kind() {
+            ExprKind::FnCall { callee, .. } if self.callee_has_native_signature(callee) => {
+                format!("{callee}(...)")
+            }
+            ExprKind::MethodCall { method, .. } => format!(".{method}(...)"),
+            _ => return None,
+        };
+        if !self.async_owned_value_supported(ty) {
+            return None;
+        }
+        Some(format!(
+            "return the `{call}` result from a module-level function, such as `const load = (): {ty} => ...;`, and initialize `{name}` with `load()`"
+        ))
     }
 
     pub(super) fn async_loop_condition_await_is_lowerable(&mut self, statement: &Stmt) -> bool {
@@ -779,7 +811,61 @@ impl TypeChecker {
         if !self.async_owned_value_supported(ty) {
             return false;
         }
-        true
+        // Mirrors the one gap in the code generator's frame storage: an array
+        // whose elements are neither Copy nor strings (an array of interfaces,
+        // say) is adopted only from a literal, a repetition or a call to a
+        // module-level function of the program. Strings, Copy arrays, string
+        // arrays and every other shape have storage of their own, whatever
+        // produced them. A native call, a method call or a local closure
+        // producing such an array used to pass here and fail in code
+        // generation, without a source range.
+        let resolved = self.resolve_type_annotation(ty);
+        let shape = match &resolved {
+            Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner) => inner.as_ref(),
+            other => other,
+        };
+        let Type::Array(element) = shape else {
+            return true;
+        };
+        let element = self.resolve_type_annotation(element);
+        if element.is_copy() || matches!(element, Type::Str) || self.is_unit_enum(&element) {
+            return true;
+        }
+        match expression.kind() {
+            ExprKind::FnCall { callee, .. } => self.program_function_call(callee),
+            ExprKind::ArrayLit(values) => values
+                .iter()
+                .all(|value| !matches!(value.kind(), ExprKind::Spread(_))),
+            ExprKind::ArrayRepeat { .. } => true,
+            _ => false,
+        }
+    }
+
+    fn is_unit_enum(&self, ty: &Type) -> bool {
+        let Type::Named(name) = ty else {
+            return false;
+        };
+        self.enums.get(name).map_or_else(
+            || crate::builtin_interfaces::is_builtin_unit_enum(name),
+            |resolved| !resolved.is_algebraic,
+        )
+    }
+
+    /// A call to a module-level function of the program. A closure declared
+    /// inside a function is looked up first and is not one: the code generator
+    /// only knows the signatures of module-level functions.
+    fn program_function_call(&self, callee: &str) -> bool {
+        let declared_at_module_level = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(callee))
+            == Some(0);
+        declared_at_module_level
+            && !self.callee_has_native_signature(callee)
+            && self.lookup(callee).is_some_and(|symbol| {
+                matches!(&symbol.ty, ValueType::Known(Type::Function { ret, .. })
+                    if !matches!(ret.as_ref(), Type::Apply { name, .. } if name == "Promise"))
+            })
     }
 
     pub(super) fn async_owned_copy_array_initializer(&self, expression: &Expr) -> bool {

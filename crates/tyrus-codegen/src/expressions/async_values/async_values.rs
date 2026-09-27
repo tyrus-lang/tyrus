@@ -1363,7 +1363,9 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::replace(&mut self.string_array_ownership, vec![HashMap::default()]);
         let outer_capture_params =
             std::mem::replace(&mut self.async_capture_param_count, captures.len());
+        let outer_try_state = self.take_enclosing_try_state();
         let emitted = self.emit_async_function(&symbol, &all_params, ret_type, body);
+        self.restore_enclosing_try_state(outer_try_state);
         self.async_capture_param_count = outer_capture_params;
         self.vars = outer_vars;
         self.owned_closure_vars = outer_owned_closures;
