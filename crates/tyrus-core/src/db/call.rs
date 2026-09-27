@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn argument_capture_reports_wrong_arity_on_the_call() {
-        let source = "db.exec(\"DELETE FROM users WHERE id = ?\");";
+        let source = "db.query(\"DELETE FROM users WHERE id = ?\");";
         let call_span = 0..source.len();
         let error = CapturedSqlCall::capture_arguments(source, &[], call_span.clone()).unwrap_err();
 
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn captures_sql_parameters_and_maps_sql_errors_to_source_ranges() {
-        let source = "db.getMany<User>(\"SELECT * FROM users JOIN roles\", [userId]);";
+        let source = "db.query<User>(\"SELECT * FROM users JOIN roles\", [userId]);";
         let sql_expression = string_expression(
             source,
             "\"SELECT * FROM users JOIN roles\"",
@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn uses_the_full_literal_range_when_escape_decoding_breaks_direct_offsets() {
-        let source = "db.getMany<User>(\"SELECT\\n * FROM users\", []);";
+        let source = "db.query<User>(\"SELECT\\n * FROM users\", []);";
         let sql_literal = "\"SELECT\\n * FROM users\"";
         let sql_expression = string_expression(source, sql_literal, "SELECT\n * FROM users");
         let parameters_expression = Expr::new(
@@ -263,7 +263,7 @@ mod tests {
 
     #[test]
     fn parse_errors_with_escaped_sql_point_to_the_full_literal() {
-        let source = "db.getMany<User>(\"SELECT\\n * FROM users JOIN roles\", []);";
+        let source = "db.query<User>(\"SELECT\\n * FROM users JOIN roles\", []);";
         let sql_literal = "\"SELECT\\n * FROM users JOIN roles\"";
         let sql_expression =
             string_expression(source, sql_literal, "SELECT\n * FROM users JOIN roles");
@@ -286,7 +286,7 @@ mod tests {
     fn exec_validation_maps_snapshot_errors_to_the_sql_literal() {
         use crate::db::{DbColumnSchema, DbSchemaSnapshot, DbTableSchema};
 
-        let source = "db.exec(\"DELETE FROM users WHERE missing = ?\", [userId]);";
+        let source = "db.query(\"DELETE FROM users WHERE missing = ?\", [userId]);";
         let sql_expression = string_expression(
             source,
             "\"DELETE FROM users WHERE missing = ?\"",
@@ -322,7 +322,7 @@ mod tests {
     fn extra_exec_parameter_points_to_the_extra_array_element() {
         use crate::db::{DbColumnSchema, DbSchemaSnapshot, DbTableSchema};
 
-        let source = "db.exec(\"DELETE FROM users WHERE id = ?\", [id, extra]);";
+        let source = "db.query(\"DELETE FROM users WHERE id = ?\", [id, extra]);";
         let sql_expression = string_expression(
             source,
             "\"DELETE FROM users WHERE id = ?\"",
@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn rejects_non_literal_sql_and_non_literal_parameter_collections_at_the_argument() {
-        let source = "db.getMany<User>(sql, parameters);";
+        let source = "db.query<User>(sql, parameters);";
         let sql_start = source.find("sql").unwrap();
         let sql_expression = Expr::new(
             ExprKind::Ident("sql".to_string()),

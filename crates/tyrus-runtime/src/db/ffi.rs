@@ -1,7 +1,7 @@
 use super::service;
 use super::sqlite::SqliteDbError;
 use super::{DbRow, DbValue};
-use crate::abi::{DbErrorTaken, DbExecTaken};
+use crate::abi::DbErrorTaken;
 use serde_json::Value;
 use tyrus_string::TyrusString;
 
@@ -18,32 +18,39 @@ const INVALID_RESULT: SqliteDbError = SqliteDbError {
 ///
 /// # Safety
 ///
-/// The string arguments must be valid borrowed Tyrus strings. Both output
+/// The string arguments must be valid borrowed Tyrus strings. All output
 /// pointers must refer to initialized, writable values for this call.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_db_exec(
-    path: TyrusString,
-    sql: TyrusString,
-    parameters: TyrusString,
-    output: *mut DbExecTaken,
+pub unsafe extern "C" fn tyrus_db_query_exec(
+    path: *const TyrusString,
+    sql: *const TyrusString,
+    parameters: *const TyrusString,
+    rows_affected: *mut u64,
+    last_insert_rowid: *mut i64,
     error: *mut DbErrorTaken,
 ) -> i32 {
-    if output.is_null() || error.is_null() {
+    if path.is_null()
+        || sql.is_null()
+        || parameters.is_null()
+        || rows_affected.is_null()
+        || last_insert_rowid.is_null()
+        || error.is_null()
+    {
         return 0;
     }
     let result = (|| {
-        let parameters = decode_parameters(unsafe { parameters.as_str() })?;
+        let parameters = decode_parameters(unsafe { (&*parameters).as_str() })?;
         service::execute(
-            unsafe { path.as_str() }.to_owned(),
-            unsafe { sql.as_str() }.to_owned(),
+            unsafe { (&*path).as_str() }.to_owned(),
+            unsafe { (&*sql).as_str() }.to_owned(),
             parameters,
         )
     })();
     match result {
         Ok(result) => {
             unsafe {
-                (*output).rows_affected = result.rows_affected;
-                (*output).last_insert_rowid = result.last_insert_rowid;
+                *rows_affected = result.rows_affected;
+                *last_insert_rowid = result.last_insert_rowid;
             }
             1
         }
@@ -217,15 +224,17 @@ mod tests {
         let create = TyrusString::literal(
             "CREATE TABLE ffi_items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
         );
-        let mut exec = DbExecTaken::default();
+        let mut rows_affected = 0;
+        let mut last_insert_rowid = 0;
         let mut error = error_slot();
         assert_eq!(
             unsafe {
-                tyrus_db_exec(
-                    TyrusString::literal(":memory:"),
-                    create,
-                    TyrusString::literal("[]"),
-                    &mut exec,
+                tyrus_db_query_exec(
+                    &TyrusString::literal(":memory:"),
+                    &create,
+                    &TyrusString::literal("[]"),
+                    &mut rows_affected,
+                    &mut last_insert_rowid,
                     &mut error,
                 )
             },
@@ -236,17 +245,19 @@ mod tests {
         let parameter = TyrusString::literal("[\"alpha\"]");
         assert_eq!(
             unsafe {
-                tyrus_db_exec(
-                    TyrusString::literal(":memory:"),
-                    insert,
-                    parameter,
-                    &mut exec,
+                tyrus_db_query_exec(
+                    &TyrusString::literal(":memory:"),
+                    &insert,
+                    &parameter,
+                    &mut rows_affected,
+                    &mut last_insert_rowid,
                     &mut error,
                 )
             },
             1
         );
-        assert_eq!(exec.rows_affected, 1);
+        assert_eq!(rows_affected, 1);
+        assert_eq!(last_insert_rowid, 1);
 
         let query = TyrusString::literal("SELECT name FROM ffi_items WHERE id = ?");
         let id = TyrusString::literal("[1]");
@@ -263,7 +274,7 @@ mod tests {
             },
             1
         );
-        assert_eq!(unsafe { one.as_str() }, "[\"alpha\"]");
+        assert_eq!(unsafe { one.as_str() }, "{\"name\":\"alpha\"}");
         unsafe { one.release() };
 
         let query = TyrusString::literal("SELECT name FROM ffi_items ORDER BY id");
@@ -280,20 +291,22 @@ mod tests {
             },
             1
         );
-        assert_eq!(unsafe { many.as_str() }, "[[\"alpha\"]]");
+        assert_eq!(unsafe { many.as_str() }, "[{\"name\":\"alpha\"}]");
         unsafe { many.release() };
     }
 
     #[test]
     fn ffi_rejects_unsupported_parameters_with_stable_error() {
-        let mut output = DbExecTaken::default();
+        let mut rows_affected = 0;
+        let mut last_insert_rowid = 0;
         let mut error = error_slot();
         let status = unsafe {
-            tyrus_db_exec(
-                TyrusString::literal(":memory:"),
-                TyrusString::literal("DELETE FROM ffi_items WHERE id = ?"),
-                TyrusString::literal("[{\"id\":1}]"),
-                &mut output,
+            tyrus_db_query_exec(
+                &TyrusString::literal(":memory:"),
+                &TyrusString::literal("DELETE FROM ffi_items WHERE id = ?"),
+                &TyrusString::literal("[{\"id\":1}]"),
+                &mut rows_affected,
+                &mut last_insert_rowid,
                 &mut error,
             )
         };

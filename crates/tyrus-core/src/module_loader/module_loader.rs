@@ -505,7 +505,9 @@ pub fn load_program_sandboxed(
                 }
                 None => (
                     None,
-                    Some("configure `database` in tyrus.json before calling `db.exec`".to_string()),
+                    Some(
+                        "configure `database` in tyrus.json before calling `db.query`".to_string(),
+                    ),
                 ),
             },
             Err(error) => (None, Some(error)),
@@ -514,7 +516,7 @@ pub fn load_program_sandboxed(
         (
             None,
             Some(
-                "create tyrus.json with a `database` configuration before calling `db.exec`"
+                "create tyrus.json with a `database` configuration before calling `db.query`"
                     .to_string(),
             ),
         )

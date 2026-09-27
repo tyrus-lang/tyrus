@@ -167,6 +167,15 @@ impl TypeChecker {
             for (expected, actual) in params.iter().zip(&actuals) {
                 infer_generic_types(expected, actual, &mut substitutions);
             }
+            let is_db_query = self
+                .import_targets
+                .get(callee)
+                .is_some_and(|target| target == crate::db::QUERY_TARGET);
+            if is_db_query {
+                substitutions
+                    .entry("T".to_string())
+                    .or_insert_with(|| Type::Named("ExecResult".to_string()));
+            }
             for parameter in &type_params {
                 if !substitutions.contains_key(&parameter.name) {
                     self.error(
@@ -409,14 +418,8 @@ impl TypeChecker {
                     }
                 }
             }
-            match self.import_targets.get(callee).map(String::as_str) {
-                Some(crate::db::GET_MANY_TARGET) => {
-                    self.check_db_select_call("db.getMany", type_args, args, span);
-                }
-                Some(crate::db::GET_ONE_TARGET) => {
-                    self.check_db_select_call("db.getOne", type_args, args, span);
-                }
-                _ => {}
+            if is_db_query {
+                return ValueType::Known(self.check_db_query_call(type_args, args, span));
             }
             let return_type = substitute_generics(&ret, &substitutions);
             return ValueType::Known(self.resolve_type_annotation(&return_type));
@@ -578,16 +581,6 @@ impl TypeChecker {
                 }
             }
         }
-        match self.import_targets.get(callee).map(String::as_str) {
-            Some(crate::db::EXEC_TARGET) => self.check_db_exec_call(args, span),
-            Some(crate::db::GET_MANY_TARGET) => {
-                self.check_db_select_call("db.getMany", type_args, args, span)
-            }
-            Some(crate::db::GET_ONE_TARGET) => {
-                self.check_db_select_call("db.getOne", type_args, args, span)
-            }
-            _ => {}
-        }
         if let Some(result) =
             self.check_algorithm_constructor_call(callee, &callee_short, type_args, args)
         {
@@ -595,6 +588,101 @@ impl TypeChecker {
         }
         let return_type = self.resolve_type_annotation(&ret);
         ValueType::Known(return_type)
+    }
+
+    fn check_db_query_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) -> Type {
+        let error = Box::new(Type::Named("DbError".to_string()));
+        let Some(source) = self.source_text.as_deref() else {
+            return Type::Result {
+                success: Box::new(Type::Named("ExecResult".to_string())),
+                error,
+            };
+        };
+        let captured =
+            match crate::db::CapturedSqlCall::capture_arguments(source, args, span.to_range()) {
+                Ok(captured) => captured,
+                Err(capture_error) => {
+                    self.error_at_with_help(
+                        "E3300",
+                        capture_error.message,
+                        Span::new(capture_error.span.start, capture_error.span.end),
+                        vec![
+                            "write SQL as a string literal and parameters as an array literal"
+                                .to_string(),
+                        ],
+                    );
+                    return Type::Result {
+                        success: Box::new(Type::Named("ExecResult".to_string())),
+                        error,
+                    };
+                }
+            };
+        let parameter_types = captured
+            .parameters
+            .iter()
+            .map(|parameter| {
+                self.expression_types_by_span
+                    .get(&parameter.span)
+                    .cloned()
+                    .unwrap_or(Type::Unknown)
+            })
+            .collect::<Vec<_>>();
+        let first_keyword = crate::db::tokenize_sql(&captured.sql)
+            .ok()
+            .and_then(|tokens| tokens.first().map(|token| token.text.to_ascii_uppercase()));
+        if first_keyword.as_deref() == Some("SELECT") {
+            self.check_db_select_call("db.query", type_args, args, span);
+            let row_type = type_args.first().cloned().unwrap_or(Type::Unknown);
+            return Type::Result {
+                success: Box::new(Type::Array(Box::new(row_type))),
+                error,
+            };
+        }
+        if !type_args.is_empty() {
+            self.error_at_with_help(
+                "E3303",
+                "`db.query` mutation statements do not take a result interface type".to_string(),
+                Span::new(span.start, span.end),
+                vec![
+                    "omit the type argument for `INSERT`, `UPDATE`, and `DELETE` statements"
+                        .to_string(),
+                ],
+            );
+        }
+        if let Some(schema) = self.db_schema.as_ref() {
+            let captured = captured.clone();
+            if let Err(validation_error) =
+                captured.validate_exec_at_source(schema, &parameter_types)
+            {
+                self.error_at_with_help(
+                    "E3302",
+                    validation_error.message,
+                    Span::new(validation_error.span.start, validation_error.span.end),
+                    vec![
+                        "correct the SQL or regenerate the snapshot with `tyrus db introspect`"
+                            .to_string(),
+                    ],
+                );
+            }
+        } else {
+            let detail = self
+                .db_schema_error
+                .as_deref()
+                .unwrap_or("database schema snapshot is unavailable");
+            self.error_at_with_help(
+                "E3301",
+                format!("cannot validate `db.query`: {detail}"),
+                args.first()
+                    .map_or(Span::new(span.start, span.start), |arg| arg.span),
+                vec![
+                    "configure `database` in tyrus.json and run `tyrus db introspect`".to_string(),
+                ],
+            );
+        }
+        Type::Result {
+            success: Box::new(Type::Named("ExecResult".to_string())),
+            error,
+        }
     }
 
     fn check_db_select_call(
@@ -675,64 +763,6 @@ impl TypeChecker {
         if let Err(error) =
             captured.validate_select_at_source(schema, &result_fields, &parameter_types)
         {
-            self.error_at_with_help(
-                "E3302",
-                error.message,
-                Span::new(error.span.start, error.span.end),
-                vec![
-                    "correct the SQL or regenerate the snapshot with `tyrus db introspect`"
-                        .to_string(),
-                ],
-            );
-        }
-    }
-
-    fn check_db_exec_call(&mut self, args: &[Expr], span: Span) {
-        let Some(source) = self.source_text.as_deref() else {
-            return;
-        };
-        let captured =
-            match crate::db::CapturedSqlCall::capture_arguments(source, args, span.to_range()) {
-                Ok(captured) => captured,
-                Err(error) => {
-                    self.error_at_with_help(
-                        "E3300",
-                        error.message,
-                        Span::new(error.span.start, error.span.end),
-                        vec![
-                        "write the SQL as a string literal and its parameters as an array literal"
-                            .to_string(),
-                    ],
-                    );
-                    return;
-                }
-            };
-        let Some(schema) = self.db_schema.as_ref() else {
-            let detail = self
-                .db_schema_error
-                .as_deref()
-                .unwrap_or("database schema snapshot is unavailable");
-            self.error_at_with_help(
-                "E3301",
-                format!("cannot validate `db.exec`: {detail}"),
-                args[0].span,
-                vec![
-                    "configure `database` in tyrus.json and run `tyrus db introspect`".to_string(),
-                ],
-            );
-            return;
-        };
-        let parameter_types = captured
-            .parameters
-            .iter()
-            .map(|parameter| {
-                self.expression_types_by_span
-                    .get(&parameter.span)
-                    .cloned()
-                    .unwrap_or(Type::Unknown)
-            })
-            .collect::<Vec<_>>();
-        if let Err(error) = captured.validate_exec_at_source(schema, &parameter_types) {
             self.error_at_with_help(
                 "E3302",
                 error.message,

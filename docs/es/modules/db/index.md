@@ -9,10 +9,8 @@ description: Snapshots de schema SQLite y API tyrus:db.
 
 ## API disponible
 
-- [`db.exec`](./exec.md) ejecuta `INSERT`, `UPDATE` o `DELETE` parametrizado y devuelve `Result<ExecResult, DbError>`.
-- [`db.getOne<T>`](./get-one.md) ejecuta un `SELECT` validado y devuelve `Result<DbOne<T>, DbError>`.
-- [`db.getMany<T>`](./get-many.md) ejecuta un `SELECT` validado y decodifica cada fila en la interfaz solicitada, devolviendo `Result<T[], DbError>`.
-- [`DbOne<T>`](./db-one.md) contiene una fila opcional en el campo `value`.
+- [`db.query<T>`](./query.md) ejecuta un `SELECT` validado y devuelve `Result<T[], DbError>`; las mutaciones SQL usan la misma función y devuelven `Result<ExecResult, DbError>`.
+- [`DbOne<T>`](./db-one.md) es el wrapper de fila opcional reservado para operaciones ORM de resultado único.
 - [`ExecResult`](./exec-result.md) informa las filas afectadas y el ID de la última inserción.
 - [`DbError`](./errors.md) contiene un código de error estable y un mensaje legible.
 - [Seguridad SQL](./security.md) describe la vinculación de parámetros, el SQL solo literal y el subconjunto de consultas admitido.

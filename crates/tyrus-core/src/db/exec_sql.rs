@@ -41,7 +41,7 @@ pub fn parse_exec_sql(source: &str) -> Result<SqlExec, SqlParseError> {
     } else if parser.consume_keyword("DELETE") {
         SqlExecKind::Delete
     } else {
-        return Err(parser.error_here("db.exec supports only INSERT, UPDATE, and DELETE"));
+        return Err(parser.error_here("db.query supports only INSERT, UPDATE, and DELETE"));
     };
     let (table, bindings, assignment_count) = match kind {
         SqlExecKind::Insert => parser.parse_insert()?,
@@ -465,5 +465,44 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(&sql[error.span], "?");
+    }
+
+    #[test]
+    fn rejects_read_ddl_and_expression_statements_from_the_mutation_parser() {
+        for sql in [
+            "SELECT id FROM users",
+            "CREATE TABLE users (id INTEGER)",
+            "WITH selected AS (SELECT id FROM users) DELETE FROM users WHERE id = ?",
+            "UPDATE users SET name = name || ? WHERE id = ?",
+            "DELETE FROM users WHERE id = ? OR id = ?",
+        ] {
+            assert!(
+                parse_exec_sql(sql).is_err(),
+                "accepted unsupported SQL: {sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn validates_unknown_tables_and_missing_or_extra_parameters_at_precise_spans() {
+        let unknown_table_sql = "DELETE FROM accounts WHERE id = ?";
+        let unknown_table = parse_exec_sql(unknown_table_sql).unwrap();
+        let error =
+            validate_exec_against_snapshot(&snapshot(), &unknown_table, &[Type::I64]).unwrap_err();
+        assert_eq!(&unknown_table_sql[error.span], "accounts");
+
+        let sql = "UPDATE users SET name = ? WHERE id = ?";
+        let statement = parse_exec_sql(sql).unwrap();
+        let missing =
+            validate_exec_against_snapshot(&snapshot(), &statement, &[Type::Str]).unwrap_err();
+        assert_eq!(&sql[missing.span], "?");
+
+        let extra = validate_exec_against_snapshot(
+            &snapshot(),
+            &statement,
+            &[Type::Str, Type::I64, Type::I64],
+        )
+        .unwrap_err();
+        assert_eq!(extra.span, sql.len()..sql.len());
     }
 }

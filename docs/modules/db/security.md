@@ -5,11 +5,11 @@ description: Parameter binding and the supported SQL surface of tyrus:db.
 
 # SQL safety
 
-`db.exec`, `db.getOne<T>`, and `db.getMany<T>` accept SQL string literals and a separate array literal for values. Each `?` placeholder is bound as a value by the SQLite statement API; parameter values are never concatenated into the SQL text.
+`db.query<T>` for `SELECT` and `db.query` for mutations accept SQL string literals and a separate array literal for values. Each `?` placeholder is bound as a value by the SQLite statement API; parameter values are never concatenated into the SQL text.
 
 Placeholders cannot represent table names, column names, operators, or SQL fragments. Dynamic SQL expressions and concatenation are rejected by these APIs. Choose between complete, fixed SQL literal alternatives in program logic when the application needs a small set of query shapes.
 
-The compiler validates supported statements against the local schema snapshot. `db.exec` accepts a single-table `INSERT`, `UPDATE`, or `DELETE`; `UPDATE` and `DELETE` require `WHERE`. Read methods accept the documented `SELECT` subset, including `JOIN` and `INNER JOIN` with equality comparisons in `ON`. Bare `JOIN` has inner-join behavior. `LEFT JOIN`, `RIGHT JOIN`, `FULL JOIN`, and `CROSS JOIN` are not supported yet. Qualify columns with a table name or alias when more than one joined table contains that name; ambiguous references are rejected.
+The compiler validates supported statements against the local schema snapshot. `db.query` accepts a single-table `INSERT`, `UPDATE`, or `DELETE`; `UPDATE` and `DELETE` require `WHERE`. `db.query<T>` accepts the documented `SELECT` subset, including `JOIN` and `INNER JOIN` with equality comparisons in `ON`. Bare `JOIN` has inner-join behavior. `LEFT JOIN`, `RIGHT JOIN`, `FULL JOIN`, and `CROSS JOIN` are not supported yet. Qualify columns with a table name or alias when more than one joined table contains that name; ambiguous references are rejected.
 
 For a single-table `SELECT *`, code generation replaces `*` with the quoted fields of the requested result interface, so SQLite returns only the columns the decoder needs. With joins, `SELECT *` is accepted only when each requested result field maps to one unambiguous column; the decoder uses the joined result order. Explicit projections may use aliases, but their output names must uniquely and exactly match the result interface fields. Unknown columns, missing fields, extra fields, ambiguous aliases, unsupported expressions, and mismatched parameter types or counts are rejected during validation.
 

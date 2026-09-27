@@ -36,6 +36,15 @@ impl TestProject {
         Command::new(env!("CARGO_BIN_EXE_tyrus"))
             .args(args)
             .current_dir(self.path())
+            .env(
+                "TYRUS_RUNTIME_LIB",
+                std::env::current_exe()
+                    .unwrap()
+                    .parent()
+                    .and_then(Path::parent)
+                    .unwrap()
+                    .join("libtyrus_runtime.a"),
+            )
             .output()
             .unwrap()
     }
@@ -132,4 +141,51 @@ fn check_requires_a_snapshot_without_leaking_configuration_values() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("private-secret"));
     assert!(!stderr.contains("dont-print-this"));
+}
+
+#[test]
+fn query_executes_parameterized_insert_and_returns_success() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, label TEXT NOT NULL); INSERT INTO users (id, label) VALUES (1, 'Ada');",
+    ));
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"import { db } from "tyrus:db";
+
+const main = (): void => {
+    const inserted = db.query("INSERT INTO users (label) VALUES (?)", ["Grace"]);
+    match (inserted) {
+        Ok(_) => { print("inserted"); }
+        Err(error) => { printError(error.code); }
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let output = project.command(&["run", "src/main.tyr"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).ends_with("inserted\n"),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

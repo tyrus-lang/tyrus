@@ -32,9 +32,7 @@ pub fn db_error_fields() -> Vec<Field> {
     crate::builtin_interfaces::db_error_fields()
 }
 
-pub const EXEC_TARGET: &str = "__tyrus_db_exec";
-pub const GET_MANY_TARGET: &str = "__tyrus_db_get_many";
-pub const GET_ONE_TARGET: &str = "__tyrus_db_get_one";
+pub const QUERY_TARGET: &str = "__tyrus_db_query";
 
 pub fn db_one_type(value_type: Type) -> Type {
     Type::Object(vec![Field {
@@ -98,9 +96,9 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
-            "getOne".to_string(),
+            "query".to_string(),
             ExportInfo {
-                target: GET_ONE_TARGET.to_string(),
+                target: QUERY_TARGET.to_string(),
                 ty: Type::GenericFunction {
                     type_params: vec![TypeParam {
                         name: "T".to_string(),
@@ -108,50 +106,7 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                     }],
                     params: vec![Type::Str, Type::Array(Box::new(Type::Unknown))],
                     ret: Box::new(Type::Result {
-                        success: Box::new(Type::Apply {
-                            name: "DbOne".to_string(),
-                            args: vec![Type::Generic("T".to_string())],
-                        }),
-                        error: Box::new(Type::Named("DbError".to_string())),
-                    }),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: Vec::new(),
-            },
-        ),
-        (
-            "getMany".to_string(),
-            ExportInfo {
-                target: GET_MANY_TARGET.to_string(),
-                ty: Type::GenericFunction {
-                    type_params: vec![TypeParam {
-                        name: "T".to_string(),
-                        constraint: None,
-                    }],
-                    params: vec![Type::Str, Type::Array(Box::new(Type::Unknown))],
-                    ret: Box::new(Type::Result {
-                        success: Box::new(Type::Array(Box::new(Type::Generic("T".to_string())))),
-                        error: Box::new(Type::Named("DbError".to_string())),
-                    }),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: Vec::new(),
-            },
-        ),
-        (
-            "exec".to_string(),
-            ExportInfo {
-                target: EXEC_TARGET.to_string(),
-                ty: Type::Function {
-                    params: vec![Type::Str, Type::Array(Box::new(Type::Unknown))],
-                    ret: Box::new(Type::Result {
-                        success: Box::new(Type::Named("ExecResult".to_string())),
+                        success: Box::new(Type::Generic("T".to_string())),
                         error: Box::new(Type::Named("DbError".to_string())),
                     }),
                 },

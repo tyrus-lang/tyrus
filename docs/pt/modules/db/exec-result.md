@@ -1,6 +1,6 @@
 ---
 title: ExecResult
-description: Inspecione o resultado de db.exec.
+description: Inspecione o resultado de uma mutação no banco de dados.
 ---
 
 # ExecResult
@@ -14,4 +14,4 @@ description: Inspecione o resultado de db.exec.
 | `rowsAffected` | `u64` | Quantidade de linhas alteradas pelo comando. |
 | `lastInsertRowId` | `i64` | ID da última inserção na conexão SQLite. Em outros comandos, pode referir-se a uma inserção anterior. |
 
-`import { db } from "tyrus:db"` disponibiliza os campos de `ExecResult` inferidos. Importe `ExecResult` separadamente apenas ao citar o tipo em uma anotação.
+`import { db } from "tyrus:db"` disponibiliza os campos inferidos de `ExecResult` nas mutações feitas por `db.query`. Importe `ExecResult` separadamente apenas ao citar o tipo em uma anotação.

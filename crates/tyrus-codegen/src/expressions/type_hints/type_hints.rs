@@ -548,17 +548,28 @@ impl Codegen<'_> {
             }
         }
         match value.kind() {
-            ExprKind::FnCall { callee, type_args, .. }
-                if callee == tyrus_core::db::GET_MANY_TARGET
-                    || callee == tyrus_core::db::GET_ONE_TARGET =>
-            {
-                let Type::Named(row_type) = type_args.first()? else {
-                    return None;
-                };
-                let success = if callee == tyrus_core::db::GET_ONE_TARGET {
-                    tyrus_core::db::db_one_type(Type::Named(row_type.clone()))
-                } else {
+            ExprKind::FnCall {
+                callee,
+                type_args,
+                args,
+                ..
+            } if callee == tyrus_core::db::QUERY_TARGET => {
+                let is_select = args
+                    .first()
+                    .and_then(|arg| match arg.kind() {
+                        ExprKind::StrLit(sql) => Some(sql),
+                        _ => None,
+                    })
+                    .and_then(|sql| tyrus_core::db::tokenize_sql(sql).ok())
+                    .and_then(|tokens| tokens.first().map(|token| token.text.eq_ignore_ascii_case("SELECT")))
+                    .unwrap_or(false);
+                let success = if is_select {
+                    let Type::Named(row_type) = type_args.first()? else {
+                        return None;
+                    };
                     Type::Array(Box::new(Type::Named(row_type.clone())))
+                } else {
+                    Type::Named("ExecResult".to_string())
                 };
                 Some(Type::Result {
                     success: Box::new(success),
