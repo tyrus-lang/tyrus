@@ -8,6 +8,7 @@ async function packRelease(): Promise<void> throws ArchiveError {
         exclude: ["**/*.map", "tmp"], // globs relative to the source; default none
         prefix: "release-1.0.0", // directory that holds every entry; default none
         reproducible: true, // zero timestamps and normalize permissions; default false
+        timeoutMs: 120_000, // give up after this many milliseconds; default 600000 (10 minutes)
     });
     print(summary.entries); // 42
     print(summary.bytes); // 1048576

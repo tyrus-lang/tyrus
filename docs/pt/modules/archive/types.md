@@ -50,6 +50,7 @@ description: Tipos de entrada, resumo, opções e erro exportados pelo tyrus:arc
 | `exclude` | `string[]?` | nenhum |
 | `prefix` | `string?` | nenhum |
 | `reproducible` | `boolean?` | `false` |
+| `timeoutMs` | `u64?` | `600000` |
 
 Veja em [`pack`](./pack.md#todas-as-opcoes) o que cada opção faz.
 
@@ -62,6 +63,7 @@ Veja em [`pack`](./pack.md#todas-as-opcoes) o que cada opção faz.
 | `maxEntries` | `u64?` | `100000` |
 | `maxBytes` | `u64?` | `4 GiB` |
 | `maxRatio` | `u32?` | `200` |
+| `timeoutMs` | `u64?` | `600000` |
 
 Veja em [`unpack`](./unpack.md#todas-as-opcoes) o que cada opção faz.
 

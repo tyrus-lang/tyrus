@@ -7,7 +7,7 @@ description: Create, inspect, and safely extract ZIP, TAR, and TAR.GZ archives.
 
 `tyrus:archive` creates, inspects, and extracts ZIP, TAR, and TAR.GZ archives from paths on disk. Every operation is asynchronous, streams data through bounded buffers, and never loads a whole file into memory.
 
-Extraction is safe by default: an entry can never be written outside the destination directory, links and special files are refused, and limits on entry count, extracted size, and compression ratio stop decompression bombs.
+Extraction is safe by default: an entry can never be written outside the destination directory, links and special files are refused, limits on entry count, extracted size, and compression ratio stop decompression bombs, and every operation gives up after a time limit.
 
 ## Imports
 
@@ -55,8 +55,10 @@ Every failure rejects with an [`ArchiveError`](./types.md#archiveerror). Its `co
 | `ERR_ARCHIVE_UNSUPPORTED_ENTRY` | The archive uses an unsupported entry type or compression method, or the source contains a link or special file. |
 | `ERR_ARCHIVE_ENTRY_LIMIT` | The archive has more entries than `maxEntries`. |
 | `ERR_ARCHIVE_SIZE_LIMIT` | Extraction would write more bytes than `maxBytes`. |
-| `ERR_ARCHIVE_RATIO_LIMIT` | An entry expands more than `maxRatio` times its compressed size. |
+| `ERR_ARCHIVE_RATIO_LIMIT` | An entry, or a TAR.GZ archive as a whole, expands more than `maxRatio` times its compressed size. |
 | `ERR_ARCHIVE_ALLOCATION_FAILED` | Memory could not be allocated for the result. |
+| `ERR_ARCHIVE_NO_SPACE` | The disk ran out of space, or a ZIP archive declares more content than the destination has free. |
+| `ERR_ARCHIVE_TIMEOUT` | The operation took longer than `timeoutMs`. |
 
 ## Example
 

@@ -742,7 +742,171 @@ fn every_code_has_its_own_message() {
         ERR_SIZE_LIMIT,
         ERR_RATIO_LIMIT,
         ERR_ALLOCATION_FAILED,
+        ERR_NO_SPACE,
+        ERR_TIMEOUT,
     ] {
         assert_ne!(message_for(code), message_for("unknown"), "{code}");
+    }
+}
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn tar_gz_enforces_the_compression_ratio_over_the_whole_stream() {
+    let scratch = Scratch::new();
+    let zeros = vec![0u8; 4 * 1024 * 1024];
+    let single = gzip(&tar_with(|builder| tar_file(builder, "bomb.bin", &zeros)));
+    let failure = unpack_bytes(&scratch, "single.tgz", &single, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_RATIO_LIMIT);
+    assert!(!scratch.path("out").exists());
+
+    // Every member stays under the 1 MiB floor a per-entry check would need;
+    // only the stream as a whole gives the bomb away.
+    let chunk = vec![0u8; 64 * 1024];
+    let spread = gzip(&tar_with(|builder| {
+        for index in 0..64 {
+            tar_file(builder, &format!("part-{index}.bin"), &chunk);
+        }
+    }));
+    let failure = unpack_bytes(&scratch, "spread.tgz", &spread, &unpack_defaults()).unwrap_err();
+    assert_eq!(failure.code, ERR_RATIO_LIMIT);
+    assert!(!scratch.path("out").exists());
+
+    let generous = UnpackOptions {
+        max_ratio: Some(100_000),
+        ..unpack_defaults()
+    };
+    let summary = unpack(&scratch.text("spread.tgz"), &scratch.text("out"), &generous).unwrap();
+    assert_eq!(summary.entries, 64);
+}
+
+#[test]
+fn an_uncompressed_tar_is_never_refused_for_its_ratio() {
+    let scratch = Scratch::new();
+    let zeros = vec![0u8; 4 * 1024 * 1024];
+    let bytes = tar_with(|builder| tar_file(builder, "zeros.bin", &zeros));
+    let summary = unpack_bytes(&scratch, "zeros.tar", &bytes, &unpack_defaults()).unwrap();
+    assert_eq!(summary.bytes, zeros.len() as u64);
+}
+
+#[test]
+fn every_operation_stops_at_its_deadline_and_rolls_back() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    fs::create_dir_all(scratch.path("out")).unwrap();
+    for extension in [".zip", ".tar", ".tgz"] {
+        let archive = scratch.text(&format!("out/a{extension}"));
+        pack(&scratch.text("src"), &archive, &PackOptions::default()).unwrap();
+
+        let expired = Deadline::expired();
+        let listed = super::unpack::list_until(&archive, &unpack_defaults(), expired);
+        assert_eq!(code_of(listed), ERR_TIMEOUT, "{extension}");
+        let restored = scratch.text(&format!("restored{extension}"));
+        let unpacked =
+            super::unpack::unpack_until(&archive, &restored, &unpack_defaults(), expired);
+        assert_eq!(code_of(unpacked), ERR_TIMEOUT, "{extension}");
+        assert!(!Path::new(&restored).exists(), "{extension}");
+
+        let late = scratch.text(&format!("out/late{extension}"));
+        let packed = super::pack::pack_until(
+            &scratch.text("src"),
+            &late,
+            &PackOptions::default(),
+            expired,
+        );
+        assert_eq!(code_of(packed), ERR_TIMEOUT, "{extension}");
+        assert!(!Path::new(&late).exists(), "{extension}");
+    }
+    let leftovers: Vec<_> = fs::read_dir(scratch.path("out"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn the_timeout_can_be_raised_but_not_switched_off() {
+    let scratch = Scratch::new();
+    sample_tree(&scratch);
+    let archive = scratch.text("a.zip");
+    let zero = PackOptions {
+        timeout_ms: Some(0),
+        ..PackOptions::default()
+    };
+    assert_eq!(
+        code_of(pack(&scratch.text("src"), &archive, &zero)),
+        ERR_INVALID_OPTION
+    );
+    let huge = PackOptions {
+        timeout_ms: Some(u64::MAX),
+        ..PackOptions::default()
+    };
+    pack(&scratch.text("src"), &archive, &huge).unwrap();
+
+    let zero = UnpackOptions {
+        timeout_ms: Some(0),
+        ..unpack_defaults()
+    };
+    assert_eq!(code_of(list(&archive, &zero)), ERR_INVALID_OPTION);
+    assert_eq!(
+        code_of(unpack(&archive, &scratch.text("out"), &zero)),
+        ERR_INVALID_OPTION
+    );
+    let huge = UnpackOptions {
+        timeout_ms: Some(u64::MAX),
+        ..unpack_defaults()
+    };
+    assert_eq!(list(&archive, &huge).unwrap().len(), 5);
+    assert_eq!(
+        unpack(&archive, &scratch.text("out"), &huge)
+            .unwrap()
+            .entries,
+        5
+    );
+}
+
+#[test]
+fn unpack_refuses_a_zip_that_cannot_fit_before_writing_anything() {
+    let scratch = Scratch::new();
+    let names: Vec<String> = (0..10_000).map(|index| format!("f{index}")).collect();
+    let entries: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(|name| (name.as_str(), &b"x"[..]))
+        .collect();
+    let mut bytes = zip_with(&entries);
+    // Each central record now claims almost 4 GiB, about 43 TB in total,
+    // more than any test machine has free.
+    for record in central_records(&bytes) {
+        bytes[record + 24..record + 28].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+    }
+    let options = UnpackOptions {
+        max_bytes: Some(u64::MAX),
+        ..unpack_defaults()
+    };
+    let failure = unpack_bytes(&scratch, "huge.zip", &bytes, &options).unwrap_err();
+    assert_eq!(failure.code, ERR_NO_SPACE);
+    assert!(!scratch.path("out").exists());
+
+    // Under the default `maxBytes` the declared total is capped at 4 GiB,
+    // which fits, and the lie is caught while the first entry is written.
+    let failure = unpack_bytes(&scratch, "huge.zip", &bytes, &unpack_defaults()).unwrap_err();
+    assert_ne!(failure.code, ERR_NO_SPACE);
+    assert!(!scratch.path("out").exists());
+}
+
+#[test]
+fn a_full_disk_and_a_timeout_have_their_own_codes() {
+    for (kind, code) in [
+        (std::io::ErrorKind::StorageFull, ERR_NO_SPACE),
+        (std::io::ErrorKind::QuotaExceeded, ERR_NO_SPACE),
+        (std::io::ErrorKind::TimedOut, ERR_TIMEOUT),
+    ] {
+        assert_eq!(io_failure(&kind.into()).code, code);
+        assert_eq!(io_failure_at(&kind.into(), "a").entry.as_deref(), Some("a"));
     }
 }

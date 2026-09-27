@@ -19,4 +19,4 @@ Use it to inspect an untrusted archive before extracting it: entries that `unpac
 
 <!-- @include: ../../.fragments/modules/archive/list/maximal.md -->
 
-`list` reads only `maxEntries` from [`UnpackOptions`](./types.md#unpackoptions); the other options apply to extraction. An archive with more entries rejects with `ERR_ARCHIVE_ENTRY_LIMIT`, and a ZIP archive is rejected before its entry table is read.
+`list` reads only `maxEntries` and `timeoutMs` from [`UnpackOptions`](./types.md#unpackoptions); the other options apply to extraction. An archive with more entries rejects with `ERR_ARCHIVE_ENTRY_LIMIT`, and a ZIP archive is rejected before its entry table is read.

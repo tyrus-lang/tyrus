@@ -8,6 +8,7 @@ async function extract(): Promise<void> throws ArchiveError {
         maxEntries: 10_000, // reject archives with more entries; default 100000
         maxBytes: 2_000_000_000, // reject more extracted bytes; default 4 GiB
         maxRatio: 500, // reject entries that expand more than this; default 200
+        timeoutMs: 120_000, // give up after this many milliseconds; default 600000 (10 minutes)
     });
     print(summary.entries); // 57
     print(summary.bytes); // 3145728

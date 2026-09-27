@@ -1,9 +1,9 @@
 use super::entry_name::{normalize_entry_name, EntryNameError};
 use super::format::kind_from_destination;
 use super::{
-    io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, PackOptions, Summary,
-    ERR_DESTINATION_EXISTS, ERR_INVALID_COMPRESSION_LEVEL, ERR_INVALID_ENTRY_NAME,
-    ERR_INVALID_OPTION, ERR_PATH_ESCAPE, ERR_UNSUPPORTED_ENTRY,
+    io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, GuardedReader,
+    PackOptions, Summary, ERR_DESTINATION_EXISTS, ERR_INVALID_COMPRESSION_LEVEL,
+    ERR_INVALID_ENTRY_NAME, ERR_INVALID_OPTION, ERR_PATH_ESCAPE, ERR_UNSUPPORTED_ENTRY,
 };
 use std::fs::{self, File, Metadata};
 use std::io::{BufWriter, Write};
@@ -35,6 +35,16 @@ pub(crate) fn pack(
     destination: &str,
     options: &PackOptions,
 ) -> ArchiveResult<Summary> {
+    let deadline = Deadline::from_timeout(options.timeout_ms)?;
+    pack_until(source, destination, options, deadline)
+}
+
+pub(super) fn pack_until(
+    source: &str,
+    destination: &str,
+    options: &PackOptions,
+    deadline: Deadline,
+) -> ArchiveResult<Summary> {
     let kind = kind_from_destination(destination)?;
     let level = validate_level(kind, options.level)?;
     let prefix = validate_prefix(options.prefix.as_deref())?;
@@ -60,13 +70,24 @@ pub(crate) fn pack(
     );
     let temp_path = canonical_parent.join(&temp_name);
     let skipped = [canonical_parent.join(&destination_name), temp_path.clone()];
-    let entries = collect_entries(source, prefix.as_deref(), options, &skipped)?;
+    let walk = Walk {
+        prefix: prefix.as_deref(),
+        options,
+        skipped: &skipped,
+        deadline,
+    };
+    let entries = collect_entries(source, &walk)?;
     let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temp_path)
         .map_err(|error| io_failure(&error))?;
-    let written = write_archive(kind, level, file, &entries, options.reproducible);
+    let settings = WriteSettings {
+        level,
+        reproducible: options.reproducible,
+        deadline,
+    };
+    let written = write_archive(kind, &settings, file, &entries);
     let result = written.and_then(|summary| {
         fs::rename(&temp_path, destination_path).map_err(|error| io_failure(&error))?;
         Ok(summary)
@@ -106,12 +127,22 @@ fn validate_prefix(prefix: Option<&str>) -> ArchiveResult<Option<String>> {
     }
 }
 
-fn collect_entries(
-    source: &str,
-    prefix: Option<&str>,
-    options: &PackOptions,
-    skipped: &[PathBuf],
-) -> ArchiveResult<Vec<PackEntry>> {
+/// What the source walk needs at every level of the tree.
+struct Walk<'a> {
+    prefix: Option<&'a str>,
+    options: &'a PackOptions,
+    skipped: &'a [PathBuf],
+    deadline: Deadline,
+}
+
+struct WriteSettings {
+    level: u32,
+    reproducible: bool,
+    deadline: Deadline,
+}
+
+fn collect_entries(source: &str, walk: &Walk<'_>) -> ArchiveResult<Vec<PackEntry>> {
+    let (prefix, options) = (walk.prefix, walk.options);
     let source_path = Path::new(source);
     let metadata = fs::symlink_metadata(source_path).map_err(|error| io_failure(&error))?;
     if metadata.file_type().is_symlink() {
@@ -132,7 +163,7 @@ fn collect_entries(
         if let Some(prefix) = prefix {
             entries.push(pack_entry(prefix.to_owned(), root.clone(), &metadata)?);
         }
-        walk_directory(&root, "", prefix, options, skipped, &mut entries)?;
+        walk_directory(&root, "", walk, &mut entries)?;
     } else {
         return Err(ArchiveFailure::at(ERR_UNSUPPORTED_ENTRY, source));
     }
@@ -142,11 +173,10 @@ fn collect_entries(
 fn walk_directory(
     directory: &Path,
     relative: &str,
-    prefix: Option<&str>,
-    options: &PackOptions,
-    skipped: &[PathBuf],
+    walk: &Walk<'_>,
     entries: &mut Vec<PackEntry>,
 ) -> ArchiveResult<()> {
+    let (prefix, options) = (walk.prefix, walk.options);
     let listing = fs::read_dir(directory).map_err(|error| io_failure_at(&error, relative))?;
     let mut children = Vec::new();
     for child in listing {
@@ -155,7 +185,8 @@ fn walk_directory(
     }
     children.sort();
     for path in children {
-        if skipped.contains(&path) {
+        walk.deadline.check_at(relative)?;
+        if walk.skipped.contains(&path) {
             continue;
         }
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -175,7 +206,7 @@ fn walk_directory(
         let entry_name = prefixed(prefix, &child_relative);
         if metadata.is_dir() {
             entries.push(pack_entry(entry_name, path.clone(), &metadata)?);
-            walk_directory(&path, &child_relative, prefix, options, skipped, entries)?;
+            walk_directory(&path, &child_relative, walk, entries)?;
         } else if metadata.is_file() {
             entries.push(pack_entry(entry_name, path, &metadata)?);
         } else {
@@ -253,21 +284,21 @@ fn entry_mode(entry: &PackEntry, reproducible: bool) -> u32 {
 
 fn write_archive(
     kind: ArchiveKind,
-    level: u32,
+    settings: &WriteSettings,
     file: File,
     entries: &[PackEntry],
-    reproducible: bool,
 ) -> ArchiveResult<Summary> {
     let writer = BufWriter::with_capacity(WRITE_BUFFER, file);
     let (summary, file) = match kind {
-        ArchiveKind::Zip => write_zip(writer, level, entries, reproducible)?,
+        ArchiveKind::Zip => write_zip(writer, settings, entries)?,
         ArchiveKind::Tar => {
-            let (summary, writer) = write_tar(writer, entries, reproducible)?;
+            let (summary, writer) = write_tar(writer, settings, entries)?;
             (summary, into_file(writer)?)
         }
         ArchiveKind::TarGz => {
-            let encoder = flate2::write::GzEncoder::new(writer, flate2::Compression::new(level));
-            let (summary, encoder) = write_tar(encoder, entries, reproducible)?;
+            let compression = flate2::Compression::new(settings.level);
+            let encoder = flate2::write::GzEncoder::new(writer, compression);
+            let (summary, encoder) = write_tar(encoder, settings, entries)?;
             let writer = encoder.finish().map_err(|error| io_failure(&error))?;
             (summary, into_file(writer)?)
         }
@@ -282,19 +313,34 @@ fn into_file(writer: BufWriter<File>) -> ArchiveResult<File> {
         .map_err(|error| io_failure(error.error()))
 }
 
-fn open_source(entry: &PackEntry) -> ArchiveResult<File> {
-    File::open(&entry.path).map_err(|error| io_failure_at(&error, &entry.name))
+fn open_source(entry: &PackEntry, deadline: Deadline) -> ArchiveResult<GuardedReader<File>> {
+    File::open(&entry.path)
+        .map(|file| GuardedReader::new(file, deadline))
+        .map_err(|error| io_failure_at(&error, &entry.name))
+}
+
+/// A write error inside the zip writer still carries the `io::Error` that
+/// caused it, so a full disk reports `ERR_ARCHIVE_NO_SPACE`, not a bare I/O
+/// failure.
+fn zip_write_failure(error: &zip::result::ZipError, entry: Option<&str>) -> ArchiveFailure {
+    match (error, entry) {
+        (zip::result::ZipError::Io(error), Some(entry)) => io_failure_at(error, entry),
+        (zip::result::ZipError::Io(error), None) => io_failure(error),
+        (_, Some(entry)) => ArchiveFailure::at(super::ERR_IO, entry),
+        (_, None) => ArchiveFailure::new(super::ERR_IO),
+    }
 }
 
 fn write_zip(
     writer: BufWriter<File>,
-    level: u32,
+    settings: &WriteSettings,
     entries: &[PackEntry],
-    reproducible: bool,
 ) -> ArchiveResult<(Summary, File)> {
+    let (level, reproducible) = (settings.level, settings.reproducible);
     let mut zip = zip::ZipWriter::new(writer);
     let mut summary = Summary::default();
     for entry in entries {
+        settings.deadline.check_at(&entry.name)?;
         let method = if level == 0 {
             zip::CompressionMethod::Stored
         } else {
@@ -306,14 +352,14 @@ fn write_zip(
             .unix_permissions(entry_mode(entry, reproducible))
             .last_modified_time(zip_timestamp(entry.modified, reproducible))
             .large_file(entry.size >= u64::from(u32::MAX));
-        let failed = |_| ArchiveFailure::at(super::ERR_IO, &entry.name);
+        let failed = |error| zip_write_failure(&error, Some(&entry.name));
         if entry.is_dir {
             zip.add_directory(format!("{}/", entry.name), options)
                 .map_err(failed)?;
         } else {
             zip.start_file(entry.name.as_str(), options)
                 .map_err(failed)?;
-            let mut source = open_source(entry)?;
+            let mut source = open_source(entry, settings.deadline)?;
             let copied = std::io::copy(&mut source, &mut zip)
                 .map_err(|error| io_failure_at(&error, &entry.name))?;
             summary.bytes += copied;
@@ -322,7 +368,7 @@ fn write_zip(
     }
     let writer = zip
         .finish()
-        .map_err(|_| ArchiveFailure::new(super::ERR_IO))?;
+        .map_err(|error| zip_write_failure(&error, None))?;
     Ok((summary, into_file(writer)?))
 }
 
@@ -356,12 +402,14 @@ fn zip_timestamp(modified: Option<SystemTime>, reproducible: bool) -> zip::DateT
 
 fn write_tar<W: Write>(
     writer: W,
+    settings: &WriteSettings,
     entries: &[PackEntry],
-    reproducible: bool,
 ) -> ArchiveResult<(Summary, W)> {
+    let reproducible = settings.reproducible;
     let mut builder = tar::Builder::new(writer);
     let mut summary = Summary::default();
     for entry in entries {
+        settings.deadline.check_at(&entry.name)?;
         let mut header = tar::Header::new_gnu();
         header.set_mode(entry_mode(entry, reproducible));
         header.set_uid(0);
@@ -377,7 +425,7 @@ fn write_tar<W: Write>(
         } else {
             header.set_entry_type(tar::EntryType::Regular);
             header.set_size(entry.size);
-            let source = open_source(entry)?;
+            let source = open_source(entry, settings.deadline)?;
             let mut exact = ExactReader {
                 inner: std::io::Read::take(source, entry.size),
                 remaining: entry.size,

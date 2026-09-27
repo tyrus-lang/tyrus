@@ -191,3 +191,44 @@ const main = async (): Promise<void> => {
     assert!(!project.root.join("escaped.txt").exists());
     assert!(!project.root.join("out").exists());
 }
+
+#[test]
+fn timeout_ms_reaches_the_runtime_for_every_operation() {
+    let project = ArchiveProject::new(
+        r#"import { ArchiveError, ArchiveSummary, PackOptions, UnpackOptions, list, pack, unpack } from "tyrus:archive";
+
+const main = async (): Promise<void> => {
+    try {
+        await pack("./data", "./zero.zip", { level: 9, reproducible: true, timeoutMs: 0 });
+    } catch (error: ArchiveError) {
+        print(error.code);
+    }
+    try {
+        await list("./data/readme.txt", { maxRatio: 500, timeoutMs: 0 });
+    } catch (error: ArchiveError) {
+        print(error.code);
+    }
+    try {
+        await unpack("./data/readme.txt", "./out", { maxRatio: 500, timeoutMs: 0 });
+    } catch (error: ArchiveError) {
+        print(error.code);
+    }
+    try {
+        const packed = await pack("./data", "./ok.tgz", { reproducible: true, timeoutMs: 60000 });
+        const done = await unpack("./ok.tgz", "./out", { maxRatio: 500, timeoutMs: 60000 });
+        print(packed.entries, done.entries);
+    } catch (error: ArchiveError) {
+        printError(error.code);
+    }
+};
+"#,
+    );
+    project.write("data/readme.txt", b"hello");
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ERR_ARCHIVE_INVALID_OPTION\nERR_ARCHIVE_INVALID_OPTION\nERR_ARCHIVE_INVALID_OPTION\n1 1\n"
+    );
+    assert!(!project.root.join("zero.zip").exists());
+}

@@ -19,4 +19,4 @@ description: Lee las entradas de un archivo sin extraerlo.
 
 <!-- @include: ../../../.fragments/modules/archive/list/maximal.md -->
 
-`list` solo lee `maxEntries` de [`UnpackOptions`](./types.md#unpackoptions); las demás opciones se aplican a la extracción. Un archivo con más entradas rechaza con `ERR_ARCHIVE_ENTRY_LIMIT`, y un archivo ZIP se rechaza antes de leer su tabla de entradas.
+`list` solo lee `maxEntries` y `timeoutMs` de [`UnpackOptions`](./types.md#unpackoptions); las demás opciones se aplican a la extracción. Un archivo con más entradas rechaza con `ERR_ARCHIVE_ENTRY_LIMIT`, y un archivo ZIP se rechaza antes de leer su tabla de entradas.

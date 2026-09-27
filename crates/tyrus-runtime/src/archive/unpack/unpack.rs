@@ -2,18 +2,21 @@ use super::entry_name::{normalize_entry_name, EntryNameError};
 use super::format::{detect_kind, zip_declared_entries};
 use super::tar_reader::for_each_member;
 use super::{
-    io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, EntryInfo, EntryKind,
-    Summary, UnpackOptions, DEFAULT_MAX_BYTES, DEFAULT_MAX_ENTRIES, DEFAULT_MAX_RATIO,
-    ERR_CHECKSUM_MISMATCH, ERR_DESTINATION_EXISTS, ERR_DUPLICATE_ENTRY, ERR_ENCRYPTED,
-    ERR_ENTRY_LIMIT, ERR_INVALID_ARCHIVE, ERR_INVALID_ENTRY_NAME, ERR_INVALID_OPTION,
-    ERR_PATH_ESCAPE, ERR_RATIO_LIMIT, ERR_SIZE_LIMIT, ERR_UNSAFE_LINK, ERR_UNSUPPORTED_ENTRY,
+    io_failure, io_failure_at, ArchiveFailure, ArchiveKind, ArchiveResult, Deadline, EntryInfo,
+    EntryKind, GuardedReader, Summary, UnpackOptions, DEFAULT_MAX_BYTES, DEFAULT_MAX_ENTRIES,
+    DEFAULT_MAX_RATIO, ERR_CHECKSUM_MISMATCH, ERR_DESTINATION_EXISTS, ERR_DUPLICATE_ENTRY,
+    ERR_ENCRYPTED, ERR_ENTRY_LIMIT, ERR_INVALID_ARCHIVE, ERR_INVALID_ENTRY_NAME,
+    ERR_INVALID_OPTION, ERR_NO_SPACE, ERR_PATH_ESCAPE, ERR_RATIO_LIMIT, ERR_SIZE_LIMIT,
+    ERR_UNSAFE_LINK, ERR_UNSUPPORTED_ENTRY,
 };
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use unicode_normalization::UnicodeNormalization;
 
@@ -27,6 +30,9 @@ const ZIP_FILE_TYPE_MASK: u32 = 0o170_000;
 const ZIP_REGULAR: u32 = 0o100_000;
 const ZIP_DIRECTORY: u32 = 0o040_000;
 const ZIP_SYMLINK: u32 = 0o120_000;
+
+type ArchiveReader = GuardedReader<File>;
+type ZipReader = zip::ZipArchive<BufReader<ArchiveReader>>;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -51,7 +57,7 @@ fn limits(options: &UnpackOptions) -> ArchiveResult<Limits> {
     })
 }
 
-fn open_archive(archive: &str) -> ArchiveResult<(File, ArchiveKind)> {
+fn open_archive(archive: &str, deadline: Deadline) -> ArchiveResult<(ArchiveReader, ArchiveKind)> {
     let mut file = File::open(archive).map_err(|error| io_failure(&error))?;
     if !file
         .metadata()
@@ -61,10 +67,10 @@ fn open_archive(archive: &str) -> ArchiveResult<(File, ArchiveKind)> {
         return Err(ArchiveFailure::new(super::ERR_UNSUPPORTED_FORMAT));
     }
     let kind = detect_kind(&mut file)?;
-    Ok((file, kind))
+    Ok((GuardedReader::new(file, deadline), kind))
 }
 
-fn open_zip(mut file: File, limits: &Limits) -> ArchiveResult<zip::ZipArchive<BufReader<File>>> {
+fn open_zip(mut file: ArchiveReader, limits: &Limits) -> ArchiveResult<ZipReader> {
     if zip_declared_entries(&mut file)? > limits.entries {
         return Err(ArchiveFailure::new(ERR_ENTRY_LIMIT));
     }
@@ -97,7 +103,7 @@ fn io_or_invalid(error: &std::io::Error, entry: Option<&str>) -> ArchiveFailure 
     }
 }
 
-fn zip_entry_kind(file: &zip::read::ZipFile<'_, BufReader<File>>) -> EntryKind {
+fn zip_entry_kind(file: &zip::read::ZipFile<'_, BufReader<ArchiveReader>>) -> EntryKind {
     match file.unix_mode().map(|mode| mode & ZIP_FILE_TYPE_MASK) {
         Some(ZIP_SYMLINK) => EntryKind::Symlink,
         Some(ZIP_DIRECTORY) => EntryKind::Directory,
@@ -108,13 +114,26 @@ fn zip_entry_kind(file: &zip::read::ZipFile<'_, BufReader<File>>) -> EntryKind {
 }
 
 pub(crate) fn list(archive: &str, options: &UnpackOptions) -> ArchiveResult<Vec<EntryInfo>> {
+    list_until(
+        archive,
+        options,
+        Deadline::from_timeout(options.timeout_ms)?,
+    )
+}
+
+pub(super) fn list_until(
+    archive: &str,
+    options: &UnpackOptions,
+    deadline: Deadline,
+) -> ArchiveResult<Vec<EntryInfo>> {
     let limits = limits(options)?;
-    let (file, kind) = open_archive(archive)?;
+    let (file, kind) = open_archive(archive, deadline)?;
     match kind {
         ArchiveKind::Zip => {
             let mut zip = open_zip(file, &limits)?;
             let mut entries = Vec::with_capacity(zip.len());
             for index in 0..zip.len() {
+                deadline.check()?;
                 let file = zip
                     .by_index_raw(index)
                     .map_err(|error| zip_failure(&error, None))?;
@@ -127,18 +146,23 @@ pub(crate) fn list(archive: &str, options: &UnpackOptions) -> ArchiveResult<Vec<
             }
             Ok(entries)
         }
-        ArchiveKind::Tar => list_tar(file, &limits),
-        ArchiveKind::TarGz => list_tar(gzip_reader(file), &limits),
+        ArchiveKind::Tar => list_tar(file, &limits, deadline),
+        ArchiveKind::TarGz => list_tar(gzip_reader(file), &limits, deadline),
     }
 }
 
-fn gzip_reader(file: File) -> flate2::read::GzDecoder<BufReader<File>> {
+fn gzip_reader(file: ArchiveReader) -> flate2::read::GzDecoder<BufReader<ArchiveReader>> {
     flate2::read::GzDecoder::new(BufReader::with_capacity(READ_BUFFER, file))
 }
 
-fn list_tar<R: Read>(reader: R, limits: &Limits) -> ArchiveResult<Vec<EntryInfo>> {
+fn list_tar<R: Read>(
+    reader: R,
+    limits: &Limits,
+    deadline: Deadline,
+) -> ArchiveResult<Vec<EntryInfo>> {
     let mut entries = Vec::new();
     for_each_member(reader, limits.entries, |member| {
+        deadline.check()?;
         if entries.len() as u64 >= limits.entries {
             return Err(ArchiveFailure::new(ERR_ENTRY_LIMIT));
         }
@@ -158,14 +182,26 @@ pub(crate) fn unpack(
     destination: &str,
     options: &UnpackOptions,
 ) -> ArchiveResult<Summary> {
+    let deadline = Deadline::from_timeout(options.timeout_ms)?;
+    unpack_until(archive, destination, options, deadline)
+}
+
+pub(super) fn unpack_until(
+    archive: &str,
+    destination: &str,
+    options: &UnpackOptions,
+    deadline: Deadline,
+) -> ArchiveResult<Summary> {
     let limits = limits(options)?;
-    let (file, kind) = open_archive(archive)?;
+    let (file, kind) = open_archive(archive, deadline)?;
     let (root, created_root) = open_destination(destination)?;
     let mut extractor = Extractor {
         root,
         overwrite: options.overwrite,
         strip: options.strip_components,
         limits,
+        deadline,
+        compressed_stream: (kind == ArchiveKind::TarGz).then(|| file.consumed()),
         seen: HashMap::new(),
         created: Vec::new(),
         summary: Summary::default(),
@@ -211,9 +247,10 @@ fn open_destination(destination: &str) -> ArchiveResult<(Dir, bool)> {
     }
 }
 
-fn extract_zip(extractor: &mut Extractor, file: File) -> ArchiveResult<()> {
+fn extract_zip(extractor: &mut Extractor, file: ArchiveReader) -> ArchiveResult<()> {
     let mut zip = open_zip(file, &extractor.limits)?;
     reject_overlapping_entries(&mut zip)?;
+    extractor.check_free_space(declared_total(&mut zip)?)?;
     for index in 0..zip.len() {
         let (name, kind, compressed, executable) = {
             let raw = zip
@@ -263,7 +300,7 @@ fn extract_zip(extractor: &mut Extractor, file: File) -> ArchiveResult<()> {
 /// Two central-directory entries whose data ranges overlap are the
 /// non-recursive zip bomb: a few kilobytes of deflate data referenced by
 /// thousands of entries. No honest writer produces overlap.
-fn reject_overlapping_entries(zip: &mut zip::ZipArchive<BufReader<File>>) -> ArchiveResult<()> {
+fn reject_overlapping_entries(zip: &mut ZipReader) -> ArchiveResult<()> {
     let mut ranges = Vec::with_capacity(zip.len());
     for index in 0..zip.len() {
         let file = zip
@@ -289,6 +326,23 @@ fn reject_overlapping_entries(zip: &mut zip::ZipArchive<BufReader<File>>) -> Arc
         }
     }
     Ok(())
+}
+
+/// The sum of what the central directory says the files will occupy once
+/// extracted. It is only an early answer to "does this fit": the sizes can
+/// lie, so the real guards stay `maxBytes`, counted on written bytes, and
+/// `ENOSPC` during the write.
+fn declared_total(zip: &mut ZipReader) -> ArchiveResult<u64> {
+    let mut total: u64 = 0;
+    for index in 0..zip.len() {
+        let file = zip
+            .by_index_raw(index)
+            .map_err(|error| zip_failure(&error, None))?;
+        if !file.is_dir() {
+            total = total.saturating_add(file.size());
+        }
+    }
+    Ok(total)
 }
 
 fn extract_tar<R: Read>(extractor: &mut Extractor, reader: R) -> ArchiveResult<()> {
@@ -332,6 +386,11 @@ struct Extractor {
     overwrite: bool,
     strip: u32,
     limits: Limits,
+    deadline: Deadline,
+    /// Compressed bytes read so far from a gzip stream, whose members carry
+    /// no compressed size of their own; the ratio is checked over the whole
+    /// stream instead of per entry.
+    compressed_stream: Option<Rc<Cell<u64>>>,
     /// Collision keys (case-folded, NFC-normalized paths) of everything this
     /// call has extracted, mapped to whether the entry is a directory.
     seen: HashMap<String, bool>,
@@ -343,6 +402,7 @@ struct Extractor {
 
 impl Extractor {
     fn begin_entry(&mut self, name: &str, kind: EntryKind) -> ArchiveResult<Option<Vec<String>>> {
+        self.deadline.check_at(name)?;
         self.visited += 1;
         if self.visited > self.limits.entries {
             return Err(ArchiveFailure::new(ERR_ENTRY_LIMIT));
@@ -389,6 +449,17 @@ impl Extractor {
             return Err(ArchiveFailure::at(ERR_SIZE_LIMIT, name));
         }
         Ok(())
+    }
+
+    /// Refuses up front an archive whose declared contents, capped at
+    /// `maxBytes`, exceed the space this process may still write in the
+    /// destination, before a single file is created.
+    fn check_free_space(&self, declared: u64) -> ArchiveResult<()> {
+        let needed = declared.min(self.limits.bytes);
+        match available_space(&self.root) {
+            Some(available) if needed > available => Err(ArchiveFailure::new(ERR_NO_SPACE)),
+            _ => Ok(()),
+        }
     }
 
     /// Opens (creating as needed) the directory at `components` below the
@@ -499,15 +570,19 @@ impl Extractor {
                     });
                 }
             };
+            self.deadline.check_at(name)?;
             written += count as u64;
-            if self.summary.bytes.saturating_add(written) > self.limits.bytes {
+            let total = self.summary.bytes.saturating_add(written);
+            if total > self.limits.bytes {
                 return Err(ArchiveFailure::at(ERR_SIZE_LIMIT, name));
             }
-            if let Some(compressed) = source.compressed {
-                let ceiling = compressed.saturating_mul(u64::from(self.limits.ratio));
-                if written > RATIO_FLOOR_BYTES && written > ceiling {
-                    return Err(ArchiveFailure::at(ERR_RATIO_LIMIT, name));
-                }
+            let over_ratio = match (source.compressed, &self.compressed_stream) {
+                (Some(compressed), _) => exceeds_ratio(written, compressed, self.limits.ratio),
+                (None, Some(consumed)) => exceeds_ratio(total, consumed.get(), self.limits.ratio),
+                (None, None) => false,
+            };
+            if over_ratio {
+                return Err(ArchiveFailure::at(ERR_RATIO_LIMIT, name));
             }
             if let Some(hasher) = hasher.as_mut() {
                 hasher.update(&buffer[..count]);
@@ -544,6 +619,33 @@ impl Extractor {
     }
 }
 
+fn exceeds_ratio(written: u64, compressed: u64, ratio: u32) -> bool {
+    written > RATIO_FLOOR_BYTES && written > compressed.saturating_mul(u64::from(ratio))
+}
+
+/// Bytes an unprivileged process can still write on the destination's file
+/// system (`f_bavail`, which leaves out the blocks reserved for root). `None`
+/// when the platform or the file system cannot tell, and then the up-front
+/// check is skipped.
+#[cfg(unix)]
+fn available_space(root: &Dir) -> Option<u64> {
+    use std::os::fd::AsRawFd;
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `root` owns an open directory descriptor for the whole call and
+    // `stats` is a valid, writable `statvfs`.
+    if unsafe { libc::fstatvfs(root.as_raw_fd(), &mut stats) } != 0 {
+        return None;
+    }
+    #[allow(clippy::useless_conversion)]
+    let (blocks, size) = (u64::from(stats.f_bavail), u64::from(stats.f_frsize));
+    Some(blocks.saturating_mul(size))
+}
+
+#[cfg(not(unix))]
+fn available_space(_root: &Dir) -> Option<u64> {
+    None
+}
+
 #[cfg(unix)]
 fn create_file(parent: &Dir, name: &str, executable: bool) -> std::io::Result<File> {
     use cap_std::fs::OpenOptionsExt;
@@ -564,4 +666,26 @@ fn create_file(parent: &Dir, name: &str, _executable: bool) -> std::io::Result<F
     parent
         .open_with(name, &options)
         .map(cap_std::fs::File::into_std)
+}
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::{exceeds_ratio, RATIO_FLOOR_BYTES};
+
+    /// For every input, including counts near `u64::MAX` where the ceiling
+    /// saturates: nothing at or under the floor is refused, and anything
+    /// refused really is above `ratio` times the compressed size.
+    #[kani::proof]
+    fn the_ratio_check_never_refuses_below_the_floor_or_within_the_ratio() {
+        let written: u64 = kani::any();
+        let compressed: u64 = kani::any();
+        let ratio: u32 = kani::any();
+        kani::assume(ratio > 0);
+        if exceeds_ratio(written, compressed, ratio) {
+            assert!(written > RATIO_FLOOR_BYTES);
+            assert!(u128::from(written) > u128::from(compressed) * u128::from(ratio));
+        } else if written > RATIO_FLOOR_BYTES {
+            assert!(u128::from(written) <= u128::from(compressed) * u128::from(ratio));
+        }
+    }
 }

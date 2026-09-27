@@ -158,6 +158,7 @@ pub fn pack_options_fields() -> Vec<Field> {
         optional_field("exclude", Type::Array(Box::new(Type::Str))),
         optional_field("prefix", Type::Str),
         optional_field("reproducible", Type::Bool),
+        optional_field("timeoutMs", Type::U64),
     ]
 }
 
@@ -168,6 +169,7 @@ pub fn unpack_options_fields() -> Vec<Field> {
         optional_field("maxEntries", Type::U64),
         optional_field("maxBytes", Type::U64),
         optional_field("maxRatio", Type::U32),
+        optional_field("timeoutMs", Type::U64),
     ]
 }
 

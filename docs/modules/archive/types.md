@@ -50,6 +50,7 @@ description: Entry, summary, option, and error types exported by tyrus:archive.
 | `exclude` | `string[]?` | none |
 | `prefix` | `string?` | none |
 | `reproducible` | `boolean?` | `false` |
+| `timeoutMs` | `u64?` | `600000` |
 
 See [`pack`](./pack.md#every-option) for what each option does.
 
@@ -62,6 +63,7 @@ See [`pack`](./pack.md#every-option) for what each option does.
 | `maxEntries` | `u64?` | `100000` |
 | `maxBytes` | `u64?` | `4 GiB` |
 | `maxRatio` | `u32?` | `200` |
+| `timeoutMs` | `u64?` | `600000` |
 
 See [`unpack`](./unpack.md#every-option) for what each option does.
 

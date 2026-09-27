@@ -18,6 +18,7 @@ pub struct PackOptionsFfi {
     pub exclude: *const TyrusArray,
     pub prefix: *const TyrusString,
     pub reproducible: *const bool,
+    pub timeout_ms: *const u64,
 }
 
 #[repr(C)]
@@ -27,6 +28,7 @@ pub struct UnpackOptionsFfi {
     pub max_entries: *const u64,
     pub max_bytes: *const u64,
     pub max_ratio: *const u32,
+    pub timeout_ms: *const u64,
 }
 
 #[repr(C)]
@@ -99,6 +101,7 @@ unsafe fn read_pack_options(options: *const PackOptionsFfi) -> PackOptions {
             .filter(|prefix| !prefix.is_null())
             .map(|prefix| prefix.as_str().to_owned()),
         reproducible: options.reproducible.as_ref().copied().unwrap_or(false),
+        timeout_ms: options.timeout_ms.as_ref().copied(),
     }
 }
 
@@ -112,6 +115,7 @@ unsafe fn read_unpack_options(options: *const UnpackOptionsFfi) -> UnpackOptions
         max_entries: options.max_entries.as_ref().copied(),
         max_bytes: options.max_bytes.as_ref().copied(),
         max_ratio: options.max_ratio.as_ref().copied(),
+        timeout_ms: options.timeout_ms.as_ref().copied(),
     }
 }
 

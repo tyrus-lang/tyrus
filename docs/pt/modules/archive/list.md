@@ -19,4 +19,4 @@ Use-o para inspecionar um arquivo não confiável antes de extraí-lo: entradas 
 
 <!-- @include: ../../../.fragments/modules/archive/list/maximal.md -->
 
-`list` lê apenas `maxEntries` de [`UnpackOptions`](./types.md#unpackoptions); as demais opções se aplicam à extração. Um arquivo com mais entradas rejeita com `ERR_ARCHIVE_ENTRY_LIMIT`, e um arquivo ZIP é recusado antes de sua tabela de entradas ser lida.
+`list` lê apenas `maxEntries` e `timeoutMs` de [`UnpackOptions`](./types.md#unpackoptions); as demais opções se aplicam à extração. Um arquivo com mais entradas rejeita com `ERR_ARCHIVE_ENTRY_LIMIT`, e um arquivo ZIP é recusado antes de sua tabela de entradas ser lida.

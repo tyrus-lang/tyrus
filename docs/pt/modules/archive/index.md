@@ -7,7 +7,7 @@ description: Cria, inspeciona e extrai com segurança arquivos ZIP, TAR e TAR.GZ
 
 `tyrus:archive` cria, inspeciona e extrai arquivos ZIP, TAR e TAR.GZ a partir de caminhos em disco. Toda operação é assíncrona, transfere os dados por buffers limitados e nunca carrega um arquivo inteiro na memória.
 
-A extração é segura por padrão: nenhuma entrada pode ser gravada fora do diretório de destino, links e arquivos especiais são recusados, e limites de quantidade de entradas, tamanho extraído e razão de compressão barram bombas de descompressão.
+A extração é segura por padrão: nenhuma entrada pode ser gravada fora do diretório de destino, links e arquivos especiais são recusados, limites de quantidade de entradas, tamanho extraído e razão de compressão barram bombas de descompressão, e toda operação desiste depois de um limite de tempo.
 
 ## Imports
 
@@ -55,8 +55,10 @@ Toda falha rejeita com um [`ArchiveError`](./types.md#archiveerror). Seu `code` 
 | `ERR_ARCHIVE_UNSUPPORTED_ENTRY` | O arquivo usa um tipo de entrada ou método de compressão não suportado, ou a origem contém um link ou arquivo especial. |
 | `ERR_ARCHIVE_ENTRY_LIMIT` | O arquivo tem mais entradas que `maxEntries`. |
 | `ERR_ARCHIVE_SIZE_LIMIT` | A extração gravaria mais bytes que `maxBytes`. |
-| `ERR_ARCHIVE_RATIO_LIMIT` | Uma entrada expande mais que `maxRatio` vezes o tamanho comprimido. |
+| `ERR_ARCHIVE_RATIO_LIMIT` | Uma entrada, ou um arquivo TAR.GZ como um todo, expande mais que `maxRatio` vezes o tamanho comprimido. |
 | `ERR_ARCHIVE_ALLOCATION_FAILED` | Não foi possível alocar memória para o resultado. |
+| `ERR_ARCHIVE_NO_SPACE` | O disco ficou sem espaço, ou um arquivo ZIP declara mais conteúdo do que o destino tem livre. |
+| `ERR_ARCHIVE_TIMEOUT` | A operação demorou mais que `timeoutMs`. |
 
 ## Exemplo
 

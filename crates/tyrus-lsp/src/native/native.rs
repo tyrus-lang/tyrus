@@ -731,10 +731,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             "interface ArchiveError { readonly code: string, readonly message: string, readonly entry: string? }",
         ),
         ("tyrus:archive", "PackOptions") => Some(
-            "interface PackOptions { level?: i32, overwrite?: boolean, exclude?: string[], prefix?: string, reproducible?: boolean }",
+            "interface PackOptions { level?: i32, overwrite?: boolean, exclude?: string[], prefix?: string, reproducible?: boolean, timeoutMs?: u64 }",
         ),
         ("tyrus:archive", "UnpackOptions") => Some(
-            "interface UnpackOptions { overwrite?: boolean, stripComponents?: u32, maxEntries?: u64, maxBytes?: u64, maxRatio?: u32 }",
+            "interface UnpackOptions { overwrite?: boolean, stripComponents?: u32, maxEntries?: u64, maxBytes?: u64, maxRatio?: u32, timeoutMs?: u64 }",
         ),
         ("tyrus:net", "IpAddress") => Some("type IpAddress"),
         ("tyrus:net", "SocketAddress") => Some("type SocketAddress"),
