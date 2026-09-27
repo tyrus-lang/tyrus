@@ -11,6 +11,11 @@ impl Codegen<'_> {
                 ..
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| {
+                    (callee == tyrus_core::db::QUERY_TARGET)
+                        .then(|| self.db_query_result_type(type_args, args))
+                        .flatten()
+                })
+                .or_else(|| {
                     (callee == tyrus_core::simd::ADD_TARGET
                         || callee == tyrus_core::simd::SUB_TARGET
                         || callee == tyrus_core::simd::MUL_TARGET

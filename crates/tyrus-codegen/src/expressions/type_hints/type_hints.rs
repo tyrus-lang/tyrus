@@ -6,6 +6,34 @@ mod fn_call_hints;
 mod method_call_hints;
 
 impl Codegen<'_> {
+    pub(super) fn db_query_result_type(&self, type_args: &[Type], args: &[Expr]) -> Option<Type> {
+        let is_select = args
+            .first()
+            .and_then(|arg| match arg.kind() {
+                ExprKind::StrLit(sql) => Some(sql),
+                _ => None,
+            })
+            .and_then(|sql| tyrus_core::db::tokenize_sql(sql).ok())
+            .and_then(|tokens| {
+                tokens
+                    .first()
+                    .map(|token| token.text.eq_ignore_ascii_case("SELECT"))
+            })
+            .unwrap_or(false);
+        let success = if is_select {
+            let Type::Named(row_type) = type_args.first()? else {
+                return None;
+            };
+            Type::Array(Box::new(Type::Named(row_type.clone())))
+        } else {
+            Type::Named("ExecResult".to_string())
+        };
+        Some(Type::Result {
+            success: Box::new(success),
+            error: Box::new(Type::Named("DbError".to_string())),
+        })
+    }
+
     pub(crate) fn expr_type_hint(&self, expr: &Expr) -> Option<Type> {
         let declared = self.declared_expr_type_hint(expr)?;
         let Type::Optional(inner) = transparent_codegen_type(&declared) else {
@@ -553,29 +581,7 @@ impl Codegen<'_> {
                 type_args,
                 args,
                 ..
-            } if callee == tyrus_core::db::QUERY_TARGET => {
-                let is_select = args
-                    .first()
-                    .and_then(|arg| match arg.kind() {
-                        ExprKind::StrLit(sql) => Some(sql),
-                        _ => None,
-                    })
-                    .and_then(|sql| tyrus_core::db::tokenize_sql(sql).ok())
-                    .and_then(|tokens| tokens.first().map(|token| token.text.eq_ignore_ascii_case("SELECT")))
-                    .unwrap_or(false);
-                let success = if is_select {
-                    let Type::Named(row_type) = type_args.first()? else {
-                        return None;
-                    };
-                    Type::Array(Box::new(Type::Named(row_type.clone())))
-                } else {
-                    Type::Named("ExecResult".to_string())
-                };
-                Some(Type::Result {
-                    success: Box::new(success),
-                    error: Box::new(Type::Named("DbError".to_string())),
-                })
-            }
+            } if callee == tyrus_core::db::QUERY_TARGET => self.db_query_result_type(type_args, args),
             ExprKind::MethodCall { object, method, .. } if method == "toJson" => self
                 .expr_type_hint(object)
                 .filter(|ty| matches!(transparent_codegen_type(ty), Type::Named(name) if self.declared_interfaces.contains_key(name)))

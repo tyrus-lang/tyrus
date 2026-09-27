@@ -152,7 +152,7 @@ fn query_executes_parameterized_insert_and_returns_success() {
         .unwrap();
     runtime.block_on(create_database(
         &project.database(),
-        "CREATE TABLE users (id INTEGER PRIMARY KEY, label TEXT NOT NULL); INSERT INTO users (id, label) VALUES (1, 'Ada');",
+        "CREATE TABLE roles (id INTEGER PRIMARY KEY, title TEXT NOT NULL); INSERT INTO roles (id, title) VALUES (1, 'Writer'); CREATE TABLE users (id INTEGER PRIMARY KEY, label TEXT NOT NULL, role_id INTEGER NOT NULL DEFAULT 1 REFERENCES roles(id)); INSERT INTO users (id, label) VALUES (1, 'Ada');",
     ));
     let introspect = project.command(&["db", "introspect"]);
     assert!(
@@ -165,10 +165,57 @@ fn query_executes_parameterized_insert_and_returns_success() {
         project.path().join("src/main.tyr"),
         r#"import { db } from "tyrus:db";
 
+interface UserRow {
+    id: i64;
+    label: string;
+}
+
+interface JoinedRow {
+    label: string;
+    title: string;
+}
+
 const main = (): void => {
     const inserted = db.query("INSERT INTO users (label) VALUES (?)", ["Grace"]);
     match (inserted) {
         Ok(result) => { print(result.rowsAffected); print(result.lastInsertRowId); }
+        Err(error) => { printError(error.code); }
+    }
+    const selectedId: i64 = 2;
+    const selected = db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [selectedId]);
+    match (selected) {
+        Ok(rows) => { print(rows[0].label); }
+        Err(error) => { printError(error.code); }
+    }
+    match (db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [selectedId])) {
+        Ok(rows) => { print(rows.length); }
+        Err(error) => { printError(error.code); }
+    }
+    match (db.query<JoinedRow>("SELECT * FROM users JOIN roles ON users.role_id = roles.id WHERE users.id = ?", [selectedId])) {
+        Ok(rows) => { print(rows[0].label); print(rows[0].title); }
+        Err(error) => { printError(error.code); }
+    }
+    match (db.query<JoinedRow>("SELECT r.title AS title, u.label AS label FROM users AS u INNER JOIN roles AS r ON u.role_id = r.id WHERE u.id = ?", [selectedId])) {
+        Ok(rows) => { print(rows[0].label); print(rows[0].title); }
+        Err(error) => { printError(error.code); }
+    }
+    const payload = "Grace'); DELETE FROM users; --";
+    const updated = db.query("UPDATE users SET label = ? WHERE id = ?", [payload, selectedId]);
+    match (updated) {
+        Ok(result) => { print(result.rowsAffected); }
+        Err(error) => { printError(error.code); }
+    }
+    match (db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [selectedId])) {
+        Ok(rows) => { print(rows[0].label); }
+        Err(error) => { printError(error.code); }
+    }
+    const firstId: i64 = 1;
+    match (db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [firstId])) {
+        Ok(rows) => { print(rows.length); }
+        Err(error) => { printError(error.code); }
+    }
+    match (db.query("DELETE FROM users WHERE id = ?", [selectedId])) {
+        Ok(result) => { print(result.rowsAffected); }
         Err(error) => { printError(error.code); }
     }
 };
@@ -183,9 +230,32 @@ const main = (): void => {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&output.stdout).ends_with("1\n2\n"),
+        String::from_utf8_lossy(&output.stdout)
+            .ends_with("1\n2\nGrace\n1\nGrace\nWriter\nGrace\nWriter\n1\nGrace'); DELETE FROM users; --\n1\n1\n"),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"import { db } from "tyrus:db";
+
+interface AmbiguousRow {
+    id: i64;
+}
+
+const main = (): void => {
+    const rows = db.query<AmbiguousRow>("SELECT * FROM users JOIN roles ON users.role_id = roles.id", []);
+};
+"#,
+    )
+    .unwrap();
+    let ambiguous = project.command(&["build", "src/main.tyr"]);
+    assert!(!ambiguous.status.success());
+    assert!(
+        String::from_utf8_lossy(&ambiguous.stderr).contains("column `id` is ambiguous"),
+        "{}",
+        String::from_utf8_lossy(&ambiguous.stderr)
     );
 }
