@@ -43,6 +43,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus dev [--debounce <ms>] [--clear]` | Rebuilds and restarts the project after every source change using the same watcher and graceful process replacement as `tyrus watch --run`. |
 | `tyrus db introspect` | Reads the configured SQLite database in read-only mode and atomically writes `tyrus-db-schema.json`. |
 | `tyrus db check` | Compares the live SQLite schema with the snapshot without changing the database. |
+| `tyrus db explain-sql` | Reads one SQL statement from stdin, validates it against the local snapshot, and prints normalized SQL with inferred parameter types and values hidden. |
 
 Pass a source path to `tyrus run` to execute a separate file without changing `src/main.tyr`. This is useful for quick experiments and examples that contain top-level statements:
 
@@ -61,6 +62,8 @@ Configure a project-relative SQLite path in `tyrus.json`. The configuration has 
 <!-- @include: ../.fragments/tooling/cli/db-config.md -->
 
 Run `tyrus db introspect` when the database schema changes to create or refresh the versioned snapshot. Builds and the Language Server remain offline; they do not connect to the database. Run `tyrus db check` in CI or before a build to detect a missing or stale snapshot. It opens the database read-only and never applies migrations or writes schema changes.
+
+Pipe one statement into `tyrus db explain-sql` to inspect normalized SQL and inferred parameter types without opening a database connection. Literal string and numeric values are redacted in the displayed SQL, and bound parameter values are never displayed.
 
 ## Tooling Commands
 

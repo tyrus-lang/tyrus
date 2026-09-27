@@ -43,6 +43,7 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus dev [--debounce <ms>] [--clear]` | Compila de novo e reinicia o projeto depois de cada mudança de fonte usando o mesmo watcher e a mesma substituição graciosa de processo de `tyrus watch --run`. |
 | `tyrus db introspect` | Lê o banco SQLite configurado em modo somente leitura e grava atomicamente `tyrus-db-schema.json`. |
 | `tyrus db check` | Compara o schema SQLite atual com o snapshot sem alterar o banco. |
+| `tyrus db explain-sql` | Lê uma instrução SQL do stdin, valida-a com o snapshot local e exibe o SQL normalizado com tipos de parâmetros inferidos e valores ocultos. |
 
 Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem alterar `src/main.tyr`. Isso é útil para experimentos rápidos e exemplos que contêm statements de topo:
 
@@ -61,6 +62,8 @@ Configure um caminho SQLite relativo ao projeto em `tyrus.json`. A configuraçã
 <!-- @include: ../../.fragments/tooling/cli/db-config.md -->
 
 Execute `tyrus db introspect` quando o schema do banco mudar para criar ou atualizar o snapshot versionado. Builds e o Language Server permanecem offline e não se conectam ao banco. Execute `tyrus db check` na CI ou antes de um build para detectar snapshot ausente ou desatualizado. O comando abre o banco em modo somente leitura e nunca aplica migrations nem grava alterações no schema.
+
+Redirecione uma instrução para `tyrus db explain-sql` para inspecionar o SQL normalizado e os tipos de parâmetros inferidos sem abrir uma conexão com o banco. Literais string e numéricos são ocultados no SQL exibido, e os valores vinculados nunca são exibidos.
 
 ## Comandos de tooling
 

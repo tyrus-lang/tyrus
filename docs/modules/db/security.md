@@ -14,3 +14,5 @@ The compiler validates supported statements against the local schema snapshot. `
 For a single-table `SELECT *`, code generation replaces `*` with the quoted fields of the requested result interface, so SQLite returns only the columns the decoder needs. Explicit projections may use aliases, but their output names must uniquely and exactly match the result interface fields. Unknown columns, missing fields, extra fields, ambiguous aliases, unsupported expressions, and mismatched parameter types or counts are rejected during validation.
 
 These restrictions and bound parameters prevent query values from changing the SQL structure through the `tyrus:db` APIs. Continue to validate authorization and business rules in application code; schema validation does not decide whether a caller is allowed to access a row.
+
+Use [`tyrus db explain-sql`](/tooling/cli#database-schema-commands) with SQL piped through stdin to inspect normalized SQL and inferred parameter types. It validates against the local snapshot without opening the database, redacts inline string and numeric literals, and never prints bound values.

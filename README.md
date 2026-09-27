@@ -642,7 +642,7 @@ Set a project-relative SQLite path in `tyrus.json`; database configuration conta
 }
 ```
 
-`tyrus db introspect` reads the database in read-only mode and atomically writes a deterministic, versioned schema snapshot. `tyrus db check` compares the current schema with that snapshot and reports missing or stale metadata without changing the database. Builds and the Language Server do not connect to the database.
+`tyrus db introspect` reads the database in read-only mode and atomically writes a deterministic, versioned schema snapshot. `tyrus db check` compares the current schema with that snapshot and reports missing or stale metadata without changing the database. Pipe one SQL statement to `tyrus db explain-sql` to inspect its normalized form and inferred parameter types; literal values are redacted and no database connection is opened. Builds and the Language Server also remain offline.
 
 Public compiler diagnostics use stable `E####` codes. Run `tyrus explain <error-code>` for a terminal reference, or see [Errors and Diagnostics](docs/language/errors.md#error-codes) for the complete generated table.
 

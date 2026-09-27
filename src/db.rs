@@ -10,6 +10,9 @@ use tyrus_core::db::{
 };
 use tyrus_core::project;
 
+#[path = "db/explain_sql.rs"]
+mod explain_sql;
+
 pub fn run(project_root: &Path, args: &[String]) {
     let Some(command) = args.first().map(String::as_str) else {
         usage();
@@ -17,7 +20,8 @@ pub fn run(project_root: &Path, args: &[String]) {
     let result = match command {
         "introspect" if args.len() == 1 => introspect(project_root),
         "check" if args.len() == 1 => check(project_root),
-        _ => Err("usage: tyrus db <introspect|check>".to_string()),
+        "explain-sql" if args.len() == 1 => explain_sql::run(project_root),
+        _ => Err("usage: tyrus db <introspect|check|explain-sql>".to_string()),
     };
     if let Err(error) = result {
         eprintln!("error: {error}");
@@ -26,7 +30,7 @@ pub fn run(project_root: &Path, args: &[String]) {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: tyrus db <introspect|check>");
+    eprintln!("usage: tyrus db <introspect|check|explain-sql>");
     process::exit(1);
 }
 

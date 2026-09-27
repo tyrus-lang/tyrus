@@ -1,0 +1,229 @@
+use std::io::Read;
+use std::path::Path;
+
+use tyrus_core::ast::{Field, Type};
+use tyrus_core::db::{
+    parse_exec_sql, parse_select_sql, tokenize_sql, validate_exec_against_snapshot,
+    validate_select_against_snapshot, DbColumnSchema, DbSchemaCache, DbSchemaSnapshot,
+    SqlTokenKind,
+};
+use tyrus_core::project;
+use tyrus_core::span::Span;
+
+pub(super) fn run(project_root: &Path) -> Result<(), String> {
+    let mut sql = String::new();
+    std::io::stdin()
+        .read_to_string(&mut sql)
+        .map_err(|_| "could not read SQL from stdin".to_string())?;
+    let sql = sql.trim();
+    if sql.is_empty() {
+        return Err("provide one SQL statement through stdin".to_string());
+    }
+
+    let config = project::load_project(project_root)
+        .map_err(|_| "could not load tyrus.json database configuration".to_string())?
+        .database
+        .ok_or_else(|| "tyrus.json has no `database` configuration".to_string())?;
+    let mut cache = DbSchemaCache::default();
+    let snapshot = cache
+        .load_configured(project_root, &config)
+        .map_err(|error| {
+            let path = config.resolve_schema_path(project_root).ok();
+            if path.is_some_and(|path| !path.exists()) {
+                "database schema snapshot is missing; run `tyrus db introspect` first".to_string()
+            } else {
+                error
+            }
+        })?;
+    let explanation = explain(&snapshot, sql)?;
+    println!("SQL: {}", normalize_sql(sql)?);
+    if explanation.is_empty() {
+        println!("Parameters: none");
+    } else {
+        println!("Parameters:");
+        for (index, ty) in explanation.iter().enumerate() {
+            println!("  ?{}: {} (value hidden)", index + 1, type_name(ty));
+        }
+    }
+    Ok(())
+}
+
+fn explain(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, String> {
+    let tokens = tokenize_sql(sql).map_err(|error| error.message)?;
+    let first = tokens
+        .first()
+        .ok_or_else(|| "provide one SQL statement through stdin".to_string())?;
+    if first.text.eq_ignore_ascii_case("SELECT") {
+        explain_select(snapshot, sql)
+    } else {
+        explain_exec(snapshot, sql)
+    }
+}
+
+fn explain_select(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, String> {
+    let query = parse_select_sql(sql).map_err(|error| error.message)?;
+    let table = snapshot
+        .tables
+        .iter()
+        .find(|table| table.name == query.table)
+        .ok_or_else(|| format!("unknown table `{}`", query.table))?;
+    let mut parameters = vec![None; query.parameter_count];
+    for predicate in &query.predicates {
+        let Some(index) = predicate.placeholder else {
+            continue;
+        };
+        let column = find_column(table.columns.as_slice(), &predicate.column)?;
+        parameters[index] = Some(column_type(column)?);
+    }
+    for index in [query.limit_placeholder, query.offset_placeholder]
+        .into_iter()
+        .flatten()
+    {
+        parameters[index] = Some(Type::I64);
+    }
+    let parameter_types = complete_parameters(parameters)?;
+    let fields = select_result_fields(table, &query)?;
+    validate_select_against_snapshot(snapshot, &query, &fields, &parameter_types)
+        .map_err(|error| error.message)?;
+    Ok(parameter_types)
+}
+
+fn explain_exec(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, String> {
+    let statement = parse_exec_sql(sql).map_err(|error| error.message)?;
+    let table = snapshot
+        .tables
+        .iter()
+        .find(|table| table.name == statement.table)
+        .ok_or_else(|| format!("unknown table `{}`", statement.table))?;
+    let parameter_types = statement
+        .bindings
+        .iter()
+        .map(|binding| find_column(table.columns.as_slice(), &binding.column).and_then(column_type))
+        .collect::<Result<Vec<_>, _>>()?;
+    validate_exec_against_snapshot(snapshot, &statement, &parameter_types)
+        .map_err(|error| error.message)?;
+    Ok(parameter_types)
+}
+
+fn select_result_fields(
+    table: &tyrus_core::db::DbTableSchema,
+    query: &tyrus_core::db::SqlSelect,
+) -> Result<Vec<Field>, String> {
+    let selected = if query.select_all {
+        table
+            .columns
+            .iter()
+            .map(|column| (column, column.name.as_str()))
+            .collect::<Vec<_>>()
+    } else {
+        query
+            .projections
+            .iter()
+            .map(|projection| {
+                let column = find_column(table.columns.as_slice(), &projection.name)?;
+                Ok((
+                    column,
+                    projection.alias.as_deref().unwrap_or(&projection.name),
+                ))
+            })
+            .collect::<Result<Vec<_>, String>>()?
+    };
+    selected
+        .into_iter()
+        .map(|(column, output_name)| {
+            let mut ty = column_type(column)?;
+            if column.nullable {
+                ty = Type::Optional(Box::new(ty));
+            }
+            Ok(Field {
+                name: output_name.to_string(),
+                ty,
+                readonly: false,
+                optional: false,
+                decorators: Vec::new(),
+                span: Span::DUMMY,
+            })
+        })
+        .collect()
+}
+
+fn find_column<'a>(
+    columns: &'a [DbColumnSchema],
+    name: &str,
+) -> Result<&'a DbColumnSchema, String> {
+    columns
+        .iter()
+        .find(|column| column.name == name)
+        .ok_or_else(|| format!("unknown column `{name}`"))
+}
+
+fn column_type(column: &DbColumnSchema) -> Result<Type, String> {
+    match column.logical_type.as_str() {
+        "i64" => Ok(Type::I64),
+        "u64" => Ok(Type::U64),
+        "f64" => Ok(Type::F64),
+        "boolean" => Ok(Type::Bool),
+        "bytes" => Ok(Type::Array(Box::new(Type::U8))),
+        "string" => Ok(Type::Str),
+        other => Err(format!("unsupported logical type `{other}`")),
+    }
+}
+
+fn complete_parameters(parameters: Vec<Option<Type>>) -> Result<Vec<Type>, String> {
+    parameters
+        .into_iter()
+        .enumerate()
+        .map(|(index, ty)| {
+            ty.ok_or_else(|| format!("could not infer the type of SQL parameter ?{}", index + 1))
+        })
+        .collect()
+}
+
+fn normalize_sql(sql: &str) -> Result<String, String> {
+    let tokens = tokenize_sql(sql).map_err(|error| error.message)?;
+    let mut output = String::new();
+    let mut previous: Option<&tyrus_core::db::SqlToken> = None;
+    for token in &tokens {
+        if previous.is_some_and(|previous| needs_space(previous.kind.clone(), token.kind.clone())) {
+            output.push(' ');
+        }
+        match token.kind {
+            SqlTokenKind::String => output.push_str("<redacted:string>"),
+            SqlTokenKind::Number => output.push_str("<redacted:number>"),
+            SqlTokenKind::Word if is_keyword(&token.text) => {
+                output.push_str(&token.text.to_ascii_uppercase())
+            }
+            _ => output.push_str(&token.text),
+        }
+        previous = Some(token);
+    }
+    Ok(output)
+}
+
+fn needs_space(previous: SqlTokenKind, current: SqlTokenKind) -> bool {
+    !matches!(
+        current,
+        SqlTokenKind::Comma | SqlTokenKind::Dot | SqlTokenKind::RightParen
+    ) && !matches!(previous, SqlTokenKind::Dot | SqlTokenKind::LeftParen)
+}
+
+fn is_keyword(word: &str) -> bool {
+    [
+        "SELECT", "FROM", "WHERE", "ORDER", "BY", "ASC", "DESC", "LIMIT", "OFFSET", "AS", "INSERT",
+        "INTO", "VALUES", "UPDATE", "SET", "DELETE", "AND",
+    ]
+    .iter()
+    .any(|keyword| word.eq_ignore_ascii_case(keyword))
+}
+
+fn type_name(ty: &Type) -> &'static str {
+    match ty {
+        Type::I64 => "i64",
+        Type::U64 => "u64",
+        Type::F64 => "f64",
+        Type::Bool => "boolean",
+        Type::Str => "string",
+        Type::Array(inner) if **inner == Type::U8 => "bytes",
+        _ => "unknown",
+    }
+}

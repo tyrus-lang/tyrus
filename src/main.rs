@@ -30,6 +30,7 @@ Usage:
   tyrus info                Show project metadata
   tyrus db introspect       Create or refresh the SQLite schema snapshot
   tyrus db check            Compare the SQLite schema with its snapshot
+  tyrus db explain-sql      Normalize SQL from stdin and show parameter types
    tyrus build [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
                [--pgo-generate | --pgo-use]
                             Compile the project in the current directory
