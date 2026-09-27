@@ -86,6 +86,12 @@ pub struct SqlOrder {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SqlGroup {
+    pub column: String,
+    pub span: Range<usize>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SqlSelect {
     pub projections: Vec<SqlProjection>,
     pub select_all: bool,
@@ -95,6 +101,7 @@ pub struct SqlSelect {
     pub table_span: Range<usize>,
     pub joins: Vec<SqlJoin>,
     pub predicates: Vec<SqlPredicate>,
+    pub groups: Vec<SqlGroup>,
     pub order: Vec<SqlOrder>,
     pub limit_placeholder: Option<usize>,
     pub offset_placeholder: Option<usize>,
@@ -105,6 +112,7 @@ pub struct SqlSelect {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SqlJoin {
+    pub kind: SqlJoinKind,
     pub table: String,
     pub table_span: Range<usize>,
     pub alias: Option<String>,
@@ -112,6 +120,14 @@ pub struct SqlJoin {
     pub left_column: String,
     pub right_column: String,
     pub span: Range<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SqlJoinKind {
+    Inner,
+    Left,
+    Right,
+    Full,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -276,13 +292,26 @@ impl SqlParser {
         let (table_alias, table_alias_span) = self.parse_table_alias()?;
         let mut joins = Vec::new();
         loop {
-            let is_inner = self.consume_keyword("INNER");
-            if !is_inner && !self.consume_keyword("JOIN") {
-                break;
-            }
-            if is_inner {
+            let kind = if self.consume_keyword("JOIN") {
+                SqlJoinKind::Inner
+            } else if self.consume_keyword("INNER") {
                 self.expect_keyword("JOIN")?;
-            }
+                SqlJoinKind::Inner
+            } else if self.consume_keyword("LEFT") {
+                self.consume_keyword("OUTER");
+                self.expect_keyword("JOIN")?;
+                SqlJoinKind::Left
+            } else if self.consume_keyword("RIGHT") {
+                self.consume_keyword("OUTER");
+                self.expect_keyword("JOIN")?;
+                SqlJoinKind::Right
+            } else if self.consume_keyword("FULL") {
+                self.consume_keyword("OUTER");
+                self.expect_keyword("JOIN")?;
+                SqlJoinKind::Full
+            } else {
+                break;
+            };
             let joined_table = self.expect_word("expected a table name after JOIN")?;
             let (alias, alias_span) = self.parse_table_alias()?;
             self.expect_keyword("ON")?;
@@ -299,6 +328,7 @@ impl SqlParser {
             let (right_column, right_span) =
                 self.parse_column_reference("expected a column in JOIN ON")?;
             joins.push(SqlJoin {
+                kind,
                 table: joined_table.text,
                 table_span: joined_table.span,
                 alias,
@@ -313,6 +343,18 @@ impl SqlParser {
             loop {
                 predicates.push(self.parse_predicate()?);
                 if !self.consume_keyword("AND") {
+                    break;
+                }
+            }
+        }
+        let mut groups = Vec::new();
+        if self.consume_keyword("GROUP") {
+            self.expect_keyword("BY")?;
+            loop {
+                let (column, span) =
+                    self.parse_column_reference("expected a column name after GROUP BY")?;
+                groups.push(SqlGroup { column, span });
+                if !self.consume_kind(SqlTokenKind::Comma) {
                     break;
                 }
             }
@@ -364,6 +406,7 @@ impl SqlParser {
             table_span: table_token.span,
             joins,
             predicates,
+            groups,
             order,
             limit_placeholder,
             offset_placeholder,
@@ -518,6 +561,7 @@ impl SqlParser {
                 && !is_clause_keyword(&token.text)
                 && !token.text.eq_ignore_ascii_case("JOIN")
                 && !token.text.eq_ignore_ascii_case("INNER")
+                && !token.text.eq_ignore_ascii_case("OUTER")
                 && !token.text.eq_ignore_ascii_case("ON")
         }) {
             return Ok(self
@@ -636,6 +680,7 @@ fn is_clause_keyword(text: &str) -> bool {
         "DESC",
         "JOIN",
         "INNER",
+        "OUTER",
         "LEFT",
         "RIGHT",
         "FULL",
@@ -672,6 +717,25 @@ pub struct ValidatedSqlSelect {
     pub output_fields: Vec<Field>,
     pub selected_columns: Vec<super::schema::DbColumnSchema>,
     pub decoder_fields: Vec<SqlDecoderField>,
+}
+
+pub fn select_table_nullability(query: &SqlSelect) -> Vec<bool> {
+    let mut nullable = vec![false];
+    for join in &query.joins {
+        match join.kind {
+            SqlJoinKind::Inner => nullable.push(false),
+            SqlJoinKind::Left => nullable.push(true),
+            SqlJoinKind::Right => {
+                nullable.fill(true);
+                nullable.push(false);
+            }
+            SqlJoinKind::Full => {
+                nullable.fill(true);
+                nullable.push(true);
+            }
+        }
+    }
+    nullable
 }
 
 pub fn aggregate_projection_type(
@@ -726,6 +790,7 @@ pub fn validate_select_against_snapshot(
     parameter_types: &[Type],
 ) -> Result<ValidatedSqlSelect, SqlParseError> {
     let tables = select_tables(snapshot, query)?;
+    let table_nullability = select_table_nullability(query);
     if query.parameter_count != parameter_types.len() {
         let span = query
             .parameter_spans
@@ -747,7 +812,9 @@ pub fn validate_select_against_snapshot(
         let (right_table, right) =
             resolve_select_column(&tables, &join.right_column, join.span.clone())?;
         let current_table = join_index + 1;
-        if (left_table == current_table) == (right_table == current_table) {
+        if !((left_table == current_table && right_table < current_table)
+            || (right_table == current_table && left_table < current_table))
+        {
             return Err(sql_error(
                 "JOIN ON must compare one joined-table column with one previously joined column",
                 join.span.clone(),
@@ -784,6 +851,7 @@ pub fn validate_select_against_snapshot(
         .projections
         .iter()
         .any(|projection| projection.aggregate.is_some())
+        && query.groups.is_empty()
     {
         if let Some(column) = query
             .projections
@@ -796,11 +864,14 @@ pub fn validate_select_against_snapshot(
             ));
         }
     }
+    let grouped_columns = validate_grouping(&tables, query)?;
     if query.select_all {
         for field in result_fields {
             let (table_index, column) =
                 resolve_select_column(&tables, &field.name, query.table_span.clone())?;
-            selected.push((table_index, column.clone()));
+            let mut selected_column = column.clone();
+            selected_column.nullable |= table_nullability[table_index];
+            selected.push((table_index, selected_column));
         }
     } else {
         for projection in &query.projections {
@@ -854,7 +925,9 @@ pub fn validate_select_against_snapshot(
             } else {
                 let (table_index, column) =
                     resolve_select_column(&tables, &projection.name, projection.span.clone())?;
-                selected.push((table_index, column.clone()));
+                let mut selected_column = column.clone();
+                selected_column.nullable |= table_nullability[table_index];
+                selected.push((table_index, selected_column));
             }
         }
     }
@@ -983,7 +1056,30 @@ pub fn validate_select_against_snapshot(
         }
     }
     for order in &query.order {
-        resolve_select_column(&tables, &order.column, order.span.clone())?;
+        if let Some(projection) = find_projection_alias(query, &order.column, order.span.clone())? {
+            if projection.aggregate.is_some() {
+                continue;
+            }
+            if !query.groups.is_empty() {
+                let column = resolve_select_column(&tables, &projection.name, order.span.clone())?;
+                if !grouped_columns.contains(&(column.0, column.1.name.as_str())) {
+                    return Err(sql_error(
+                        &format!("ORDER BY column `{}` must appear in GROUP BY", order.column),
+                        order.span.clone(),
+                    ));
+                }
+            }
+            continue;
+        }
+        let column = resolve_select_column(&tables, &order.column, order.span.clone())?;
+        if !query.groups.is_empty()
+            && !grouped_columns.contains(&(column.0, column.1.name.as_str()))
+        {
+            return Err(sql_error(
+                &format!("ORDER BY column `{}` must appear in GROUP BY", order.column),
+                order.span.clone(),
+            ));
+        }
     }
     Ok(ValidatedSqlSelect {
         table: query.table.clone(),
@@ -991,6 +1087,111 @@ pub fn validate_select_against_snapshot(
         selected_columns: selected.into_iter().map(|(_, column)| column).collect(),
         decoder_fields,
     })
+}
+
+fn find_projection_alias<'a>(
+    query: &'a SqlSelect,
+    reference: &str,
+    span: Range<usize>,
+) -> Result<Option<&'a SqlProjection>, SqlParseError> {
+    if reference.contains('.') {
+        return Ok(None);
+    }
+    let mut aliases = query.projections.iter().filter(|projection| {
+        projection
+            .alias
+            .as_deref()
+            .is_some_and(|alias| alias.eq_ignore_ascii_case(reference))
+    });
+    let first = aliases.next();
+    if aliases.next().is_some() {
+        return Err(sql_error(
+            &format!("projection alias `{reference}` is ambiguous"),
+            span,
+        ));
+    }
+    Ok(first)
+}
+
+fn validate_grouping<'a>(
+    tables: &[SqlTableBinding<'a>],
+    query: &'a SqlSelect,
+) -> Result<Vec<(usize, &'a str)>, SqlParseError> {
+    if query.groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    if query.select_all {
+        return Err(sql_error(
+            "GROUP BY requires explicit SELECT projections",
+            query.groups[0].span.clone(),
+        ));
+    }
+    let mut grouped = Vec::with_capacity(query.groups.len());
+    for group in &query.groups {
+        let reference = if let Some(projection) =
+            find_projection_alias(query, &group.column, group.span.clone())?
+        {
+            if projection.aggregate.is_some() {
+                return Err(sql_error(
+                    &format!("GROUP BY cannot use aggregate alias `{}`", group.column),
+                    group.span.clone(),
+                ));
+            }
+            let physical_matches = tables
+                .iter()
+                .enumerate()
+                .filter_map(|(index, binding)| {
+                    binding
+                        .table
+                        .columns
+                        .iter()
+                        .find(|column| column.name.eq_ignore_ascii_case(&group.column))
+                        .map(|column| (index, column.name.as_str()))
+                })
+                .collect::<Vec<_>>();
+            if !physical_matches.is_empty() {
+                let alias_column =
+                    resolve_select_column(tables, &projection.name, group.span.clone())?;
+                if physical_matches.as_slice() != [(alias_column.0, alias_column.1.name.as_str())] {
+                    return Err(sql_error(
+                        &format!(
+                            "GROUP BY alias `{}` conflicts with a physical column",
+                            group.column
+                        ),
+                        group.span.clone(),
+                    ));
+                }
+            }
+            projection.name.as_str()
+        } else {
+            group.column.as_str()
+        };
+        let (table_index, column) = resolve_select_column(tables, reference, group.span.clone())?;
+        if grouped.contains(&(table_index, column.name.as_str())) {
+            return Err(sql_error(
+                &format!("duplicate GROUP BY column `{}`", group.column),
+                group.span.clone(),
+            ));
+        }
+        grouped.push((table_index, column.name.as_str()));
+    }
+    for projection in &query.projections {
+        if projection.aggregate.is_some() {
+            continue;
+        }
+        let (table_index, column) =
+            resolve_select_column(tables, &projection.name, projection.span.clone())?;
+        if !grouped.contains(&(table_index, column.name.as_str())) {
+            return Err(sql_error(
+                &format!(
+                    "selected column `{}` must appear in GROUP BY",
+                    projection.name
+                ),
+                projection.span.clone(),
+            ));
+        }
+    }
+    Ok(grouped)
 }
 
 struct SqlTableBinding<'a> {
@@ -1326,9 +1527,9 @@ mod tests {
         let sql = "SELECT * FROM users; DELETE FROM users";
         let error = parse_select_sql(sql).unwrap_err();
         assert_eq!(&sql[error.span], ";");
-        assert!(
-            parse_select_sql("SELECT * FROM users JOIN roles ON users.role_id = roles.id").is_err()
-        );
+        let unsupported_join = "SELECT * FROM users CROSS JOIN roles ON users.role_id = roles.id";
+        let error = parse_select_sql(unsupported_join).unwrap_err();
+        assert_eq!(&unsupported_join[error.span], "CROSS");
         let unsupported_operator = "SELECT id FROM users WHERE id => ?";
         let error = parse_select_sql(unsupported_operator).unwrap_err();
         assert_eq!(&unsupported_operator[error.span], "=>");

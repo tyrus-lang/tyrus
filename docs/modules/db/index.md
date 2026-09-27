@@ -10,6 +10,8 @@ description: SQLite schema snapshots and the tyrus:db API.
 ## Available API
 
 - [`db.query<T>`](./query.md) executes a validated `SELECT` and returns `Result<T[], DbError>`; SQL mutations use the same function and return `Result<ExecResult, DbError>`.
+- [SQL joins](./joins.md) describe inner and outer joins and the optional result fields they require.
+- [`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`](./aggregates.md) describe aggregate projections, result types, and empty-result behavior.
 - [`DbOne<T>`](./db-one.md) is the optional-row wrapper reserved for ORM single-result operations.
 - [`ExecResult`](./exec-result.md) reports affected rows and the last inserted row ID.
 - [`DbError`](./errors.md) contains a stable error code and readable message.

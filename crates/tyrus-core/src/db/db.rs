@@ -23,9 +23,10 @@ pub use schema::{
     DbTableSchema, DB_SCHEMA_FORMAT_VERSION,
 };
 pub use sql::{
-    aggregate_projection_type, parse_select_sql, tokenize_sql, validate_select_against_snapshot,
-    SqlAggregate, SqlDecoderField, SqlJoin, SqlOrder, SqlParseError, SqlPredicate, SqlProjection,
-    SqlSelect, SqlToken, SqlTokenKind, ValidatedSqlSelect,
+    aggregate_projection_type, parse_select_sql, select_table_nullability, tokenize_sql,
+    validate_select_against_snapshot, SqlAggregate, SqlDecoderField, SqlGroup, SqlJoin,
+    SqlJoinKind, SqlOrder, SqlParseError, SqlPredicate, SqlProjection, SqlSelect, SqlToken,
+    SqlTokenKind, ValidatedSqlSelect,
 };
 
 pub fn db_error_fields() -> Vec<Field> {

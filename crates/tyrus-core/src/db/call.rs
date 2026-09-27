@@ -227,23 +227,23 @@ mod tests {
 
     #[test]
     fn captures_sql_parameters_and_maps_sql_errors_to_source_ranges() {
-        let source = "db.query<User>(\"SELECT * FROM users JOIN roles\", [userId]);";
+        let source = "db.query<User>(\"SELECT * FROM users CROSS JOIN roles\", [userId]);";
         let sql_expression = string_expression(
             source,
-            "\"SELECT * FROM users JOIN roles\"",
-            "SELECT * FROM users JOIN roles",
+            "\"SELECT * FROM users CROSS JOIN roles\"",
+            "SELECT * FROM users CROSS JOIN roles",
         );
         let parameters_expression = array_expression(source, "userId");
         let call =
             CapturedSqlCall::capture(source, &sql_expression, &parameters_expression).unwrap();
-        assert_eq!(call.sql, "SELECT * FROM users JOIN roles");
+        assert_eq!(call.sql, "SELECT * FROM users CROSS JOIN roles");
         assert_eq!(&source[call.parameter_spans[0].clone()], "userId");
         let error = call.parse_select_at_source().unwrap_err();
         assert_eq!(
             error.message,
             "unsupported SQL syntax after the supported SELECT clauses"
         );
-        assert_eq!(&source[error.span], "JOIN");
+        assert_eq!(&source[error.span], "CROSS");
     }
 
     #[test]
@@ -263,10 +263,13 @@ mod tests {
 
     #[test]
     fn parse_errors_with_escaped_sql_point_to_the_full_literal() {
-        let source = "db.query<User>(\"SELECT\\n * FROM users JOIN roles\", []);";
-        let sql_literal = "\"SELECT\\n * FROM users JOIN roles\"";
-        let sql_expression =
-            string_expression(source, sql_literal, "SELECT\n * FROM users JOIN roles");
+        let source = "db.query<User>(\"SELECT\\n * FROM users CROSS JOIN roles\", []);";
+        let sql_literal = "\"SELECT\\n * FROM users CROSS JOIN roles\"";
+        let sql_expression = string_expression(
+            source,
+            sql_literal,
+            "SELECT\n * FROM users CROSS JOIN roles",
+        );
         let parameters_expression = Expr::new(
             ExprKind::ArrayLit(Vec::new()),
             Span::new(source.find("[]").unwrap(), source.find("[]").unwrap() + 2),

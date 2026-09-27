@@ -3,8 +3,8 @@ use std::path::Path;
 
 use tyrus_core::ast::{Field, Type};
 use tyrus_core::db::{
-    aggregate_projection_type, parse_exec_sql, parse_select_sql, tokenize_sql,
-    validate_exec_against_snapshot, validate_select_against_snapshot, DbColumnSchema,
+    aggregate_projection_type, parse_exec_sql, parse_select_sql, select_table_nullability,
+    tokenize_sql, validate_exec_against_snapshot, validate_select_against_snapshot, DbColumnSchema,
     DbSchemaCache, DbSchemaSnapshot, SqlTokenKind,
 };
 use tyrus_core::project;
@@ -104,15 +104,24 @@ fn select_result_fields(
     snapshot: &DbSchemaSnapshot,
     query: &tyrus_core::db::SqlSelect,
 ) -> Result<Vec<Field>, String> {
+    let table_nullability = select_table_nullability(query);
     let selected = if query.select_all {
         select_tables(snapshot, query)?
             .into_iter()
-            .flat_map(|table| {
+            .enumerate()
+            .flat_map(|(table_index, table)| {
                 table
                     .2
                     .columns
                     .iter()
-                    .map(|column| (Some(column), None, column.name.to_string()))
+                    .map(|column| {
+                        (
+                            Some(column),
+                            Some(table_index),
+                            None,
+                            column.name.to_string(),
+                        )
+                    })
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>()
@@ -126,13 +135,16 @@ fn select_result_fields(
                         .map_err(|error| error.message)?;
                     return Ok((
                         None,
+                        None,
                         Some(ty),
                         projection_output_name(projection).to_string(),
                     ));
                 }
-                let (_, column) = resolve_select_column(snapshot, query, &projection.name)?;
+                let (table_index, column) =
+                    resolve_select_column(snapshot, query, &projection.name)?;
                 Ok((
                     Some(column),
+                    Some(table_index),
                     None,
                     projection_output_name(projection).to_string(),
                 ))
@@ -141,12 +153,12 @@ fn select_result_fields(
     };
     selected
         .into_iter()
-        .map(|(column, aggregate_type, output_name)| {
+        .map(|(column, table_index, aggregate_type, output_name)| {
             let ty = if let Some(ty) = aggregate_type {
                 ty
             } else if let Some(column) = column {
                 let mut ty = column_type(column)?;
-                if column.nullable {
+                if column.nullable || table_index.is_some_and(|index| table_nullability[index]) {
                     ty = Type::Optional(Box::new(ty));
                 }
                 ty
@@ -191,7 +203,7 @@ fn resolve_select_column<'a>(
     snapshot: &'a DbSchemaSnapshot,
     query: &'a tyrus_core::db::SqlSelect,
     reference: &str,
-) -> Result<(&'a tyrus_core::db::DbTableSchema, &'a DbColumnSchema), String> {
+) -> Result<(usize, &'a DbColumnSchema), String> {
     let (qualifier, name) = reference
         .split_once('.')
         .map_or((None, reference), |(qualifier, name)| {
@@ -199,16 +211,17 @@ fn resolve_select_column<'a>(
         });
     let matches = select_tables(snapshot, query)?
         .into_iter()
-        .filter(|(table_name, alias, _)| {
+        .enumerate()
+        .filter(|(_, (table_name, alias, _))| {
             qualifier
                 .is_none_or(|qualifier| alias.unwrap_or(table_name).eq_ignore_ascii_case(qualifier))
         })
-        .filter_map(|(_, _, table)| {
+        .filter_map(|(index, (_, _, table))| {
             table
                 .columns
                 .iter()
                 .find(|column| column.name.eq_ignore_ascii_case(name))
-                .map(|column| (table, column))
+                .map(|column| (index, column))
         })
         .collect::<Vec<_>>();
     match matches.as_slice() {
