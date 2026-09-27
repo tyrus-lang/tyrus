@@ -4126,7 +4126,12 @@
           "type": "CHOICE",
           "members": [
             {
-              "type": "STRING",
+              "type": "ALIAS",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_optional_parameter_question"
+              },
+              "named": false,
               "value": "?"
             },
             {
@@ -4998,11 +5003,13 @@
             "name": "_type"
           },
           {
-            "type": "IMMEDIATE_TOKEN",
+            "type": "ALIAS",
             "content": {
-              "type": "STRING",
-              "value": "?"
-            }
+              "type": "SYMBOL",
+              "name": "_fallible_as_question"
+            },
+            "named": false,
+            "value": "?"
           }
         ]
       }
@@ -5125,7 +5132,12 @@
           "name": "_expression"
         },
         {
-          "type": "STRING",
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_try_question"
+          },
+          "named": false,
           "value": "?"
         }
       ]
@@ -6658,20 +6670,23 @@
     [
       "parenthesized_type",
       "_function_type_parameter"
-    ],
-    [
-      "try_expression",
-      "ternary_expression",
-      "binary_expression"
-    ],
-    [
-      "try_expression",
-      "ternary_expression",
-      "assignment_expression"
     ]
   ],
   "precedences": [],
-  "externals": [],
+  "externals": [
+    {
+      "type": "SYMBOL",
+      "name": "_try_question"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_optional_parameter_question"
+    },
+    {
+      "type": "SYMBOL",
+      "name": "_fallible_as_question"
+    }
+  ],
   "inline": [],
   "supertypes": [
     "_statement",

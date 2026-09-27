@@ -38,6 +38,15 @@ module.exports = grammar({
 
   extras: $ => [/\s/, $.comment],
 
+  // The `?` that propagates a failure, and the `?` of an optional arrow
+  // parameter. Both are spelled like the ternary's `?`, and telling them apart
+  // needs lookahead past the `?`, so src/scanner.c decides; see the rules at the
+  // top of that file. The parameter's `?` has to be external too: `(a?: i32)`
+  // keeps an arrow-parameter reading and an expression reading alive at once,
+  // and the scanner can only pick for both if it sees both as possible. The `?`
+  // that makes `as T?` a fallible cast is external for the same reason.
+  externals: $ => [$._try_question, $._optional_parameter_question, $._fallible_as_question],
+
   conflicts: $ => [
     [$.block, $.object],
     [$.parameter, $.primary_expression],
@@ -47,8 +56,6 @@ module.exports = grammar({
     [$.object, $.primary_expression],
     [$.behavior_interface_body, $.object_type],
     [$.parenthesized_type, $._function_type_parameter],
-    [$.try_expression, $.ternary_expression, $.binary_expression],
-    [$.try_expression, $.ternary_expression, $.assignment_expression],
   ],
 
   supertypes: $ => [$._statement, $._expression, $._type, $.primary_expression],
@@ -527,7 +534,7 @@ module.exports = grammar({
         optional('...'),
         optional('mut'),
         field('name', choice($.identifier, $.array_pattern, $.object_pattern)),
-        optional('?'),
+        optional(alias($._optional_parameter_question, '?')),
         optional(seq(':', field('type', $._type))),
         optional(seq('=', field('default', $._expression))),
       ),
@@ -668,7 +675,7 @@ module.exports = grammar({
     fallible_as_expression: $ =>
       prec.left(
         PREC.as + 1,
-        seq($._expression, 'as', $._type, token.immediate('?')),
+        seq($._expression, 'as', $._type, alias($._fallible_as_question, '?')),
       ),
 
     as_expression: $ => prec.left(PREC.as, seq($._expression, 'as', choice('const', $._type))),
@@ -682,15 +689,7 @@ module.exports = grammar({
     unary_postfix_expression: $ =>
       prec.left(PREC.postfix, seq($._expression, field('operator', choice('++', '--', '!')))),
 
-    // The `?` that propagates a failure shares its token with the ternary, and
-    // both take the same left operand on purpose: that defers the choice to the
-    // token after the `?`, where the two conflicts below let the parser keep
-    // both readings and drop the one that does not complete. What it cannot
-    // settle is a `?` followed by a token that is both prefix and infix, such as
-    // `f(x)? - 1` against `c ? -1 : 2`: that needs to look ahead for a `:`,
-    // which the compiler does with a speculative parse and a grammar would need
-    // an external scanner for. Those forms show an ERROR node here and compile.
-    try_expression: $ => seq($._expression, '?'),
+    try_expression: $ => seq($._expression, alias($._try_question, '?')),
 
     ternary_expression: $ =>
       prec.right(
