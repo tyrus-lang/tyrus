@@ -22,10 +22,11 @@ pub fn run(project_root: &Path, args: &[String]) {
     let result = match command {
         "introspect" if args.len() == 1 => introspect(project_root),
         "check" if args.len() == 1 => check(project_root),
+        "diff" if args.len() == 1 => diff(project_root),
         "explain-sql" if args.len() == 1 => explain_sql::run(project_root),
         "migrate" => migrate::run(project_root, &args[1..]),
         "seed" => migrate::run_seed(project_root, &args[1..]),
-        _ => Err("usage: tyrus db <introspect|check|explain-sql|migrate>".to_string()),
+        _ => Err("usage: tyrus db <introspect|check|diff|explain-sql|migrate|seed>".to_string()),
     };
     if let Err(error) = result {
         eprintln!("error: {error}");
@@ -34,7 +35,7 @@ pub fn run(project_root: &Path, args: &[String]) {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: tyrus db <introspect|check|explain-sql|migrate>");
+    eprintln!("usage: tyrus db <introspect|check|diff|explain-sql|migrate|seed>");
     process::exit(1);
 }
 
@@ -67,6 +68,136 @@ fn check(project_root: &Path) -> Result<(), String> {
     }
     println!("Database schema matches the snapshot.");
     Ok(())
+}
+
+fn diff(project_root: &Path) -> Result<(), String> {
+    let (config, _, snapshot_path) = resolve_config(project_root)?;
+    let mut cache = DbSchemaCache::default();
+    let expected = cache
+        .load_configured(project_root, &config)
+        .map_err(|error| {
+            if !snapshot_path.exists() {
+                "database schema snapshot is missing; run `tyrus db introspect` first".to_string()
+            } else {
+                error
+            }
+        })?;
+    let database_path = config.resolve_database_path(project_root)?;
+    let actual = inspect_sqlite(&database_path, config.path)?;
+    let changes = schema_diff(&expected, &actual);
+    if changes.is_empty() {
+        println!("Database schema matches the snapshot.");
+    } else {
+        for change in changes {
+            println!("{change}");
+        }
+        println!("Review the changes, then run `tyrus db introspect` to update the snapshot.");
+    }
+    Ok(())
+}
+
+fn schema_diff(expected: &DbSchemaSnapshot, actual: &DbSchemaSnapshot) -> Vec<String> {
+    let expected_tables = expected
+        .tables
+        .iter()
+        .map(|table| (table.name.as_str(), table))
+        .collect::<BTreeMap<_, _>>();
+    let actual_tables = actual
+        .tables
+        .iter()
+        .map(|table| (table.name.as_str(), table))
+        .collect::<BTreeMap<_, _>>();
+    let mut changes = Vec::new();
+    if expected.schema_version != actual.schema_version {
+        changes.push(format!(
+            "~ SQLite schema version: {} -> {}",
+            expected.schema_version, actual.schema_version
+        ));
+    }
+    for (name, table) in &expected_tables {
+        if !actual_tables.contains_key(name) {
+            changes.push(format!("- table `{}`", table.name));
+        }
+    }
+    for (name, table) in &actual_tables {
+        if !expected_tables.contains_key(name) {
+            changes.push(format!("+ table `{}`", table.name));
+        }
+    }
+    for (name, expected_table) in &expected_tables {
+        let Some(actual_table) = actual_tables.get(name) else {
+            continue;
+        };
+        diff_table(expected_table, actual_table, &mut changes);
+    }
+    changes
+}
+
+fn diff_table(expected: &DbTableSchema, actual: &DbTableSchema, changes: &mut Vec<String>) {
+    let expected_columns = expected
+        .columns
+        .iter()
+        .map(|column| (column.name.as_str(), column))
+        .collect::<BTreeMap<_, _>>();
+    let actual_columns = actual
+        .columns
+        .iter()
+        .map(|column| (column.name.as_str(), column))
+        .collect::<BTreeMap<_, _>>();
+    for (name, column) in &expected_columns {
+        if !actual_columns.contains_key(name) {
+            changes.push(format!("- column `{}.{}`", expected.name, column.name));
+        }
+    }
+    for (name, column) in &actual_columns {
+        if !expected_columns.contains_key(name) {
+            changes.push(format!(
+                "+ column `{}.{}` ({})",
+                actual.name, column.name, column.logical_type
+            ));
+        }
+    }
+    for (name, expected_column) in &expected_columns {
+        let Some(actual_column) = actual_columns.get(name) else {
+            continue;
+        };
+        if expected_column.logical_type != actual_column.logical_type {
+            changes.push(format!(
+                "~ column `{}.{}` type: {} -> {}",
+                expected.name,
+                expected_column.name,
+                expected_column.logical_type,
+                actual_column.logical_type
+            ));
+        }
+        if expected_column.nullable != actual_column.nullable {
+            changes.push(format!(
+                "~ column `{}.{}` nullable: {} -> {}",
+                expected.name,
+                expected_column.name,
+                expected_column.nullable,
+                actual_column.nullable
+            ));
+        }
+    }
+    if expected.primary_key != actual.primary_key {
+        changes.push(format!(
+            "~ table `{}` primary key: {:?} -> {:?}",
+            expected.name, expected.primary_key, actual.primary_key
+        ));
+    }
+    if expected.unique != actual.unique {
+        changes.push(format!(
+            "~ table `{}` unique constraints changed",
+            expected.name
+        ));
+    }
+    if expected.foreign_keys != actual.foreign_keys {
+        changes.push(format!("~ table `{}` foreign keys changed", expected.name));
+    }
+    if expected.indexes != actual.indexes {
+        changes.push(format!("~ table `{}` indexes changed", expected.name));
+    }
 }
 
 fn resolve_config(

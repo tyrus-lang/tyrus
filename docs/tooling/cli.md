@@ -43,6 +43,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus dev [--debounce <ms>] [--clear]` | Rebuilds and restarts the project after every source change using the same watcher and graceful process replacement as `tyrus watch --run`. |
 | `tyrus db introspect` | Reads the configured SQLite database in read-only mode and atomically writes `tyrus-db-schema.json`. |
 | `tyrus db check` | Compares the live SQLite schema with the snapshot without changing the database. |
+| `tyrus db diff` | Prints added, removed, and changed tables, columns, and constraints without writing either schema. |
 | `tyrus db explain-sql` | Reads one SQL statement from stdin, validates it against the local snapshot, and prints normalized SQL, inferred parameter types, and result fields with values hidden. |
 | `tyrus db migrate create <name>` | Creates the next numbered SQLite migration file in `db/migrations/`. |
 | `tyrus db migrate status` | Lists applied and pending migrations without changing the database. |
@@ -68,6 +69,8 @@ Configure a project-relative SQLite path in `tyrus.json`. The configuration has 
 <!-- @include: ../.fragments/tooling/cli/db-config.md -->
 
 Run `tyrus db introspect` when the database schema changes to create or refresh the versioned snapshot. Builds and the Language Server remain offline; they do not connect to the database. Run `tyrus db check` in CI or before a build to detect a missing or stale snapshot. It opens the database read-only and never applies migrations or writes schema changes.
+
+Use `tyrus db diff` to review the difference between the current database and the local snapshot before changing either one. It reports SQLite schema version changes, table and column additions/removals, type and nullability changes, and changes to primary keys, unique constraints, foreign keys, and indexes. It is read-only; `tyrus db check` remains the CI command that fails when a difference exists.
 
 Pipe one statement into `tyrus db explain-sql` to inspect normalized SQL, inferred parameter types, and result fields without opening a database connection. For `SELECT`, each result field includes its type and optionality; mutations show `ExecResult`. Literal string and numeric values are redacted in the displayed SQL, and bound parameter values are never displayed.
 
