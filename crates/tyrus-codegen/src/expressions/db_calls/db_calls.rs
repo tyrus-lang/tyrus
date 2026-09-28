@@ -677,6 +677,29 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if let Some(operation) = tyrus_core::db::model_method_name(callee) {
+            if type_args.len() != 1 {
+                return Err(format!(
+                    "internal: checked model `{operation}` call has invalid type arguments"
+                ));
+            }
+            let Type::Named(model_name) = &type_args[0] else {
+                return Err(format!(
+                    "internal: checked model `{operation}` type is invalid"
+                ));
+            };
+            let model = self
+                .db_models
+                .get(model_name)
+                .ok_or("internal: checked model mutation metadata is unavailable")?;
+            let query = tyrus_core::db::mutation_query(operation, model, args)
+                .map_err(|_| "internal: checked model mutation arguments are invalid")?;
+            let synthetic_args = [
+                Expr::synthetic(ExprKind::StrLit(query.sql)),
+                Expr::synthetic(ExprKind::ArrayLit(query.parameters)),
+            ];
+            return self.emit_db_call(tyrus_core::db::QUERY_TARGET, &[], &synthetic_args);
+        }
         if callee == tyrus_core::db::FIND_MANY_TARGET {
             if args.len() != 1 || type_args.len() != 1 {
                 return Err(

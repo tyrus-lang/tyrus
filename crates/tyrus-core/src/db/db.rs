@@ -19,7 +19,9 @@ pub use config::{DatabaseBackend, DatabaseConfig};
 pub use exec_sql::{
     parse_exec_sql, validate_exec_against_snapshot, SqlExec, SqlExecBinding, SqlExecKind,
 };
-pub use orm::{find_many_query, OrmSelect};
+pub use orm::{
+    find_many_query, mutation_query, OrmSelect, MAX_BATCH_ROWS, SQLITE_SAFE_PARAMETER_LIMIT,
+};
 pub use schema::{
     DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache, DbSchemaSnapshot,
     DbTableSchema, DB_SCHEMA_FORMAT_VERSION,
@@ -37,6 +39,36 @@ pub fn db_error_fields() -> Vec<Field> {
 
 pub const QUERY_TARGET: &str = "__tyrus_db_query";
 pub const FIND_MANY_TARGET: &str = "__tyrus_db_find_many";
+pub const INSERT_ONE_TARGET: &str = "__tyrus_db_insert_one";
+pub const INSERT_MANY_TARGET: &str = "__tyrus_db_insert_many";
+pub const UPDATE_ONE_TARGET: &str = "__tyrus_db_update_one";
+pub const UPDATE_MANY_TARGET: &str = "__tyrus_db_update_many";
+pub const DELETE_ONE_TARGET: &str = "__tyrus_db_delete_one";
+pub const DELETE_MANY_TARGET: &str = "__tyrus_db_delete_many";
+
+pub fn model_method_target(method: &str) -> Option<&'static str> {
+    match method {
+        "insertOne" => Some(INSERT_ONE_TARGET),
+        "insertMany" => Some(INSERT_MANY_TARGET),
+        "updateOne" => Some(UPDATE_ONE_TARGET),
+        "updateMany" => Some(UPDATE_MANY_TARGET),
+        "deleteOne" => Some(DELETE_ONE_TARGET),
+        "deleteMany" => Some(DELETE_MANY_TARGET),
+        _ => None,
+    }
+}
+
+pub fn model_method_name(target: &str) -> Option<&'static str> {
+    match target {
+        INSERT_ONE_TARGET => Some("insertOne"),
+        INSERT_MANY_TARGET => Some("insertMany"),
+        UPDATE_ONE_TARGET => Some("updateOne"),
+        UPDATE_MANY_TARGET => Some("updateMany"),
+        DELETE_ONE_TARGET => Some("deleteOne"),
+        DELETE_MANY_TARGET => Some("deleteMany"),
+        _ => None,
+    }
+}
 
 pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
     [

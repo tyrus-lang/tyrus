@@ -19,4 +19,4 @@ Este exemplo pressupõe que o modelo declare os campos `active`, `age` e `role`.
 
 O compilador verifica cada campo em relação ao modelo e valida a consulta gerada e os tipos dos parâmetros contra o snapshot local do schema SQLite. Os valores são vinculados por placeholders; os identificadores de tabela e coluna vêm apenas da declaração do modelo.
 
-`findOne`, inserções, atualizações, exclusões e paginação ainda não foram implementados. Use [`db.query<T>`](./query.md) para leituras e mutações personalizadas enquanto essas operações do ORM permanecem pendentes.
+As mutações do modelo estão documentadas na página [Modelos](./models.md). `findOne` e a paginação ainda não foram implementados.

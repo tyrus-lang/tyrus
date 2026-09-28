@@ -16,6 +16,14 @@ impl Codegen<'_> {
                 args,
                 ..
             } => {
+                if tyrus_core::db::model_method_target(method).is_some()
+                    && matches!(object.kind(), ExprKind::Ident(name) if self.db_models.contains_key(name))
+                {
+                    return Some(Type::Result {
+                        success: Box::new(Type::Named("ExecResult".to_string())),
+                        error: Box::new(Type::Named("DbError".to_string())),
+                    });
+                }
                 if method == "findMany" {
                     if let ExprKind::Ident(model_name) = object.kind() {
                         let model_name = self

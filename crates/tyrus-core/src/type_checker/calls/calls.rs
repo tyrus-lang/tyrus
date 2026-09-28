@@ -804,6 +804,84 @@ impl TypeChecker {
         result
     }
 
+    fn check_db_model_mutation_call(
+        &mut self,
+        method: &str,
+        model_name: &str,
+        args: &[Expr],
+        span: Span,
+    ) -> Type {
+        let result = Type::Result {
+            success: Box::new(Type::Named("ExecResult".to_string())),
+            error: Box::new(Type::Named("DbError".to_string())),
+        };
+        let Some(model) = self.db_models.get(model_name).cloned() else {
+            self.error_at_with_help(
+                "E3304",
+                format!("type `{model_name}` is not a database model"),
+                span,
+                vec!["declare the interface with `@model(\"table_name\")`".to_string()],
+            );
+            return result;
+        };
+        let query = match crate::db::mutation_query(method, &model, args) {
+            Ok(query) => query,
+            Err(message) => {
+                self.error_at_with_help(
+                    "E3304",
+                    message,
+                    args.first().map_or(span, |arg| arg.span),
+                    vec![
+                        "use model fields and a non-empty filter for every update or delete"
+                            .to_string(),
+                    ],
+                );
+                return result;
+            }
+        };
+        let parameter_types = query
+            .parameters
+            .iter()
+            .map(|parameter| {
+                self.expression_types_by_span
+                    .get(&parameter.span)
+                    .cloned()
+                    .filter(|ty| *ty != Type::Unknown)
+                    .or_else(|| value_type_to_type(&self.check_expr(parameter)))
+                    .unwrap_or(Type::Unknown)
+            })
+            .collect::<Vec<_>>();
+        let Some(schema) = self.db_schema.as_ref() else {
+            let detail = self
+                .db_schema_error
+                .as_deref()
+                .unwrap_or("database schema snapshot is unavailable");
+            self.error_at_with_help(
+                "E3301",
+                format!("cannot validate `Model.{method}`: {detail}"),
+                span,
+                vec![
+                    "configure `database` in tyrus.json and run `tyrus db introspect`".to_string(),
+                ],
+            );
+            return result;
+        };
+        let validation = crate::db::parse_exec_sql(&query.sql).and_then(|statement| {
+            crate::db::validate_exec_against_snapshot(schema, &statement, &parameter_types)
+        });
+        if let Err(error) = validation {
+            self.error_at_with_help(
+                "E3302",
+                error.message,
+                span,
+                vec![
+                    "correct the model values or refresh the database schema snapshot".to_string(),
+                ],
+            );
+        }
+        result
+    }
+
     fn check_db_select_call(
         &mut self,
         function_name: &str,
@@ -1032,6 +1110,17 @@ impl TypeChecker {
                     self.mark_used(model_name);
                     return ValueType::Known(self.check_db_find_many_call(
                         &[Type::Named(model_name.clone())],
+                        args,
+                        method_span.unwrap_or(object.span),
+                    ));
+                }
+                if self.db_models.contains_key(model_name)
+                    && crate::db::model_method_target(method).is_some()
+                {
+                    self.mark_used(model_name);
+                    return ValueType::Known(self.check_db_model_mutation_call(
+                        method,
+                        model_name,
                         args,
                         method_span.unwrap_or(object.span),
                     ));

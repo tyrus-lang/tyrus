@@ -632,6 +632,18 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 return Ok(result);
             }
+            if let (Some(model_name), Some(target)) =
+                (model_name, tyrus_core::db::model_method_target(method))
+            {
+                let Some(result) =
+                    self.emit_db_call(target, &[Type::Named(model_name.to_string())], args)?
+                else {
+                    return Err(format!(
+                        "internal: model `{method}` dispatch was not handled"
+                    ));
+                };
+                return Ok(result);
+            }
         }
         if let ExprKind::Ident(obj_name) = object.kind() {
             match (obj_name.as_str(), method) {

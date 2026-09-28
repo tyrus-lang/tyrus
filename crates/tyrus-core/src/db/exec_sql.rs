@@ -94,6 +94,12 @@ pub fn validate_exec_against_snapshot(
     }
     let mut assigned = std::collections::HashSet::new();
     for (index, (binding, actual)) in statement.bindings.iter().zip(parameter_types).enumerate() {
+        if statement.kind == SqlExecKind::Insert
+            && statement.assignment_count > 0
+            && index % statement.assignment_count == 0
+        {
+            assigned.clear();
+        }
         if matches!(statement.kind, SqlExecKind::Insert | SqlExecKind::Update)
             && index < statement.assignment_count
             && !assigned.insert(binding.column.as_str())
@@ -194,14 +200,37 @@ impl ExecParser {
         if columns.len() != placeholders.len() {
             return Err(self.error_here("INSERT columns and values have different lengths"));
         }
+        while self.consume_kind(SqlTokenKind::Comma) {
+            self.expect_kind(
+                SqlTokenKind::LeftParen,
+                "expected `(` before the next INSERT row",
+            )?;
+            let start = placeholders.len();
+            loop {
+                placeholders.push(self.expect_kind(
+                    SqlTokenKind::Placeholder,
+                    "INSERT values must use `?` parameters",
+                )?);
+                if !self.consume_kind(SqlTokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect_kind(SqlTokenKind::RightParen, "expected `)` after INSERT values")?;
+            if placeholders.len() - start != columns.len() {
+                return Err(self.error_here("each INSERT row must match the column count"));
+            }
+        }
         let columns_len = columns.len();
-        let bindings = columns
+        let bindings = placeholders
             .into_iter()
-            .zip(placeholders)
-            .map(|(column, placeholder)| SqlExecBinding {
-                column: column.text,
-                column_span: column.span,
-                placeholder_span: placeholder.span,
+            .enumerate()
+            .map(|(index, placeholder)| {
+                let column = &columns[index % columns_len];
+                SqlExecBinding {
+                    column: column.text.clone(),
+                    column_span: column.span.clone(),
+                    placeholder_span: placeholder.span,
+                }
             })
             .collect();
         Ok((table, bindings, columns_len))
