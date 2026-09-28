@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -71,20 +72,25 @@ fn resolve_confined_path(root: &Path, relative: &Path, field: &str) -> Result<Pa
         format!("could not resolve `{field}` because the project root is unavailable")
     })?;
     let candidate = canonical_root.join(relative);
-    let canonical_candidate = if candidate.exists() {
-        candidate
-            .canonicalize()
-            .map_err(|_| format!("could not resolve `{field}` inside the project"))?
-    } else {
-        let parent = candidate.parent().unwrap_or(&canonical_root);
-        let canonical_parent = parent
-            .canonicalize()
-            .map_err(|_| format!("could not resolve `{field}` inside the project"))?;
-        let file_name = candidate
-            .file_name()
+    let mut existing = candidate.as_path();
+    let mut missing = Vec::new();
+    while fs::symlink_metadata(existing).is_err() {
+        missing.push(
+            existing
+                .file_name()
+                .ok_or_else(|| format!("invalid `{field}` path"))?
+                .to_os_string(),
+        );
+        existing = existing
+            .parent()
             .ok_or_else(|| format!("invalid `{field}` path"))?;
-        canonical_parent.join(file_name)
-    };
+    }
+    let mut canonical_candidate = existing
+        .canonicalize()
+        .map_err(|_| format!("could not resolve `{field}` inside the project"))?;
+    for component in missing.into_iter().rev() {
+        canonical_candidate.push(component);
+    }
     if !canonical_candidate.starts_with(&canonical_root) {
         return Err(format!("`{field}` resolves outside the project root"));
     }

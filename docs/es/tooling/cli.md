@@ -44,6 +44,9 @@ Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. 
 | `tyrus db introspect` | Lee la base SQLite configurada en modo de solo lectura y escribe `tyrus-db-schema.json` de forma atómica. |
 | `tyrus db check` | Compara el schema SQLite actual con el snapshot sin modificar la base. |
 | `tyrus db explain-sql` | Lee una sentencia SQL desde stdin, la valida con el snapshot local y muestra el SQL normalizado, los tipos de parámetros inferidos y los campos de resultado con los valores ocultos. |
+| `tyrus db migrate create <name>` | Crea el siguiente archivo numerado de migration SQLite en `db/migrations/`. |
+| `tyrus db migrate status` | Enumera las migrations aplicadas y pendientes sin modificar la base. |
+| `tyrus db migrate apply` | Aplica las migrations pendientes en una transacción SQLite y registra sus checksums. |
 
 Pasa una ruta de fuente a `tyrus run` para ejecutar un archivo separado sin cambiar `src/main.tyr`. Esto es útil para experimentos rápidos y ejemplos que contienen statements de nivel superior:
 
@@ -66,6 +69,14 @@ Ejecuta `tyrus db introspect` cuando cambie el schema de la base para crear o ac
 Envía una sentencia a `tyrus db explain-sql` para inspeccionar el SQL normalizado, los tipos de parámetros inferidos y los campos de resultado sin abrir una conexión a la base. Para `SELECT`, cada campo de resultado incluye su tipo y opcionalidad; las mutaciones muestran `ExecResult`. Los literales de cadena y numéricos se ocultan en el SQL mostrado, y los valores vinculados nunca se muestran.
 
 <!-- @include: ../../.fragments/tooling/cli/db-explain.md -->
+
+## Migrations SQLite
+
+Crea una migration, edita su SQL, consulta la lista de pendientes y aplícala explícitamente. Actualiza el snapshot del schema después de aplicar una migration de schema.
+
+<!-- @include: ../../.fragments/tooling/cli/db-migrate.md -->
+
+Los archivos usan nombres como `0001_add_users.sql`. Cada archivo puede contener varias sentencias SQLite. La CLI registra un checksum SHA-256 en `_tyrus_migrations`, rechaza archivos aplicados modificados o ausentes y versiones pendientes anteriores a una versión aplicada, además de serializar aplicaciones concurrentes con un bloqueo de escritura de SQLite. Un fallo revierte todo el lote pendiente. `status` abre una base existente en modo de solo lectura; ni `status` ni un build aplican migrations. Los archivos deben ser archivos regulares UTF-8 de hasta 4 MiB. Las migrations administradas no aceptan comandos de transacción, `PRAGMA`, `ATTACH`, `DETACH` ni `VACUUM`; el control de transacción pertenece a la CLI. Las migrations requieren una ruta SQLite persistente y no tienen downgrade automático.
 
 ## Comandos de tooling
 

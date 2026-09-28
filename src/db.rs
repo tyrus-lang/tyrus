@@ -12,6 +12,8 @@ use tyrus_core::project;
 
 #[path = "db/explain_sql.rs"]
 mod explain_sql;
+#[path = "db/migrate.rs"]
+mod migrate;
 
 pub fn run(project_root: &Path, args: &[String]) {
     let Some(command) = args.first().map(String::as_str) else {
@@ -21,7 +23,8 @@ pub fn run(project_root: &Path, args: &[String]) {
         "introspect" if args.len() == 1 => introspect(project_root),
         "check" if args.len() == 1 => check(project_root),
         "explain-sql" if args.len() == 1 => explain_sql::run(project_root),
-        _ => Err("usage: tyrus db <introspect|check|explain-sql>".to_string()),
+        "migrate" => migrate::run(project_root, &args[1..]),
+        _ => Err("usage: tyrus db <introspect|check|explain-sql|migrate>".to_string()),
     };
     if let Err(error) = result {
         eprintln!("error: {error}");
@@ -30,7 +33,7 @@ pub fn run(project_root: &Path, args: &[String]) {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: tyrus db <introspect|check|explain-sql>");
+    eprintln!("usage: tyrus db <introspect|check|explain-sql|migrate>");
     process::exit(1);
 }
 

@@ -44,6 +44,9 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus db introspect` | Reads the configured SQLite database in read-only mode and atomically writes `tyrus-db-schema.json`. |
 | `tyrus db check` | Compares the live SQLite schema with the snapshot without changing the database. |
 | `tyrus db explain-sql` | Reads one SQL statement from stdin, validates it against the local snapshot, and prints normalized SQL, inferred parameter types, and result fields with values hidden. |
+| `tyrus db migrate create <name>` | Creates the next numbered SQLite migration file in `db/migrations/`. |
+| `tyrus db migrate status` | Lists applied and pending migrations without changing the database. |
+| `tyrus db migrate apply` | Applies pending migrations inside one SQLite transaction and records their checksums. |
 
 Pass a source path to `tyrus run` to execute a separate file without changing `src/main.tyr`. This is useful for quick experiments and examples that contain top-level statements:
 
@@ -66,6 +69,14 @@ Run `tyrus db introspect` when the database schema changes to create or refresh 
 Pipe one statement into `tyrus db explain-sql` to inspect normalized SQL, inferred parameter types, and result fields without opening a database connection. For `SELECT`, each result field includes its type and optionality; mutations show `ExecResult`. Literal string and numeric values are redacted in the displayed SQL, and bound parameter values are never displayed.
 
 <!-- @include: ../.fragments/tooling/cli/db-explain.md -->
+
+## SQLite Migrations
+
+Create a migration, edit its SQL, inspect the pending list, and apply it explicitly. Refresh the schema snapshot after applying a schema migration.
+
+<!-- @include: ../.fragments/tooling/cli/db-migrate.md -->
+
+Migration files use names such as `0001_add_users.sql`. Each file can contain multiple SQLite statements. The CLI records a SHA-256 checksum in `_tyrus_migrations`, rejects changed or missing applied files and pending versions older than an applied version, and serializes concurrent application with a SQLite write lock. A failed migration rolls back the whole pending batch. `status` opens an existing database read-only; neither `status` nor a build applies migrations. Files must be regular UTF-8 files no larger than 4 MiB. Managed migrations do not accept transaction commands, `PRAGMA`, `ATTACH`, `DETACH`, or `VACUUM`; keep transaction control with the CLI. Migrations require a persistent SQLite path and have no automatic downgrade.
 
 ## Tooling Commands
 
