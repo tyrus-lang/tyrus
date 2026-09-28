@@ -789,6 +789,22 @@ pub fn validate_select_against_snapshot(
     result_fields: &[Field],
     parameter_types: &[Type],
 ) -> Result<ValidatedSqlSelect, SqlParseError> {
+    validate_select_against_snapshot_with_mappings(
+        snapshot,
+        query,
+        result_fields,
+        parameter_types,
+        &crate::collections::HashMap::default(),
+    )
+}
+
+pub fn validate_select_against_snapshot_with_mappings(
+    snapshot: &DbSchemaSnapshot,
+    query: &SqlSelect,
+    result_fields: &[Field],
+    parameter_types: &[Type],
+    field_columns: &crate::collections::HashMap<String, String>,
+) -> Result<ValidatedSqlSelect, SqlParseError> {
     let tables = select_tables(snapshot, query)?;
     let table_nullability = select_table_nullability(query);
     if query.parameter_count != parameter_types.len() {
@@ -867,8 +883,11 @@ pub fn validate_select_against_snapshot(
     let grouped_columns = validate_grouping(&tables, query)?;
     if query.select_all {
         for field in result_fields {
+            let column_name = field_columns
+                .get(&field.name)
+                .map_or(field.name.as_str(), String::as_str);
             let (table_index, column) =
-                resolve_select_column(&tables, &field.name, query.table_span.clone())?;
+                resolve_select_column(&tables, column_name, query.table_span.clone())?;
             let mut selected_column = column.clone();
             selected_column.nullable |= table_nullability[table_index];
             selected.push((table_index, selected_column));
@@ -920,6 +939,7 @@ pub fn validate_select_against_snapshot(
                                 projection.span.clone(),
                             )
                         })?,
+                        default: None,
                     },
                 ));
             } else {
@@ -932,17 +952,16 @@ pub fn validate_select_against_snapshot(
         }
     }
     let mut decoder_fields = Vec::with_capacity(result_fields.len());
-    for field in result_fields {
+    for (field_index, field) in result_fields.iter().enumerate() {
         let selected_entry = selected
             .iter()
             .enumerate()
-            .find(|(index, (_, column))| {
-                let output_name = if query.select_all {
-                    column.name.as_str()
+            .find(|(index, _)| {
+                if query.select_all {
+                    *index == field_index
                 } else {
-                    projection_output_name(&query.projections[*index])
-                };
-                output_name == field.name
+                    projection_output_name(&query.projections[*index]) == field.name
+                }
             })
             .ok_or_else(|| {
                 let span = query.projections.last().map_or_else(
@@ -1003,7 +1022,7 @@ pub fn validate_select_against_snapshot(
         decoder_fields.push(SqlDecoderField {
             field_name: field.name.clone(),
             field_type: field.ty.clone(),
-            column_name: column.name.clone(),
+            column_name: field.name.clone(),
             result_ordinal,
         });
     }
@@ -1436,12 +1455,14 @@ mod tests {
                         logical_type: "i64".to_string(),
                         nullable: false,
                         ordinal: 0,
+                        default: None,
                     },
                     DbColumnSchema {
                         name: "name".to_string(),
                         logical_type: "string".to_string(),
                         nullable: true,
                         ordinal: 1,
+                        default: None,
                     },
                 ],
                 primary_key: vec!["id".to_string()],
@@ -1548,12 +1569,14 @@ mod tests {
                         logical_type: "i64".to_string(),
                         nullable: false,
                         ordinal: 0,
+                        default: None,
                     },
                     DbColumnSchema {
                         name: "name".to_string(),
                         logical_type: "string".to_string(),
                         nullable: true,
                         ordinal: 1,
+                        default: None,
                     },
                 ],
                 primary_key: vec!["id".to_string()],

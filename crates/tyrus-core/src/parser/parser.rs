@@ -52,6 +52,125 @@ fn found<T: std::fmt::Debug>(token: &Option<T>) -> String {
     }
 }
 
+fn parse_db_model_decorator(
+    decorator: ValidatorDecorator,
+    fields: Vec<DbModelFieldMetadata>,
+) -> Result<DbModelMetadata, String> {
+    let [argument] = decorator.args.as_slice() else {
+        return Err("`@model` requires one string literal table name".to_string());
+    };
+    let ExprKind::StrLit(table) = argument.kind() else {
+        return Err("`@model` table name must be a string literal".to_string());
+    };
+    if table.is_empty() || table.chars().any(char::is_control) {
+        return Err(
+            "`@model` table name must be nonempty and contain no control characters".to_string(),
+        );
+    }
+    Ok(DbModelMetadata {
+        table: table.clone(),
+        span: decorator.span,
+        fields,
+    })
+}
+
+fn parse_db_model_field_decorators(
+    decorators: Vec<ValidatorDecorator>,
+    field: &str,
+    span: Span,
+) -> Result<(Vec<ValidatorDecorator>, DbModelFieldMetadata), String> {
+    let mut remaining = Vec::new();
+    let mut column = field.to_string();
+    let mut has_column = false;
+    let mut id = false;
+    let mut unique = false;
+    let mut has_default = false;
+    let mut foreign_key = None;
+    for decorator in decorators {
+        match decorator.name.as_str() {
+            "id" if decorator.args.is_empty() => {
+                if id {
+                    return Err(format!(
+                        "field `{field}` has more than one `@id` decoration"
+                    ));
+                }
+                id = true;
+            }
+            "unique" if decorator.args.is_empty() => {
+                if unique {
+                    return Err(format!(
+                        "field `{field}` has more than one `@unique` decoration"
+                    ));
+                }
+                unique = true;
+            }
+            "column" => {
+                let [argument] = decorator.args.as_slice() else {
+                    return Err("`@column` requires one string literal column name".to_string());
+                };
+                let ExprKind::StrLit(name) = argument.kind() else {
+                    return Err("`@column` name must be a string literal".to_string());
+                };
+                if name.is_empty() || name.chars().any(char::is_control) || has_column {
+                    return Err(format!(
+                        "field `{field}` has an invalid or repeated `@column` mapping"
+                    ));
+                }
+                column = name.clone();
+                has_column = true;
+            }
+            "default" if decorator.args.is_empty() => {
+                if has_default {
+                    return Err(format!(
+                        "field `{field}` has more than one `@default` decoration"
+                    ));
+                }
+                has_default = true;
+            }
+            "foreignKey" => {
+                if foreign_key.is_some() {
+                    return Err(format!(
+                        "field `{field}` has more than one `@foreignKey` decoration"
+                    ));
+                }
+                let [table, column] = decorator.args.as_slice() else {
+                    return Err("`@foreignKey` requires a referenced table and column".to_string());
+                };
+                let (ExprKind::StrLit(table), ExprKind::StrLit(column)) =
+                    (table.kind(), column.kind())
+                else {
+                    return Err(
+                        "`@foreignKey` table and column must be string literals".to_string()
+                    );
+                };
+                if table.is_empty()
+                    || column.is_empty()
+                    || table.chars().any(char::is_control)
+                    || column.chars().any(char::is_control)
+                {
+                    return Err("`@foreignKey` table and column must be nonempty names".to_string());
+                }
+                foreign_key = Some((table.clone(), column.clone()));
+            }
+            "id" => return Err("`@id` does not accept arguments".to_string()),
+            "default" => return Err("`@default` does not accept arguments".to_string()),
+            _ => remaining.push(decorator),
+        }
+    }
+    Ok((
+        remaining,
+        DbModelFieldMetadata {
+            field: field.to_string(),
+            column,
+            id,
+            unique,
+            has_default,
+            foreign_key,
+            span,
+        },
+    ))
+}
+
 /// A saved parser position used to backtrack speculative parses. It captures
 /// `pending_error` alongside `pos` so a reserved-keyword diagnostic stashed
 /// inside an abandoned branch does not leak into a later, unrelated error.
@@ -1005,6 +1124,18 @@ impl Parser {
     #[allow(clippy::too_many_lines)]
     fn parse_item(&mut self) -> Result<Item, String> {
         let __stmt_start = self.start_span();
+        let model_decorator = if matches!(self.peek(), Some(Token::AtSign)) {
+            let decorators = self.parse_decorators()?;
+            if decorators.len() != 1 || decorators[0].name != "model" {
+                return Err("only `@model(\"table\")` may decorate an interface".to_string());
+            }
+            Some(decorators.into_iter().next().unwrap())
+        } else {
+            None
+        };
+        if model_decorator.is_some() && !matches!(self.peek(), Some(Token::Interface)) {
+            return Err("`@model` must be followed by an interface declaration".to_string());
+        }
         if matches!(self.peek(), Some(Token::Type)) {
             self.advance();
             let name = self.expect_binding_ident(BindingKind::Type)?;
@@ -1034,6 +1165,7 @@ impl Parser {
                         type_params,
                         extends: Vec::new(),
                         fields,
+                        db_model: None,
                         from_type_alias: true,
                         span: self.finish_span(__stmt_start),
                     });
@@ -1217,9 +1349,10 @@ impl Parser {
                 });
             }
             let mut fields = Vec::new();
+            let mut db_model_fields = Vec::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
                 let field_start = self.start_span();
-                let decorators = self.parse_decorators()?;
+                let mut decorators = self.parse_decorators()?;
                 let readonly = matches!(self.peek(), Some(Token::Readonly));
                 if readonly {
                     self.advance();
@@ -1237,6 +1370,12 @@ impl Parser {
                 self.expect(&Token::Colon)?;
                 let ty = self.parse_type()?;
                 let span = self.finish_span(field_start);
+                if model_decorator.is_some() {
+                    let (remaining, metadata) =
+                        parse_db_model_field_decorators(decorators, &field_name, span)?;
+                    decorators = remaining;
+                    db_model_fields.push(metadata);
+                }
                 self.skip_semicolon();
                 if matches!(self.peek(), Some(Token::Comma)) {
                     self.advance();
@@ -1253,11 +1392,15 @@ impl Parser {
             self.expect(&Token::RBrace)?;
             self.skip_semicolon();
             self.type_parameter_scopes.pop();
+            let db_model = model_decorator
+                .map(|decorator| parse_db_model_decorator(decorator, db_model_fields))
+                .transpose()?;
             return Ok(Item::InterfaceDecl {
                 name,
                 type_params,
                 extends,
                 fields,
+                db_model,
                 from_type_alias: false,
                 span: self.finish_span(__stmt_start),
             });

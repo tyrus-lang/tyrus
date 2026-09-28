@@ -171,6 +171,10 @@ impl TypeChecker {
                 .import_targets
                 .get(callee)
                 .is_some_and(|target| target == crate::db::QUERY_TARGET);
+            let is_db_find_many = self
+                .import_targets
+                .get(callee)
+                .is_some_and(|target| target == crate::db::FIND_MANY_TARGET);
             if is_db_query {
                 substitutions
                     .entry("T".to_string())
@@ -420,6 +424,9 @@ impl TypeChecker {
             }
             if is_db_query {
                 return ValueType::Known(self.check_db_query_call(type_args, args, span));
+            }
+            if is_db_find_many {
+                return ValueType::Known(self.check_db_find_many_call(type_args, args, span));
             }
             let return_type = substitute_generics(&ret, &substitutions);
             return ValueType::Known(self.resolve_type_annotation(&return_type));
@@ -685,6 +692,127 @@ impl TypeChecker {
         }
     }
 
+    fn check_db_find_many_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) -> Type {
+        let error_type = Type::Named("DbError".to_string());
+        let row_type = type_args.first().cloned().unwrap_or(Type::Unknown);
+        let result = Type::Result {
+            success: Box::new(Type::Array(Box::new(row_type.clone()))),
+            error: Box::new(error_type.clone()),
+        };
+        let Some(Type::Named(model_name)) = type_args.first() else {
+            self.error_at_with_help(
+                "E3304",
+                "`db.findMany` requires an explicit model interface type".to_string(),
+                Span::new(span.start, span.start),
+                vec![
+                    "call `db.findMany<User>(filter)` with a declared model interface".to_string(),
+                ],
+            );
+            return result;
+        };
+        if args.len() != 1 {
+            self.error_at_with_help(
+                "E3304",
+                format!(
+                    "`db.findMany` expects one filter argument, but {} were provided",
+                    args.len()
+                ),
+                Span::new(span.start, span.end),
+                vec!["pass one object literal containing the model filter".to_string()],
+            );
+            return result;
+        }
+        let Some(model) = self.db_models.get(model_name).cloned() else {
+            self.error_at_with_help(
+                "E3304",
+                format!("type `{model_name}` is not a database model"),
+                args[0].span,
+                vec!["declare the interface with `@model(\"table_name\")`".to_string()],
+            );
+            return result;
+        };
+        let Some(fields) = self.interfaces.get(model_name).cloned() else {
+            return result;
+        };
+        let query = match crate::db::find_many_query(&model, &args[0]) {
+            Ok(query) => query,
+            Err(message) => {
+                self.error_at_with_help(
+                    "E3304",
+                    message,
+                    args[0].span,
+                    vec!["use model field names and supported comparison operators".to_string()],
+                );
+                return result;
+            }
+        };
+        let mut parameter_types = Vec::with_capacity(query.parameters.len());
+        for parameter in &query.parameters {
+            let known = self.expression_types_by_span.get(&parameter.span).cloned();
+            let parameter_type = match known {
+                Some(ty) if ty != Type::Unknown => ty,
+                _ => {
+                    let inferred = self.check_expr(parameter);
+                    value_type_to_type(&inferred).unwrap_or(Type::Unknown)
+                }
+            };
+            parameter_types.push(parameter_type);
+        }
+        let Some(schema) = self.db_schema.as_ref() else {
+            let detail = self
+                .db_schema_error
+                .as_deref()
+                .unwrap_or("database schema snapshot is unavailable");
+            self.error_at_with_help(
+                "E3301",
+                format!("cannot validate `db.findMany`: {detail}"),
+                args[0].span,
+                vec![
+                    "configure `database` in tyrus.json and run `tyrus db introspect`".to_string(),
+                ],
+            );
+            return result;
+        };
+        let parsed = match crate::db::parse_select_sql(&query.sql) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                self.error_at_with_help(
+                    "E3304",
+                    error.message,
+                    args[0].span,
+                    vec!["use a supported field comparison in the filter".to_string()],
+                );
+                return result;
+            }
+        };
+        let field_columns = model
+            .fields
+            .iter()
+            .map(|field| (field.field.clone(), field.column.clone()))
+            .collect::<crate::collections::HashMap<_, _>>();
+        if let Err(error) = crate::db::validate_select_against_snapshot_with_mappings(
+            schema,
+            &parsed,
+            &fields,
+            &parameter_types,
+            &field_columns,
+        ) {
+            let source_span = parsed
+                .parameter_spans
+                .iter()
+                .position(|parameter_span| *parameter_span == error.span)
+                .and_then(|index| query.parameters.get(index))
+                .map_or(args[0].span, |parameter| parameter.span);
+            self.error_at_with_help(
+                "E3302",
+                error.message,
+                source_span,
+                vec!["correct the filter value types or refresh the schema snapshot".to_string()],
+            );
+        }
+        result
+    }
+
     fn check_db_select_call(
         &mut self,
         function_name: &str,
@@ -760,9 +888,35 @@ impl TypeChecker {
                     .unwrap_or(Type::Unknown)
             })
             .collect::<Vec<_>>();
-        if let Err(error) =
+        let model_for_query = captured
+            .parse_select()
+            .ok()
+            .filter(|query| query.select_all && query.joins.is_empty())
+            .and_then(|query| {
+                self.db_models
+                    .get(result_name)
+                    .filter(|model| model.table == query.table)
+            });
+        let field_columns = model_for_query
+            .map(|model| {
+                model
+                    .fields
+                    .iter()
+                    .map(|field| (field.field.clone(), field.column.clone()))
+                    .collect::<crate::collections::HashMap<_, _>>()
+            })
+            .unwrap_or_default();
+        let validation = if field_columns.is_empty() {
             captured.validate_select_at_source(schema, &result_fields, &parameter_types)
-        {
+        } else {
+            captured.validate_select_at_source_with_mappings(
+                schema,
+                &result_fields,
+                &parameter_types,
+                &field_columns,
+            )
+        };
+        if let Err(error) = validation {
             self.error_at_with_help(
                 "E3302",
                 error.message,

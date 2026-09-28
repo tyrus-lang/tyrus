@@ -50,6 +50,8 @@ pub struct DbColumnSchema {
     pub logical_type: String,
     pub nullable: bool,
     pub ordinal: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -374,6 +376,7 @@ mod tests {
                 logical_type: "i64".to_string(),
                 nullable: false,
                 ordinal: 0,
+                default: None,
             }],
             primary_key: vec![column.to_string()],
             unique: vec![],

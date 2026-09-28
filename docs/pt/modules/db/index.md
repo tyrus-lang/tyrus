@@ -10,6 +10,8 @@ description: Snapshots de schema SQLite e API tyrus:db.
 ## API disponível
 
 - [`db.query<T>`](./query.md) executa um `SELECT` validado e retorna `Result<T[], DbError>`; mutações SQL usam a mesma função e retornam `Result<ExecResult, DbError>`.
+- [`db.findMany<T>`](./find-many.md) busca registros de modelos com filtros tipados e parametrizados.
+- [Modelos de banco de dados](./models.md) declaram e validam mapeamentos explícitos de tabelas e colunas SQLite.
 - [Joins SQL](./joins.md) descrevem joins internos e externos e os campos opcionais exigidos no resultado.
 - [`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`](./aggregates.md) descrevem projeções de agregação, tipos de retorno e o comportamento sem correspondências.
 - [`DbOne<T>`](./db-one.md) é o wrapper de linha opcional reservado para operações ORM de resultado único.

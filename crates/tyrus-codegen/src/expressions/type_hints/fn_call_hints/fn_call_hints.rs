@@ -16,6 +16,11 @@ impl Codegen<'_> {
                         .flatten()
                 })
                 .or_else(|| {
+                    (callee == tyrus_core::db::FIND_MANY_TARGET)
+                        .then(|| self.db_find_many_result_type(type_args))
+                        .flatten()
+                })
+                .or_else(|| {
                     (callee == tyrus_core::simd::ADD_TARGET
                         || callee == tyrus_core::simd::SUB_TARGET
                         || callee == tyrus_core::simd::MUL_TARGET

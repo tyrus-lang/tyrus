@@ -1361,6 +1361,7 @@ impl Renamer {
                 mut type_params,
                 mut extends,
                 mut fields,
+                db_model,
                 from_type_alias,
                 span,
             } => {
@@ -1377,6 +1378,7 @@ impl Renamer {
                     type_params,
                     extends,
                     fields,
+                    db_model,
                     from_type_alias,
                     span,
                 }

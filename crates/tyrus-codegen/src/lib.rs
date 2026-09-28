@@ -234,6 +234,7 @@ pub struct Codegen<'ctx> {
     type_aliases: HashMap<String, Type>,
     interfaces: HashMap<String, Vec<Field>>,
     declared_interfaces: HashMap<String, Vec<Field>>,
+    db_models: HashMap<String, tyrus_core::ast::DbModelMetadata>,
     /// Interfaces whose field order is an ABI contract with the runtime, and so
     /// must never be permuted. Captured from whatever `Codegen::new` seeded
     /// before any user interface is registered, which is exactly the native

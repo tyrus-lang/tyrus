@@ -16,6 +16,7 @@ impl TypeChecker {
             source_text: None,
             db_schema: None,
             db_schema_error: None,
+            db_models: HashMap::default(),
             expression_types_by_span: HashMap::default(),
             user_validators: HashMap::default(),
             entry_point: false,
@@ -438,6 +439,7 @@ impl TypeChecker {
     }
 
     fn register_declared_types(&mut self, program: &Program) {
+        let mut db_model_tables = HashMap::default();
         for item in &program.items {
             self.item_span = Some(item.span());
             match item {
@@ -446,9 +448,22 @@ impl TypeChecker {
                     fields,
                     type_params,
                     from_type_alias,
+                    db_model,
                     ..
                 } => {
                     self.validate_field_decorators(fields);
+                    if let Some(model) = db_model {
+                        self.db_models.insert(name.clone(), model.clone());
+                        if let Some(previous) = db_model_tables.insert(model.table.clone(), name) {
+                            self.error_at_with_help(
+                                "E3304",
+                                format!("interfaces `{previous}` and `{name}` both map to database table `{}`", model.table),
+                                model.span,
+                                vec!["map each database table to exactly one model interface".to_string()],
+                            );
+                        }
+                        self.validate_db_model(name, fields, model);
+                    }
                     let merged = if type_params.is_empty() {
                         let mut diagnostics = Vec::new();
                         let fields = self
@@ -511,6 +526,171 @@ impl TypeChecker {
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn validate_db_model(
+        &mut self,
+        name: &str,
+        fields: &[crate::ast::Field],
+        model: &crate::ast::DbModelMetadata,
+    ) {
+        let Some(snapshot) = self.db_schema.as_ref() else {
+            return;
+        };
+        let Some(table) = snapshot
+            .tables
+            .iter()
+            .find(|table| table.name == model.table)
+            .cloned()
+        else {
+            self.error_at_with_help(
+                "E3304",
+                format!(
+                    "model `{name}` maps to unknown database table `{}`",
+                    model.table
+                ),
+                model.span,
+                vec![
+                    "create the table and refresh the local snapshot with `tyrus db introspect`"
+                        .to_string(),
+                ],
+            );
+            return;
+        };
+        let mut mapped_columns = std::collections::HashSet::new();
+        let mut id_fields = Vec::new();
+        for metadata in &model.fields {
+            if !mapped_columns.insert(metadata.column.as_str()) {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "model `{name}` maps more than one field to column `{}`",
+                        metadata.column
+                    ),
+                    metadata.span,
+                    vec!["map each model field to a distinct database column".to_string()],
+                );
+                continue;
+            }
+            let Some(field) = fields.iter().find(|field| field.name == metadata.field) else {
+                continue;
+            };
+            let Some(column) = table
+                .columns
+                .iter()
+                .find(|column| column.name == metadata.column)
+            else {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "model field `{}.{}` maps to unknown column `{}` in `{}`",
+                        name, metadata.field, metadata.column, model.table
+                    ),
+                    metadata.span,
+                    vec!["correct the `@column` mapping or update the schema snapshot".to_string()],
+                );
+                continue;
+            };
+            if metadata.id {
+                id_fields.push(metadata);
+            }
+            let (value_type, optional) = match &field.ty {
+                crate::ast::Type::Optional(inner) => (inner.as_ref(), true),
+                other => (other, false),
+            };
+            let compatible = match (column.logical_type.as_str(), value_type) {
+                ("boolean", crate::ast::Type::Bool) => true,
+                ("bytes", crate::ast::Type::Array(inner)) => **inner == crate::ast::Type::U8,
+                ("f64", crate::ast::Type::F32 | crate::ast::Type::F64)
+                | ("i64", crate::ast::Type::I32 | crate::ast::Type::I64)
+                | ("u64", crate::ast::Type::U32 | crate::ast::Type::U64)
+                | ("string", crate::ast::Type::Str) => true,
+                _ => false,
+            };
+            if !compatible {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("model field `{}.{}` has type `{}`, incompatible with database column `{}.{}` of type `{}`", name, metadata.field, field.ty, model.table, metadata.column, column.logical_type),
+                    field.span,
+                    vec!["make the model field type match the column's logical type".to_string()],
+                );
+            }
+            if column.nullable != optional {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "model field `{}.{}` optionality does not match database column `{}.{}`",
+                        name, metadata.field, model.table, metadata.column
+                    ),
+                    field.span,
+                    vec![if column.nullable {
+                        "declare the model field with an optional type such as `string?`"
+                    } else {
+                        "remove the optional type because the database column is NOT NULL"
+                    }
+                    .to_string()],
+                );
+            }
+            if metadata.unique
+                && !table
+                    .primary_key
+                    .iter()
+                    .any(|column| column == &metadata.column)
+                && !table
+                    .unique
+                    .iter()
+                    .any(|columns| columns.as_slice() == [metadata.column.as_str()])
+                && !table.indexes.iter().any(|index| {
+                    index.unique
+                        && !index.partial
+                        && !index.expression
+                        && index.columns.as_slice() == [metadata.column.as_str()]
+                })
+            {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("model field `{}.{}` is marked `@unique`, but database column `{}.{}` has no single-column unique constraint", name, metadata.field, model.table, metadata.column),
+                    metadata.span,
+                    vec!["add a unique constraint to the database and refresh the snapshot".to_string()],
+                );
+            }
+            if metadata.has_default && column.default.is_none() {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("model field `{}.{}` is marked `@default`, but database column `{}.{}` has no default", name, metadata.field, model.table, metadata.column),
+                    metadata.span,
+                    vec!["add a SQLite DEFAULT expression to the column and refresh the snapshot".to_string()],
+                );
+            }
+            if let Some((referenced_table, referenced_column)) = &metadata.foreign_key {
+                let matches_schema = table.foreign_keys.iter().any(|foreign_key| {
+                    foreign_key.columns.as_slice() == [metadata.column.as_str()]
+                        && foreign_key.referenced_table == *referenced_table
+                        && foreign_key.referenced_columns.as_slice() == [referenced_column.as_str()]
+                });
+                if !matches_schema {
+                    self.error_at_with_help(
+                        "E3304",
+                        format!("model field `{}.{}` declares a foreign key to `{}.{}`, but that single-column relationship is absent from the schema snapshot", name, metadata.field, referenced_table, referenced_column),
+                        metadata.span,
+                        vec!["match `@foreignKey` to the SQLite foreign key and refresh the snapshot".to_string()],
+                    );
+                }
+            }
+        }
+        if id_fields.len() != 1
+            || table.primary_key.len() != 1
+            || id_fields
+                .first()
+                .is_some_and(|field| table.primary_key[0] != field.column)
+        {
+            self.error_at_with_help(
+                "E3304",
+                format!("model `{name}` must mark its single database primary key with exactly one `@id` field"),
+                model.span,
+                vec!["add `@id` to the field mapped to the table's single primary key".to_string()],
+            );
         }
     }
 

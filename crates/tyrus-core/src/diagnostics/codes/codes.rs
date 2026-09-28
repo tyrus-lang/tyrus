@@ -334,6 +334,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3301", "Database schema snapshot unavailable", Module),
     diagnostic!("E3302", "Invalid SQL statement", Validation),
     diagnostic!("E3303", "Invalid database result type", Type),
+    diagnostic!("E3304", "Invalid ORM model mapping", Validation),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

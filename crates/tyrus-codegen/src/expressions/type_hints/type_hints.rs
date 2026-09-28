@@ -6,6 +6,16 @@ mod fn_call_hints;
 mod method_call_hints;
 
 impl Codegen<'_> {
+    pub(super) fn db_find_many_result_type(&self, type_args: &[Type]) -> Option<Type> {
+        let Type::Named(row_type) = type_args.first()? else {
+            return None;
+        };
+        Some(Type::Result {
+            success: Box::new(Type::Array(Box::new(Type::Named(row_type.clone())))),
+            error: Box::new(Type::Named("DbError".to_string())),
+        })
+    }
+
     pub(super) fn db_query_result_type(&self, type_args: &[Type], args: &[Expr]) -> Option<Type> {
         let is_select = args
             .first()
@@ -582,6 +592,13 @@ impl Codegen<'_> {
                 args,
                 ..
             } if callee == tyrus_core::db::QUERY_TARGET => self.db_query_result_type(type_args, args),
+            ExprKind::FnCall {
+                callee,
+                type_args,
+                ..
+            } if callee == tyrus_core::db::FIND_MANY_TARGET => {
+                self.db_find_many_result_type(type_args)
+            }
             ExprKind::MethodCall { object, method, .. } if method == "toJson" => self
                 .expr_type_hint(object)
                 .filter(|ty| matches!(transparent_codegen_type(ty), Type::Named(name) if self.declared_interfaces.contains_key(name)))

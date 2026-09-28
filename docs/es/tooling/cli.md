@@ -68,9 +68,9 @@ Configura en `tyrus.json` una ruta SQLite relativa al proyecto. La configuració
 
 <!-- @include: ../../.fragments/tooling/cli/db-config.md -->
 
-Ejecuta `tyrus db introspect` cuando cambie el schema de la base para crear o actualizar el snapshot versionado. Los builds y el Language Server permanecen offline y no se conectan a la base. Ejecuta `tyrus db check` en CI o antes de un build para detectar un snapshot ausente o desactualizado. El comando abre la base en modo de solo lectura y nunca aplica migrations ni escribe cambios en el schema.
+Ejecuta `tyrus db introspect` cuando cambie el schema de la base para crear o actualizar el snapshot versionado, incluidas las expresiones default de las columnas SQLite. Los builds y el Language Server permanecen offline y no se conectan a la base. Ejecuta `tyrus db check` en CI o antes de un build para detectar un snapshot ausente o desactualizado. El comando abre la base en modo de solo lectura y nunca aplica migrations ni escribe cambios en el schema.
 
-Usa `tyrus db diff` para revisar las diferencias entre la base actual y el snapshot local antes de cambiar cualquiera de ellos. Muestra cambios en la versión del schema SQLite, altas y bajas de tablas y columnas, cambios de tipo y nulabilidad, y cambios en claves primarias, constraints unique, foreign keys e índices. Es de solo lectura; `tyrus db check` sigue siendo el comando de CI que falla cuando hay diferencias.
+Usa `tyrus db diff` para revisar las diferencias entre la base actual y el snapshot local antes de cambiar cualquiera de ellos. Muestra cambios en la versión del schema SQLite, altas y bajas de tablas y columnas, cambios de tipo, nulabilidad y expresión default, y cambios en claves primarias, constraints unique, foreign keys e índices. Es de solo lectura; `tyrus db check` sigue siendo el comando de CI que falla cuando hay diferencias.
 
 Envía una sentencia a `tyrus db explain-sql` para inspeccionar el SQL normalizado, los tipos de parámetros inferidos y los campos de resultado sin abrir una conexión a la base. Para `SELECT`, cada campo de resultado incluye su tipo y opcionalidad; las mutaciones muestran `ExecResult`. Los literales de cadena y numéricos se ocultan en el SQL mostrado, y los valores vinculados nunca se muestran.
 

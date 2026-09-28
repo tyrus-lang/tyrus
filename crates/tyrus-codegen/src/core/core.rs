@@ -174,6 +174,7 @@ impl<'ctx> Codegen<'ctx> {
             native_layout_interfaces: interfaces.keys().cloned().collect(),
             interfaces,
             declared_interfaces: HashMap::default(),
+            db_models: HashMap::default(),
             enums: tyrus_core::builtin_interfaces::builtin_enums(),
             arrow_fn_count: 0,
             main_block: None,
@@ -3569,9 +3570,13 @@ impl<'ctx> Codegen<'ctx> {
                 name,
                 fields,
                 type_params,
+                db_model,
                 ..
             } = item
             {
+                if let Some(model) = db_model {
+                    self.db_models.insert(name.clone(), model.clone());
+                }
                 let merged = if type_params.is_empty() {
                     let mut ignored = Vec::new();
                     generic_defs

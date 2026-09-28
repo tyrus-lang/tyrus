@@ -179,6 +179,12 @@ fn diff_table(expected: &DbTableSchema, actual: &DbTableSchema, changes: &mut Ve
                 actual_column.nullable
             ));
         }
+        if expected_column.default != actual_column.default {
+            changes.push(format!(
+                "~ column `{}.{}` default expression changed",
+                expected.name, expected_column.name
+            ));
+        }
     }
     if expected.primary_key != actual.primary_key {
         changes.push(format!(
@@ -296,6 +302,9 @@ async fn inspect_table(
         let pk: i64 = row
             .try_get("pk")
             .map_err(|_| "could not read SQLite primary key".to_string())?;
+        let default: Option<String> = row
+            .try_get("dflt_value")
+            .map_err(|_| "could not read SQLite column default".to_string())?;
         if pk > 0 {
             primary.insert(pk, column_name.clone());
         }
@@ -305,6 +314,7 @@ async fn inspect_table(
             nullable: not_null == 0 && pk == 0,
             ordinal: u32::try_from(ordinal)
                 .map_err(|_| "SQLite column ordinal is out of range".to_string())?,
+            default,
         });
     }
     columns.sort_by_key(|column| column.ordinal);

@@ -125,9 +125,31 @@ impl<'ctx> Codegen<'ctx> {
             })
             .map(|pair| pair[1].span.clone())
             .ok_or("internal: SELECT * token is missing after successful validation")?;
+        let model = match result_type {
+            Type::Named(type_name) => self
+                .db_models
+                .get(type_name)
+                .filter(|model| model.table == query.table && query.joins.is_empty()),
+            _ => None,
+        };
         let projection = fields
             .iter()
-            .map(|field| format!("\"{}\"", field.name.replace('"', "\"\"")))
+            .map(|field| {
+                let column = model
+                    .and_then(|model| {
+                        model
+                            .fields
+                            .iter()
+                            .find(|mapped| mapped.field == field.name)
+                    })
+                    .map_or(field.name.as_str(), |mapped| mapped.column.as_str());
+                let quoted_column = format!("\"{}\"", column.replace('"', "\"\""));
+                if column == field.name {
+                    quoted_column
+                } else {
+                    format!("{quoted_column} AS \"{}\"", field.name.replace('"', "\"\""))
+                }
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let rewritten = format!("{}{}{}", &sql[..star.start], projection, &sql[star.end..]);
@@ -655,6 +677,29 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if callee == tyrus_core::db::FIND_MANY_TARGET {
+            if args.len() != 1 || type_args.len() != 1 {
+                return Err(
+                    "internal: checked `db.findMany` call has invalid arguments".to_string()
+                );
+            }
+            let Type::Named(type_name) = &type_args[0] else {
+                return Err(
+                    "internal: checked `db.findMany` type is not a model interface".to_string(),
+                );
+            };
+            let model = self
+                .db_models
+                .get(type_name)
+                .ok_or("internal: checked `db.findMany` model metadata is unavailable")?;
+            let query = tyrus_core::db::find_many_query(model, &args[0])
+                .map_err(|_| "internal: checked `db.findMany` filter is invalid")?;
+            let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+            let parameters = Expr::synthetic(ExprKind::ArrayLit(query.parameters));
+            return self
+                .emit_db_get_many(type_args, &[sql, parameters])
+                .map(Some);
+        }
         if callee == tyrus_core::db::QUERY_TARGET
             && matches!(args.first().map(Expr::kind), Some(ExprKind::StrLit(sql)) if tyrus_core::db::tokenize_sql(sql).ok().and_then(|tokens| tokens.first().map(|token| token.text.eq_ignore_ascii_case("SELECT"))).unwrap_or(false))
         {

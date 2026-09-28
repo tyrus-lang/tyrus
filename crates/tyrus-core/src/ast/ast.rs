@@ -162,6 +162,24 @@ pub struct ValidatorDecorator {
     pub span: Span,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct DbModelMetadata {
+    pub table: String,
+    pub span: Span,
+    pub fields: Vec<DbModelFieldMetadata>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DbModelFieldMetadata {
+    pub field: String,
+    pub column: String,
+    pub id: bool,
+    pub unique: bool,
+    pub has_default: bool,
+    pub foreign_key: Option<(String, String)>,
+    pub span: Span,
+}
+
 impl std::fmt::Display for Type {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -1258,6 +1276,7 @@ pub enum Item {
         type_params: Vec<TypeParam>,
         extends: Vec<Type>,
         fields: Vec<Field>,
+        db_model: Option<DbModelMetadata>,
         from_type_alias: bool,
         span: Span,
     },

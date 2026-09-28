@@ -68,9 +68,9 @@ Configure um caminho SQLite relativo ao projeto em `tyrus.json`. A configuraçã
 
 <!-- @include: ../../.fragments/tooling/cli/db-config.md -->
 
-Execute `tyrus db introspect` quando o schema do banco mudar para criar ou atualizar o snapshot versionado. Builds e o Language Server permanecem offline e não se conectam ao banco. Execute `tyrus db check` na CI ou antes de um build para detectar snapshot ausente ou desatualizado. O comando abre o banco em modo somente leitura e nunca aplica migrations nem grava alterações no schema.
+Execute `tyrus db introspect` quando o schema do banco mudar para criar ou atualizar o snapshot versionado, incluindo expressões default das colunas SQLite. Builds e o Language Server permanecem offline e não se conectam ao banco. Execute `tyrus db check` na CI ou antes de um build para detectar snapshot ausente ou desatualizado. O comando abre o banco em modo somente leitura e nunca aplica migrations nem grava alterações no schema.
 
-Use `tyrus db diff` para revisar as diferenças entre o banco atual e o snapshot local antes de alterar qualquer um deles. O comando lista mudanças na versão do schema SQLite, adições e remoções de tabelas e colunas, mudanças de tipo e nulabilidade e alterações em chaves primárias, constraints unique, foreign keys e índices. Ele é somente leitura; `tyrus db check` continua sendo o comando de CI que falha quando há diferenças.
+Use `tyrus db diff` para revisar as diferenças entre o banco atual e o snapshot local antes de alterar qualquer um deles. O comando lista mudanças na versão do schema SQLite, adições e remoções de tabelas e colunas, mudanças de tipo, nulabilidade e expressão default e alterações em chaves primárias, constraints unique, foreign keys e índices. Ele é somente leitura; `tyrus db check` continua sendo o comando de CI que falha quando há diferenças.
 
 Redirecione uma instrução para `tyrus db explain-sql` para inspecionar o SQL normalizado, os tipos de parâmetros inferidos e os campos de resultado sem abrir uma conexão com o banco. Para `SELECT`, cada campo de resultado inclui tipo e opcionalidade; mutações mostram `ExecResult`. Literais string e numéricos são ocultados no SQL exibido, e os valores vinculados nunca são exibidos.
 

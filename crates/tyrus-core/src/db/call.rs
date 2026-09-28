@@ -3,8 +3,8 @@ use std::ops::Range;
 
 use super::{
     parse_exec_sql, parse_select_sql, validate_exec_against_snapshot,
-    validate_select_against_snapshot, DbSchemaSnapshot, SqlExec, SqlParseError, SqlSelect,
-    ValidatedSqlSelect,
+    validate_select_against_snapshot, validate_select_against_snapshot_with_mappings,
+    DbSchemaSnapshot, SqlExec, SqlParseError, SqlSelect, ValidatedSqlSelect,
 };
 
 #[derive(Clone, Debug)]
@@ -104,6 +104,25 @@ impl CapturedSqlCall {
         self.reject_extra_parameters(query.parameter_count, parameter_types.len())?;
         validate_select_against_snapshot(snapshot, &query, result_fields, parameter_types)
             .map_err(|error| self.map_parse_error(error))
+    }
+
+    pub fn validate_select_at_source_with_mappings(
+        &self,
+        snapshot: &DbSchemaSnapshot,
+        result_fields: &[Field],
+        parameter_types: &[Type],
+        field_columns: &crate::collections::HashMap<String, String>,
+    ) -> Result<ValidatedSqlSelect, SqlCallCaptureError> {
+        let query = self.parse_select_at_source()?;
+        self.reject_extra_parameters(query.parameter_count, parameter_types.len())?;
+        validate_select_against_snapshot_with_mappings(
+            snapshot,
+            &query,
+            result_fields,
+            parameter_types,
+            field_columns,
+        )
+        .map_err(|error| self.map_parse_error(error))
     }
 
     pub fn validate_exec_at_source(
@@ -308,6 +327,7 @@ mod tests {
                     logical_type: "i64".to_string(),
                     nullable: false,
                     ordinal: 0,
+                    default: None,
                 }],
                 primary_key: vec!["id".to_string()],
                 unique: Vec::new(),
@@ -357,6 +377,7 @@ mod tests {
                     logical_type: "i64".to_string(),
                     nullable: false,
                     ordinal: 0,
+                    default: None,
                 }],
                 primary_key: vec!["id".to_string()],
                 unique: Vec::new(),
