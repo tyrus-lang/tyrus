@@ -614,7 +614,13 @@ mod tests {
 
     #[test]
     fn uptime_is_a_small_but_non_negative_number_of_milliseconds() {
-        assert!(tyrus_process_uptime() < 60_000);
+        // Counted from the start of the test binary, not of this test: a serial
+        // run under AddressSanitizer reached this test 264 s in, past the one
+        // minute bound this used to assert. A day still rejects the epoch or a
+        // wrong unit, which is what the bound is for.
+        let uptime = tyrus_process_uptime();
+        assert!(uptime < 86_400_000, "{uptime}");
+        assert_eq!(uptime % 1000, 0, "{uptime}");
     }
 
     #[test]
