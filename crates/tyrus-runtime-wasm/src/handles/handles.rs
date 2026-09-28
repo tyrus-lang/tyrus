@@ -47,6 +47,24 @@ pub struct TyrusChildProcess {
     _opaque: [u8; 0],
 }
 
+/// Option layouts of `tyrus:archive` and `tyrus:compress`: the sandbox stubs
+/// abort before reading one, so only the names the native signatures use.
+pub struct PackOptionsFfi {
+    _opaque: [u8; 0],
+}
+
+pub struct UnpackOptionsFfi {
+    _opaque: [u8; 0],
+}
+
+pub struct CompressOptionsFfi {
+    _opaque: [u8; 0],
+}
+
+pub struct DecompressOptionsFfi {
+    _opaque: [u8; 0],
+}
+
 #[repr(C)]
 pub struct TyrusStreamPair {
     pub readable: *const TyrusReadableStream,

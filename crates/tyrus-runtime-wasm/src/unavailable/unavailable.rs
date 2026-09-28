@@ -651,7 +651,7 @@ pub unsafe extern "C" fn tyrus_net_ping(
 pub unsafe extern "C" fn tyrus_archive_pack(
     _source: TyrusString,
     _destination: TyrusString,
-    _options: *const c_void,
+    _options: *const PackOptionsFfi,
 ) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -665,7 +665,7 @@ pub unsafe extern "C" fn tyrus_archive_pack(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_archive_list(
     _archive: TyrusString,
-    _options: *const c_void,
+    _options: *const UnpackOptionsFfi,
 ) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -680,7 +680,7 @@ pub unsafe extern "C" fn tyrus_archive_list(
 pub unsafe extern "C" fn tyrus_archive_unpack(
     _archive: TyrusString,
     _destination: TyrusString,
-    _options: *const c_void,
+    _options: *const UnpackOptionsFfi,
 ) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -696,7 +696,7 @@ pub unsafe extern "C" fn tyrus_compress_compress(
     _data: *const u8,
     _length: usize,
     _format: i32,
-    _options: *const c_void,
+    _options: *const CompressOptionsFfi,
 ) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -711,7 +711,7 @@ pub unsafe extern "C" fn tyrus_compress_compress(
 pub unsafe extern "C" fn tyrus_compress_decompress(
     _data: *const u8,
     _length: usize,
-    _options: *const c_void,
+    _options: *const DecompressOptionsFfi,
 ) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -725,8 +725,8 @@ pub unsafe extern "C" fn tyrus_compress_decompress(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_compress_compression_stream(
     _format: i32,
-    _options: *const c_void,
-) -> *const c_void {
+    _options: *const CompressOptionsFfi,
+) -> *const TyrusTransformStream {
     // SAFETY: the message is a static C string literal.
     unsafe {
         tyrus_panic(
@@ -738,8 +738,8 @@ pub unsafe extern "C" fn tyrus_compress_compression_stream(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_compress_decompression_stream(
-    _options: *const c_void,
-) -> *const c_void {
+    _options: *const DecompressOptionsFfi,
+) -> *const TyrusTransformStream {
     // SAFETY: the message is a static C string literal.
     unsafe {
         tyrus_panic(
@@ -753,8 +753,8 @@ pub unsafe extern "C" fn tyrus_compress_decompression_stream(
 pub unsafe extern "C" fn tyrus_archive_pack_stream(
     _source: TyrusString,
     _format: i32,
-    _options: *const c_void,
-) -> *const c_void {
+    _options: *const PackOptionsFfi,
+) -> *const TyrusReadableStream {
     // SAFETY: the message is a static C string literal.
     unsafe {
         tyrus_panic(
@@ -766,9 +766,9 @@ pub unsafe extern "C" fn tyrus_archive_pack_stream(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_archive_unpack_stream(
-    _archive: *const c_void,
+    _archive: *const TyrusReadableStream,
     _destination: TyrusString,
-    _options: *const c_void,
+    _options: *const UnpackOptionsFfi,
 ) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
