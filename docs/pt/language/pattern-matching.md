@@ -11,6 +11,12 @@ Arms usam diretamente `pattern => body`. Para uma única expressão retornada, u
 
 <!-- @include: ../../.fragments/language/pattern-matching/pattern-matching.md -->
 
+::: warning Um arm compacto é um `return`
+`pattern => expression;` retorna `expression` da função que o contém, exatamente como `return expression;`. Por isso, dentro de um laço, ele sai da função inteira, não só do laço, e nada depois do `match` executa. O programa abaixo imprime apenas `one`. Para executar o arm e continuar, use um arm com bloco, `1 => { print("one"); }`.
+
+<!-- @include: ../../.fragments/language/pattern-matching/compact-arm-returns.md -->
+:::
+
 ## Match em Unions
 
 <!-- @include: ../../.fragments/language/pattern-matching/match-over-unions.md -->

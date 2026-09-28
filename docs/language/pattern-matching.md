@@ -11,6 +11,12 @@ Arms use `pattern => body` directly. For a single returned expression, use the c
 
 <!-- @include: ../.fragments/language/pattern-matching/pattern-matching.md -->
 
+::: warning A compact arm is a `return`
+`pattern => expression;` returns `expression` from the enclosing function, exactly like `return expression;`. Inside a loop it therefore leaves the whole function, not just the loop, and nothing after the `match` runs. The program below prints only `one`. To run the arm and continue, use a block arm, `1 => { print("one"); }`.
+
+<!-- @include: ../.fragments/language/pattern-matching/compact-arm-returns.md -->
+:::
+
 ## Match over Unions
 
 <!-- @include: ../.fragments/language/pattern-matching/match-over-unions.md -->
