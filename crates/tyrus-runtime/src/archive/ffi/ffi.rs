@@ -437,6 +437,78 @@ pub unsafe extern "C" fn tyrus_archive_unpack(
     )
 }
 
+/// `ArchiveFormat` ordinals, part of the ABI.
+fn archive_kind(ordinal: i32) -> Option<super::ArchiveKind> {
+    match ordinal {
+        0 => Some(super::ArchiveKind::Zip),
+        1 => Some(super::ArchiveKind::Tar),
+        2 => Some(super::ArchiveKind::TarGz),
+        _ => None,
+    }
+}
+
+/// An owned `ReadableStream<u8[]>` the archive is written into while the
+/// program reads it. A failure, from a missing source to a full timeout,
+/// fails the stream with the archive error instead of ending it.
+///
+/// # Safety
+///
+/// `options` must be null or point to a `PackOptions` value.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_archive_pack_stream(
+    source: TyrusString,
+    format: i32,
+    options: *const PackOptionsFfi,
+) -> *const crate::stream::TyrusReadableStream {
+    let (readable, producer) = crate::stream::byte_readable_stream(super::streaming::CHUNK_BYTES);
+    let source = owned_text(&source);
+    let options = read_pack_options(options);
+    let (Some(source), Some(kind)) = (source, archive_kind(format)) else {
+        producer.fail_with(crate::stream::StreamError {
+            code: ERR_INVALID_OPTION,
+            message: super::message_for(ERR_INVALID_OPTION),
+        });
+        return readable;
+    };
+    let handle = executor().handle().clone();
+    executor().spawn_blocking(move || {
+        super::streaming::pack_to_stream(kind, &source, &options, producer, handle);
+    });
+    readable
+}
+
+/// Extracts the TAR or TAR.GZ `source` carries. The stream is borrowed: the
+/// call takes its own reference and the program keeps its handle.
+///
+/// # Safety
+///
+/// `source` must be a live `ReadableStream` handle, and `options` null or a
+/// pointer to an `UnpackOptions` value.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_archive_unpack_stream(
+    source: *const crate::stream::TyrusReadableStream,
+    destination: TyrusString,
+    options: *const UnpackOptionsFfi,
+) -> *mut TyrusPromise {
+    let stream = (!source.is_null()).then(|| {
+        crate::stream::take_owned_readable_stream(crate::stream::tyrus_readable_stream_retain(
+            source,
+        ))
+    });
+    let destination = owned_text(&destination);
+    let options = read_unpack_options(options);
+    let handle = executor().handle().clone();
+    settle_in_background(
+        move || match (stream, destination) {
+            (Some(stream), Some(destination)) => {
+                super::streaming::unpack_from_stream(stream, &destination, &options, handle)
+            }
+            _ => Err(ArchiveFailure::new(ERR_INVALID_OPTION)),
+        },
+        |promise, outcome| fulfill_summary(promise, outcome),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

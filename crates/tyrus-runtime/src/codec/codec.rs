@@ -7,10 +7,19 @@
 mod brotli_codec;
 #[path = "deflate/deflate.rs"]
 mod deflate;
+#[path = "io_adapters/io_adapters.rs"]
+mod io_adapters;
 #[path = "stream_codec/stream_codec.rs"]
 mod stream_codec;
 
+pub(crate) use io_adapters::{DecoderReader, EncoderWriter};
 pub(crate) use stream_codec::{Decoder, Encoder};
+
+/// No output or ratio limit, for a caller that enforces its own.
+pub(crate) const UNLIMITED: Limits = Limits {
+    max_output: u64::MAX,
+    max_ratio: u32::MAX,
+};
 
 #[cfg(test)]
 #[path = "tests/tests.rs"]

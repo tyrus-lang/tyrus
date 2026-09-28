@@ -1291,6 +1291,7 @@ impl<'ctx> Codegen<'ctx> {
                 callee.as_str(),
                 "__tyrus_fs_readFileStream"
                     | "__tyrus_fs_writeFileStream"
+                    | tyrus_core::archive::PACK_STREAM_TARGET
                     | tyrus_core::compress::COMPRESSION_STREAM_TARGET
                     | tyrus_core::compress::DECOMPRESSION_STREAM_TARGET
             ),

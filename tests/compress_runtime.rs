@@ -234,11 +234,12 @@ const main = async (): Promise<void> => {
 #[test]
 fn a_literal_level_outside_the_format_range_is_refused_at_the_level() {
     let project = CompressProject::new(
-        r#"import { CompressError, CompressFormat as Format, CompressOptions, compress } from "tyrus:compress";
+        r#"import { CompressError, CompressFormat as Format, CompressOptions, compress, compressionStream } from "tyrus:compress";
 
 const main = async (): Promise<void> => {
     const fine = await compress("x", Format.Brotli, { level: 11 });
     const refused = await compress("x", Format.Gzip, { level: 10 });
+    const stream = compressionStream(Format.Deflate, { level: 10 });
 };
 "#,
     );
@@ -249,7 +250,15 @@ const main = async (): Promise<void> => {
         .unwrap();
     let stderr = String::from_utf8_lossy(&check.stderr);
     assert!(!check.status.success(), "{stderr}");
-    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert_eq!(stderr.matches("error[").count(), 2, "{stderr}");
+    assert!(
+        stderr.contains("error[E3304]: compression level `10` is outside the range `0` to `9` of `Format.Deflate`"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(":6:63"),
+        "the stream level is anchored too: {stderr}"
+    );
     assert!(
         stderr.contains(
             "error[E3304]: compression level `10` is outside the range `0` to `9` of `Format.Gzip`"
@@ -266,4 +275,73 @@ const main = async (): Promise<void> => {
         ),
         "{stderr}"
     );
+}
+
+#[test]
+fn files_compress_and_decompress_through_streams() {
+    let project = CompressProject::new(
+        r#"import { CompressError, CompressFormat, CompressOptions, DecompressOptions, compressionStream, decompressionStream } from "tyrus:compress";
+import { readFileStream, writeFileStream } from "tyrus:fs";
+import { ReadableStream, StreamError, TransformStream, WritableStream } from "tyrus:stream";
+
+const pipeThrough = async (source: string, destination: string, transform: TransformStream<u8[], u8[]>): Promise<void> => {
+    try {
+        const input: ReadableStream<u8[]> = readFileStream(source);
+        const output: WritableStream<u8[]> = writeFileStream(destination);
+        const feeding = input.pipeTo(transform.writable);
+        const draining = transform.readable.pipeTo(output);
+        await feeding;
+        await draining;
+        print("done", destination);
+    } catch (error: Error) {
+        print("failed", destination, error.message);
+    }
+};
+
+const readFirst = async (transform: TransformStream<u8[], u8[]>): Promise<void> => {
+    try {
+        const chunk: u8[]? = await transform.readable.read();
+        print((chunk ?? []).length);
+    } catch (error: CompressError) {
+        print(error.code);
+    }
+};
+
+const main = async (): Promise<void> => {
+    await pipeThrough("./input.txt", "./input.txt.gz", compressionStream(CompressFormat.Gzip, { level: 9 }));
+    await pipeThrough("./input.txt.gz", "./restored.txt", decompressionStream());
+    const brotli: DecompressOptions = { format: CompressFormat.Brotli };
+    await pipeThrough("./input.txt", "./input.txt.br", compressionStream(CompressFormat.Brotli));
+    await pipeThrough("./input.txt.br", "./restored-br.txt", decompressionStream(brotli));
+    await pipeThrough("./input.txt", "./refused.txt", decompressionStream());
+    const level: i32 = 12;
+    await readFirst(compressionStream(CompressFormat.Brotli, { level: level }));
+};
+"#,
+    );
+    let input: String = (0..50_000)
+        .map(|index| format!("streamed line {index}\n"))
+        .collect();
+    fs::write(project.root.join("input.txt"), &input).unwrap();
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout,
+        "done ./input.txt.gz\n\
+         done ./restored.txt\n\
+         done ./input.txt.br\n\
+         done ./restored-br.txt\n\
+         failed ./refused.txt the format cannot be detected from the data; pass `format` in the options\n\
+         ERR_COMPRESS_INVALID_LEVEL\n"
+    );
+    for restored in ["restored.txt", "restored-br.txt"] {
+        assert_eq!(
+            fs::read_to_string(project.root.join(restored)).unwrap(),
+            input,
+            "{restored}"
+        );
+    }
+    let gzip = fs::read(project.root.join("input.txt.gz")).unwrap();
+    assert_eq!(&gzip[..2], &[0x1f, 0x8b]);
 }

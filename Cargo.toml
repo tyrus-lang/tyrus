@@ -162,6 +162,8 @@ zeroize.workspace = true
 
 [dev-dependencies]
 rexpect = "0.7"
+# `tests/http_fetch_decompression.rs` serves bodies it compressed itself.
+flate2.workspace = true
 # The HTTPS tests need a client that speaks TLS. The synchronous `rustls`
 # connection is what the rest of those tests already look like: a `TcpStream`
 # and a couple of writes.

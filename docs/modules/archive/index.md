@@ -5,13 +5,13 @@ description: Create, inspect, and safely extract ZIP, TAR, and TAR.GZ archives.
 
 # tyrus:archive
 
-`tyrus:archive` creates, inspects, and extracts ZIP, TAR, and TAR.GZ archives from paths on disk. Every operation is asynchronous, streams data through bounded buffers, and never loads a whole file into memory.
+`tyrus:archive` creates, inspects, and extracts ZIP, TAR, and TAR.GZ archives from paths on disk. Every operation is asynchronous, streams data through bounded buffers, and never loads a whole file into memory; `packStream` and `unpackStream` do the same with a byte stream in place of the archive file.
 
 Extraction is safe by default: an entry can never be written outside the destination directory, links and special files are refused, limits on entry count, extracted size, and compression ratio stop decompression bombs, and every operation gives up after a time limit.
 
 ## Imports
 
-<SignatureBlock>import { ArchiveEntry, ArchiveEntryKind, ArchiveError, ArchiveSummary, PackOptions, UnpackOptions, list, pack, unpack } from "tyrus:archive";</SignatureBlock>
+<SignatureBlock>import { ArchiveEntry, ArchiveEntryKind, ArchiveError, ArchiveFormat, ArchiveSummary, PackOptions, UnpackOptions, list, pack, packStream, unpack, unpackStream } from "tyrus:archive";</SignatureBlock>
 
 ## Functions
 
@@ -20,6 +20,8 @@ Extraction is safe by default: an entry can never be written outside the destina
 | [`pack`](./pack.md) | `(source: string, destination: string, options?: PackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>` | Creates an archive from a file or directory. |
 | [`list`](./list.md) | `(archive: string, options?: UnpackOptions) => Promise<Result<ArchiveEntry[], ArchiveError>>` | Reads the entries of an archive without extracting it. |
 | [`unpack`](./unpack.md) | `(archive: string, destination: string, options?: UnpackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>` | Extracts an archive into a directory. |
+| [`packStream`](./pack-stream.md) | `(source: string, format: ArchiveFormat, options?: PackOptions) => ReadableStream<u8[]>` | Writes the archive of a file or directory into a byte stream. |
+| [`unpackStream`](./unpack-stream.md) | `(archive: ReadableStream<u8[]>, destination: string, options?: UnpackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>` | Extracts a TAR or TAR.GZ archive from a byte stream. |
 
 ## Formats
 
@@ -59,6 +61,7 @@ Every function resolves with a `Result` and never rejects: success is `Ok` with 
 | `ERR_ARCHIVE_ALLOCATION_FAILED` | Memory could not be allocated for the result. |
 | `ERR_ARCHIVE_NO_SPACE` | The disk ran out of space, or a ZIP archive declares more content than the destination has free. |
 | `ERR_ARCHIVE_TIMEOUT` | The operation took longer than `timeoutMs`. |
+| `ERR_ARCHIVE_ZIP_NOT_STREAMABLE` | A ZIP archive was given to `unpackStream`, which cannot extract ZIP from a stream. |
 
 ## Example
 

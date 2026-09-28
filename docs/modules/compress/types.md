@@ -31,10 +31,10 @@ See the [formats](./index.md#formats) for levels and detection.
 | Field | Type | Default |
 |-------|------|---------|
 | `format` | `CompressFormat?` | detected from the data |
-| `maxOutputBytes` | `u64?` | `256 MiB` |
+| `maxOutputBytes` | `u64?` | `256 MiB` for `decompress`, `4 GiB` for `decompressionStream` |
 | `maxRatio` | `u32?` | `200` |
 
-See [`decompress`](./decompress.md#every-option) for what each option does.
+See [`decompress`](./decompress.md#every-option) and [`decompressionStream`](./decompression-stream.md#every-option) for what each option does.
 
 ## CompressError
 

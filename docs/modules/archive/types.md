@@ -6,7 +6,7 @@ description: Entry, summary, option, and error types exported by tyrus:archive.
 # tyrus:archive types
 
 ::: tip Types must be imported by name
-`ArchiveEntry`, `ArchiveEntryKind`, `ArchiveError`, `ArchiveSummary`, `PackOptions`, and `UnpackOptions` must be imported explicitly whenever their fields, members, or object literals are used.
+`ArchiveEntry`, `ArchiveEntryKind`, `ArchiveError`, `ArchiveFormat`, `ArchiveSummary`, `PackOptions`, and `UnpackOptions` must be imported explicitly whenever their fields, members, or object literals are used.
 :::
 
 ## ArchiveSummary
@@ -40,6 +40,16 @@ description: Entry, summary, option, and error types exported by tyrus:archive.
 | `Other` | A device, pipe, or other special entry. `unpack` refuses it. |
 
 <!-- @include: ../../.fragments/modules/archive/types/entry-kind.md -->
+
+## ArchiveFormat
+
+The format [`packStream`](./pack-stream.md) writes, since a stream has no extension to decide it.
+
+| Member | Format |
+|--------|--------|
+| `Zip` | ZIP, with data descriptors. |
+| `Tar` | TAR, uncompressed. |
+| `TarGz` | TAR compressed with Gzip. |
 
 ## PackOptions
 

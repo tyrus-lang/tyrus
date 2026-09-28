@@ -5,6 +5,7 @@ use super::{
     GuardedReader, PackOptions, Summary, ERR_DESTINATION_EXISTS, ERR_INVALID_COMPRESSION_LEVEL,
     ERR_INVALID_ENTRY_NAME, ERR_INVALID_OPTION, ERR_PATH_ESCAPE, ERR_UNSUPPORTED_ENTRY,
 };
+use crate::codec::{EncoderWriter, Format};
 use std::fs::{self, File, Metadata};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -296,8 +297,7 @@ fn write_archive(
             (summary, into_file(writer)?)
         }
         ArchiveKind::TarGz => {
-            let compression = flate2::Compression::new(settings.level);
-            let encoder = flate2::write::GzEncoder::new(writer, compression);
+            let encoder = gzip_writer(writer, settings.level)?;
             let (summary, encoder) = write_tar(encoder, settings, entries)?;
             let writer = encoder.finish().map_err(|error| io_failure(&error))?;
             (summary, into_file(writer)?)
@@ -308,6 +308,13 @@ fn write_archive(
 }
 
 type ArchiveWriter = BufWriter<DiskWriter<File>>;
+
+fn gzip_writer<W: Write>(writer: W, level: u32) -> ArchiveResult<EncoderWriter<W>> {
+    let level =
+        i32::try_from(level).map_err(|_| ArchiveFailure::new(ERR_INVALID_COMPRESSION_LEVEL))?;
+    EncoderWriter::new(writer, Format::Gzip, Some(level))
+        .map_err(|_| ArchiveFailure::new(ERR_INVALID_COMPRESSION_LEVEL))
+}
 
 fn into_file(writer: ArchiveWriter) -> ArchiveResult<File> {
     writer
@@ -339,8 +346,21 @@ fn write_zip(
     settings: &WriteSettings,
     entries: &[PackEntry],
 ) -> ArchiveResult<(Summary, File)> {
-    let (level, reproducible) = (settings.level, settings.reproducible);
     let mut zip = zip::ZipWriter::new(writer);
+    let summary = write_zip_entries(&mut zip, settings, entries, false)?;
+    let writer = zip
+        .finish()
+        .map_err(|error| zip_write_failure(&error, None))?;
+    Ok((summary, into_file(writer)?))
+}
+
+fn write_zip_entries<W: Write + std::io::Seek>(
+    zip: &mut zip::ZipWriter<W>,
+    settings: &WriteSettings,
+    entries: &[PackEntry],
+    streaming: bool,
+) -> ArchiveResult<Summary> {
+    let (level, reproducible) = (settings.level, settings.reproducible);
     let mut summary = Summary::default();
     for entry in entries {
         settings.deadline.check_at(&entry.name)?;
@@ -356,23 +376,69 @@ fn write_zip(
             .last_modified_time(zip_timestamp(entry.modified, reproducible))
             .large_file(entry.size >= u64::from(u32::MAX));
         let failed = |error| zip_write_failure(&error, Some(&entry.name));
-        if entry.is_dir {
+        if entry.is_dir && streaming {
+            // In stream mode `add_directory` sets the data-descriptor flag and
+            // writes no descriptor, which `unzip` rejects as overlapping
+            // entries; an empty entry named with a `/` is the same directory.
+            zip.start_file(format!("{}/", entry.name), options)
+                .map_err(failed)?;
+        } else if entry.is_dir {
             zip.add_directory(format!("{}/", entry.name), options)
                 .map_err(failed)?;
         } else {
             zip.start_file(entry.name.as_str(), options)
                 .map_err(failed)?;
             let mut source = open_source(entry, settings.deadline)?;
-            let copied = std::io::copy(&mut source, &mut zip)
+            let copied = std::io::copy(&mut source, zip)
                 .map_err(|error| io_failure_at(&error, &entry.name))?;
             summary.bytes += copied;
         }
         summary.entries += 1;
     }
-    let writer = zip
-        .finish()
-        .map_err(|error| zip_write_failure(&error, None))?;
-    Ok((summary, into_file(writer)?))
+    Ok(summary)
+}
+
+/// Writes the archive of `source` into `writer` as it walks the tree, with no
+/// destination file: the bytes go wherever `writer` takes them. ZIP is written
+/// with data descriptors, since a stream cannot go back to patch sizes in.
+pub(super) fn pack_into<W: Write>(
+    kind: ArchiveKind,
+    source: &str,
+    options: &PackOptions,
+    deadline: Deadline,
+    writer: W,
+) -> ArchiveResult<(Summary, W)> {
+    let level = validate_level(kind, options.level)?;
+    let prefix = validate_prefix(options.prefix.as_deref())?;
+    let walk = Walk {
+        prefix: prefix.as_deref(),
+        options,
+        skipped: &[],
+        deadline,
+    };
+    let entries = collect_entries(source, &walk)?;
+    let settings = WriteSettings {
+        level,
+        reproducible: options.reproducible,
+        deadline,
+    };
+    match kind {
+        ArchiveKind::Zip => {
+            let mut zip = zip::ZipWriter::new_stream(writer);
+            let summary = write_zip_entries(&mut zip, &settings, &entries, true)?;
+            let writer = zip
+                .finish()
+                .map_err(|error| zip_write_failure(&error, None))?;
+            Ok((summary, writer.into_inner()))
+        }
+        ArchiveKind::Tar => write_tar(writer, &settings, &entries),
+        ArchiveKind::TarGz => {
+            let encoder = gzip_writer(writer, settings.level)?;
+            let (summary, encoder) = write_tar(encoder, &settings, &entries)?;
+            let writer = encoder.finish().map_err(|error| io_failure(&error))?;
+            Ok((summary, writer))
+        }
+    }
 }
 
 /// ZIP stores local civil time with no zone and nothing before 1980. UTC is

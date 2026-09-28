@@ -1253,6 +1253,7 @@ pub fn fetch_options_fields() -> Vec<Field> {
         optional_field("timeout", Type::Str),
         optional_field("maxBodySize", Type::Str),
         optional_field("redirects", Type::I32),
+        optional_field("decompress", Type::Bool),
     ]
 }
 
@@ -1274,6 +1275,7 @@ pub fn fetch_options_abi_fields() -> Vec<Field> {
                 args: vec![Type::Array(Box::new(Type::U8))],
             },
         ),
+        field("decompress", Type::I64),
     ]
 }
 
@@ -1592,6 +1594,10 @@ pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
         (
             "ArchiveEntryKind".to_string(),
             crate::archive::archive_entry_kind_enum(),
+        ),
+        (
+            "ArchiveFormat".to_string(),
+            crate::archive::archive_format_enum(),
         ),
         (
             "CompressFormat".to_string(),

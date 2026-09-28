@@ -682,3 +682,41 @@ fn compress_calls_reach_code_generation() {
         );
     }
 }
+
+#[test]
+fn compression_streams_reach_code_generation() {
+    for (label, body) in [
+        ("compression", "const packer = compressionStream(Format.Gzip); await packer.writable.write([1, 2, 3]); await packer.writable.close(); const first: u8[]? = await packer.readable.read(); print((first ?? []).length);"),
+        ("compression-options", "const packer = compressionStream(Format.Brotli, { level: 9 }); await packer.close();"),
+        ("decompression", "const options: DecompressOptions = { format: Format.Brotli, maxOutputBytes: 1_000 }; const unpacker = decompressionStream(options); await unpacker.writable.close();"),
+        ("detected", "const unpacker = decompressionStream(); try { const first: u8[]? = await unpacker.readable.read(); print((first ?? []).length); } catch (error: CompressError) { print(error.code); }"),
+        ("piped", "const packer = compressionStream(Format.Deflate); const unpacker = decompressionStream(); await packer.writable.close(); await packer.readable.pipeTo(unpacker.writable);"),
+    ] {
+        let source = format!(
+            "import {{ CompressError, CompressFormat as Format, CompressOptions, DecompressOptions, compressionStream, decompressionStream }} from \"tyrus:compress\";\nimport {{ StreamError, TransformStream }} from \"tyrus:stream\";\nconst main = async (): Promise<void> => {{ {body} }};\n"
+        );
+        assert!(
+            check_implies_codegen(label, &source),
+            "`{label}` must reach code generation"
+        );
+    }
+}
+
+#[test]
+fn archive_streams_reach_code_generation() {
+    for (label, body) in [
+        ("pack-stream", "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.TarGz); await archive.close();"),
+        ("pack-stream-options", "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.Zip, { level: 9, reproducible: true }); const first: u8[]? = await archive.read(); print((first ?? []).length);"),
+        ("unpack-stream", "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.Tar); match (await unpackStream(archive, \"./out\")) { Ok(summary) => { print(summary.entries); } Err(error) => { print(error.code); } }"),
+        ("unpack-stream-try", "const archive: ReadableStream<u8[]> = packStream(\"./site\", Format.Tar); const summary = await unpackStream(archive, \"./out\", { maxEntries: 10 }) onfail { return; }; print(summary.bytes);"),
+        ("unpack-stream-temporary", "match (await unpackStream(packStream(\"./site\", Format.TarGz), \"./out\")) { Ok(summary) => { print(summary.entries); } Err(error) => { print(error.code); } }"),
+    ] {
+        let source = format!(
+            "import {{ ArchiveError, ArchiveFormat as Format, ArchiveSummary, PackOptions, UnpackOptions, packStream, unpackStream }} from \"tyrus:archive\";\nimport {{ ReadableStream, StreamError }} from \"tyrus:stream\";\nconst main = async (): Promise<void> => {{ {body} }};\n"
+        );
+        assert!(
+            check_implies_codegen(label, &source),
+            "`{label}` must reach code generation"
+        );
+    }
+}

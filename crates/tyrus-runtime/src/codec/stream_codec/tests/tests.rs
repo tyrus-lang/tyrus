@@ -45,7 +45,7 @@ fn decode_in_pieces(
 ) -> Result<Vec<u8>, CodecError> {
     let mut decoder = Decoder::new(format, limits);
     let mut output = Vec::new();
-    let mut drain = |decoder: &mut Decoder, output: &mut Vec<u8>| -> Result<(), CodecError> {
+    let drain = |decoder: &mut Decoder, output: &mut Vec<u8>| -> Result<(), CodecError> {
         while let Some(bytes) = decoder.pull()? {
             assert!(bytes.len() <= CHUNK, "a piece never exceeds one chunk");
             output.extend(bytes);

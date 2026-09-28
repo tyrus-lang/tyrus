@@ -50,6 +50,12 @@ impl TypeChecker {
             params: params.to_vec(),
             ret: Box::new(ret.clone()),
         };
+        if crate::archive::archive_target_type(crate::archive::PACK_STREAM_TARGET).as_ref()
+            == Some(&signature)
+        {
+            self.check_archive_pack_stream_literals(args);
+            return;
+        }
         if crate::archive::archive_target_type(crate::archive::PACK_TARGET).as_ref()
             != Some(&signature)
         {
@@ -74,6 +80,36 @@ impl TypeChecker {
             },
             _ => None,
         };
+        self.check_archive_level(args, extension, "write a `.tar.gz` or `.zip` destination");
+    }
+
+    /// `packStream` names its format with an `ArchiveFormat` member instead of
+    /// an extension; a literal member is checked the same way.
+    fn check_archive_pack_stream_literals(&mut self, args: &[Expr]) {
+        let Some(ExprKind::FieldAccess { object, field }) = args.get(1).map(Expr::kind) else {
+            return;
+        };
+        let ExprKind::Ident(enum_name) = object.kind() else {
+            return;
+        };
+        if self.enums.get(enum_name) != Some(&crate::archive::archive_format_enum()) {
+            return;
+        }
+        let extension = match field.as_str() {
+            "Tar" => ArchiveExtension::Tar,
+            "Zip" | "TarGz" => ArchiveExtension::Compressed,
+            _ => return,
+        };
+        let compressed = format!("use `{enum_name}.TarGz` or `{enum_name}.Zip`");
+        self.check_archive_level(args, Some(extension), &compressed);
+    }
+
+    fn check_archive_level(
+        &mut self,
+        args: &[Expr],
+        extension: Option<ArchiveExtension>,
+        compressed: &str,
+    ) {
         let Some(ExprKind::ObjectLit(fields)) = args.get(2).map(Expr::kind) else {
             return;
         };
@@ -88,10 +124,9 @@ impl TypeChecker {
                 "E3304",
                 "`level` has no effect on a `.tar` archive, which is never compressed".to_string(),
                 level.span,
-                vec![
-                    "remove `level`, or write a `.tar.gz` or `.zip` destination to compress the archive"
-                        .to_string(),
-                ],
+                vec![format!(
+                    "remove `level`, or {compressed} to compress the archive"
+                )],
             ),
             _ if !(0..=9).contains(&value) => self.error_at_with_help(
                 "E3304",

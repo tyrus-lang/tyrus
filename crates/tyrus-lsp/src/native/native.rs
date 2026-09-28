@@ -660,7 +660,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "HttpClientStreamResponse") => Some("type HttpClientStreamResponse"),
         ("tyrus:http", "HttpHeader") => Some("interface HttpHeader { name: string, value: string }"),
         ("tyrus:http", "FetchOptions") => Some(
-            "interface FetchOptions { headers?: HttpHeader[], body?: string, bodyStream?: ReadableStream<u8[]>, timeout?: string, maxBodySize?: string, redirects?: i32 }",
+            "interface FetchOptions { headers?: HttpHeader[], body?: string, bodyStream?: ReadableStream<u8[]>, timeout?: string, maxBodySize?: string, redirects?: i32, decompress?: boolean }",
         ),
         ("tyrus:http", "MultipartPart") => Some(
             "interface MultipartPart { name: string, fileName: string?, contentType: string?, bytes: u8[] }",
@@ -719,6 +719,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:archive", "unpack") => Some(
             "(archive: string, destination: string, options?: UnpackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>",
         ),
+        ("tyrus:archive", "packStream") => Some(
+            "(source: string, format: ArchiveFormat, options?: PackOptions) => ReadableStream<u8[]>",
+        ),
+        ("tyrus:archive", "unpackStream") => Some(
+            "(archive: ReadableStream<u8[]>, destination: string, options?: UnpackOptions) => Promise<Result<ArchiveSummary, ArchiveError>>",
+        ),
+        ("tyrus:archive", "ArchiveFormat") => Some("enum ArchiveFormat { Zip, Tar, TarGz }"),
         ("tyrus:archive", "ArchiveEntryKind") => {
             Some("enum ArchiveEntryKind { File, Directory, Symlink, HardLink, Other }")
         }
@@ -743,6 +750,12 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:compress", "decompress") => Some(
             "(data: u8[], options?: DecompressOptions) => Promise<Result<u8[], CompressError>>",
         ),
+        ("tyrus:compress", "compressionStream") => Some(
+            "(format: CompressFormat, options?: CompressOptions) => TransformStream<u8[], u8[]>",
+        ),
+        ("tyrus:compress", "decompressionStream") => {
+            Some("(options?: DecompressOptions) => TransformStream<u8[], u8[]>")
+        }
         ("tyrus:compress", "CompressFormat") => {
             Some("enum CompressFormat { Gzip, Deflate, DeflateRaw, Brotli }")
         }
@@ -1412,13 +1425,17 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:archive", "pack") => &["source", "destination", "options"][..],
         ("tyrus:archive", "list") => &["archive", "options"][..],
         ("tyrus:archive", "unpack") => &["archive", "destination", "options"][..],
+        ("tyrus:archive", "packStream") => &["source", "format", "options"][..],
+        ("tyrus:archive", "unpackStream") => &["archive", "destination", "options"][..],
         (
             "tyrus:archive",
-            "ArchiveEntryKind" | "ArchiveEntry" | "ArchiveSummary" | "ArchiveError" | "PackOptions"
-            | "UnpackOptions",
+            "ArchiveEntryKind" | "ArchiveFormat" | "ArchiveEntry" | "ArchiveSummary"
+            | "ArchiveError" | "PackOptions" | "UnpackOptions",
         ) => &[][..],
         ("tyrus:compress", "compress") => &["data", "format", "options"][..],
         ("tyrus:compress", "decompress") => &["data", "options"][..],
+        ("tyrus:compress", "compressionStream") => &["format", "options"][..],
+        ("tyrus:compress", "decompressionStream") => &["options"][..],
         (
             "tyrus:compress",
             "CompressFormat" | "CompressError" | "CompressOptions" | "DecompressOptions",
@@ -1748,6 +1765,15 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:archive", "unpack") => Some(format!(
             "const summary: ArchiveSummary = await {local}(\"./incoming/upload.zip\", \"./workspace\")?;"
         )),
+        ("tyrus:archive", "packStream") => Some(format!(
+            "await {local}(\"./site\", ArchiveFormat.TarGz).pipeTo(writeFileStream(\"./site.tgz\"));"
+        )),
+        ("tyrus:archive", "unpackStream") => Some(format!(
+            "const summary: ArchiveSummary = await {local}(readFileStream(\"./site.tgz\"), \"./site\")?;"
+        )),
+        ("tyrus:archive", "ArchiveFormat") => {
+            Some(format!("const format: {local} = {local}.TarGz;"))
+        }
         ("tyrus:archive", "ArchiveEntryKind") => {
             Some(format!("const kind: {local} = {local}.File;"))
         }
@@ -1771,6 +1797,12 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:compress", "decompress") => Some(format!(
             "const original: u8[] = await {local}(packed, {{ maxOutputBytes: 64_000_000 }})?;"
+        )),
+        ("tyrus:compress", "compressionStream") => Some(format!(
+            "await readFileStream(\"./app.log\").pipeTo({local}(CompressFormat.Gzip).writable);"
+        )),
+        ("tyrus:compress", "decompressionStream") => Some(format!(
+            "const unpacker: TransformStream<u8[], u8[]> = {local}({{ maxOutputBytes: 64_000_000 }});"
         )),
         ("tyrus:compress", "CompressFormat") => {
             Some(format!("const format: {local} = {local}.Brotli;"))
@@ -1918,6 +1950,13 @@ pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<S
         ),
         ("tyrus:archive", "ArchiveEntryKind") => Some(
             tyrus_core::archive::archive_entry_kind_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:archive", "ArchiveFormat") => Some(
+            tyrus_core::archive::archive_format_enum()
                 .members
                 .into_iter()
                 .map(|(member, _)| member)
@@ -2294,6 +2333,9 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:archive", "pack"),
         ("tyrus:archive", "list"),
         ("tyrus:archive", "unpack"),
+        ("tyrus:archive", "packStream"),
+        ("tyrus:archive", "unpackStream"),
+        ("tyrus:archive", "ArchiveFormat"),
         ("tyrus:archive", "ArchiveEntryKind"),
         ("tyrus:archive", "ArchiveEntry"),
         ("tyrus:archive", "ArchiveSummary"),
@@ -2302,6 +2344,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:archive", "UnpackOptions"),
         ("tyrus:compress", "compress"),
         ("tyrus:compress", "decompress"),
+        ("tyrus:compress", "compressionStream"),
+        ("tyrus:compress", "decompressionStream"),
         ("tyrus:compress", "CompressFormat"),
         ("tyrus:compress", "CompressError"),
         ("tyrus:compress", "CompressOptions"),
@@ -2576,7 +2620,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
     .map(|(module, name)| {
         let kind = match (module, name) {
             ("tyrus:http", "HttpStatus") => SymbolKind::Enum,
-            ("tyrus:archive", "ArchiveEntryKind") => SymbolKind::Enum,
+            ("tyrus:archive", "ArchiveEntryKind" | "ArchiveFormat") => SymbolKind::Enum,
             ("tyrus:compress", "CompressFormat") => SymbolKind::Enum,
             ("tyrus:compress", "CompressError" | "CompressOptions" | "DecompressOptions") => {
                 SymbolKind::Interface

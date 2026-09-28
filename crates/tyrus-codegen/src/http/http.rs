@@ -1351,6 +1351,21 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(value, body_stream, 6, "http.fetch.body_stream")
             .map_err(|error| error.to_string())?
             .into_struct_value();
+        // `-1` when omitted, so the runtime keeps its default of decoding.
+        let decompress = match fields.iter().find(|(field, _)| field == "decompress") {
+            Some((_, flag)) => {
+                let flag = self.emit_expr_as(flag, &Type::Bool)?.into_int_value();
+                self.builder
+                    .build_int_z_extend(flag, i64_type, "http.fetch.decompress")
+                    .map_err(|error| error.to_string())?
+            }
+            None => i64_type.const_all_ones(),
+        };
+        value = self
+            .builder
+            .build_insert_value(value, decompress, 7, "http.fetch.decompress")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
         let slot = self.entry_alloca(struct_type, "http.fetch.options")?;
         self.builder
             .build_store(slot, value)

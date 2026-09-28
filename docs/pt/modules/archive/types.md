@@ -6,7 +6,7 @@ description: Tipos de entrada, resumo, opções e erro exportados pelo tyrus:arc
 # Tipos do tyrus:archive
 
 ::: tip Tipos precisam ser importados pelo nome
-`ArchiveEntry`, `ArchiveEntryKind`, `ArchiveError`, `ArchiveSummary`, `PackOptions` e `UnpackOptions` precisam ser importados explicitamente sempre que seus campos, membros ou literais de objeto forem usados.
+`ArchiveEntry`, `ArchiveEntryKind`, `ArchiveError`, `ArchiveFormat`, `ArchiveSummary`, `PackOptions` e `UnpackOptions` precisam ser importados explicitamente sempre que seus campos, membros ou literais de objeto forem usados.
 :::
 
 ## ArchiveSummary
@@ -40,6 +40,16 @@ description: Tipos de entrada, resumo, opções e erro exportados pelo tyrus:arc
 | `Other` | Um dispositivo, pipe ou outra entrada especial. O `unpack` a recusa. |
 
 <!-- @include: ../../../.fragments/modules/archive/types/entry-kind.md -->
+
+## ArchiveFormat
+
+O formato que [`packStream`](./pack-stream.md) escreve, já que uma stream não tem extensão para decidi-lo.
+
+| Membro | Formato |
+|--------|--------|
+| `Zip` | ZIP, com data descriptors. |
+| `Tar` | TAR, sem compressão. |
+| `TarGz` | TAR comprimido com Gzip. |
 
 ## PackOptions
 

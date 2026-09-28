@@ -238,7 +238,10 @@ mod union_find;
 mod validation;
 
 pub use abi::*;
-pub use archive::{tyrus_archive_list, tyrus_archive_pack, tyrus_archive_unpack};
+pub use archive::{
+    tyrus_archive_list, tyrus_archive_pack, tyrus_archive_pack_stream, tyrus_archive_unpack,
+    tyrus_archive_unpack_stream,
+};
 pub use arrays::*;
 pub use avl_tree::*;
 pub use binary_heap::*;

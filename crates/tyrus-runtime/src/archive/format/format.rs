@@ -4,11 +4,11 @@ use super::{
 };
 use std::io::{Read, Seek, SeekFrom};
 
-const TAR_BLOCK: usize = 512;
+pub(super) const TAR_BLOCK: usize = 512;
 const TAR_MAGIC_OFFSET: usize = 257;
-const ZIP_LOCAL_HEADER: &[u8] = b"PK\x03\x04";
-const ZIP_EMPTY_ARCHIVE: &[u8] = b"PK\x05\x06";
-const GZIP_MAGIC: &[u8] = &[0x1f, 0x8b];
+pub(super) const ZIP_LOCAL_HEADER: &[u8] = b"PK\x03\x04";
+pub(super) const ZIP_EMPTY_ARCHIVE: &[u8] = b"PK\x05\x06";
+pub(super) const GZIP_MAGIC: &[u8] = &[0x1f, 0x8b];
 
 /// The archive format `pack` writes, decided by the destination's extension.
 /// The extension must be lowercase, so `backup.ZIP` is rejected like any
@@ -69,11 +69,11 @@ pub(crate) fn detect_kind<R: Read + Seek>(reader: &mut R) -> ArchiveResult<Archi
 
 /// A ustar or GNU tar header. Pre-POSIX v7 archives carry no magic and are
 /// rejected, which the plan accepts: nothing current produces them.
-fn is_tar_header(block: &[u8]) -> bool {
+pub(super) fn is_tar_header(block: &[u8]) -> bool {
     block.len() == TAR_BLOCK && &block[TAR_MAGIC_OFFSET..TAR_MAGIC_OFFSET + 5] == b"ustar"
 }
 
-fn read_up_to<R: Read>(reader: &mut R, buffer: &mut [u8]) -> ArchiveResult<usize> {
+pub(super) fn read_up_to<R: Read>(reader: &mut R, buffer: &mut [u8]) -> ArchiveResult<usize> {
     let mut filled = 0;
     while filled < buffer.len() {
         match reader.read(&mut buffer[filled..]) {

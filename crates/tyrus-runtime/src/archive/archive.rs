@@ -6,6 +6,8 @@ mod ffi;
 mod format;
 #[path = "pack/pack.rs"]
 mod pack;
+#[path = "streaming/streaming.rs"]
+mod streaming;
 #[path = "tar_reader/tar_reader.rs"]
 mod tar_reader;
 #[path = "unpack/unpack.rs"]
@@ -149,6 +151,7 @@ pub(crate) const ERR_RATIO_LIMIT: &str = "ERR_ARCHIVE_RATIO_LIMIT";
 pub(crate) const ERR_ALLOCATION_FAILED: &str = "ERR_ARCHIVE_ALLOCATION_FAILED";
 pub(crate) const ERR_NO_SPACE: &str = "ERR_ARCHIVE_NO_SPACE";
 pub(crate) const ERR_TIMEOUT: &str = "ERR_ARCHIVE_TIMEOUT";
+pub(crate) const ERR_ZIP_NOT_STREAMABLE: &str = "ERR_ARCHIVE_ZIP_NOT_STREAMABLE";
 
 pub(crate) fn message_for(code: &str) -> &'static str {
     match code {
@@ -178,6 +181,9 @@ pub(crate) fn message_for(code: &str) -> &'static str {
         ERR_ALLOCATION_FAILED => "archive memory allocation failed",
         ERR_NO_SPACE => "there is not enough disk space to finish the archive operation",
         ERR_TIMEOUT => "the archive operation exceeded its time limit",
+        ERR_ZIP_NOT_STREAMABLE => {
+            "a ZIP archive cannot be extracted from a stream; write it to a file and use `unpack`"
+        }
         _ => "the archive operation failed",
     }
 }
@@ -225,6 +231,12 @@ impl Deadline {
 
     fn passed(self) -> bool {
         self.0.is_some_and(|instant| Instant::now() >= instant)
+    }
+
+    /// Time left before the deadline, `None` when it never expires.
+    pub(crate) fn remaining(self) -> Option<Duration> {
+        self.0
+            .map(|instant| instant.saturating_duration_since(Instant::now()))
     }
 
     pub(crate) fn check(self) -> ArchiveResult<()> {

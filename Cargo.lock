@@ -5008,6 +5008,7 @@ dependencies = [
  "crossterm",
  "directories",
  "figlet-rs",
+ "flate2",
  "inquire",
  "libc",
  "notify",

@@ -5,13 +5,13 @@ description: Comprime y descomprime bytes con Gzip, Deflate, Deflate crudo y Bro
 
 # tyrus:compress
 
-`tyrus:compress` comprime y descomprime buffers de bytes con Gzip, Deflate (zlib), Deflate crudo y Brotli. Toda operación es asíncrona y se ejecuta fuera de los hilos que ejecutan las funciones `async` del propio programa, así que un buffer grande nunca los bloquea.
+`tyrus:compress` comprime y descomprime buffers y streams de bytes con Gzip, Deflate (zlib), Deflate crudo y Brotli. Toda operación es asíncrona y se ejecuta fuera de los hilos que ejecutan las funciones `async` del propio programa, así que un buffer grande nunca los bloquea.
 
 La descompresión es segura por defecto: el tamaño de la salida y la razón de expansión se comprueban mientras se producen los datos, así que una entrada pequeña y maliciosa no puede llenar la memoria. Las opciones solo aumentan estos límites, nunca los desactivan.
 
 ## Imports
 
-<SignatureBlock>import { CompressError, CompressFormat, CompressOptions, DecompressOptions, compress, decompress } from "tyrus:compress";</SignatureBlock>
+<SignatureBlock>import { CompressError, CompressFormat, CompressOptions, DecompressOptions, compress, compressionStream, decompress, decompressionStream } from "tyrus:compress";</SignatureBlock>
 
 ## Funciones
 
@@ -19,6 +19,8 @@ La descompresión es segura por defecto: el tamaño de la salida y la razón de 
 |------|-----------|---------|
 | [`compress`](./compress.md) | `(data: u8[] \| string, format: CompressFormat, options?: CompressOptions) => Promise<Result<u8[], CompressError>>` | Comprime bytes o los bytes UTF-8 de una cadena. |
 | [`decompress`](./decompress.md) | `(data: u8[], options?: DecompressOptions) => Promise<Result<u8[], CompressError>>` | Descomprime bytes, detectando Gzip y Deflate por los datos. |
+| [`compressionStream`](./compression-stream.md) | `(format: CompressFormat, options?: CompressOptions) => TransformStream<u8[], u8[]>` | Comprime un stream de bytes de cualquier tamaño con memoria constante. |
+| [`decompressionStream`](./decompression-stream.md) | `(options?: DecompressOptions) => TransformStream<u8[], u8[]>` | Descomprime un stream de bytes de cualquier tamaño con memoria constante. |
 
 ## Formatos
 

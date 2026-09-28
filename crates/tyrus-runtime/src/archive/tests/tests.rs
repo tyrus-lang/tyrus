@@ -744,6 +744,7 @@ fn every_code_has_its_own_message() {
         ERR_ALLOCATION_FAILED,
         ERR_NO_SPACE,
         ERR_TIMEOUT,
+        ERR_ZIP_NOT_STREAMABLE,
     ] {
         assert_ne!(message_for(code), message_for("unknown"), "{code}");
     }
@@ -753,6 +754,25 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(bytes).unwrap();
     encoder.finish().unwrap()
+}
+
+#[test]
+fn tar_gz_reads_every_gzip_member_and_stops_at_the_end_of_the_archive() {
+    let scratch = Scratch::new();
+    let archive = tar_with(|builder| tar_file(builder, "notes.txt", b"members"));
+    let (first, second) = archive.split_at(700);
+    let members = [gzip(first), gzip(second)].concat();
+    let summary = unpack_bytes(&scratch, "members.tgz", &members, &unpack_defaults()).unwrap();
+    assert_eq!(summary.entries, 1);
+    assert_eq!(fs::read(scratch.path("out/notes.txt")).unwrap(), b"members");
+    fs::remove_dir_all(scratch.path("out")).unwrap();
+
+    // Reading stops at the end-of-archive marker, so bytes appended after the
+    // gzip stream are never read, as with GNU tar.
+    let mut trailing = gzip(&archive);
+    trailing.extend_from_slice(b"appended after the stream");
+    let summary = unpack_bytes(&scratch, "trailing.tgz", &trailing, &unpack_defaults()).unwrap();
+    assert_eq!(summary.entries, 1);
 }
 
 #[test]

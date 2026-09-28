@@ -274,3 +274,78 @@ const main = async (): Promise<void> => {
     );
     assert!(!project.root.join("zero.zip").exists());
 }
+
+#[test]
+fn archives_are_written_into_and_extracted_from_streams() {
+    let project = ArchiveProject::new(
+        r#"import { ArchiveError, ArchiveFormat, ArchiveSummary, PackOptions, UnpackOptions, packStream, unpackStream } from "tyrus:archive";
+import { FsError, readFileStream, writeFileStream } from "tyrus:fs";
+import { ReadableStream, StreamError, WritableStream } from "tyrus:stream";
+
+const save = async (format: ArchiveFormat, destination: string): Promise<void> => {
+    try {
+        const archive: ReadableStream<u8[]> = packStream("./site", format, { reproducible: true });
+        const sink: WritableStream<u8[]> = writeFileStream(destination);
+        await archive.pipeTo(sink);
+        print("packed", destination);
+    } catch (error: ArchiveError | FsError) {
+        print("failed", error.code);
+    }
+};
+
+const restore = async (source: string, destination: string): Promise<void> => {
+    try {
+        const input: ReadableStream<u8[]> = readFileStream(source);
+        match (await unpackStream(input, destination, { stripComponents: 0 })) {
+            Ok(summary) => { print("restored", summary.entries, summary.bytes); }
+            Err(error) => { print(error.code, error.entry ?? "none"); }
+        }
+    } catch (error: FsError) {
+        print(error.code);
+    }
+};
+
+const main = async (): Promise<void> => {
+    await save(ArchiveFormat.TarGz, "./site.tgz");
+    await save(ArchiveFormat.Tar, "./site.tar");
+    await save(ArchiveFormat.Zip, "./site.zip");
+    await restore("./site.tgz", "./out-tgz");
+    await restore("./site.tar", "./out-tar");
+    await restore("./site.zip", "./out-zip");
+    await restore("./evil.tar", "./out-evil");
+    await save(ArchiveFormat.TarGz, "./missing/site.tgz");
+    try {
+        const absent: ReadableStream<u8[]> = packStream("./absent", ArchiveFormat.Tar);
+        const sink: WritableStream<u8[]> = writeFileStream("./absent.tar");
+        await absent.pipeTo(sink);
+    } catch (error: ArchiveError | FsError) {
+        print("absent", error.code);
+    }
+};
+"#,
+    );
+    project.write("site/index.html", b"<h1>tyrus</h1>");
+    project.write("site/assets/app.js", b"console.log(1);");
+    project.write("evil.tar", &raw_tar("../escaped.txt", b"evil"));
+    let output = project.build_and_run();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "packed ./site.tgz\n\
+         packed ./site.tar\n\
+         packed ./site.zip\n\
+         restored 3 29\n\
+         restored 3 29\n\
+         ERR_ARCHIVE_ZIP_NOT_STREAMABLE none\n\
+         ERR_ARCHIVE_PATH_ESCAPE ../escaped.txt\n\
+         failed ERR_FS_WRITE_FAILED\n\
+         absent ERR_ARCHIVE_NOT_FOUND\n"
+    );
+    assert_eq!(
+        fs::read(project.root.join("out-tgz/assets/app.js")).unwrap(),
+        b"console.log(1);"
+    );
+    assert!(!project.root.join("escaped.txt").exists());
+    assert!(!project.root.join("out-evil").exists());
+    assert!(!project.root.join("out-zip").exists());
+}

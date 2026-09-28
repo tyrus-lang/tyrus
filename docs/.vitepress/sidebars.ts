@@ -641,6 +641,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'pack', link: withLocale('/modules/archive/pack') },
             { text: 'list', link: withLocale('/modules/archive/list') },
             { text: 'unpack', link: withLocale('/modules/archive/unpack') },
+            { text: 'packStream', link: withLocale('/modules/archive/pack-stream') },
+            { text: 'unpackStream', link: withLocale('/modules/archive/unpack-stream') },
             { text: 'Types', link: withLocale('/modules/archive/types') }
           ]
         },
@@ -651,6 +653,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.guideOverview, link: withLocale('/modules/compress/') },
             { text: 'compress', link: withLocale('/modules/compress/compress') },
             { text: 'decompress', link: withLocale('/modules/compress/decompress') },
+            { text: 'compressionStream', link: withLocale('/modules/compress/compression-stream') },
+            { text: 'decompressionStream', link: withLocale('/modules/compress/decompression-stream') },
             { text: 'Types', link: withLocale('/modules/compress/types') }
           ]
         },

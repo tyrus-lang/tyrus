@@ -9,7 +9,7 @@ use super::{
     ERR_INVALID_ENTRY_NAME, ERR_INVALID_OPTION, ERR_NO_SPACE, ERR_PATH_ESCAPE, ERR_RATIO_LIMIT,
     ERR_SIZE_LIMIT, ERR_UNSAFE_LINK, ERR_UNSUPPORTED_ENTRY,
 };
-use crate::codec::exceeds_ratio;
+use crate::codec::{exceeds_ratio, DecoderReader, Format};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use std::cell::Cell;
@@ -148,8 +148,11 @@ pub(super) fn list_until(
     }
 }
 
-fn gzip_reader(file: ArchiveReader) -> flate2::read::GzDecoder<BufReader<ArchiveReader>> {
-    flate2::read::GzDecoder::new(BufReader::with_capacity(READ_BUFFER, file))
+/// Every member of the gzip stream, as `gzip -d` reads them; bytes after the
+/// last member are refused. No limit here: the ratio is checked over the whole
+/// stream by the extractor.
+fn gzip_reader(file: ArchiveReader) -> DecoderReader<ArchiveReader> {
+    DecoderReader::new(file, Some(Format::Gzip), crate::codec::UNLIMITED)
 }
 
 fn list_tar<R: Read>(
@@ -209,6 +212,17 @@ pub(super) fn unpack_until(
         ArchiveKind::Tar => extract_tar(&mut extractor, file),
         ArchiveKind::TarGz => extract_tar(&mut extractor, gzip_reader(file)),
     };
+    finish_extraction(extractor, result, created_root, destination)
+}
+
+/// Keeps what a successful extraction wrote; after a failure, removes what
+/// this call created, including the destination directory itself.
+fn finish_extraction(
+    mut extractor: Extractor,
+    result: ArchiveResult<()>,
+    created_root: bool,
+    destination: &str,
+) -> ArchiveResult<Summary> {
     match result {
         Ok(()) => Ok(extractor.summary),
         Err(failure) => {
@@ -220,6 +234,45 @@ pub(super) fn unpack_until(
             Err(failure)
         }
     }
+}
+
+/// Extracts a TAR or TAR.GZ read from `reader`, which cannot seek: the
+/// content of a stream. `consumed` counts the compressed bytes read so far,
+/// for the ratio over the whole stream. ZIP needs its central directory, at
+/// the end, before any entry can be trusted, so it is refused here.
+pub(super) fn unpack_tar_from<R: Read>(
+    reader: R,
+    kind: ArchiveKind,
+    consumed: Rc<Cell<u64>>,
+    destination: &str,
+    options: &UnpackOptions,
+    deadline: Deadline,
+) -> ArchiveResult<Summary> {
+    let limits = limits(options)?;
+    if kind == ArchiveKind::Zip {
+        return Err(ArchiveFailure::new(super::ERR_ZIP_NOT_STREAMABLE));
+    }
+    let (root, created_root) = open_destination(destination)?;
+    let mut extractor = Extractor {
+        root,
+        overwrite: options.overwrite,
+        strip: options.strip_components,
+        limits,
+        deadline,
+        compressed_stream: (kind == ArchiveKind::TarGz).then_some(consumed),
+        seen: HashMap::new(),
+        created: Vec::new(),
+        summary: Summary::default(),
+        visited: 0,
+    };
+    let result = match kind {
+        ArchiveKind::TarGz => extract_tar(
+            &mut extractor,
+            DecoderReader::new(reader, Some(Format::Gzip), crate::codec::UNLIMITED),
+        ),
+        _ => extract_tar(&mut extractor, reader),
+    };
+    finish_extraction(extractor, result, created_root, destination)
 }
 
 fn open_destination(destination: &str) -> ArchiveResult<(Dir, bool)> {

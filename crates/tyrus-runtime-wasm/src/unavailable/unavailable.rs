@@ -750,6 +750,36 @@ pub unsafe extern "C" fn tyrus_compress_decompression_stream(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_archive_pack_stream(
+    _source: TyrusString,
+    _format: i32,
+    _options: *const c_void,
+) -> *const c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `packStream` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_archive_unpack_stream(
+    _archive: *const c_void,
+    _destination: TyrusString,
+    _options: *const c_void,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `unpackStream` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_net_resolve(
     _host: TyrusString,
     _timeout_ms: *const u64,

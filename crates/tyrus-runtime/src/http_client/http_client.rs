@@ -8,6 +8,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tyrus_string::TyrusString;
 
+#[path = "content_decoding/content_decoding.rs"]
+mod content_decoding;
+
 #[repr(C)]
 pub struct HttpHeader {
     pub name: TyrusString,
@@ -29,6 +32,8 @@ pub struct FetchOptions {
     pub max_body_bytes: i64,
     pub redirects: i64,
     pub body_stream: *const TyrusReadableStream,
+    /// `-1` when omitted, which means on; `0` off; `1` on.
+    pub decompress: i64,
 }
 
 enum RequestBody {
@@ -222,53 +227,11 @@ pub unsafe extern "C" fn tyrus_http_fetch(
         return promise;
     }
     let url = url.as_str().to_owned();
-    let (method, headers, body, timeout, max_body_bytes, redirects) = match options.as_ref() {
-        None => (
-            None,
-            Vec::new(),
-            None,
-            None,
-            DEFAULT_MAX_BODY_BYTES,
-            DEFAULT_REDIRECTS,
-        ),
-        Some(options) => {
-            let text = take_optional_string(options.body);
-            let stream = (!options.body_stream.is_null())
-                .then(|| take_owned_readable_stream(options.body_stream));
-            (
-                take_optional_string(options.method),
-                take_headers(options.headers),
-                stream
-                    .map(RequestBody::Stream)
-                    .or_else(|| text.map(RequestBody::Text)),
-                (options.timeout_millis >= 0)
-                    .then(|| Duration::from_millis(options.timeout_millis as u64)),
-                if options.max_body_bytes >= 0 {
-                    options.max_body_bytes as u64
-                } else {
-                    DEFAULT_MAX_BODY_BYTES
-                },
-                if options.redirects >= 0 {
-                    options.redirects
-                } else {
-                    DEFAULT_REDIRECTS
-                },
-            )
-        }
-    };
+    let request = read_options(options);
     crate::tyrus_promise_retain(promise);
     let held = PromiseReference(promise as usize);
     let running = crate::executor::executor().spawn(async move {
-        let outcome = perform(
-            url,
-            method,
-            headers,
-            body,
-            timeout,
-            max_body_bytes,
-            redirects,
-        )
-        .await;
+        let outcome = perform(url, request).await;
         let promise = held.0 as *mut TyrusPromise;
         match outcome {
             Ok(response) => fulfill(promise, response),
@@ -300,53 +263,11 @@ pub unsafe extern "C" fn tyrus_http_fetch_stream(
         return promise;
     }
     let url = url.as_str().to_owned();
-    let (method, headers, body, timeout, max_body_bytes, redirects) = match options.as_ref() {
-        None => (
-            None,
-            Vec::new(),
-            None,
-            None,
-            DEFAULT_MAX_BODY_BYTES,
-            DEFAULT_REDIRECTS,
-        ),
-        Some(options) => {
-            let text = take_optional_string(options.body);
-            let stream = (!options.body_stream.is_null())
-                .then(|| take_owned_readable_stream(options.body_stream));
-            (
-                take_optional_string(options.method),
-                take_headers(options.headers),
-                stream
-                    .map(RequestBody::Stream)
-                    .or_else(|| text.map(RequestBody::Text)),
-                (options.timeout_millis >= 0)
-                    .then(|| Duration::from_millis(options.timeout_millis as u64)),
-                if options.max_body_bytes >= 0 {
-                    options.max_body_bytes as u64
-                } else {
-                    DEFAULT_MAX_BODY_BYTES
-                },
-                if options.redirects >= 0 {
-                    options.redirects
-                } else {
-                    DEFAULT_REDIRECTS
-                },
-            )
-        }
-    };
+    let request = read_options(options);
     crate::tyrus_promise_retain(promise);
     let held = PromiseReference(promise as usize);
     let running = crate::executor::executor().spawn(async move {
-        let outcome = perform_stream(
-            url,
-            method,
-            headers,
-            body,
-            timeout,
-            max_body_bytes,
-            redirects,
-        )
-        .await;
+        let outcome = perform_stream(url, request).await;
         let promise = held.0 as *mut TyrusPromise;
         match outcome {
             Ok(response) => fulfill_stream(promise, response),
@@ -391,15 +312,77 @@ fn request_body(body: RequestBody) -> reqwest::Body {
     }
 }
 
-async fn perform(
-    url: String,
+/// Everything a request carries besides its URL, read once from the options.
+struct Request {
     method: Option<String>,
     headers: Vec<(String, String)>,
     body: Option<RequestBody>,
     timeout: Option<Duration>,
     max_body_bytes: u64,
     redirects: i64,
-) -> Result<HttpClientResponse, (&'static str, &'static str)> {
+    decompress: bool,
+}
+
+unsafe fn read_options(options: *const FetchOptions) -> Request {
+    let Some(options) = options.as_ref() else {
+        return Request {
+            method: None,
+            headers: Vec::new(),
+            body: None,
+            timeout: None,
+            max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+            redirects: DEFAULT_REDIRECTS,
+            decompress: true,
+        };
+    };
+    let text = take_optional_string(options.body);
+    let stream =
+        (!options.body_stream.is_null()).then(|| take_owned_readable_stream(options.body_stream));
+    Request {
+        method: take_optional_string(options.method),
+        headers: take_headers(options.headers),
+        body: stream
+            .map(RequestBody::Stream)
+            .or_else(|| text.map(RequestBody::Text)),
+        timeout: (options.timeout_millis >= 0)
+            .then(|| Duration::from_millis(options.timeout_millis as u64)),
+        max_body_bytes: if options.max_body_bytes >= 0 {
+            options.max_body_bytes as u64
+        } else {
+            DEFAULT_MAX_BODY_BYTES
+        },
+        redirects: if options.redirects >= 0 {
+            options.redirects
+        } else {
+            DEFAULT_REDIRECTS
+        },
+        decompress: options.decompress != 0,
+    }
+}
+
+/// Sends the request and returns the response head, with the coding the body
+/// must be decoded from when decompression is on.
+async fn send(
+    url: String,
+    request: Request,
+) -> Result<
+    (
+        reqwest::Response,
+        Vec<(String, String)>,
+        Option<content_decoding::Coding>,
+        u64,
+    ),
+    (&'static str, &'static str),
+> {
+    let Request {
+        method,
+        mut headers,
+        body,
+        timeout,
+        max_body_bytes,
+        redirects,
+        decompress,
+    } = request;
     let redirects = if matches!(body.as_ref(), Some(RequestBody::Stream(_))) {
         0
     } else {
@@ -410,6 +393,9 @@ async fn perform(
         Some(name) => reqwest::Method::from_bytes(name.as_bytes())
             .map_err(|_| ("ERR_HTTP_FETCH_METHOD", "the request method is not valid"))?,
     };
+    if decompress {
+        content_decoding::offer_codings(&mut headers);
+    }
     let client = client_for(redirects);
     let mut request = client.request(method, &url);
     for (name, value) in headers {
@@ -431,17 +417,6 @@ async fn perform(
         .execute(request)
         .await
         .map_err(|error| transport_failure(&error))?;
-    let status = response.status().as_u16();
-    let head = response
-        .headers()
-        .iter()
-        .filter_map(|(name, value)| {
-            value
-                .to_str()
-                .ok()
-                .map(|value| (name.as_str().to_owned(), value.to_owned()))
-        })
-        .collect::<Vec<_>>();
     if response
         .content_length()
         .is_some_and(|length| length > max_body_bytes)
@@ -451,82 +426,71 @@ async fn perform(
             "the response body is larger than the caller allows",
         ));
     }
+    let mut head = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_owned(), value.to_owned()))
+        })
+        .collect::<Vec<_>>();
+    let coding = if decompress {
+        content_decoding::response_coding(&head)
+    } else {
+        None
+    };
+    if coding.is_some() {
+        content_decoding::forget_encoded_length(&mut head);
+    }
+    Ok((response, head, coding, max_body_bytes))
+}
+
+async fn perform(
+    url: String,
+    request: Request,
+) -> Result<HttpClientResponse, (&'static str, &'static str)> {
+    let (response, headers, coding, max_body_bytes) = send(url, request).await?;
+    let status = response.status().as_u16();
     let body = read_bounded_body(response, max_body_bytes).await?;
+    let body = match coding {
+        Some(coding) => tokio::task::spawn_blocking(move || {
+            content_decoding::decode_body(&body, coding, max_body_bytes)
+        })
+        .await
+        .map_err(|_| content_decoding::DECODE_FAILED)??,
+        None => body,
+    };
     Ok(HttpClientResponse {
         status,
-        headers: head,
+        headers,
         body,
     })
 }
 
 async fn perform_stream(
     url: String,
-    method: Option<String>,
-    headers: Vec<(String, String)>,
-    body: Option<RequestBody>,
-    timeout: Option<Duration>,
-    max_body_bytes: u64,
-    redirects: i64,
+    request: Request,
 ) -> Result<HttpClientStreamResponse, (&'static str, &'static str)> {
-    let redirects = if matches!(body.as_ref(), Some(RequestBody::Stream(_))) {
-        0
-    } else {
-        redirects
-    };
-    let method = match method.as_deref() {
-        None => reqwest::Method::GET,
-        Some(name) => reqwest::Method::from_bytes(name.as_bytes())
-            .map_err(|_| ("ERR_HTTP_FETCH_METHOD", "the request method is not valid"))?,
-    };
-    let client = client_for(redirects);
-    let mut request = client.request(method, &url);
-    for (name, value) in headers {
-        request = request.header(name, value);
-    }
-    if let Some(body) = body {
-        request = request.body(request_body(body));
-    }
-    if let Some(timeout) = timeout {
-        request = request.timeout(timeout);
-    }
-    let request = request
-        .build()
-        .map_err(|_| ("ERR_HTTP_FETCH_URL", "the request URL is not valid"))?;
-    if !crate::fetch_policy::url_is_permitted(request.url()) {
-        return Err(crate::fetch_policy::BLOCKED);
-    }
-    let response = client
-        .execute(request)
-        .await
-        .map_err(|error| transport_failure(&error))?;
-    if response
-        .content_length()
-        .is_some_and(|length| length > max_body_bytes)
-    {
-        return Err((
-            "ERR_HTTP_FETCH_BODY_TOO_LARGE",
-            "the response body is larger than the caller allows",
-        ));
-    }
+    let (response, headers, coding, max_body_bytes) = send(url, request).await?;
     let status = response.status().as_u16();
-    let headers = response
-        .headers()
-        .iter()
-        .filter_map(|(name, value)| {
-            value
-                .to_str()
-                .ok()
-                .map(|value| (name.as_str().to_owned(), value.to_owned()))
-        })
-        .collect::<Vec<_>>();
     let (stream, producer) = byte_readable_stream(HTTP_STREAM_BUFFER_BYTES);
     let request = crate::executor::executor().spawn(async move {
         let mut response = response;
         let mut received = 0_u64;
+        let mut decoder =
+            coding.map(|coding| content_decoding::StreamDecoder::new(coding, max_body_bytes));
         loop {
             let chunk = match response.chunk().await {
                 Ok(Some(chunk)) => chunk,
                 Ok(None) => {
+                    if let Some(decoder) = decoder.as_mut() {
+                        if let Err(error) = decoder.finish(&producer).await {
+                            producer.fail_with(error);
+                            return;
+                        }
+                    }
                     producer.close();
                     return;
                 }
@@ -539,6 +503,15 @@ async fn perform_stream(
             if received > max_body_bytes {
                 producer.fail();
                 return;
+            }
+            if let Some(decoder) = decoder.as_mut() {
+                match decoder.push(&chunk, &producer).await {
+                    Ok(()) => continue,
+                    Err(error) => {
+                        producer.fail_with(error);
+                        return;
+                    }
+                }
             }
             for piece in chunk.chunks(HTTP_STREAM_BUFFER_BYTES) {
                 if producer.write(piece.to_vec()).await.is_err() {

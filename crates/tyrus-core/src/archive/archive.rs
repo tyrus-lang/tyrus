@@ -5,6 +5,31 @@ use crate::module_loader::ExportInfo;
 pub const PACK_TARGET: &str = "__tyrus_archive_pack";
 pub const LIST_TARGET: &str = "__tyrus_archive_list";
 pub const UNPACK_TARGET: &str = "__tyrus_archive_unpack";
+pub const PACK_STREAM_TARGET: &str = "__tyrus_archive_pack_stream";
+pub const UNPACK_STREAM_TARGET: &str = "__tyrus_archive_unpack_stream";
+
+/// Ordinals are part of the ABI: the runtime reads them as the format a
+/// stream is written in, since a stream has no extension to decide it.
+pub fn archive_format_enum() -> ResolvedEnum {
+    ResolvedEnum {
+        repr: Type::I32,
+        nominal: false,
+        members: vec![
+            ("Zip".to_string(), Expr::synthetic(ExprKind::IntLit(0))),
+            ("Tar".to_string(), Expr::synthetic(ExprKind::IntLit(1))),
+            ("TarGz".to_string(), Expr::synthetic(ExprKind::IntLit(2))),
+        ],
+        member_kinds: vec![EnumPayload::Unit; 3],
+        is_algebraic: false,
+    }
+}
+
+fn byte_stream() -> Type {
+    Type::Apply {
+        name: "ReadableStream".to_string(),
+        args: vec![Type::Array(Box::new(Type::U8))],
+    }
+}
 
 /// Ordinals are part of the ABI: the runtime writes them into `ArchiveEntry`.
 pub fn archive_entry_kind_enum() -> ResolvedEnum {
@@ -64,6 +89,18 @@ pub fn archive_target_type(target: &str) -> Option<Type> {
             params: vec![Type::Str, Type::Str, optional_named("UnpackOptions")],
             ret: Box::new(promise_of_result(Type::Named("ArchiveSummary".to_string()))),
         },
+        PACK_STREAM_TARGET => Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Named("ArchiveFormat".to_string()),
+                optional_named("PackOptions"),
+            ],
+            ret: Box::new(byte_stream()),
+        },
+        UNPACK_STREAM_TARGET => Type::Function {
+            params: vec![byte_stream(), Type::Str, optional_named("UnpackOptions")],
+            ret: Box::new(promise_of_result(Type::Named("ArchiveSummary".to_string()))),
+        },
         _ => return None,
     };
     Some(ty)
@@ -102,6 +139,26 @@ pub(crate) fn archive_builtins() -> HashMap<String, ExportInfo> {
         ("pack".to_string(), function_export(PACK_TARGET)),
         ("list".to_string(), function_export(LIST_TARGET)),
         ("unpack".to_string(), function_export(UNPACK_TARGET)),
+        (
+            "packStream".to_string(),
+            function_export(PACK_STREAM_TARGET),
+        ),
+        (
+            "unpackStream".to_string(),
+            function_export(UNPACK_STREAM_TARGET),
+        ),
+        (
+            "ArchiveFormat".to_string(),
+            ExportInfo {
+                target: "ArchiveFormat".to_string(),
+                ty: Type::Named("ArchiveFormat".to_string()),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: Some(archive_format_enum()),
+                throws: Vec::new(),
+            },
+        ),
         (
             "ArchiveEntryKind".to_string(),
             ExportInfo {
