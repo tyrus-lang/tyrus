@@ -724,6 +724,27 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         match transparent_codegen_type(&ty) {
+            // The receiver of a stream takes a reference of its own, so a
+            // stream built for the call, such as `readFileStream(...)` passed
+            // straight to an async function, is released here or never.
+            Type::Apply { name, args }
+                if matches!(
+                    (name.as_str(), args.len()),
+                    ("ReadableStream" | "WritableStream", 1)
+                        | ("DuplexStream" | "TransformStream", 2)
+                ) && self.owned_stream_capability_expression(expression) =>
+            {
+                let release = match name.as_str() {
+                    "ReadableStream" => "tyrus_readable_stream_free",
+                    "WritableStream" => "tyrus_writable_stream_free",
+                    "DuplexStream" => "tyrus_duplex_stream_free",
+                    _ => "tyrus_transform_stream_free",
+                };
+                let free = self.declare_libc_fn(release, &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
+            }
             Type::Apply { name, args }
                 if (name == "Promise" || name == "JoinHandle")
                     && args.len() == 1

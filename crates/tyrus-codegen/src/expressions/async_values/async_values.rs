@@ -1268,7 +1268,7 @@ impl<'ctx> Codegen<'ctx> {
         })())
     }
 
-    pub(super) fn owned_stream_capability_expression(&self, expression: &Expr) -> bool {
+    pub(crate) fn owned_stream_capability_expression(&self, expression: &Expr) -> bool {
         match expression.kind() {
             ExprKind::FieldAccess { object, field } => {
                 let Some(object_type) = self.expr_type_hint(object) else {

@@ -7417,6 +7417,10 @@ fn async_ref_counted_native_handle(ty: &Type) -> bool {
         transparent_codegen_type(ty),
         Type::Apply { name, args }
             if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2
+    ) || matches!(
+        transparent_codegen_type(ty),
+        Type::Apply { name, args }
+            if matches!(name.as_str(), "ReadableStream" | "WritableStream") && args.len() == 1
     ) || matches!(transparent_codegen_type(ty), Type::Named(name) if matches!(name.as_str(), "Semaphore" | "ChildProcess" | "WebSocket"))
 }
 

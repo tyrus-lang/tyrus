@@ -644,6 +644,10 @@ impl<'ctx> Codegen<'ctx> {
                     if matches!(name.as_str(), "DuplexStream" | "TransformStream") && args.len() == 2
             ) || matches!(
                 transparent_codegen_type(&parameter.ty),
+                Type::Apply { name, args }
+                    if matches!(name.as_str(), "ReadableStream" | "WritableStream") && args.len() == 1
+            ) || matches!(
+                transparent_codegen_type(&parameter.ty),
                 Type::Named(name) if matches!(name.as_str(), "Semaphore" | "SemaphorePermit" | "ChildProcess" | "WebSocket")
             ) || self.async_object_fields(&parameter.ty).is_some();
             if !generic_owned {
