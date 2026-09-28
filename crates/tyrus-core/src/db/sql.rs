@@ -340,12 +340,7 @@ impl SqlParser {
         }
         let mut predicates = Vec::new();
         if self.consume_keyword("WHERE") {
-            loop {
-                predicates.push(self.parse_predicate()?);
-                if !self.consume_keyword("AND") {
-                    break;
-                }
-            }
+            self.parse_predicate_or(&mut predicates)?;
         }
         let mut groups = Vec::new();
         if self.consume_keyword("GROUP") {
@@ -497,17 +492,23 @@ impl SqlParser {
     fn parse_predicate(&mut self) -> Result<SqlPredicate, SqlParseError> {
         let (column, column_span) =
             self.parse_column_reference("expected a column name in WHERE")?;
-        let operator = self.expect_kind(
-            SqlTokenKind::Operator,
-            "expected a comparison operator in WHERE",
-        )?;
+        let (operator, operator_span) = if self.consume_keyword("LIKE") {
+            let token = &self.tokens[self.cursor - 1];
+            ("LIKE".to_string(), token.span.clone())
+        } else {
+            let token = self.expect_kind(
+                SqlTokenKind::Operator,
+                "expected a comparison operator in WHERE",
+            )?;
+            (token.text, token.span)
+        };
         if !matches!(
-            operator.text.as_str(),
-            "=" | "!=" | "<>" | "<" | "<=" | ">" | ">="
+            operator.as_str(),
+            "=" | "!=" | "<>" | "<" | "<=" | ">" | ">=" | "LIKE"
         ) {
             return Err(sql_error(
                 "unsupported comparison operator in WHERE",
-                operator.span,
+                operator_span,
             ));
         }
         let (placeholder, placeholder_span) = if self
@@ -523,7 +524,7 @@ impl SqlParser {
             let value = self.peek().cloned().ok_or_else(|| {
                 sql_error(
                     "expected a WHERE value",
-                    operator.span.end..operator.span.end,
+                    operator_span.end..operator_span.end,
                 )
             })?;
             if !matches!(value.kind, SqlTokenKind::String | SqlTokenKind::Number) {
@@ -538,14 +539,52 @@ impl SqlParser {
         let end = self
             .tokens
             .get(self.cursor.saturating_sub(1))
-            .map_or(operator.span.end, |token| token.span.end);
+            .map_or(operator_span.end, |token| token.span.end);
         Ok(SqlPredicate {
             column,
-            operator: operator.text,
+            operator,
             placeholder,
             placeholder_span,
             span: column_span.start..end,
         })
+    }
+
+    fn parse_predicate_or(
+        &mut self,
+        predicates: &mut Vec<SqlPredicate>,
+    ) -> Result<(), SqlParseError> {
+        self.parse_predicate_and(predicates)?;
+        while self.consume_keyword("OR") {
+            self.parse_predicate_and(predicates)?;
+        }
+        Ok(())
+    }
+
+    fn parse_predicate_and(
+        &mut self,
+        predicates: &mut Vec<SqlPredicate>,
+    ) -> Result<(), SqlParseError> {
+        self.parse_predicate_primary(predicates)?;
+        while self.consume_keyword("AND") {
+            self.parse_predicate_primary(predicates)?;
+        }
+        Ok(())
+    }
+
+    fn parse_predicate_primary(
+        &mut self,
+        predicates: &mut Vec<SqlPredicate>,
+    ) -> Result<(), SqlParseError> {
+        if self.consume_kind(SqlTokenKind::LeftParen) {
+            self.parse_predicate_or(predicates)?;
+            self.expect_kind(
+                SqlTokenKind::RightParen,
+                "expected `)` after grouped WHERE conditions",
+            )?;
+        } else {
+            predicates.push(self.parse_predicate()?);
+        }
+        Ok(())
     }
 
     fn parse_table_alias(
@@ -1042,6 +1081,12 @@ pub fn validate_select_against_snapshot_with_mappings(
                     predicate.span.clone(),
                 )
             })?;
+            if predicate.operator == "LIKE" && expected != Type::Str {
+                return Err(sql_error(
+                    &format!("LIKE requires a string column, found `{}`", column.name),
+                    predicate.span.clone(),
+                ));
+            }
             if !types_compatible(&expected, actual) {
                 return Err(sql_error(
                     &format!(

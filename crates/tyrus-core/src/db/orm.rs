@@ -35,6 +35,25 @@ fn append_filter(
         return Err("database filters must be object literals".to_string());
     };
     for (name, value) in fields {
+        if name == "or" {
+            let ExprKind::ArrayLit(alternatives) = value.kind() else {
+                return Err("the `or` filter must be an array of filter objects".to_string());
+            };
+            if alternatives.is_empty() {
+                return Err("the `or` filter must contain at least one alternative".to_string());
+            }
+            let mut groups = Vec::with_capacity(alternatives.len());
+            for alternative in alternatives {
+                let mut predicates = Vec::new();
+                append_filter(model, alternative, &mut predicates, parameters)?;
+                if predicates.is_empty() {
+                    return Err("each `or` alternative must contain a filter".to_string());
+                }
+                groups.push(format!("({})", predicates.join(" AND ")));
+            }
+            output.push(format!("({})", groups.join(" OR ")));
+            continue;
+        }
         let metadata = model
             .fields
             .iter()
@@ -69,6 +88,28 @@ fn append_field_filter(
                         _ => unreachable!(),
                     };
                     output.push(format!("{quoted} {sql_operator} ?"));
+                    parameters.push(operand.clone());
+                }
+                "in" => {
+                    let ExprKind::ArrayLit(values) = operand.kind() else {
+                        return Err("the `in` filter operator requires an array".to_string());
+                    };
+                    if values.is_empty() {
+                        return Err(
+                            "the `in` filter operator requires at least one value".to_string()
+                        );
+                    }
+                    let alternatives = values
+                        .iter()
+                        .map(|value| {
+                            parameters.push(value.clone());
+                            format!("{quoted} = ?")
+                        })
+                        .collect::<Vec<_>>();
+                    output.push(format!("({})", alternatives.join(" OR ")));
+                }
+                "like" => {
+                    output.push(format!("{quoted} LIKE ?"));
                     parameters.push(operand.clone());
                 }
                 _ => return Err(format!("unsupported filter operator `{operator}`")),
