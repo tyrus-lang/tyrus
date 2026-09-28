@@ -25,7 +25,10 @@ const main = (): void => {
     }
 
     const stats = db.query<StatsRow>("""
-        SELECT SUM(id) AS sum, AVG(id) AS average, MIN(id) AS minimum, MAX(id) AS maximum
+        SELECT SUM(id) AS sum,
+               AVG(id) AS average,
+               MIN(id) AS minimum,
+               MAX(id) AS maximum
         FROM db_examples
     """, []);
     match (stats) {

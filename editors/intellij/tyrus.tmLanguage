@@ -60,6 +60,41 @@
     "strings": {
       "patterns": [
         {
+          "name": "string.quoted.triple.double.sql.tyr",
+          "begin": "(?<=\\bdb\\.query(?:\\s*<[^<>]*>)?\\s*\\(\\s*)\"\"\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
+          "end": "\"\"\"",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.tyr" } },
+          "patterns": [
+            { "name": "string.quoted.single.sql.tyr", "begin": "'", "end": "'" },
+            { "name": "string.quoted.identifier.sql.tyr", "begin": "\\\"", "end": "\\\"" },
+            { "name": "keyword.control.import.tyr", "match": "\\b(?:SELECT|DISTINCT|FROM|WHERE|AND|OR|NOT|IS|NULL|AS|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|ON|GROUP|BY|HAVING|ORDER|LIMIT|OFFSET|ASC|DESC|INSERT|INTO|VALUES|UPDATE|SET|DELETE|RETURNING|COUNT|SUM|AVG|MIN|MAX)\\b" }
+          ]
+        },
+        {
+          "name": "string.quoted.triple.double.tyr",
+          "begin": "\"\"\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
+          "end": "\"\"\"",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.tyr" } },
+          "patterns": [
+            { "name": "constant.character.escape.tyr", "match": "\\\\(?:[\\\\\"nrt0]|u\\{[0-9A-Fa-f]+\\})" }
+          ]
+        },
+        {
+          "name": "string.quoted.double.sql.tyr",
+          "begin": "(?<=\\bdb\\.query(?:\\s*<[^<>]*>)?\\s*\\(\\s*)\"",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
+          "end": "\"",
+          "endCaptures": { "0": { "name": "punctuation.definition.string.end.tyr" } },
+          "patterns": [
+            { "name": "string.quoted.single.sql.tyr", "begin": "'", "end": "'" },
+            { "name": "string.quoted.identifier.sql.tyr", "begin": "\\\"", "end": "\\\"" },
+            { "name": "keyword.control.import.tyr", "match": "\\b(?:SELECT|DISTINCT|FROM|WHERE|AND|OR|NOT|IS|NULL|AS|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|ON|GROUP|BY|HAVING|ORDER|LIMIT|OFFSET|ASC|DESC|INSERT|INTO|VALUES|UPDATE|SET|DELETE|RETURNING|COUNT|SUM|AVG|MIN|MAX)\\b" },
+            { "name": "constant.character.escape.tyr", "match": "\\\\(?:[\\\\\"nrt0]|u\\{[0-9A-Fa-f]+\\})" }
+          ]
+        },
+        {
           "name": "string.quoted.double.tyr",
           "begin": "\"",
           "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
