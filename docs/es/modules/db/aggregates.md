@@ -28,7 +28,7 @@ Puedes combinar varias agregaciones en un `SELECT`.
 
 ## GROUP BY
 
-Usa `GROUP BY` para combinar columnas normales y agregaciones. Toda columna normal seleccionada debe aparecer en la lista de agrupación, mediante su nombre, su nombre calificado o su alias explícito de `SELECT`. `SELECT *` no se admite con `GROUP BY`; enumera las columnas de resultado de forma explícita. `ORDER BY` puede referirse a una columna agrupada o a un alias de agregación. El resultado contiene una fila por grupo o un array vacío si no hay grupos coincidentes. `HAVING` está planificado, pero todavía no se admite.
+Usa `GROUP BY` para combinar columnas normales y agregaciones. Toda columna normal seleccionada debe aparecer en la lista de agrupación, mediante su nombre, su nombre calificado o su alias explícito de `SELECT`. `SELECT *` no se admite con `GROUP BY`; enumera las columnas de resultado de forma explícita. `HAVING` filtra grupos después de la agregación y puede referirse a columnas agrupadas o alias de agregación. Vincula los valores mediante parámetros `?`. `ORDER BY` puede referirse a una columna agrupada o a un alias de agregación. El resultado contiene una fila por grupo o un array vacío si no hay grupos coincidentes.
 
 Este ejemplo devuelve una fila por cada valor de `id`:
 

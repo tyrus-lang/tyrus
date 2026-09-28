@@ -28,7 +28,7 @@ You can combine multiple aggregates in one `SELECT`.
 
 ## GROUP BY
 
-Use `GROUP BY` to combine plain columns and aggregates. Every selected plain column must appear in the grouping list, either by its column name, qualified column name, or explicit `SELECT` alias. `SELECT *` is not accepted with `GROUP BY`; list result columns explicitly. `ORDER BY` may refer to a grouped column or an aggregate alias. The result contains one row per group, or an empty array if no groups match. `HAVING` is planned but not supported yet.
+Use `GROUP BY` to combine plain columns and aggregates. Every selected plain column must appear in the grouping list, either by its column name, qualified column name, or explicit `SELECT` alias. `SELECT *` is not accepted with `GROUP BY`; list result columns explicitly. `HAVING` filters groups after aggregation and may refer to grouped columns or aggregate aliases. Bind values through `?` parameters. `ORDER BY` may refer to a grouped column or an aggregate alias. The result contains one row per group, or an empty array if no groups match.
 
 This example returns one row per `id` value:
 

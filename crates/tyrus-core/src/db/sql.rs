@@ -69,12 +69,30 @@ impl SqlAggregate {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SqlLiteralType {
+    Integer,
+    Real,
+    String,
+}
+
+impl SqlLiteralType {
+    fn logical_type(self) -> Type {
+        match self {
+            Self::Integer => Type::I64,
+            Self::Real => Type::F64,
+            Self::String => Type::Str,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SqlPredicate {
     pub column: String,
     pub operator: String,
     pub placeholder: Option<usize>,
     pub placeholder_span: Option<Range<usize>>,
+    pub literal_type: Option<SqlLiteralType>,
     pub span: Range<usize>,
 }
 
@@ -102,6 +120,7 @@ pub struct SqlSelect {
     pub joins: Vec<SqlJoin>,
     pub predicates: Vec<SqlPredicate>,
     pub groups: Vec<SqlGroup>,
+    pub having: Vec<SqlPredicate>,
     pub order: Vec<SqlOrder>,
     pub limit_placeholder: Option<usize>,
     pub offset_placeholder: Option<usize>,
@@ -340,7 +359,7 @@ impl SqlParser {
         }
         let mut predicates = Vec::new();
         if self.consume_keyword("WHERE") {
-            self.parse_predicate_or(&mut predicates)?;
+            self.parse_predicate_or(&mut predicates, "WHERE")?;
         }
         let mut groups = Vec::new();
         if self.consume_keyword("GROUP") {
@@ -353,6 +372,10 @@ impl SqlParser {
                     break;
                 }
             }
+        }
+        let mut having = Vec::new();
+        if self.consume_keyword("HAVING") {
+            self.parse_predicate_or(&mut having, "HAVING")?;
         }
         let mut order = Vec::new();
         if self.consume_keyword("ORDER") {
@@ -402,6 +425,7 @@ impl SqlParser {
             joins,
             predicates,
             groups,
+            having,
             order,
             limit_placeholder,
             offset_placeholder,
@@ -489,16 +513,16 @@ impl SqlParser {
         Ok((false, projections))
     }
 
-    fn parse_predicate(&mut self) -> Result<SqlPredicate, SqlParseError> {
+    fn parse_predicate(&mut self, clause: &str) -> Result<SqlPredicate, SqlParseError> {
         let (column, column_span) =
-            self.parse_column_reference("expected a column name in WHERE")?;
+            self.parse_column_reference(&format!("expected a column name in {clause}"))?;
         let (operator, operator_span) = if self.consume_keyword("LIKE") {
             let token = &self.tokens[self.cursor - 1];
             ("LIKE".to_string(), token.span.clone())
         } else {
             let token = self.expect_kind(
                 SqlTokenKind::Operator,
-                "expected a comparison operator in WHERE",
+                &format!("expected a comparison operator in {clause}"),
             )?;
             (token.text, token.span)
         };
@@ -507,11 +531,11 @@ impl SqlParser {
             "=" | "!=" | "<>" | "<" | "<=" | ">" | ">=" | "LIKE"
         ) {
             return Err(sql_error(
-                "unsupported comparison operator in WHERE",
+                &format!("unsupported comparison operator in {clause}"),
                 operator_span,
             ));
         }
-        let (placeholder, placeholder_span) = if self
+        let (placeholder, placeholder_span, literal_type) = if self
             .peek()
             .is_some_and(|token| token.kind == SqlTokenKind::Placeholder)
         {
@@ -519,22 +543,34 @@ impl SqlParser {
             let index = self.parameter_count;
             self.parameter_count += 1;
             self.parameter_spans.push(token.span.clone());
-            (Some(index), Some(token.span))
+            (Some(index), Some(token.span), None)
         } else {
             let value = self.peek().cloned().ok_or_else(|| {
                 sql_error(
-                    "expected a WHERE value",
+                    &format!("expected a value in {clause}"),
                     operator_span.end..operator_span.end,
                 )
             })?;
             if !matches!(value.kind, SqlTokenKind::String | SqlTokenKind::Number) {
                 return Err(sql_error(
-                    "WHERE values must be literals or `?` parameters",
+                    &format!("{clause} values must be literals or `?` parameters"),
                     value.span,
                 ));
             }
             self.advance();
-            (None, None)
+            let literal_type = match value.kind {
+                SqlTokenKind::String => SqlLiteralType::String,
+                SqlTokenKind::Number
+                    if value.text.contains('.')
+                        || value.text.contains('e')
+                        || value.text.contains('E') =>
+                {
+                    SqlLiteralType::Real
+                }
+                SqlTokenKind::Number => SqlLiteralType::Integer,
+                _ => unreachable!("predicate literal kind was validated"),
+            };
+            (None, None, Some(literal_type))
         };
         let end = self
             .tokens
@@ -545,6 +581,7 @@ impl SqlParser {
             operator,
             placeholder,
             placeholder_span,
+            literal_type,
             span: column_span.start..end,
         })
     }
@@ -552,10 +589,11 @@ impl SqlParser {
     fn parse_predicate_or(
         &mut self,
         predicates: &mut Vec<SqlPredicate>,
+        clause: &str,
     ) -> Result<(), SqlParseError> {
-        self.parse_predicate_and(predicates)?;
+        self.parse_predicate_and(predicates, clause)?;
         while self.consume_keyword("OR") {
-            self.parse_predicate_and(predicates)?;
+            self.parse_predicate_and(predicates, clause)?;
         }
         Ok(())
     }
@@ -563,10 +601,11 @@ impl SqlParser {
     fn parse_predicate_and(
         &mut self,
         predicates: &mut Vec<SqlPredicate>,
+        clause: &str,
     ) -> Result<(), SqlParseError> {
-        self.parse_predicate_primary(predicates)?;
+        self.parse_predicate_primary(predicates, clause)?;
         while self.consume_keyword("AND") {
-            self.parse_predicate_primary(predicates)?;
+            self.parse_predicate_primary(predicates, clause)?;
         }
         Ok(())
     }
@@ -574,15 +613,16 @@ impl SqlParser {
     fn parse_predicate_primary(
         &mut self,
         predicates: &mut Vec<SqlPredicate>,
+        clause: &str,
     ) -> Result<(), SqlParseError> {
         if self.consume_kind(SqlTokenKind::LeftParen) {
-            self.parse_predicate_or(predicates)?;
+            self.parse_predicate_or(predicates, clause)?;
             self.expect_kind(
                 SqlTokenKind::RightParen,
-                "expected `)` after grouped WHERE conditions",
+                &format!("expected `)` after grouped {clause} conditions"),
             )?;
         } else {
-            predicates.push(self.parse_predicate()?);
+            predicates.push(self.parse_predicate(clause)?);
         }
         Ok(())
     }
@@ -1068,10 +1108,11 @@ pub fn validate_select_against_snapshot_with_mappings(
     for predicate in &query.predicates {
         let (_, column) =
             resolve_select_column(&tables, &predicate.column, predicate.span.clone())?;
-        if let Some(index) = predicate.placeholder {
-            let actual = parameter_types
-                .get(index)
-                .expect("parameter count was validated");
+        let actual = predicate
+            .placeholder
+            .map(|index| parameter_types[index].clone())
+            .or_else(|| predicate.literal_type.map(SqlLiteralType::logical_type));
+        if let Some(actual) = actual {
             let expected = logical_type(&column.logical_type).ok_or_else(|| {
                 sql_error(
                     &format!(
@@ -1087,13 +1128,110 @@ pub fn validate_select_against_snapshot_with_mappings(
                     predicate.span.clone(),
                 ));
             }
-            if !types_compatible(&expected, actual) {
+            if !types_compatible(&expected, &actual) {
+                let subject = predicate.placeholder.map_or_else(
+                    || format!("literal for `{}`", column.name),
+                    |index| format!("parameter {} for `{}`", index + 1, column.name),
+                );
+                return Err(sql_error(
+                    &format!("{subject} expects `{expected}`, found `{actual}`"),
+                    predicate
+                        .placeholder_span
+                        .clone()
+                        .unwrap_or_else(|| predicate.span.clone()),
+                ));
+            }
+        }
+    }
+    if !query.having.is_empty() && query.groups.is_empty() {
+        let has_aggregate = query
+            .projections
+            .iter()
+            .any(|projection| projection.aggregate.is_some());
+        if !has_aggregate {
+            return Err(sql_error(
+                "HAVING requires GROUP BY or an aggregate projection",
+                query.having[0].span.clone(),
+            ));
+        }
+    }
+    for predicate in &query.having {
+        let expected = if let Some(projection) =
+            find_projection_alias(query, &predicate.column, predicate.span.clone())?
+        {
+            if let Some(_) = projection.aggregate {
+                match aggregate_projection_type(snapshot, query, projection)? {
+                    Type::Optional(inner) => *inner,
+                    other => other,
+                }
+            } else {
+                let (table_index, column) =
+                    resolve_select_column(&tables, &projection.name, predicate.span.clone())?;
+                if !grouped_columns.contains(&(table_index, column.name.as_str())) {
+                    return Err(sql_error(
+                        &format!(
+                            "HAVING column `{}` must be grouped or be an aggregate alias",
+                            predicate.column
+                        ),
+                        predicate.span.clone(),
+                    ));
+                }
+                logical_type(&column.logical_type).ok_or_else(|| {
+                    sql_error(
+                        &format!(
+                            "unsupported logical type `{}` for HAVING column `{}`",
+                            column.logical_type, column.name
+                        ),
+                        predicate.span.clone(),
+                    )
+                })?
+            }
+        } else {
+            let (table_index, column) =
+                resolve_select_column(&tables, &predicate.column, predicate.span.clone())?;
+            if !grouped_columns.contains(&(table_index, column.name.as_str())) {
                 return Err(sql_error(
                     &format!(
-                        "parameter {} for `{}` expects `{expected}`, found `{actual}`",
-                        index + 1,
-                        column.name
+                        "HAVING column `{}` must appear in GROUP BY or use an aggregate alias",
+                        predicate.column
                     ),
+                    predicate.span.clone(),
+                ));
+            }
+            logical_type(&column.logical_type).ok_or_else(|| {
+                sql_error(
+                    &format!(
+                        "unsupported logical type `{}` for HAVING column `{}`",
+                        column.logical_type, column.name
+                    ),
+                    predicate.span.clone(),
+                )
+            })?
+        };
+        if predicate.operator == "LIKE" && expected != Type::Str {
+            return Err(sql_error(
+                "LIKE in HAVING requires a string expression",
+                predicate.span.clone(),
+            ));
+        }
+        let actual = predicate
+            .placeholder
+            .map(|index| parameter_types[index].clone())
+            .or_else(|| predicate.literal_type.map(SqlLiteralType::logical_type));
+        if let Some(actual) = actual {
+            if !types_compatible(&expected, &actual) {
+                let subject = predicate.placeholder.map_or_else(
+                    || format!("literal in HAVING expression `{}`", predicate.column),
+                    |index| {
+                        format!(
+                            "parameter {} for HAVING expression `{}`",
+                            index + 1,
+                            predicate.column
+                        )
+                    },
+                );
+                return Err(sql_error(
+                    &format!("{subject} expects `{expected}`, found `{actual}`"),
                     predicate
                         .placeholder_span
                         .clone()

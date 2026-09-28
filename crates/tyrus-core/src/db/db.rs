@@ -27,8 +27,8 @@ pub use schema::{
 pub use sql::{
     aggregate_projection_type, parse_select_sql, select_table_nullability, tokenize_sql,
     validate_select_against_snapshot, validate_select_against_snapshot_with_mappings, SqlAggregate,
-    SqlDecoderField, SqlGroup, SqlJoin, SqlJoinKind, SqlOrder, SqlParseError, SqlPredicate,
-    SqlProjection, SqlSelect, SqlToken, SqlTokenKind, ValidatedSqlSelect,
+    SqlDecoderField, SqlGroup, SqlJoin, SqlJoinKind, SqlLiteralType, SqlOrder, SqlParseError,
+    SqlPredicate, SqlProjection, SqlSelect, SqlToken, SqlTokenKind, ValidatedSqlSelect,
 };
 
 pub fn db_error_fields() -> Vec<Field> {

@@ -88,6 +88,7 @@ fn bindings<'a>(
                     && ![
                         "ON",
                         "WHERE",
+                        "HAVING",
                         "GROUP",
                         "ORDER",
                         "LIMIT",
@@ -245,6 +246,7 @@ pub(super) fn sql_completion_items(
             ("LEFT JOIN", "Keep every row from the left table"),
             ("ORDER BY", "Sort result rows"),
             ("GROUP BY", "Group result rows"),
+            ("HAVING", "Filter aggregate groups"),
             ("LIMIT", "Limit result rows"),
         ] {
             items.push(sql_keyword(keyword, detail));
