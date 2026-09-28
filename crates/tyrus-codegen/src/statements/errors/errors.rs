@@ -1500,6 +1500,143 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unreachable().unwrap();
     }
 
+    /// Installs a landing context around a call that may throw, when the
+    /// scopes between the call and the `catch` that will receive the throw own
+    /// something. The callee delivers a throw with `longjmp` straight to
+    /// `tyrus.catch.top`, which skips the releases a `throw` written at the call
+    /// site would emit: the landing receives it first, then forwards it exactly
+    /// as such a `throw` would. Outside a `try` of this function the landing is
+    /// installed only when some caller has a `catch`: with none, the thrower
+    /// reports the uncaught value itself and the process exits, so there is
+    /// nothing worth releasing. Returns the previous context, which
+    /// `end_throwing_call_landing` restores after the call.
+    pub(crate) fn begin_throwing_call_landing(
+        &mut self,
+    ) -> Result<Option<PointerValue<'ctx>>, String> {
+        let inside_try = !self.catch_context_restores.is_empty();
+        if !self.async_results.is_empty()
+            || (!inside_try && self.current_emitting_function_is_main())
+            || !self.has_owned_value_cleanups_to_depth(self.enclosing_catch_scope_depth())
+        {
+            return Ok(None);
+        }
+        let fn_val = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: a call landing needs an enclosing function")?;
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_ty = self.context.i32_type();
+        let ctx_ty = self.catch_ctx_type();
+        let ctx_slot = self.entry_alloca(ctx_ty, "call.landing.ctx")?;
+        let owned_slot = self.entry_alloca(self.context.bool_type(), "call.landing.owned")?;
+        self.builder
+            .build_store(owned_slot, self.context.bool_type().const_zero())
+            .unwrap();
+        let catch_top_ptr = self.get_or_declare_catch_top().as_pointer_value();
+        let prev = self
+            .builder
+            .build_load(ptr_ty, catch_top_ptr, "call.landing.prev")
+            .unwrap()
+            .into_pointer_value();
+        let prev_field = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 2, "call.landing.prev_field")
+            .unwrap();
+        self.builder.build_store(prev_field, prev).unwrap();
+        let owned_ptr_field = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 3, "call.landing.owned_ptr")
+            .unwrap();
+        self.builder
+            .build_store(owned_ptr_field, owned_slot)
+            .unwrap();
+        let installed = if inside_try {
+            ctx_slot
+        } else {
+            let no_catch = self
+                .builder
+                .build_is_null(prev, "call.landing.no_catch")
+                .unwrap();
+            self.builder
+                .build_select(no_catch, ptr_ty.const_null(), ctx_slot, "call.landing.top")
+                .unwrap()
+                .into_pointer_value()
+        };
+        self.builder.build_store(catch_top_ptr, installed).unwrap();
+        let jbuf = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 0, "call.landing.jbuf")
+            .unwrap();
+        let setjmp = self.declare_setjmp();
+        let returned = self
+            .builder
+            .build_call(setjmp, &[jbuf.into()], "call.landing.setjmp")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let caught = self
+            .builder
+            .build_int_compare(
+                IntPredicate::NE,
+                returned,
+                i32_ty.const_zero(),
+                "call.landing.caught",
+            )
+            .unwrap();
+        let landing = self.context.append_basic_block(fn_val, "call.landing");
+        let call = self.context.append_basic_block(fn_val, "call.landing.call");
+        self.builder
+            .build_conditional_branch(caught, landing, call)
+            .unwrap();
+
+        self.builder.position_at_end(landing);
+        self.builder.build_store(catch_top_ptr, prev).unwrap();
+        let tag_field = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 4, "call.landing.tag_field")
+            .unwrap();
+        let tag = self
+            .builder
+            .build_load(self.context.i64_type(), tag_field, "call.landing.tag")
+            .unwrap()
+            .into_int_value();
+        let cell_field = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 5, "call.landing.cell_field")
+            .unwrap();
+        let cell = self
+            .builder
+            .build_load(ptr_ty, cell_field, "call.landing.cell")
+            .unwrap()
+            .into_pointer_value();
+        let owned = self
+            .builder
+            .build_load(
+                self.context.bool_type(),
+                owned_slot,
+                "call.landing.is_owned",
+            )
+            .unwrap()
+            .into_int_value();
+        self.emit_forward_thrown_cell(tag, cell, owned, fn_val)?;
+        if !self.current_block_terminated() {
+            self.builder.build_unreachable().unwrap();
+        }
+
+        self.builder.position_at_end(call);
+        Ok(Some(prev))
+    }
+
+    pub(crate) fn end_throwing_call_landing(&mut self, prev: Option<PointerValue<'ctx>>) {
+        if let Some(prev) = prev {
+            let catch_top_ptr = self.get_or_declare_catch_top().as_pointer_value();
+            self.builder.build_store(catch_top_ptr, prev).unwrap();
+        }
+    }
+
     pub(crate) fn emit_receive_thrown_cell(
         &mut self,
         context_slot: PointerValue<'ctx>,

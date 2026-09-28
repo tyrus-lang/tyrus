@@ -210,6 +210,10 @@ pub struct Codegen<'ctx> {
     fn_owned_returns: HashSet<String>,
     fn_conditionally_owned_returns: HashSet<String>,
     fn_throws: HashMap<String, Vec<Type>>,
+    /// Local closures declared with `throws`, whose variable type does not
+    /// carry it. Only decides where a call gets a throw landing, so a stale
+    /// name after its scope ends costs a `setjmp` and nothing else.
+    throwing_closures: HashSet<String>,
     throw_frames: Vec<crate::statements::ThrowFrame>,
     error_subtypes: std::collections::HashSet<String>,
     catch_error_subtypes: Vec<crate::statements::ErrorSubtypeStorage<'ctx>>,

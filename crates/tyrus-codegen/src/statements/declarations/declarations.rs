@@ -360,6 +360,11 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                     }
                     self.store_var(name, alloca, ty);
+                    if let ExprKind::ArrowFn { throws, .. } = value.kind() {
+                        if !throws.is_empty() {
+                            self.throwing_closures.insert(name.clone());
+                        }
+                    }
                     if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
                         if !self.closure_env_on_stack {
                             self.mark_owned_closure(name);

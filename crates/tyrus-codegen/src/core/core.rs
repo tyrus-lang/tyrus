@@ -149,6 +149,7 @@ impl<'ctx> Codegen<'ctx> {
             interned_strings: std::cell::RefCell::new(HashMap::default()),
             fn_conditionally_owned_returns: HashSet::default(),
             fn_throws: HashMap::default(),
+            throwing_closures: HashSet::default(),
             throw_frames: Vec::new(),
             error_subtypes: std::collections::HashSet::default(),
             catch_error_subtypes: Vec::new(),
@@ -470,7 +471,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_owned_value_cleanups_to_depth(0, exclude)
     }
 
-    fn current_emitting_function_is_main(&self) -> bool {
+    pub(crate) fn current_emitting_function_is_main(&self) -> bool {
         self.builder
             .get_insert_block()
             .and_then(inkwell::basic_block::BasicBlock::get_parent)
@@ -523,7 +524,41 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    pub(super) fn enclosing_catch_scope_depth(&self) -> usize {
+    /// Whether `emit_owned_value_cleanups_to_depth(depth, None)` would release
+    /// anything, with the same floor.
+    pub(crate) fn has_owned_value_cleanups_to_depth(&self, depth: usize) -> bool {
+        let floor = if self.current_emitting_function_is_main() {
+            depth
+        } else {
+            depth.max(1)
+        };
+        self.owned_closure_vars
+            .iter()
+            .skip(floor)
+            .any(|scope| !scope.is_empty())
+            || self
+                .owned_native_vars
+                .iter()
+                .skip(floor)
+                .any(|scope| !scope.is_empty())
+            || self
+                .conditionally_owned_vars
+                .iter()
+                .skip(floor)
+                .any(|scope| !scope.is_empty())
+            || self
+                .mutable_string_ownership
+                .iter()
+                .skip(floor)
+                .any(|scope| !scope.is_empty())
+            || self
+                .string_array_ownership
+                .iter()
+                .skip(floor)
+                .any(|scope| !scope.is_empty())
+    }
+
+    pub(crate) fn enclosing_catch_scope_depth(&self) -> usize {
         self.catch_context_restores
             .last()
             .map(|(_, _, depth)| *depth)
@@ -2799,7 +2834,7 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
-    pub(super) fn entry_alloca<T: inkwell::types::BasicType<'ctx>>(
+    pub(crate) fn entry_alloca<T: inkwell::types::BasicType<'ctx>>(
         &self,
         ty: T,
         name: &str,

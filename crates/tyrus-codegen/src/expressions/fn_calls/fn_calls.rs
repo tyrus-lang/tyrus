@@ -276,6 +276,19 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_validation_issues_finish();
         }
 
+        let may_throw = self
+            .fn_throws
+            .get(callee)
+            .is_some_and(|throws| !throws.is_empty())
+            || self.throwing_closures.contains(callee)
+            || self
+                .load_var(callee)
+                .is_some_and(|(_, ty)| matches!(ty, Type::Throws { .. }));
+        let landing = if may_throw {
+            self.begin_throwing_call_landing()?
+        } else {
+            None
+        };
         let call = if let Some((fn_val, _, _)) = generic_call {
             self.builder
                 .build_call(fn_val, &compiled_args, "generic_call")
@@ -337,6 +350,7 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap()
         };
+        self.end_throwing_call_landing(landing);
 
         for (argument, value) in borrowed_optional_boxes {
             self.release_borrowed_optional_argument(&argument, value);
