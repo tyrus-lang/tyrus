@@ -72,7 +72,7 @@ impl GenericDefs {
     }
 
     pub fn is_defined(&self, name: &str) -> bool {
-        name == "DbOne" || self.interfaces.contains_key(name) || self.aliases.contains_key(name)
+        self.interfaces.contains_key(name) || self.aliases.contains_key(name)
     }
 
     pub fn register_stream_alias(&mut self, alias: &str, canonical: &str) {
@@ -226,20 +226,6 @@ impl GenericDefs {
         depth: usize,
     ) -> Type {
         match name {
-            "DbOne" if args.len() == 1 => {
-                return crate::db::db_one_type(args.into_iter().next().unwrap());
-            }
-            "DbOne" => {
-                diags.push(ResolveDiag {
-                    code: "E3200",
-                    message: format!(
-                        "type `DbOne` expects 1 type argument(s), but {} were provided",
-                        args.len()
-                    ),
-                    subject: Some(name.to_string()),
-                });
-                return Type::Unknown;
-            }
             "Partial" => return self.map_fields(name, &args, diags, Modifier::Optional),
             "Required" => return self.map_fields(name, &args, diags, Modifier::Required),
             "Readonly" => return self.map_fields(name, &args, diags, Modifier::Readonly),

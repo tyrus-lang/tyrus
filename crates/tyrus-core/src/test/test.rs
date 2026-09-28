@@ -534,6 +534,7 @@ fn export(target: &str, ty: Type) -> ExportInfo {
         type_alias_ty: None,
         enum_info: None,
         throws: Vec::new(),
+        db_model: None,
     }
 }
 

@@ -19,6 +19,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -34,6 +35,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -52,6 +54,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -70,6 +73,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -85,6 +89,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -103,6 +108,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -118,6 +124,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -136,6 +143,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -148,6 +156,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -160,6 +169,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -172,6 +182,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -184,6 +195,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: Some(dir_entry_type_enum()),
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -196,6 +208,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -208,6 +221,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -220,6 +234,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -238,6 +253,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -253,6 +269,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -271,6 +288,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -290,6 +308,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -305,6 +324,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -320,6 +340,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -335,6 +356,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -347,6 +369,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: Some(file_mode_enum()),
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -362,6 +385,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -374,6 +398,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -389,6 +414,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -401,6 +427,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -416,6 +443,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -431,6 +459,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -446,6 +475,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -461,6 +491,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -476,6 +507,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -491,6 +523,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -506,6 +539,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -521,6 +555,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -539,6 +574,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -551,6 +587,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -566,6 +603,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -578,6 +616,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -593,6 +632,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -608,6 +648,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -620,6 +661,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -635,6 +677,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -650,6 +693,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
+                db_model: None,
             },
         ),
         (
@@ -662,6 +706,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -674,6 +719,7 @@ pub(crate) fn fs_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
     ]
@@ -694,6 +740,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -706,6 +753,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -718,6 +766,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -730,6 +779,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -742,6 +792,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -754,6 +805,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -766,6 +818,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -778,6 +831,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -790,6 +844,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -802,6 +857,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -817,6 +873,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -832,6 +889,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -847,6 +905,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -862,6 +921,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -877,6 +937,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -892,6 +953,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -907,6 +969,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -922,6 +985,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -937,6 +1001,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -952,6 +1017,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -967,6 +1033,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -982,6 +1049,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -997,6 +1065,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1012,6 +1081,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1027,6 +1097,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1042,6 +1113,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1057,6 +1129,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1072,6 +1145,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1087,6 +1161,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1102,6 +1177,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1117,6 +1193,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1132,6 +1209,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1147,6 +1225,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1162,6 +1241,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1177,6 +1257,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1192,6 +1273,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1207,6 +1289,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1222,6 +1305,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1237,6 +1321,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1252,6 +1337,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1267,6 +1353,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1282,6 +1369,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1297,6 +1385,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1312,6 +1401,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1327,6 +1417,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1342,6 +1433,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1357,6 +1449,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1372,6 +1465,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1387,6 +1481,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1402,6 +1497,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1417,6 +1513,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1432,6 +1529,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1447,6 +1545,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1462,6 +1561,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1477,6 +1577,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1492,6 +1593,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1507,6 +1609,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1522,6 +1625,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1537,6 +1641,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1552,6 +1657,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1567,6 +1673,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1582,6 +1689,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1597,6 +1705,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1612,6 +1721,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1627,6 +1737,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1642,6 +1753,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1657,6 +1769,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1672,6 +1785,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1687,6 +1801,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1702,6 +1817,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -1717,6 +1833,7 @@ pub(crate) fn math_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
     ]

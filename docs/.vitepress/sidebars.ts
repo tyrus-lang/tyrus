@@ -890,7 +890,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.dbModels, link: withLocale('/modules/db/models') },
             { text: t.dbJoins, link: withLocale('/modules/db/joins') },
             { text: t.dbAggregates, link: withLocale('/modules/db/aggregates') },
-            { text: 'DbOne', link: withLocale('/modules/db/db-one') },
             { text: 'ExecResult', link: withLocale('/modules/db/exec-result') },
             { text: 'DbError', link: withLocale('/modules/db/errors') },
             { text: t.dbSecurity, link: withLocale('/modules/db/security') }

@@ -5,9 +5,9 @@ description: Consulta registros de modelos con filtros validados y parametrizado
 
 # findMany
 
-Usa `db.findMany<T>(filter)` para buscar registros de una interfaz declarada con `@model`. El método devuelve `Result<T[], DbError>` y aplica los mapeos físicos de tabla y columna de la interfaz.
+Importa una interfaz `@model` exportada y llama a `Model.findMany(filter)` para buscar sus registros. El método devuelve `Result<Model[], DbError>` y aplica los mapeos físicos de tabla y columna del modelo.
 
-Los campos de un filtro plano se combinan con `AND`. Un valor escalar significa igualdad, como en `db.findMany<User>({ active: true })`. Para comparar, usa un objeto anidado con uno o más operadores entre `eq`, `ne`, `gt`, `gte`, `lt` y `lte`, por ejemplo `db.findMany<User>({ age: { gte: 18 } })`.
+Los campos de un filtro plano se combinan con `AND`. Un valor escalar significa igualdad, como en `User.findMany({ active: true })`. Para comparar, usa un objeto anidado con uno o más operadores entre `eq`, `ne`, `gt`, `gte`, `lt` y `lte`, por ejemplo `User.findMany({ age: { gte: 18 } })`.
 
 Usa `or` con un array no vacío de objetos de filtro para encontrar cualquier alternativa. Los campos de cada objeto se combinan con `AND`, los objetos se combinan con `OR`, y los campos junto a `or` siguen combinándose con todo el grupo mediante `AND`.
 

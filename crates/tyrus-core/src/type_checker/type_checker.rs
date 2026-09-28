@@ -100,6 +100,7 @@ pub struct ImportedProgramSymbols<'a> {
     pub type_aliases: &'a HashMap<String, Type>,
     pub enums: &'a HashMap<String, ResolvedEnum>,
     pub throws: &'a HashMap<String, Vec<Type>>,
+    pub db_models: &'a HashMap<String, crate::ast::DbModelMetadata>,
     pub validators: &'a HashMap<String, Type>,
     pub reachable_interfaces: &'a HashMap<String, Vec<Field>>,
 }

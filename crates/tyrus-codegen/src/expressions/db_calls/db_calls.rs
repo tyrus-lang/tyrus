@@ -671,7 +671,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    pub(super) fn emit_db_call(
+    pub(crate) fn emit_db_call(
         &mut self,
         callee: &str,
         type_args: &[Type],
@@ -680,20 +680,20 @@ impl<'ctx> Codegen<'ctx> {
         if callee == tyrus_core::db::FIND_MANY_TARGET {
             if args.len() != 1 || type_args.len() != 1 {
                 return Err(
-                    "internal: checked `db.findMany` call has invalid arguments".to_string()
+                    "internal: checked model `findMany` call has invalid arguments".to_string(),
                 );
             }
             let Type::Named(type_name) = &type_args[0] else {
                 return Err(
-                    "internal: checked `db.findMany` type is not a model interface".to_string(),
+                    "internal: checked model `findMany` type is not a model interface".to_string(),
                 );
             };
             let model = self
                 .db_models
                 .get(type_name)
-                .ok_or("internal: checked `db.findMany` model metadata is unavailable")?;
+                .ok_or("internal: checked model `findMany` metadata is unavailable")?;
             let query = tyrus_core::db::find_many_query(model, &args[0])
-                .map_err(|_| "internal: checked `db.findMany` filter is invalid")?;
+                .map_err(|_| "internal: checked model `findMany` filter is invalid")?;
             let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
             let parameters = Expr::synthetic(ExprKind::ArrayLit(query.parameters));
             return self

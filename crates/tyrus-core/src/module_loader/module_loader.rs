@@ -475,6 +475,7 @@ fn task_handle_type_export(name: &str) -> (String, ExportInfo) {
             type_alias_ty: None,
             enum_info: None,
             throws: Vec::new(),
+            db_model: None,
         },
     )
 }
@@ -577,6 +578,7 @@ pub(crate) struct ExportInfo {
     pub(crate) type_alias_ty: Option<Type>,
     pub(crate) enum_info: Option<ResolvedEnum>,
     pub(crate) throws: Vec<Type>,
+    pub(crate) db_model: Option<crate::ast::DbModelMetadata>,
 }
 
 pub fn namespace_member_binding(namespace: &str, member: &str) -> String {
@@ -745,6 +747,7 @@ impl ModuleLoader<'_> {
         let mut import_type_aliases = HashMap::default();
         let mut import_enums = HashMap::default();
         let mut import_throws = HashMap::default();
+        let mut import_db_models = HashMap::default();
         let mut import_validators = HashMap::default();
         let mut validator_bindings = HashSet::default();
         let mut reachable_interfaces = HashMap::default();
@@ -817,6 +820,9 @@ impl ModuleLoader<'_> {
                         if !target.throws.is_empty() {
                             import_throws.insert(local.clone(), target.throws.clone());
                         }
+                        if let Some(model) = &target.db_model {
+                            import_db_models.insert(local.clone(), model.clone());
+                        }
                     }
                     continue;
                 }
@@ -826,6 +832,9 @@ impl ModuleLoader<'_> {
                         import.source, specifier.imported
                     )
                 })?;
+                if let Some(model) = &target.db_model {
+                    import_db_models.insert(specifier.local.clone(), model.clone());
+                }
                 if specifier.kind != ImportKind::Type {
                     symbols.insert(specifier.local.clone(), target.target.clone());
                     if self.validator_targets.contains(&target.target) {
@@ -907,6 +916,7 @@ impl ModuleLoader<'_> {
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
                 import_throws: Some(&import_throws),
+                import_db_models: Some(&import_db_models),
                 import_validators: Some(&import_validators),
                 reachable_interfaces: Some(&reachable_interfaces),
                 env_schema: self.env_schema,
@@ -1001,6 +1011,7 @@ impl ModuleLoader<'_> {
                 type_alias_ty: item_type_alias_ty(item),
                 enum_info: item_enum_info(item),
                 throws: item_throws(item),
+                db_model: item_db_model(item),
             };
             declarations.insert(name, info);
         }
@@ -1164,6 +1175,13 @@ fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
     match item {
         Item::InterfaceDecl { fields, .. } => Some(fields.clone()),
         Item::BehaviorInterfaceDecl { .. } => Some(Vec::new()),
+        _ => None,
+    }
+}
+
+fn item_db_model(item: &Item) -> Option<crate::ast::DbModelMetadata> {
+    match item {
+        Item::InterfaceDecl { db_model, .. } => db_model.clone(),
         _ => None,
     }
 }

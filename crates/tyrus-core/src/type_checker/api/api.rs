@@ -100,6 +100,7 @@ impl TypeChecker {
         let throws = HashMap::default();
         let reachable_interfaces = HashMap::default();
         let validators = HashMap::default();
+        let db_models = HashMap::default();
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
@@ -109,6 +110,7 @@ impl TypeChecker {
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                db_models: &db_models,
                 validators: &validators,
                 reachable_interfaces: &reachable_interfaces,
             },
@@ -128,6 +130,7 @@ impl TypeChecker {
         let throws = HashMap::default();
         let reachable_interfaces = HashMap::default();
         let validators = HashMap::default();
+        let db_models = HashMap::default();
         self.analyze_program_with_imports(
             program,
             ImportedProgramSymbols {
@@ -137,6 +140,7 @@ impl TypeChecker {
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                db_models: &db_models,
                 validators: &validators,
                 reachable_interfaces: &reachable_interfaces,
             },
@@ -156,11 +160,13 @@ impl TypeChecker {
             type_aliases: import_type_aliases,
             enums: import_enums,
             throws: import_throws,
+            db_models: import_db_models,
             reachable_interfaces: import_reachable_interfaces,
             validators: import_validators,
         } = imports;
         let mut program = program.clone();
         self.user_validators.extend(import_validators.clone());
+        self.db_models.extend(import_db_models.clone());
         for item in &program.items {
             if let Item::FnDecl {
                 name,

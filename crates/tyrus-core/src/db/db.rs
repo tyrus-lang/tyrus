@@ -1,7 +1,6 @@
 use crate::ast::{Field, Type, TypeParam};
 use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
-use crate::span::Span;
 
 #[path = "call.rs"]
 mod call;
@@ -39,17 +38,6 @@ pub fn db_error_fields() -> Vec<Field> {
 pub const QUERY_TARGET: &str = "__tyrus_db_query";
 pub const FIND_MANY_TARGET: &str = "__tyrus_db_find_many";
 
-pub fn db_one_type(value_type: Type) -> Type {
-    Type::Object(vec![Field {
-        name: "value".to_string(),
-        ty: Type::Optional(Box::new(value_type)),
-        readonly: false,
-        optional: false,
-        decorators: Vec::new(),
-        span: Span::DUMMY,
-    }])
-}
-
 pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
     [
         (
@@ -62,6 +50,7 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -74,6 +63,7 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -86,18 +76,7 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
-            },
-        ),
-        (
-            "DbOne".to_string(),
-            ExportInfo {
-                target: "DbOne".to_string(),
-                ty: Type::Named("DbOne".to_string()),
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: Some(Type::Named("DbOne".to_string())),
-                enum_info: None,
-                throws: Vec::new(),
+                db_model: None,
             },
         ),
         (
@@ -120,28 +99,7 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
-            },
-        ),
-        (
-            "findMany".to_string(),
-            ExportInfo {
-                target: FIND_MANY_TARGET.to_string(),
-                ty: Type::GenericFunction {
-                    type_params: vec![TypeParam {
-                        name: "T".to_string(),
-                        constraint: None,
-                    }],
-                    params: vec![Type::Unknown],
-                    ret: Box::new(Type::Result {
-                        success: Box::new(Type::Array(Box::new(Type::Generic("T".to_string())))),
-                        error: Box::new(Type::Named("DbError".to_string())),
-                    }),
-                },
-                interface_fields: None,
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: Vec::new(),
+                db_model: None,
             },
         ),
     ]

@@ -2889,9 +2889,6 @@ impl<'ctx> Codegen<'ctx> {
             None => ty.clone(),
         };
         match &substituted {
-            Type::Apply { name, args } if name == "DbOne" && args.len() == 1 => {
-                tyrus_core::db::db_one_type(args[0].clone())
-            }
             Type::Named(name) if self.enums.contains_key(name) => {
                 let enum_info = &self.enums[name];
                 if enum_info.is_algebraic {

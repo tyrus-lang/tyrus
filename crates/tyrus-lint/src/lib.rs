@@ -267,6 +267,7 @@ fn analyze_file_source_inner(
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
                 import_throws: None,
+                import_db_models: None,
                 import_validators: None,
                 reachable_interfaces: Some(&reachable_interfaces),
                 env_schema,

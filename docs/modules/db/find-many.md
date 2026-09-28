@@ -5,9 +5,9 @@ description: Query model records with checked, parameterized filters.
 
 # findMany
 
-Use `db.findMany<T>(filter)` to retrieve records from a declared `@model` interface. The method returns `Result<T[], DbError>` and applies the interface's physical table and column mappings.
+Import an exported `@model` interface and call `Model.findMany(filter)` to retrieve its records. The method returns `Result<Model[], DbError>` and applies the model's physical table and column mappings.
 
-Flat filter fields combine with `AND`. A scalar value means equality, as in `db.findMany<User>({ active: true })`. For comparisons, use a nested object with one or more of `eq`, `ne`, `gt`, `gte`, `lt`, and `lte`, such as `db.findMany<User>({ age: { gte: 18 } })`.
+Flat filter fields combine with `AND`. A scalar value means equality, as in `User.findMany({ active: true })`. For comparisons, use a nested object with one or more of `eq`, `ne`, `gt`, `gte`, `lt`, and `lte`, such as `User.findMany({ age: { gte: 18 } })`.
 
 Use `or` with a nonempty array of filter objects to match any alternative. Fields in each object combine with `AND`, the objects combine with `OR`, and fields beside `or` still combine with the whole group using `AND`.
 

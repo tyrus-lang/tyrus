@@ -1671,6 +1671,7 @@ fn path_algorithm_export(target: &str, params: Vec<Type>, ret: Type, throws: boo
         } else {
             vec![]
         },
+        db_model: None,
     }
 }
 

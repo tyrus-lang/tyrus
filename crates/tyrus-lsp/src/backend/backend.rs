@@ -356,6 +356,7 @@ impl Backend {
             import_type_aliases,
             import_enums,
             import_throws,
+            import_db_models,
             import_validators,
             import_targets,
             reachable_interfaces,
@@ -368,6 +369,7 @@ impl Backend {
             || !import_type_aliases.is_empty()
             || !import_enums.is_empty()
             || !import_throws.is_empty()
+            || !import_db_models.is_empty()
             || !import_validators.is_empty()
             || !import_targets.is_empty()
         {
@@ -388,6 +390,7 @@ impl Backend {
                     import_type_aliases: Some(&import_type_aliases),
                     import_enums: Some(&import_enums),
                     import_throws: Some(&import_throws),
+                    import_db_models: Some(&import_db_models),
                     import_validators: Some(&import_validators),
                     reachable_interfaces: Some(&reachable_interfaces),
                     env_schema: env_schema.as_ref(),
@@ -469,6 +472,7 @@ impl Backend {
         HashMap<String, Type>,
         HashMap<String, tyrus_core::ast::ResolvedEnum>,
         HashMap<String, Vec<Type>>,
+        HashMap<String, tyrus_core::ast::DbModelMetadata>,
         HashMap<String, Type>,
         HashMap<String, String>,
         HashMap<String, Vec<Field>>,
@@ -480,6 +484,7 @@ impl Backend {
         let mut import_type_aliases = HashMap::default();
         let mut import_enums = HashMap::default();
         let mut import_throws = HashMap::default();
+        let mut import_db_models = HashMap::default();
         let mut import_validators = HashMap::default();
         let mut import_targets = HashMap::default();
         let Ok(document_path) = uri.to_file_path() else {
@@ -490,6 +495,7 @@ impl Backend {
                 import_type_aliases,
                 import_enums,
                 import_throws,
+                import_db_models,
                 import_validators,
                 import_targets,
                 reachable_interfaces,
@@ -547,7 +553,7 @@ impl Backend {
                     };
                     import_types.insert(import.name.clone(), ty);
                     if source == "tyrus:db" && imported == "db" {
-                        for member in ["exec", "getOne", "getMany"] {
+                        for member in ["query"] {
                             let binding = tyrus_core::module_loader::namespace_member_binding(
                                 &import.name,
                                 member,
@@ -688,6 +694,22 @@ impl Backend {
                     import_types.insert(import.name.clone(), ty.clone());
                 }
                 if target.kind == SymbolKind::Interface {
+                    if let Some(model) = Parser::from_source(&target_source)
+                        .ok()
+                        .and_then(|mut parser| parser.parse_program().ok())
+                        .and_then(|program| {
+                            program.items.into_iter().find_map(|item| match item {
+                                tyrus_core::ast::Item::InterfaceDecl {
+                                    name,
+                                    db_model: Some(model),
+                                    ..
+                                } if name == imported => Some(model),
+                                _ => None,
+                            })
+                        })
+                    {
+                        import_db_models.insert(import.name.clone(), model);
+                    }
                     if let Some(program) = Parser::from_source(&target_source)
                         .ok()
                         .and_then(|mut parser| parser.parse_program().ok())
@@ -748,6 +770,7 @@ impl Backend {
             import_type_aliases,
             import_enums,
             import_throws,
+            import_db_models,
             import_validators,
             import_targets,
             reachable_interfaces,

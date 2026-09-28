@@ -29,6 +29,7 @@ fn stream_check_diagnostics(source: &str) -> Vec<crate::type_checker::CheckDiagn
     let type_aliases = crate::collections::HashMap::default();
     let enums = crate::collections::HashMap::default();
     let throws = crate::collections::HashMap::default();
+    let db_models = crate::collections::HashMap::default();
     let reachable_interfaces = crate::collections::HashMap::default();
     TypeChecker::new()
         .analyze_program_with_imports(
@@ -40,6 +41,7 @@ fn stream_check_diagnostics(source: &str) -> Vec<crate::type_checker::CheckDiagn
                 type_aliases: &type_aliases,
                 enums: &enums,
                 throws: &throws,
+                db_models: &db_models,
                 validators: &HashMap::default(),
                 reachable_interfaces: &reachable_interfaces,
             },

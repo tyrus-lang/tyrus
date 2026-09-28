@@ -1,5 +1,7 @@
 ```tyrus
-db.findMany<User>({
+import { User } from "./models/User";
+
+User.findMany({
     active: true,
     role: { like: "admin%" },
     or: [

@@ -610,6 +610,29 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        if let ExprKind::Ident(model_name) = object.kind() {
+            let model_name = self
+                .db_models
+                .contains_key(model_name)
+                .then_some(model_name.as_str())
+                .or_else(|| {
+                    self.db_models
+                        .keys()
+                        .find(|name| name.ends_with(&format!("_{model_name}")))
+                        .map(String::as_str)
+                });
+            if let Some(model_name) = model_name.filter(|_| method == "findMany") {
+                let Some(result) = self.emit_db_call(
+                    tyrus_core::db::FIND_MANY_TARGET,
+                    &[Type::Named(model_name.to_string())],
+                    args,
+                )?
+                else {
+                    return Err("internal: model `findMany` dispatch was not handled".to_string());
+                };
+                return Ok(result);
+            }
+        }
         if let ExprKind::Ident(obj_name) = object.kind() {
             match (obj_name.as_str(), method) {
                 ("console", "log" | "error" | "warn") => {

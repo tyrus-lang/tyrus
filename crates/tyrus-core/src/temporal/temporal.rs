@@ -23,6 +23,7 @@ fn temporal_function(target: &str, params: Vec<Type>, ret: Type, throws: bool) -
         } else {
             Vec::new()
         },
+        db_model: None,
     }
 }
 

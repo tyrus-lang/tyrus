@@ -697,7 +697,7 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let mut analysis = analyze(&source);
-        let (_, _, import_behaviors, _, _, _, _, _, _) = self
+        let (_, _, import_behaviors, _, _, _, _, _, _, _) = self
             .add_import_diagnostics(&uri, &source, &mut analysis)
             .await;
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
