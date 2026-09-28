@@ -114,7 +114,8 @@ async fn a_streamed_body_decodes_across_chunk_boundaries() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_streamed_body_that_does_not_decode_fails_the_stream() {
-    let (_readable, producer) = crate::stream::byte_readable_stream(64 * 1024);
+    let (readable, producer) = crate::stream::byte_readable_stream(64 * 1024);
+    let _readable = unsafe { crate::stream::take_owned_readable_stream(readable) };
     let mut decoder = StreamDecoder::new(Coding::Gzip, u64::MAX);
     let error = decoder
         .push(b"not gzip at all", &producer)
