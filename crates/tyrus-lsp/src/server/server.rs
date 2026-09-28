@@ -42,6 +42,10 @@ impl LanguageServer for Backend {
                 inlay_hint_provider: Some(OneOf::Left(true)),
                 document_formatting_provider: format_enable.then_some(OneOf::Left(true)),
                 code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                execute_command_provider: Some(ExecuteCommandOptions {
+                    commands: vec!["tyrus.db.explainSql".to_string()],
+                    work_done_progress_options: WorkDoneProgressOptions::default(),
+                }),
                 code_lens_provider: options.code_lens_quick_fixes_enable.then_some(
                     CodeLensOptions {
                         resolve_provider: Some(false),
@@ -81,6 +85,112 @@ impl LanguageServer for Backend {
 
     async fn shutdown(&self) -> Result<()> {
         Ok(())
+    }
+
+    async fn execute_command(
+        &self,
+        params: ExecuteCommandParams,
+    ) -> Result<Option<serde_json::Value>> {
+        if params.command != "tyrus.db.explainSql" {
+            return Ok(None);
+        }
+        let Some(uri) = params
+            .arguments
+            .first()
+            .and_then(serde_json::Value::as_str)
+            .and_then(|value| Url::parse(value).ok())
+        else {
+            return Ok(None);
+        };
+        let Some(offset) = params
+            .arguments
+            .get(1)
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+        else {
+            return Ok(None);
+        };
+        let Some(source) = self.source(&uri).await else {
+            return Ok(None);
+        };
+        let Some(literal) = sql_literal_at(&source, offset) else {
+            self.client
+                .show_message(
+                    MessageType::WARNING,
+                    "Place the cursor inside a `db.query` SQL string to explain it.",
+                )
+                .await;
+            return Ok(None);
+        };
+        if literal.text.len() > 64 * 1024 {
+            self.client
+                .show_message(
+                    MessageType::WARNING,
+                    "SQL text exceeds the 64 KiB limit for editor explanations.",
+                )
+                .await;
+            return Ok(None);
+        }
+        let Some(project_root) = self.project_root_for(&uri).await else {
+            self.client
+                .show_message(
+                    MessageType::WARNING,
+                    "Could not locate the Tyrus project root.",
+                )
+                .await;
+            return Ok(None);
+        };
+        let executable = match std::env::current_exe() {
+            Ok(executable) => executable,
+            Err(_) => {
+                self.client
+                    .show_message(
+                        MessageType::WARNING,
+                        "Could not locate the Tyrus executable.",
+                    )
+                    .await;
+                return Ok(None);
+            }
+        };
+        let sql = literal.text.to_string();
+        let result = tokio::task::spawn_blocking(move || {
+            let mut child = std::process::Command::new(executable)
+                .args(["db", "explain-sql"])
+                .current_dir(project_root)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|_| "could not start `tyrus db explain-sql`".to_string())?;
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                stdin
+                    .write_all(sql.as_bytes())
+                    .map_err(|_| "could not send SQL to the explain command".to_string())?;
+            }
+            let output = child
+                .wait_with_output()
+                .map_err(|_| "could not read the explain command result".to_string())?;
+            if output.status.success() {
+                String::from_utf8(output.stdout)
+                    .map_err(|_| "the explain command returned invalid text".to_string())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+            }
+        })
+        .await
+        .unwrap_or_else(|_| Err("the SQL explain task failed".to_string()));
+        match result {
+            Ok(explanation) => {
+                self.client
+                    .show_message(MessageType::INFO, explanation)
+                    .await;
+            }
+            Err(error) => {
+                self.client.show_message(MessageType::WARNING, error).await;
+            }
+        }
+        Ok(None)
     }
 
     async fn formatting(&self, params: DocumentFormattingParams) -> Result<Option<Vec<TextEdit>>> {
@@ -935,14 +1045,18 @@ impl LanguageServer for Backend {
         } else {
             Vec::new()
         };
-        Ok(Some(quick_fixes_for_diagnostics(
+        let mut actions = quick_fixes_for_diagnostics(
             &uri,
             &source,
             &current_path,
             &exports,
             &lint_fixes,
             &params.context.diagnostics,
-        )))
+        );
+        if let Some(action) = sql_explain_code_action(&uri, &source, params.range) {
+            actions.push(action);
+        }
+        Ok(Some(actions))
     }
 
     async fn semantic_tokens_full(
@@ -1267,6 +1381,36 @@ pub(super) fn quick_fixes_for_diagnostics(
         }
     }
     actions
+}
+
+fn sql_explain_code_action(
+    uri: &Url,
+    source: &str,
+    selection: Range,
+) -> Option<CodeActionOrCommand> {
+    let start = position_to_byte_offset(source, selection.start);
+    let end = position_to_byte_offset(source, selection.end);
+    let offsets = if start == end {
+        vec![start]
+    } else {
+        vec![
+            start,
+            start.saturating_add(1),
+            start + (end - start) / 2,
+            end.saturating_sub(1),
+        ]
+    };
+    let offset = offsets
+        .into_iter()
+        .find(|offset| sql_literal_at(source, *offset).is_some())?;
+    Some(CodeActionOrCommand::Command(Command {
+        title: "Explain SQL query".to_string(),
+        command: "tyrus.db.explainSql".to_string(),
+        arguments: Some(vec![
+            serde_json::Value::String(uri.to_string()),
+            serde_json::Value::from(offset),
+        ]),
+    }))
 }
 
 pub(super) fn quick_fix_code_lenses(actions: &[CodeActionOrCommand]) -> Vec<CodeLens> {

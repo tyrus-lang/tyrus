@@ -15,6 +15,8 @@ description: Executa consultas tipadas e mutações SQLite parametrizadas.
 
 Dentro de uma string de `db.query`, o Language Server completa expressões de agregação, cláusulas SQL, tabelas e colunas do snapshot local do schema. Passe o cursor sobre uma tabela ou coluna para ver o schema, ou sobre o nome de uma agregação para ver sua assinatura e o comportamento do resultado.
 
+Para inspecionar uma consulta no editor, posicione o cursor dentro da string SQL, abra as Ações de Código e escolha **Explain SQL query**. O resultado inclui o SQL normalizado, os tipos dos parâmetros com os valores ocultos e os campos retornados; a validação usa o snapshot local sem abrir conexão com o banco. A explicação no editor aceita strings SQL de até 64 KiB.
+
 Joins internos e externos exigem que os campos de resultado reflitam o lado que pode estar ausente. Consulte [Joins SQL](./joins.md).
 
 ```tyrus

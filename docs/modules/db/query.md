@@ -15,6 +15,8 @@ description: Execute typed SQLite queries and parameterized mutations.
 
 Inside a `db.query` string, the Language Server completes aggregate expressions, SQL clauses, tables, and columns from the local schema snapshot. Hover over a table or column to see its schema, or over an aggregate name to see its signature and result behavior.
 
+To inspect a query in the editor, place the cursor inside its SQL string, open Code Actions, and choose **Explain SQL query**. The result includes normalized SQL, parameter types with values hidden, and result fields; it validates against the local snapshot without opening a database connection. Editor explanations accept SQL strings up to 64 KiB.
+
 Inner and outer joins require result fields to reflect which side may be absent. See [SQL joins](./joins.md).
 
 ```tyrus

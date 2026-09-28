@@ -4,7 +4,7 @@ use tyrus_core::db::{tokenize_sql, DbSchemaSnapshot, SqlToken, SqlTokenKind};
 use tyrus_core::lexer::Token;
 
 pub(super) struct SqlLiteral<'a> {
-    text: &'a str,
+    pub(super) text: &'a str,
     start: usize,
 }
 
