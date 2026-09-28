@@ -18,4 +18,10 @@ description: Snapshots de schema SQLite e API tyrus:db.
 - [`DbError`](./errors.md) contém um código de erro estável e uma mensagem legível.
 - [Segurança SQL](./security.md) descreve a vinculação de parâmetros, SQL apenas literal e o subconjunto de consultas aceito.
 
+## Banco de dados embutido e backends de servidor
+
+Atualmente, o Tyrus oferece suporte apenas ao SQLite. O mecanismo SQLite é incluído nas aplicações nativas do Tyrus, então desenvolvedores e usuários da aplicação não precisam instalar o SQLite separadamente nem executar um servidor de banco de dados. A aplicação lê e grava um arquivo SQLite separado; por isso, o diretório precisa permitir gravação e o arquivo deve fazer parte da estratégia de backup da aplicação. O SQLite foi projetado como um mecanismo de banco de dados pequeno, em processo e sem servidor. [Visão geral do SQLite](https://www.sqlite.org/about.html)
+
+MySQL, PostgreSQL e MongoDB ainda não estão disponíveis como backends. O projeto previsto é incluir os drivers de conexão e a integração ORM/ODM no runtime do Tyrus, mantendo cada servidor de banco de dados externo à aplicação. O desenvolvedor fica responsável por provisionar e operar o servidor, localmente ou por meio de um serviço gerenciado, e configurar a aplicação Tyrus publicada para acessá-lo. Quem usa a aplicação não instala nem configura um servidor de banco de dados.
+
 O build e o Language Server validam o snapshot local sem abrir uma conexão com o banco. As chamadas em runtime usam o banco SQLite configurado. Falhas recuperáveis usam `Result`, nunca `throws`.

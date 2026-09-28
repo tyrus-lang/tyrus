@@ -18,4 +18,10 @@ description: SQLite schema snapshots and the tyrus:db API.
 - [`DbError`](./errors.md) contains a stable error code and readable message.
 - [SQL safety](./security.md) describes parameter binding, literal-only SQL, and the supported query subset.
 
+## Embedded database and server backends
+
+Tyrus currently supports SQLite only. The SQLite engine is bundled into native Tyrus applications, so developers and application users do not need to install SQLite separately or run a database server. The application reads and writes a separate SQLite database file, so its directory must be writable and the file must be included in the application's backup plan. SQLite is designed as a small, in-process, serverless database engine. [SQLite overview](https://www.sqlite.org/about.html)
+
+MySQL, PostgreSQL, and MongoDB are not available backends yet. The planned design is to include their connection drivers and ORM/ODM integration in the Tyrus runtime while keeping each database server external to the application. The developer is responsible for provisioning and operating the server, locally or through a managed service, and configuring the deployed Tyrus application to reach it. Users who access the application do not install or configure a database server.
+
 Builds and the Language Server validate against the local snapshot without opening a database connection. Runtime calls use the configured SQLite database. Recoverable failures use `Result`, never `throws`.
