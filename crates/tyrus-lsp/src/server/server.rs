@@ -238,6 +238,22 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, diagnostic.range.clone())),
             }));
         }
+        if sql_literal_at(&source, offset).is_some() {
+            if let Ok(snapshot) = self
+                .db_schema_for_uri(&text_document.text_document.uri)
+                .await
+            {
+                if let Some((range, markdown)) = sql_hover_at(&source, offset, &snapshot) {
+                    return Ok(Some(Hover {
+                        contents: HoverContents::Markup(MarkupContent {
+                            kind: MarkupKind::Markdown,
+                            value: markdown,
+                        }),
+                        range: Some(byte_range_to_lsp(&source, range)),
+                    }));
+                }
+            }
+        }
         if let Some((range, markdown)) = validator_hover_at(&source, offset) {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
@@ -586,6 +602,13 @@ impl LanguageServer for Backend {
         }
         if let Some(items) = response_header_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
+        }
+        if sql_literal_at(&source, offset).is_some() {
+            if let Ok(snapshot) = self.db_schema_for_uri(&uri).await {
+                if let Some(items) = sql_completion_items(&source, offset, &snapshot) {
+                    return Ok(Some(CompletionResponse::Array(items)));
+                }
+            }
         }
         if let Some(receiver) = object_projection_key_completion_receiver(&source, offset) {
             if let Some(fields) = object_fields_for_receiver(&analysis, &receiver) {

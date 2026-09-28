@@ -25,6 +25,8 @@ mod native;
 mod positions;
 #[path = "server/server.rs"]
 mod server;
+#[path = "sql/sql.rs"]
+mod sql;
 #[path = "workspace/workspace.rs"]
 mod workspace;
 
@@ -32,6 +34,7 @@ use completion::*;
 use imports::*;
 use native::*;
 use positions::*;
+use sql::*;
 use workspace::*;
 
 #[derive(Debug, Clone)]

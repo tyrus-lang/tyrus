@@ -35,20 +35,31 @@ pub(super) fn run(project_root: &Path) -> Result<(), String> {
                 error
             }
         })?;
-    let explanation = explain(&snapshot, sql)?;
+    let (parameters, result_fields) = explain(&snapshot, sql)?;
     println!("SQL: {}", normalize_sql(sql)?);
-    if explanation.is_empty() {
+    if parameters.is_empty() {
         println!("Parameters: none");
     } else {
         println!("Parameters:");
-        for (index, ty) in explanation.iter().enumerate() {
+        for (index, ty) in parameters.iter().enumerate() {
             println!("  ?{}: {} (value hidden)", index + 1, type_name(ty));
         }
+    }
+    if let Some(fields) = result_fields {
+        println!("Result fields:");
+        for field in fields {
+            println!("  {}: {}", field.name, type_name(&field.ty));
+        }
+    } else {
+        println!("Result: ExecResult");
     }
     Ok(())
 }
 
-fn explain(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, String> {
+fn explain(
+    snapshot: &DbSchemaSnapshot,
+    sql: &str,
+) -> Result<(Vec<Type>, Option<Vec<Field>>), String> {
     let tokens = tokenize_sql(sql).map_err(|error| error.message)?;
     let first = tokens
         .first()
@@ -60,7 +71,10 @@ fn explain(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, String> 
     }
 }
 
-fn explain_select(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, String> {
+fn explain_select(
+    snapshot: &DbSchemaSnapshot,
+    sql: &str,
+) -> Result<(Vec<Type>, Option<Vec<Field>>), String> {
     let query = parse_select_sql(sql).map_err(|error| error.message)?;
     let mut parameters = vec![None; query.parameter_count];
     for predicate in &query.predicates {
@@ -80,10 +94,13 @@ fn explain_select(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, S
     let fields = select_result_fields(snapshot, &query)?;
     validate_select_against_snapshot(snapshot, &query, &fields, &parameter_types)
         .map_err(|error| error.message)?;
-    Ok(parameter_types)
+    Ok((parameter_types, Some(fields)))
 }
 
-fn explain_exec(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, String> {
+fn explain_exec(
+    snapshot: &DbSchemaSnapshot,
+    sql: &str,
+) -> Result<(Vec<Type>, Option<Vec<Field>>), String> {
     let statement = parse_exec_sql(sql).map_err(|error| error.message)?;
     let table = snapshot
         .tables
@@ -97,7 +114,7 @@ fn explain_exec(snapshot: &DbSchemaSnapshot, sql: &str) -> Result<Vec<Type>, Str
         .collect::<Result<Vec<_>, _>>()?;
     validate_exec_against_snapshot(snapshot, &statement, &parameter_types)
         .map_err(|error| error.message)?;
-    Ok(parameter_types)
+    Ok((parameter_types, None))
 }
 
 fn select_result_fields(
@@ -311,14 +328,15 @@ fn is_keyword(word: &str) -> bool {
     .any(|keyword| word.eq_ignore_ascii_case(keyword))
 }
 
-fn type_name(ty: &Type) -> &'static str {
+fn type_name(ty: &Type) -> String {
     match ty {
-        Type::I64 => "i64",
-        Type::U64 => "u64",
-        Type::F64 => "f64",
-        Type::Bool => "boolean",
-        Type::Str => "string",
-        Type::Array(inner) if **inner == Type::U8 => "bytes",
-        _ => "unknown",
+        Type::I64 => "i64".to_string(),
+        Type::U64 => "u64".to_string(),
+        Type::F64 => "f64".to_string(),
+        Type::Bool => "boolean".to_string(),
+        Type::Str => "string".to_string(),
+        Type::Array(inner) if **inner == Type::U8 => "bytes".to_string(),
+        Type::Optional(inner) => format!("{}?", type_name(inner)),
+        _ => ty.to_string(),
     }
 }

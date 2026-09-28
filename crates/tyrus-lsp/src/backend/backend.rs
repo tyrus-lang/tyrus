@@ -319,24 +319,27 @@ impl Backend {
         fs::read_to_string(uri.to_file_path().ok()?).ok()
     }
 
+    pub(super) async fn db_schema_for_uri(
+        &self,
+        uri: &Url,
+    ) -> std::result::Result<Arc<tyrus_core::db::DbSchemaSnapshot>, String> {
+        let root = self
+            .project_root_for(uri)
+            .await
+            .ok_or_else(|| "project root is unavailable".to_string())?;
+        let project = tyrus_core::project::load_project(&root)?;
+        let config = project
+            .database
+            .ok_or_else(|| "configure `database` in tyrus.json".to_string())?;
+        tyrus_core::db::DbSchemaCache::default().load_configured(&root, &config)
+    }
+
     pub(super) async fn analyze_document(&self, uri: &Url, source: &str) -> DocumentAnalysis {
         let env_schema = self.env_schema().await;
         let entry_point = is_entry_point_uri(uri);
-        let (db_schema, db_schema_error) = if let Some(root) = self.project_root_for(uri).await {
-            match tyrus_core::project::load_project(&root) {
-                Ok(project) => match project.database {
-                    Some(config) => match tyrus_core::db::DbSchemaCache::default()
-                        .load_configured(&root, &config)
-                    {
-                        Ok(snapshot) => (Some(snapshot), None),
-                        Err(error) => (None, Some(error)),
-                    },
-                    None => (None, Some("configure `database` in tyrus.json".to_string())),
-                },
-                Err(error) => (None, Some(error)),
-            }
-        } else {
-            (None, Some("project root is unavailable".to_string()))
+        let (db_schema, db_schema_error) = match self.db_schema_for_uri(uri).await {
+            Ok(snapshot) => (Some(snapshot), None),
+            Err(error) => (None, Some(error)),
         };
         let mut analysis = analyze_with_context(
             source,

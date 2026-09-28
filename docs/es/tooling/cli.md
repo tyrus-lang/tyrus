@@ -43,7 +43,7 @@ Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. 
 | `tyrus dev [--debounce <ms>] [--clear]` | Vuelve a compilar y reinicia el proyecto después de cada cambio de fuente usando el mismo watcher y la misma sustitución ordenada de proceso que `tyrus watch --run`. |
 | `tyrus db introspect` | Lee la base SQLite configurada en modo de solo lectura y escribe `tyrus-db-schema.json` de forma atómica. |
 | `tyrus db check` | Compara el schema SQLite actual con el snapshot sin modificar la base. |
-| `tyrus db explain-sql` | Lee una sentencia SQL desde stdin, la valida con el snapshot local y muestra el SQL normalizado con los tipos de parámetros inferidos y los valores ocultos. |
+| `tyrus db explain-sql` | Lee una sentencia SQL desde stdin, la valida con el snapshot local y muestra el SQL normalizado, los tipos de parámetros inferidos y los campos de resultado con los valores ocultos. |
 
 Pasa una ruta de fuente a `tyrus run` para ejecutar un archivo separado sin cambiar `src/main.tyr`. Esto es útil para experimentos rápidos y ejemplos que contienen statements de nivel superior:
 
@@ -63,7 +63,9 @@ Configura en `tyrus.json` una ruta SQLite relativa al proyecto. La configuració
 
 Ejecuta `tyrus db introspect` cuando cambie el schema de la base para crear o actualizar el snapshot versionado. Los builds y el Language Server permanecen offline y no se conectan a la base. Ejecuta `tyrus db check` en CI o antes de un build para detectar un snapshot ausente o desactualizado. El comando abre la base en modo de solo lectura y nunca aplica migrations ni escribe cambios en el schema.
 
-Envía una sentencia a `tyrus db explain-sql` para inspeccionar el SQL normalizado y los tipos de parámetros inferidos sin abrir una conexión a la base. Los literales de cadena y numéricos se ocultan en el SQL mostrado, y los valores vinculados nunca se muestran.
+Envía una sentencia a `tyrus db explain-sql` para inspeccionar el SQL normalizado, los tipos de parámetros inferidos y los campos de resultado sin abrir una conexión a la base. Para `SELECT`, cada campo de resultado incluye su tipo y opcionalidad; las mutaciones muestran `ExecResult`. Los literales de cadena y numéricos se ocultan en el SQL mostrado, y los valores vinculados nunca se muestran.
+
+<!-- @include: ../../.fragments/tooling/cli/db-explain.md -->
 
 ## Comandos de tooling
 
