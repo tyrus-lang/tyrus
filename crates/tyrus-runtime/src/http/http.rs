@@ -1846,87 +1846,26 @@ impl HttpResponseStreamSource {
     }
 }
 
-enum HttpResponseStreamEncoder {
-    Gzip {
-        encoder: Box<flate2::write::GzEncoder<Vec<u8>>>,
-        emitted: usize,
-    },
-    Brotli {
-        encoder: Box<brotli::CompressorWriter<Vec<u8>>>,
-        emitted: usize,
-    },
-}
-
-impl HttpResponseStreamEncoder {
-    fn new(encoding: Option<ResponseEncoding>) -> Option<Self> {
-        match encoding {
-            Some(ResponseEncoding::Gzip) => Some(Self::Gzip {
-                encoder: Box::new(flate2::write::GzEncoder::new(
-                    Vec::new(),
-                    flate2::Compression::default(),
-                )),
-                emitted: 0,
-            }),
-            Some(ResponseEncoding::Brotli) => Some(Self::Brotli {
-                encoder: Box::new(brotli::CompressorWriter::new(Vec::new(), 4096, 5, 22)),
-                emitted: 0,
-            }),
-            None => None,
-        }
-    }
-
-    fn write_chunk(&mut self, bytes: &[u8]) -> Result<Vec<u8>, std::io::Error> {
-        use std::io::Write;
-
-        match self {
-            Self::Gzip { encoder, emitted } => {
-                encoder.write_all(bytes)?;
-                encoder.flush()?;
-                let output = encoder.get_ref();
-                let produced = output[*emitted..].to_vec();
-                *emitted = output.len();
-                Ok(produced)
-            }
-            Self::Brotli { encoder, emitted } => {
-                encoder.write_all(bytes)?;
-                encoder.flush()?;
-                let output = encoder.get_ref();
-                let produced = output[*emitted..].to_vec();
-                *emitted = output.len();
-                Ok(produced)
-            }
-        }
-    }
-
-    fn finish(self) -> Result<Vec<u8>, std::io::Error> {
-        match self {
-            Self::Gzip { encoder, emitted } => {
-                let output = encoder.finish()?;
-                Ok(output[emitted..].to_vec())
-            }
-            Self::Brotli { encoder, emitted } => {
-                let output = (*encoder).into_inner();
-                Ok(output[emitted..].to_vec())
-            }
-        }
-    }
+/// Streamed responses flush every chunk, so each one reaches the client as
+/// soon as it is produced; the levels match the whole-body compression.
+fn response_stream_encoder(
+    encoding: Option<ResponseEncoding>,
+) -> Option<crate::compress::streams::EncoderTransform> {
+    let (format, level) = match encoding? {
+        ResponseEncoding::Brotli => (crate::codec::Format::Brotli, 5),
+        ResponseEncoding::Gzip => (crate::codec::Format::Gzip, 6),
+    };
+    let encoder = crate::codec::Encoder::new(format, Some(level)).ok()?;
+    Some(crate::compress::streams::EncoderTransform(
+        encoder.flushing(),
+    ))
 }
 
 const RESPONSE_TRANSFORM_CAPACITY_BYTES: usize = 256 * 1024;
 
-impl crate::stream::ByteTransform for HttpResponseStreamEncoder {
-    fn transform(&mut self, chunk: &[u8]) -> std::io::Result<Vec<u8>> {
-        self.write_chunk(chunk)
-    }
-
-    fn finish(self: Box<Self>) -> std::io::Result<Vec<u8>> {
-        HttpResponseStreamEncoder::finish(*self)
-    }
-}
-
 fn compressed_response_source(
     mut source: HttpResponseStreamSource,
-    encoder: HttpResponseStreamEncoder,
+    encoder: crate::compress::streams::EncoderTransform,
 ) -> HttpResponseStreamSource {
     let transform =
         crate::stream::byte_transform_stream(RESPONSE_TRANSFORM_CAPACITY_BYTES, Box::new(encoder));
@@ -1969,7 +1908,7 @@ fn response_stream_body(
     source: HttpResponseStreamSource,
     encoding: Option<ResponseEncoding>,
 ) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> {
-    let source = match HttpResponseStreamEncoder::new(encoding) {
+    let source = match response_stream_encoder(encoding) {
         Some(encoder) => compressed_response_source(source, encoder),
         None => source,
     };
@@ -2008,27 +1947,15 @@ fn streaming_response_encoding(
     Some(encoding)
 }
 
+/// Brotli at quality 5 keeps a whole-body response fast to produce; Gzip uses
+/// the usual default of 6.
 fn compress_body(body: &[u8], encoding: ResponseEncoding) -> std::io::Result<Vec<u8>> {
-    match encoding {
-        ResponseEncoding::Brotli => brotli_compress(body),
-        ResponseEncoding::Gzip => gzip_compress(body),
-    }
-}
-
-fn gzip_compress(body: &[u8]) -> std::io::Result<Vec<u8>> {
-    use std::io::Write;
-
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(body)?;
-    encoder.finish()
-}
-
-fn brotli_compress(body: &[u8]) -> std::io::Result<Vec<u8>> {
-    use std::io::Write;
-
-    let mut encoder = brotli::CompressorWriter::new(Vec::new(), 4096, 5, 22);
-    encoder.write_all(body)?;
-    Ok(encoder.into_inner())
+    let (format, level) = match encoding {
+        ResponseEncoding::Brotli => (crate::codec::Format::Brotli, 5),
+        ResponseEncoding::Gzip => (crate::codec::Format::Gzip, 6),
+    };
+    crate::codec::compress(body, format, Some(level))
+        .map_err(|error| std::io::Error::other(format!("{error:?}")))
 }
 
 fn preferred_response_encoding(accept_encoding: Option<&str>) -> Option<ResponseEncoding> {
@@ -3931,6 +3858,50 @@ mod route_params_tests {
         assert_eq!(query["tag"], serde_json::json!(["rust", "llvm", "wasm"]));
         assert_eq!(query["limit"], "25");
         assert_eq!(query["enabled"], "true");
+    }
+
+    async fn streamed_response_bytes(encoding: ResponseEncoding, chunks: &[&[u8]]) -> Vec<Vec<u8>> {
+        use futures_util::StreamExt;
+        let (readable, producer) = crate::stream::byte_readable_stream(64 * 1024);
+        let readable = unsafe { crate::stream::take_owned_readable_stream(readable) };
+        let body =
+            response_stream_body(HttpResponseStreamSource::Readable(readable), Some(encoding));
+        tokio::pin!(body);
+        let mut pieces = Vec::new();
+        for chunk in chunks {
+            producer.write(chunk.to_vec()).await.unwrap();
+            // Each flushed chunk reaches the client before the next is written.
+            let piece = body.next().await.expect("a flushed piece").unwrap();
+            pieces.push(piece.to_vec());
+        }
+        producer.close();
+        while let Some(piece) = body.next().await {
+            pieces.push(piece.unwrap().to_vec());
+        }
+        pieces
+    }
+
+    #[tokio::test]
+    async fn a_streamed_response_is_compressed_chunk_by_chunk() {
+        let chunks: [&[u8]; 3] = [b"first event\n", b"second event\n", b"third event\n"];
+        for (encoding, format) in [
+            (ResponseEncoding::Gzip, crate::codec::Format::Gzip),
+            (ResponseEncoding::Brotli, crate::codec::Format::Brotli),
+        ] {
+            let pieces = streamed_response_bytes(encoding, &chunks).await;
+            assert!(
+                pieces.len() > chunks.len(),
+                "{encoding:?} flushed each chunk"
+            );
+            let limits = crate::codec::Limits {
+                max_output: u64::MAX,
+                max_ratio: u32::MAX,
+            };
+            assert_eq!(
+                crate::codec::decompress(&pieces.concat(), Some(format), limits).unwrap(),
+                chunks.concat()
+            );
+        }
     }
 
     #[test]

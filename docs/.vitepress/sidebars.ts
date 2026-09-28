@@ -645,6 +645,16 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:compress',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/compress/') },
+            { text: 'compress', link: withLocale('/modules/compress/compress') },
+            { text: 'decompress', link: withLocale('/modules/compress/decompress') },
+            { text: 'Types', link: withLocale('/modules/compress/types') }
+          ]
+        },
+        {
           text: 'tyrus:os',
           collapsed: true,
           items: [

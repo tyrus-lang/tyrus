@@ -94,3 +94,26 @@ fn a_webassembly_build_refuses_every_capability_module() {
         );
     }
 }
+
+#[test]
+fn a_module_that_is_not_portable_yet_says_why_without_claiming_system_access() {
+    for module in tyrus_core::module_loader::NOT_YET_PORTABLE_MODULES {
+        let source = format!("import * as m from \"{module}\";\n{MAIN}");
+        for (restriction, place) in [
+            (ModuleRestriction::Sandbox, "in a sandboxed build"),
+            (
+                ModuleRestriction::WasmTarget,
+                "when compiling to WebAssembly",
+            ),
+        ] {
+            let error = check("pending", &source, restriction)
+                .expect_err("a module that is not portable yet must be refused");
+            assert!(
+                error.contains(module) && error.contains(place) && error.contains("help:"),
+                "the diagnostic must name the module, the target and a way out: {error}"
+            );
+            assert!(!error.contains("operating system access"), "{error}");
+        }
+        assert!(check("pending-native", &source, ModuleRestriction::None).is_ok());
+    }
+}

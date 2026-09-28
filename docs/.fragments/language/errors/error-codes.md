@@ -225,4 +225,4 @@
 | `E3301` | `protect` combined with a default export | Parse |
 | `E3302` | `protect` applied to a re-export | Parse |
 | `E3303` | Unsupported archive extension | Validation |
-| `E3304` | Invalid archive compression level | Validation |
+| `E3304` | Invalid compression level | Validation |

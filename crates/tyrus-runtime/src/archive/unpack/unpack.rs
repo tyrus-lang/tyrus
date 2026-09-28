@@ -9,6 +9,7 @@ use super::{
     ERR_INVALID_ENTRY_NAME, ERR_INVALID_OPTION, ERR_NO_SPACE, ERR_PATH_ESCAPE, ERR_RATIO_LIMIT,
     ERR_SIZE_LIMIT, ERR_UNSAFE_LINK, ERR_UNSUPPORTED_ENTRY,
 };
+use crate::codec::exceeds_ratio;
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 use std::cell::Cell;
@@ -22,10 +23,6 @@ use unicode_normalization::UnicodeNormalization;
 
 const COPY_BUFFER: usize = 64 * 1024;
 const READ_BUFFER: usize = 64 * 1024;
-/// Below this many written bytes an entry is never rejected for its ratio: a
-/// small run of repeated bytes compresses far beyond any sane bomb threshold
-/// and is harmless.
-const RATIO_FLOOR_BYTES: u64 = 1024 * 1024;
 const ZIP_FILE_TYPE_MASK: u32 = 0o170_000;
 const ZIP_REGULAR: u32 = 0o100_000;
 const ZIP_DIRECTORY: u32 = 0o040_000;
@@ -619,10 +616,6 @@ impl Extractor {
     }
 }
 
-fn exceeds_ratio(written: u64, compressed: u64, ratio: u32) -> bool {
-    written > RATIO_FLOOR_BYTES && written > compressed.saturating_mul(u64::from(ratio))
-}
-
 /// Bytes an unprivileged process can still write on the destination's file
 /// system (`f_bavail`, which leaves out the blocks reserved for root). `None`
 /// when the platform or the file system cannot tell, and then the up-front
@@ -666,26 +659,4 @@ fn create_file(parent: &Dir, name: &str, _executable: bool) -> std::io::Result<F
     parent
         .open_with(name, &options)
         .map(cap_std::fs::File::into_std)
-}
-
-#[cfg(kani)]
-mod kani_proofs {
-    use super::{exceeds_ratio, RATIO_FLOOR_BYTES};
-
-    /// For every input, including counts near `u64::MAX` where the ceiling
-    /// saturates: nothing at or under the floor is refused, and anything
-    /// refused really is above `ratio` times the compressed size.
-    #[kani::proof]
-    fn the_ratio_check_never_refuses_below_the_floor_or_within_the_ratio() {
-        let written: u64 = kani::any();
-        let compressed: u64 = kani::any();
-        let ratio: u32 = kani::any();
-        kani::assume(ratio > 0);
-        if exceeds_ratio(written, compressed, ratio) {
-            assert!(written > RATIO_FLOOR_BYTES);
-            assert!(u128::from(written) > u128::from(compressed) * u128::from(ratio));
-        } else if written > RATIO_FLOOR_BYTES {
-            assert!(u128::from(written) <= u128::from(compressed) * u128::from(ratio));
-        }
-    }
 }

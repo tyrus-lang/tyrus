@@ -28,6 +28,8 @@ pub mod cli;
 pub mod collections;
 #[path = "completion_common/completion_common.rs"]
 pub mod completion_common;
+#[path = "compress/compress.rs"]
+pub mod compress;
 #[path = "comptime/comptime.rs"]
 pub mod comptime;
 #[path = "crypto/crypto.rs"]

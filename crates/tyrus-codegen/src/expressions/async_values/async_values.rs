@@ -1289,7 +1289,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             ExprKind::FnCall { callee, .. } => matches!(
                 callee.as_str(),
-                "__tyrus_fs_readFileStream" | "__tyrus_fs_writeFileStream"
+                "__tyrus_fs_readFileStream"
+                    | "__tyrus_fs_writeFileStream"
+                    | tyrus_core::compress::COMPRESSION_STREAM_TARGET
+                    | tyrus_core::compress::DECOMPRESSION_STREAM_TARGET
             ),
             _ => false,
         }

@@ -663,3 +663,22 @@ fn onfail_over_results_reaches_code_generation() {
         );
     }
 }
+
+#[test]
+fn compress_calls_reach_code_generation() {
+    for (label, body) in [
+        ("text", "const packed = await compress(\"x\", Format.Gzip) onfail { return; }; print(packed.length);"),
+        ("bytes-literal", "match (await decompress([1, 2, 3])) { Ok(bytes) => { print(bytes.length); } Err(error) => { print(error.code); } }"),
+        ("union-parameter", "match (await pack(\"x\")) { Ok(size) => { print(size); } Err(error) => { print(error.code); } }"),
+        ("options-variable", "const options: DecompressOptions = { format: Format.Brotli, maxRatio: 500 }; const packed = await compress(\"x\", Format.Brotli, { level: 9 }) onfail { return; }; const back = await decompress(packed, options) onfail { return; }; print(back.length);"),
+        ("format-variable", "const format: Format = Format.DeflateRaw; const packed = await compress(\"x\", format) onfail { return; }; print(packed.length);"),
+    ] {
+        let source = format!(
+            "import {{ CompressError, CompressFormat as Format, CompressOptions, DecompressOptions, compress, decompress }} from \"tyrus:compress\";\nconst pack = async (data: u8[] | string): Promise<Result<usize, CompressError>> => {{ const packed = await compress(data, Format.Deflate)?; return Ok(packed.length); }};\nconst main = async (): Promise<void> => {{ {body} }};\n"
+        );
+        assert!(
+            check_implies_codegen(label, &source),
+            "`{label}` must reach code generation"
+        );
+    }
+}

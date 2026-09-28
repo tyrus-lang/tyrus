@@ -88,6 +88,7 @@ const MAX_CODE_SIZE = 8192;
 const FORBIDDEN_MODULES = [
   "tyrus:archive",
   "tyrus:cli",
+  "tyrus:compress",
   "tyrus:crypto",
   "tyrus:fs",
   "tyrus:http",

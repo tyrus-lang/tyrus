@@ -615,8 +615,12 @@ impl ByteStreamConsumer {
     }
 
     pub(crate) fn fail(&self) {
+        self.fail_with(StreamError::DESTINATION_FAILED);
+    }
+
+    pub(crate) fn fail_with(&self, error: StreamError) {
         self.completed.store(true, Ordering::Release);
-        self.controller.fail(StreamError::DESTINATION_FAILED);
+        self.controller.fail(error);
     }
 }
 
@@ -713,9 +717,18 @@ impl TyrusTransformStream {
     }
 }
 
+/// A native transform between a byte input and a byte output. Output leaves
+/// in pieces through `pull`, so a transform that expands its input (a
+/// decompressor) is drained one piece at a time under the output's
+/// backpressure instead of producing everything at once.
 pub(crate) trait ByteTransform: Send + 'static {
-    fn transform(&mut self, chunk: &[u8]) -> std::io::Result<Vec<u8>>;
-    fn finish(self: Box<Self>) -> std::io::Result<Vec<u8>>;
+    /// Accepts the next input chunk.
+    fn push(&mut self, chunk: &[u8]) -> Result<(), StreamError>;
+    /// The next piece of output, `None` when more input is needed or, after
+    /// `finish`, when the output is complete.
+    fn pull(&mut self) -> Result<Option<Vec<u8>>, StreamError>;
+    /// Marks the end of the input.
+    fn finish(&mut self) -> Result<(), StreamError>;
 }
 
 pub(crate) fn byte_transform_stream(
@@ -737,6 +750,22 @@ pub(crate) fn byte_transform_stream(
     })
 }
 
+/// A transform whose input and output fail with `error` as soon as they are
+/// used, for a stream whose configuration was already invalid.
+pub(crate) fn failed_byte_transform_stream(
+    capacity_bytes: usize,
+    error: StreamError,
+) -> Arc<TyrusTransformStream> {
+    let (writable, consumer) = byte_writable_stream(capacity_bytes);
+    let (readable, producer) = byte_readable_stream(capacity_bytes);
+    producer.fail_with(error);
+    consumer.fail_with(error);
+    Arc::new(TyrusTransformStream {
+        readable: unsafe { Arc::from_raw(readable) },
+        writable: unsafe { Arc::from_raw(writable) },
+    })
+}
+
 async fn write_byte_pieces(
     producer: &ByteStreamProducer,
     bytes: Vec<u8>,
@@ -751,12 +780,57 @@ async fn write_byte_pieces(
     Ok(())
 }
 
+/// Runs one transform step on the blocking pool: compression is CPU-bound and
+/// must not hold the executor threads that poll the program's async code.
+async fn blocking_step<R: Send + 'static>(
+    transform: Box<dyn ByteTransform>,
+    step: impl FnOnce(&mut dyn ByteTransform) -> R + Send + 'static,
+) -> Option<(Box<dyn ByteTransform>, R)> {
+    tokio::task::spawn_blocking(move || {
+        let mut transform = transform;
+        let result = step(transform.as_mut());
+        (transform, result)
+    })
+    .await
+    .ok()
+}
+
+/// Writes every piece the transform has ready. `Err` carries the error both
+/// sides should fail with; `Ok(None)` means the output reader is gone.
+async fn drain_byte_transform(
+    mut transform: Box<dyn ByteTransform>,
+    producer: &ByteStreamProducer,
+    piece_bytes: usize,
+) -> Result<Option<Box<dyn ByteTransform>>, StreamError> {
+    loop {
+        let Some((returned, piece)) = blocking_step(transform, |transform| transform.pull()).await
+        else {
+            return Err(StreamError::SOURCE_FAILED);
+        };
+        transform = returned;
+        let Some(piece) = piece? else {
+            return Ok(Some(transform));
+        };
+        if !piece.is_empty()
+            && write_byte_pieces(producer, piece, piece_bytes)
+                .await
+                .is_err()
+        {
+            return Ok(None);
+        }
+    }
+}
+
 async fn pump_byte_transform(
     consumer: ByteStreamConsumer,
     producer: ByteStreamProducer,
     mut transform: Box<dyn ByteTransform>,
     piece_bytes: usize,
 ) {
+    let fail = |error: StreamError| {
+        producer.fail_with(error);
+        consumer.fail_with(error);
+    };
     loop {
         let next = tokio::select! {
             next = consumer.read() => next,
@@ -765,50 +839,48 @@ async fn pump_byte_transform(
                 return;
             }
         };
-        match next {
+        let finishing = match next {
             Ok(Some(chunk)) => {
-                let output = match transform.transform(&chunk) {
-                    Ok(output) => output,
-                    Err(_) => {
-                        producer.fail();
-                        consumer.fail();
-                        return;
-                    }
+                let Some((returned, pushed)) =
+                    blocking_step(transform, move |transform| transform.push(&chunk)).await
+                else {
+                    return fail(StreamError::SOURCE_FAILED);
                 };
-                if !output.is_empty()
-                    && write_byte_pieces(&producer, output, piece_bytes)
-                        .await
-                        .is_err()
-                {
-                    consumer.fail();
-                    return;
+                transform = returned;
+                if let Err(error) = pushed {
+                    return fail(error);
                 }
+                false
             }
             Ok(None) => {
-                match transform.finish() {
-                    Ok(tail) => {
-                        if !tail.is_empty()
-                            && write_byte_pieces(&producer, tail, piece_bytes)
-                                .await
-                                .is_err()
-                        {
-                            consumer.fail();
-                            return;
-                        }
-                        producer.close();
-                        consumer.close();
-                    }
-                    Err(_) => {
-                        producer.fail();
-                        consumer.fail();
-                    }
+                let Some((returned, finished)) =
+                    blocking_step(transform, |transform| transform.finish()).await
+                else {
+                    return fail(StreamError::SOURCE_FAILED);
+                };
+                transform = returned;
+                if let Err(error) = finished {
+                    return fail(error);
                 }
-                return;
+                true
             }
             Err(_) => {
                 producer.fail();
                 return;
             }
+        };
+        match drain_byte_transform(transform, &producer, piece_bytes).await {
+            Ok(Some(returned)) => transform = returned,
+            Ok(None) => {
+                consumer.fail();
+                return;
+            }
+            Err(error) => return fail(error),
+        }
+        if finishing {
+            producer.close();
+            consumer.close();
+            return;
         }
     }
 }
@@ -1593,33 +1665,60 @@ mod tests {
 
     struct PairingTransform {
         held: Vec<u8>,
+        ready: Vec<Vec<u8>>,
+    }
+
+    impl PairingTransform {
+        fn new() -> Box<Self> {
+            Box::new(Self {
+                held: Vec::new(),
+                ready: Vec::new(),
+            })
+        }
     }
 
     impl ByteTransform for PairingTransform {
-        fn transform(&mut self, chunk: &[u8]) -> std::io::Result<Vec<u8>> {
+        fn push(&mut self, chunk: &[u8]) -> Result<(), StreamError> {
             if self.held.is_empty() {
                 self.held = chunk.to_vec();
-                return Ok(Vec::new());
+            } else {
+                let mut output = std::mem::take(&mut self.held);
+                output.extend_from_slice(chunk);
+                self.ready.push(output);
             }
-            let mut output = std::mem::take(&mut self.held);
-            output.extend_from_slice(chunk);
-            Ok(output)
+            Ok(())
         }
 
-        fn finish(self: Box<Self>) -> std::io::Result<Vec<u8>> {
-            Ok(self.held)
+        fn pull(&mut self) -> Result<Option<Vec<u8>>, StreamError> {
+            Ok((!self.ready.is_empty()).then(|| self.ready.remove(0)))
+        }
+
+        fn finish(&mut self) -> Result<(), StreamError> {
+            if !self.held.is_empty() {
+                self.ready.push(std::mem::take(&mut self.held));
+            }
+            Ok(())
         }
     }
+
+    const TRANSFORM_FAILED: StreamError = StreamError {
+        code: "ERR_TEST_TRANSFORM_FAILED",
+        message: "transform failed",
+    };
 
     struct FailingTransform;
 
     impl ByteTransform for FailingTransform {
-        fn transform(&mut self, _chunk: &[u8]) -> std::io::Result<Vec<u8>> {
-            Err(std::io::Error::other("transform failed"))
+        fn push(&mut self, _chunk: &[u8]) -> Result<(), StreamError> {
+            Err(TRANSFORM_FAILED)
         }
 
-        fn finish(self: Box<Self>) -> std::io::Result<Vec<u8>> {
-            Ok(Vec::new())
+        fn pull(&mut self) -> Result<Option<Vec<u8>>, StreamError> {
+            Ok(None)
+        }
+
+        fn finish(&mut self) -> Result<(), StreamError> {
+            Ok(())
         }
     }
 
@@ -1633,7 +1732,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_byte_transform_changes_the_chunk_count_and_flushes_its_tail() {
-        let transform = byte_transform_stream(64, Box::new(PairingTransform { held: Vec::new() }));
+        let transform = byte_transform_stream(64, PairingTransform::new());
         let (readable, writable) = transform.sides();
         drop(transform);
         let reader = tokio::spawn(async move { read_all_chunks(&readable).await });
@@ -1647,7 +1746,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_byte_transform_splits_output_larger_than_its_capacity() {
-        let transform = byte_transform_stream(8, Box::new(PairingTransform { held: Vec::new() }));
+        let transform = byte_transform_stream(8, PairingTransform::new());
         let (readable, writable) = transform.sides();
         drop(transform);
         let reader = tokio::spawn(async move { read_all_chunks(&readable).await });
@@ -1665,7 +1764,7 @@ mod tests {
 
     #[tokio::test]
     async fn closing_a_transform_output_fails_its_idle_input() {
-        let transform = byte_transform_stream(64, Box::new(PairingTransform { held: Vec::new() }));
+        let transform = byte_transform_stream(64, PairingTransform::new());
         let (readable, writable) = transform.sides();
         drop(transform);
         close_owned_byte_stream(&readable);
@@ -1690,13 +1789,20 @@ mod tests {
             .unwrap();
         assert_eq!(
             read_owned_byte_stream(&readable).await,
-            Err(StreamError::SOURCE_FAILED)
+            Err(TRANSFORM_FAILED),
+            "the output fails with the transform's own error"
+        );
+        close_owned_writable_stream(&writable);
+        assert_eq!(
+            writable.inner.shared.wait_for_adapter().await,
+            Err(TRANSFORM_FAILED),
+            "closing the input reports the same error"
         );
     }
 
     #[tokio::test]
     async fn a_failed_transform_input_fails_its_output_instead_of_ending_it() {
-        let transform = byte_transform_stream(64, Box::new(PairingTransform { held: Vec::new() }));
+        let transform = byte_transform_stream(64, PairingTransform::new());
         let (readable, writable) = transform.sides();
         drop(transform);
         write_owned_byte_stream(&writable, b"held".to_vec(), 64)

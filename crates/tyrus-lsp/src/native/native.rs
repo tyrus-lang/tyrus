@@ -5,6 +5,7 @@ use tyrus_core::doc_comments::DocComment;
 #[allow(clippy::too_many_lines)]
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
     if module == "tyrus:archive"
+        || module == "tyrus:compress"
         || module == "tyrus:crypto"
         || module == "tyrus:encoding"
         || module == "tyrus:math"
@@ -736,6 +737,22 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:archive", "UnpackOptions") => Some(
             "interface UnpackOptions { overwrite?: boolean, stripComponents?: u32, maxEntries?: u64, maxBytes?: u64, maxRatio?: u32, timeoutMs?: u64 }",
         ),
+        ("tyrus:compress", "compress") => Some(
+            "(data: u8[] | string, format: CompressFormat, options?: CompressOptions) => Promise<Result<u8[], CompressError>>",
+        ),
+        ("tyrus:compress", "decompress") => Some(
+            "(data: u8[], options?: DecompressOptions) => Promise<Result<u8[], CompressError>>",
+        ),
+        ("tyrus:compress", "CompressFormat") => {
+            Some("enum CompressFormat { Gzip, Deflate, DeflateRaw, Brotli }")
+        }
+        ("tyrus:compress", "CompressError") => {
+            Some("interface CompressError { readonly code: string, readonly message: string }")
+        }
+        ("tyrus:compress", "CompressOptions") => Some("interface CompressOptions { level?: i32 }"),
+        ("tyrus:compress", "DecompressOptions") => Some(
+            "interface DecompressOptions { format?: CompressFormat, maxOutputBytes?: u64, maxRatio?: u32 }",
+        ),
         ("tyrus:net", "IpAddress") => Some("type IpAddress"),
         ("tyrus:net", "SocketAddress") => Some("type SocketAddress"),
         ("tyrus:utils", "styleText") => {
@@ -1400,6 +1417,12 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "ArchiveEntryKind" | "ArchiveEntry" | "ArchiveSummary" | "ArchiveError" | "PackOptions"
             | "UnpackOptions",
         ) => &[][..],
+        ("tyrus:compress", "compress") => &["data", "format", "options"][..],
+        ("tyrus:compress", "decompress") => &["data", "options"][..],
+        (
+            "tyrus:compress",
+            "CompressFormat" | "CompressError" | "CompressOptions" | "DecompressOptions",
+        ) => &[][..],
         ("tyrus:net", "reverseLookup") => &["address", "timeoutMs"][..],
         ("tyrus:net", "parseIpAddress" | "parseSocketAddress") => &["value"][..],
         (
@@ -1743,6 +1766,24 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:archive", "UnpackOptions") => Some(format!(
             "const options: {local} = {{ stripComponents: 1, maxEntries: 10_000 }};"
         )),
+        ("tyrus:compress", "compress") => Some(format!(
+            "const packed: u8[] = await {local}(\"Hello, Tyrus!\", CompressFormat.Gzip)?;"
+        )),
+        ("tyrus:compress", "decompress") => Some(format!(
+            "const original: u8[] = await {local}(packed, {{ maxOutputBytes: 64_000_000 }})?;"
+        )),
+        ("tyrus:compress", "CompressFormat") => {
+            Some(format!("const format: {local} = {local}.Brotli;"))
+        }
+        ("tyrus:compress", "CompressError") => Some(format!(
+            "match (await decompress(packed)) {{ Ok(bytes) => {{ print(bytes.length); }} Err(error) => {{ const failure: {local} = error; printError(failure.code); }} }}"
+        )),
+        ("tyrus:compress", "CompressOptions") => {
+            Some(format!("const options: {local} = {{ level: 9 }};"))
+        }
+        ("tyrus:compress", "DecompressOptions") => Some(format!(
+            "const options: {local} = {{ format: CompressFormat.Brotli, maxRatio: 1_000 }};"
+        )),
         ("tyrus:os", "EOL") => Some(format!("console.log(`line one${{{local}}}line two`);")),
         ("tyrus:os", "platform") => Some(format!("const platform: OsPlatform = {local}();")),
         ("tyrus:os", "OsPlatform") => Some(format!("const platform: {local} = {local}.Linux;")),
@@ -1877,6 +1918,13 @@ pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<S
         ),
         ("tyrus:archive", "ArchiveEntryKind") => Some(
             tyrus_core::archive::archive_entry_kind_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:compress", "CompressFormat") => Some(
+            tyrus_core::compress::compress_format_enum()
                 .members
                 .into_iter()
                 .map(|(member, _)| member)
@@ -2252,6 +2300,12 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:archive", "ArchiveError"),
         ("tyrus:archive", "PackOptions"),
         ("tyrus:archive", "UnpackOptions"),
+        ("tyrus:compress", "compress"),
+        ("tyrus:compress", "decompress"),
+        ("tyrus:compress", "CompressFormat"),
+        ("tyrus:compress", "CompressError"),
+        ("tyrus:compress", "CompressOptions"),
+        ("tyrus:compress", "DecompressOptions"),
         ("tyrus:fs", "readFileSync"),
         ("tyrus:fs", "writeFileSync"),
         ("tyrus:http", "createRouter"),
@@ -2523,6 +2577,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         let kind = match (module, name) {
             ("tyrus:http", "HttpStatus") => SymbolKind::Enum,
             ("tyrus:archive", "ArchiveEntryKind") => SymbolKind::Enum,
+            ("tyrus:compress", "CompressFormat") => SymbolKind::Enum,
+            ("tyrus:compress", "CompressError" | "CompressOptions" | "DecompressOptions") => {
+                SymbolKind::Interface
+            }
             (
                 "tyrus:archive",
                 "ArchiveEntry" | "ArchiveSummary" | "ArchiveError" | "PackOptions"

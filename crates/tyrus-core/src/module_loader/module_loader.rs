@@ -411,10 +411,24 @@ pub enum ModuleRestriction {
 
 impl ModuleRestriction {
     fn forbids(self, source: &str) -> bool {
-        self != Self::None && SANDBOX_FORBIDDEN_MODULES.contains(&source)
+        self != Self::None
+            && (SANDBOX_FORBIDDEN_MODULES.contains(&source)
+                || NOT_YET_PORTABLE_MODULES.contains(&source))
     }
 
     fn explain(self, source: &str) -> String {
+        if NOT_YET_PORTABLE_MODULES.contains(&source) {
+            let place = match self {
+                Self::None => return String::new(),
+                Self::Sandbox => "in a sandboxed build",
+                Self::WasmTarget => "when compiling to WebAssembly",
+            };
+            return format!(
+                "error: module `{source}` is not available {place} yet; it runs its work on a \
+                 background thread pool that this target does not provide\n\
+                 help: build this program for the native target, or remove the import"
+            );
+        }
         match self {
             Self::None => String::new(),
             Self::Sandbox => format!(
@@ -445,10 +459,15 @@ pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
     "tyrus:task",
 ];
 
+/// Modules that need no operating system access but depend on runtime
+/// support the sandbox and the WebAssembly target do not have yet.
+pub const NOT_YET_PORTABLE_MODULES: &[&str] = &["tyrus:compress"];
+
 pub const NATIVE_MODULES: &[&str] = &[
     "tyrus:algorithm",
     "tyrus:archive",
     "tyrus:cli",
+    "tyrus:compress",
     "tyrus:crypto",
     "tyrus:encoding",
     "tyrus:fs",
@@ -803,6 +822,10 @@ impl ModuleLoader<'_> {
                         }
                         if let Some(enum_info) = &target.enum_info {
                             import_enums.insert(local.clone(), enum_info.clone());
+                            if is_native && local != name.as_str() {
+                                import_type_aliases
+                                    .insert(local.clone(), Type::Named(name.clone()));
+                            }
                         }
                         if !target.throws.is_empty() {
                             import_throws.insert(local.clone(), target.throws.clone());
@@ -863,6 +886,12 @@ impl ModuleLoader<'_> {
                 }
                 if let Some(enum_info) = &target.enum_info {
                     import_enums.insert(specifier.local.clone(), enum_info.clone());
+                    if is_native && specifier.local != specifier.imported {
+                        import_type_aliases.insert(
+                            specifier.local.clone(),
+                            Type::Named(specifier.imported.clone()),
+                        );
+                    }
                 }
                 if !target.throws.is_empty() {
                     import_throws.insert(specifier.local.clone(), target.throws.clone());

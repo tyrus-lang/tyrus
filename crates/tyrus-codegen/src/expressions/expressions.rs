@@ -157,6 +157,8 @@ mod archive_calls;
 mod async_values;
 #[path = "closures/closures.rs"]
 mod closures;
+#[path = "compress_calls/compress_calls.rs"]
+mod compress_calls;
 #[path = "conversions/conversions.rs"]
 mod conversions;
 #[path = "field_access/field_access.rs"]

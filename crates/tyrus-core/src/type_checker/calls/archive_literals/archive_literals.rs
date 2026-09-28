@@ -25,7 +25,7 @@ enum ArchiveExtension {
     Tar,
 }
 
-fn integer_literal(expr: &Expr) -> Option<i128> {
+pub(super) fn integer_literal(expr: &Expr) -> Option<i128> {
     match expr.kind() {
         ExprKind::IntLit(value) => Some(*value),
         ExprKind::UIntLit(value) => i128::try_from(*value).ok(),

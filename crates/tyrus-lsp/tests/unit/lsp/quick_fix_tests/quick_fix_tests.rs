@@ -1306,6 +1306,77 @@ pub(super) fn archive_level_on_tar_offers_removing_the_property() {
 }
 
 #[test]
+pub(super) fn compress_level_out_of_range_anchors_the_literal_without_a_fix() {
+    let source = "import { CompressError, CompressFormat, CompressOptions, compress } from \"tyrus:compress\";\n\nconst main = async (): Promise<void> => {\n    match (await compress(\"x\", CompressFormat.Brotli, { level: 12 })) {\n        Ok(bytes) => { print(bytes.length); }\n        Err(error) => { printError(error.code); }\n    }\n};\n";
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let mut types = tyrus_core::collections::HashMap::default();
+    let mut interfaces = tyrus_core::collections::HashMap::default();
+    let mut targets = tyrus_core::collections::HashMap::default();
+    let throws = tyrus_core::collections::HashMap::default();
+    for name in [
+        "compress",
+        "CompressError",
+        "CompressFormat",
+        "CompressOptions",
+    ] {
+        let (ty, fields, _) = tyrus_core::module_loader::native_export_info("tyrus:compress", name)
+            .expect("compress native export metadata");
+        types.insert(name.to_string(), ty);
+        if let Some(fields) = fields {
+            interfaces.insert(name.to_string(), fields);
+        }
+        if let Some(target) =
+            tyrus_core::module_loader::native_export_target("tyrus:compress", name)
+        {
+            targets.insert(name.to_string(), target);
+        }
+    }
+    let enums = tyrus_core::collections::HashMap::from_iter([(
+        "CompressFormat".to_string(),
+        tyrus_core::compress::compress_format_enum(),
+    )]);
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_targets: Some(&targets),
+            import_interfaces: Some(&interfaces),
+            import_throws: Some(&throws),
+            import_enums: Some(&enums),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E3304")
+        .map(|diagnostic| diagnostic_to_lsp(&uri, source, diagnostic))
+        .unwrap_or_else(|| panic!("expected E3304: {:#?}", analysis.diagnostics));
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        std::path::Path::new("/workspace/src/main.tyr"),
+        &[],
+        &[],
+        std::slice::from_ref(&diagnostic),
+    );
+    let start = position_to_byte_offset(source, diagnostic.range.start);
+    let end = position_to_byte_offset(source, diagnostic.range.end);
+    assert_eq!(&source[start..end], "12");
+    assert!(
+        diagnostic
+            .message
+            .contains("`0` to `11` of `CompressFormat.Brotli`"),
+        "{}",
+        diagnostic.message
+    );
+    assert!(
+        actions.is_empty(),
+        "a level must not be guessed: {actions:#?}"
+    );
+}
+
+#[test]
 pub(super) fn an_unimported_native_options_interface_offers_its_import() {
     let source = "import { ArchiveError, ArchiveSummary, pack } from \"tyrus:archive\";\n\nconst main = async (): Promise<void> => {\n    match (await pack(\"./src\", \"./a.zip\", { level: 9 })) {\n        Ok(summary) => { print(summary.entries); }\n        Err(error) => { printError(error.code); }\n    }\n};\n";
     let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();

@@ -390,6 +390,7 @@ A static library written in Rust that provides the runtime services the generate
 - **HTTP routing**, `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, per-identity token-bucket rate limits with optional shared `globalMax` and temporary `ban`, etc.) with native async request handling
 - **File system**, `tyrus:fs` module (`readFile`, `readFileStream`, `readFileSync`, `writeFile`, `writeFileStream`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, bounded binary streams, async variants, and cross-platform path resolution
 - **Archives**, `tyrus:archive` module (`pack`, `list`, `unpack`) creates ZIP, TAR, and TAR.GZ archives with the format taken from the lowercase destination extension, detects the format of existing archives from their content, streams data through bounded buffers on a blocking pool, and extracts safely by default: entries confined to the destination even past pre-existing links, links and special files refused, case and Unicode collisions rejected, entry, size, compression-ratio (per ZIP entry and across a whole TAR.GZ stream), free-space, and time limits enforced, and rollback of everything the call created; every function resolves with `Result<T, ArchiveError>` (`code`, `message`, and the offending `entry`) instead of rejecting
+- **Compression**, `tyrus:compress` module (`compress`, `decompress`) compresses and decompresses byte buffers as Gzip, Deflate (zlib), raw Deflate, and Brotli on a blocking pool, detects Gzip and zlib from their signatures, reads multi-member Gzip, verifies checksums, and stops decompression bombs with output and ratio limits enforced while producing; every function resolves with `Result<u8[], CompressError>` instead of rejecting
 - **Operating system**, `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
 - **Networking**, `tyrus:net` module: validated IP and socket addresses, system name resolution with timeouts, asynchronous TCP and UDP sockets with broadcast and TTL options, Linux ICMP `ping` and UDP/ICMP `traceroute`, and capability-gated probe errors for unavailable platforms or denied socket access
 - **Interactive prompts**, `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
@@ -2021,6 +2022,25 @@ const main = async (): Promise<void> => {
 ```
 
 `PackOptions` accepts `level` (`0` to `9`, default `6`), `overwrite`, `exclude` globs, a `prefix` directory, `reproducible` output with fixed timestamps and normalized permissions, and `timeoutMs` (default 10 minutes). `UnpackOptions` accepts `overwrite`, `stripComponents`, and the limits `maxEntries` (default 100,000), `maxBytes` (default 4 GiB), `maxRatio` (default 200, per ZIP entry and across the whole TAR.GZ stream), and `timeoutMs` (default 10 minutes, also honored by `list`); limits can be raised but not disabled. A ZIP archive whose declared contents do not fit in the destination's free space is refused before anything is written, and a disk that fills up mid-extraction fails with `ERR_ARCHIVE_NO_SPACE`; archives nested inside an archive are written as plain files, and nothing extracted is ever executed. Extraction validates every entry name, never writes through a link, refuses links, special files, encrypted entries, and colliding names, verifies checksums, keeps only the owner execute bit, and on failure removes what the call created. `ArchiveError` carries a stable `code`, a readable `message`, and `entry`, the offending entry or source path when there is one.
+
+### Compression (`tyrus:compress`)
+
+`compress(data, format, options?)` compresses a `u8[]`, or the UTF-8 bytes of a `string`, as `CompressFormat.Gzip`, `Deflate` (zlib), `DeflateRaw`, or `Brotli`, and `decompress(data, options?)` restores it, detecting Gzip (including concatenated members) and zlib from their signatures and requiring `format` for Brotli and raw Deflate, which have none. Both resolve with `Result<u8[], CompressError>` and never reject; they run on a blocking pool, and the same input, format, and level always produce the same bytes. Decompression checks `maxOutputBytes` (default 256 MiB) and `maxRatio` (default 200, applied after the first 1 MiB) while it produces output, so a decompression bomb stops at the limit; limits can be raised but not disabled. Malformed or truncated data, trailing bytes, and a wrong format are `ERR_COMPRESS_INVALID_DATA`, and a Gzip or zlib checksum that does not match is `ERR_COMPRESS_CHECKSUM_MISMATCH`. `CompressOptions.level` ranges over `0` to `9` (`0` to `11` for Brotli, default `6`), and a literal level outside the range of a literal format is reported by the compiler as `E3304`.
+
+```typescript
+import { CompressError, CompressFormat, compress, decompress } from "tyrus:compress";
+import { utf8 } from "tyrus:encoding";
+
+const main = async (): Promise<void> => {
+    const packed = await compress("Hello, Tyrus!", CompressFormat.Gzip) onfail {
+        printError(packed.code);
+    };
+    const restored = await decompress(packed) onfail {
+        printError(restored.code);
+    };
+    print(utf8.decodeLossy(restored)); // Hello, Tyrus!
+};
+```
 
 ### Cryptography (`tyrus:crypto`)
 

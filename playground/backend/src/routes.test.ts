@@ -224,6 +224,7 @@ describe("POST /api/playground/compile", () => {
     const modules = [
       "tyrus:archive",
       "tyrus:cli",
+      "tyrus:compress",
       "tyrus:crypto",
       "tyrus:fs",
       "tyrus:http",

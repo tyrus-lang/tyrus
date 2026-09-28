@@ -173,6 +173,25 @@ pub fn unpack_options_fields() -> Vec<Field> {
     ]
 }
 
+pub fn compress_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn compress_options_fields() -> Vec<Field> {
+    vec![optional_field("level", Type::I32)]
+}
+
+pub fn decompress_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("format", Type::Named("CompressFormat".to_string())),
+        optional_field("maxOutputBytes", Type::U64),
+        optional_field("maxRatio", Type::U32),
+    ]
+}
+
 pub fn zip_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -780,6 +799,7 @@ pub fn native_error_extends_error(name: &str) -> bool {
         name,
         "AlgorithmError"
             | "ArchiveError"
+            | "CompressError"
             | "EncodingError"
             | "FsError"
             | "HttpError"
@@ -1409,6 +1429,9 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("ArchiveSummary".to_string(), archive_summary_fields());
     interfaces.insert("PackOptions".to_string(), pack_options_fields());
     interfaces.insert("UnpackOptions".to_string(), unpack_options_fields());
+    interfaces.insert("CompressError".to_string(), compress_error_fields());
+    interfaces.insert("CompressOptions".to_string(), compress_options_fields());
+    interfaces.insert("DecompressOptions".to_string(), decompress_options_fields());
     interfaces.insert("SimdError".to_string(), simd_error_fields());
     interfaces.insert("EncodingError".to_string(), encoding_error_fields());
     interfaces.insert("MemoryError".to_string(), memory_error_fields());
@@ -1569,6 +1592,10 @@ pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
         (
             "ArchiveEntryKind".to_string(),
             crate::archive::archive_entry_kind_enum(),
+        ),
+        (
+            "CompressFormat".to_string(),
+            crate::compress::compress_format_enum(),
         ),
         ("OsPlatform".to_string(), crate::os::os_platform_enum()),
         ("OsArch".to_string(), crate::os::os_arch_enum()),

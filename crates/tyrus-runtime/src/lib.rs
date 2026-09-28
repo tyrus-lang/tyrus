@@ -71,6 +71,13 @@ mod channel;
 mod cli;
 #[path = "closure/closure.rs"]
 mod closure;
+#[path = "codec/codec.rs"]
+mod codec;
+#[cfg(feature = "fuzzing")]
+#[path = "codec_fuzz/codec_fuzz.rs"]
+pub mod codec_fuzz;
+#[path = "compress/compress.rs"]
+mod compress;
 #[path = "cors/cors.rs"]
 mod cors;
 #[path = "counter/counter.rs"]
@@ -241,6 +248,10 @@ pub use bloom_filter::*;
 pub use centroid::*;
 pub use channel::*;
 pub use cli::*;
+pub use compress::{
+    tyrus_compress_compress, tyrus_compress_compression_stream, tyrus_compress_decompress,
+    tyrus_compress_decompression_stream,
+};
 pub use cors::*;
 pub use counter::*;
 pub use crypto::*;

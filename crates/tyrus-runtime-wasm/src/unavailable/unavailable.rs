@@ -692,6 +692,64 @@ pub unsafe extern "C" fn tyrus_archive_unpack(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_compress_compress(
+    _data: *const u8,
+    _length: usize,
+    _format: i32,
+    _options: *const c_void,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `compress` is not available in WebAssembly yet, which has no background thread pool to run it on"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_compress_decompress(
+    _data: *const u8,
+    _length: usize,
+    _options: *const c_void,
+) -> *mut TyrusPromise {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `decompress` is not available in WebAssembly yet, which has no background thread pool to run it on"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_compress_compression_stream(
+    _format: i32,
+    _options: *const c_void,
+) -> *const c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `compressionStream` is not available in WebAssembly yet, which has no background thread pool to run it on"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_compress_decompression_stream(
+    _options: *const c_void,
+) -> *const c_void {
+    // SAFETY: the message is a static C string literal.
+    unsafe {
+        tyrus_panic(
+            c"tyrus runtime error: `decompressionStream` is not available in WebAssembly yet, which has no background thread pool to run it on"
+                .as_ptr(),
+        )
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_net_resolve(
     _host: TyrusString,
     _timeout_ms: *const u64,

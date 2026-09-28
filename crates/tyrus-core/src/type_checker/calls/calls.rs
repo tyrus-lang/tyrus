@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "archive_literals/archive_literals.rs"]
 mod archive_literals;
+#[path = "compress_literals/compress_literals.rs"]
+mod compress_literals;
 #[path = "container_receivers/container_receivers.rs"]
 mod container_receivers;
 #[path = "native_receivers/native_receivers.rs"]
@@ -446,6 +448,7 @@ impl TypeChecker {
         }
 
         self.check_archive_pack_literals(args, &sig_params, &ret);
+        self.check_compress_literals(args, &sig_params, &ret);
 
         let has_rest = self
             .fn_param_metadata

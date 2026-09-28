@@ -49,3 +49,10 @@ path = "fuzz_targets/archive_list_unpack.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "compress_decompress"
+path = "fuzz_targets/compress_decompress.rs"
+test = false
+doc = false
+bench = false
