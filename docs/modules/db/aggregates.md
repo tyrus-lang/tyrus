@@ -28,6 +28,10 @@ You can combine multiple aggregates in one `SELECT`.
 
 ## GROUP BY
 
-Use `GROUP BY` to combine plain columns and aggregates. Every selected plain column must appear in the grouping list, either by its column name, qualified column name, or explicit `SELECT` alias. `SELECT *` is not accepted with `GROUP BY`; list result columns explicitly. `ORDER BY` may refer to a grouped column or an aggregate alias. The result contains one row per group, or an empty array if no groups match. `HAVING` is not supported yet.
+Use `GROUP BY` to combine plain columns and aggregates. Every selected plain column must appear in the grouping list, either by its column name, qualified column name, or explicit `SELECT` alias. `SELECT *` is not accepted with `GROUP BY`; list result columns explicitly. `ORDER BY` may refer to a grouped column or an aggregate alias. The result contains one row per group, or an empty array if no groups match. `HAVING` is planned but not supported yet.
+
+This example returns one row per `id` value:
+
+<!-- @include: ../../.fragments/modules/db/aggregates/group-by.md -->
 
 SQL must be a string literal, and dynamic values belong in the separate parameter array.

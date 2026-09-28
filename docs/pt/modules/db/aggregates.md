@@ -28,6 +28,10 @@ Este exemplo pressupõe que o snapshot local do schema contém `db_examples(id: 
 
 ## GROUP BY
 
-Use `GROUP BY` para combinar colunas comuns e agregações. Toda coluna comum selecionada deve aparecer na lista de agrupamento, pelo nome da coluna, pelo nome qualificado ou pelo alias explícito de `SELECT`. `SELECT *` não é aceito com `GROUP BY`; liste as colunas de resultado explicitamente. `ORDER BY` pode se referir a uma coluna agrupada ou a um alias de agregação. O resultado contém uma linha por grupo ou um array vazio se não houver grupos correspondentes. `HAVING` ainda não é aceito.
+Use `GROUP BY` para combinar colunas comuns e agregações. Toda coluna comum selecionada deve aparecer na lista de agrupamento, pelo nome da coluna, pelo nome qualificado ou pelo alias explícito de `SELECT`. `SELECT *` não é aceito com `GROUP BY`; liste as colunas de resultado explicitamente. `ORDER BY` pode se referir a uma coluna agrupada ou a um alias de agregação. O resultado contém uma linha por grupo ou um array vazio se não houver grupos correspondentes. `HAVING` está planejado, mas ainda não é aceito.
+
+Este exemplo retorna uma linha para cada valor de `id`:
+
+<!-- @include: ../../../.fragments/modules/db/aggregates/group-by.md -->
 
 O SQL deve ser um literal de string, e valores dinâmicos pertencem ao array separado de parâmetros.

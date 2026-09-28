@@ -13,7 +13,7 @@ description: SQLite schema snapshots and the tyrus:db API.
 - [`db.findMany<T>`](./find-many.md) queries model records with typed, parameterized filters.
 - [Database models](./models.md) declare and validate explicit SQLite table and column mappings.
 - [SQL joins](./joins.md) describe inner and outer joins and the optional result fields they require.
-- [`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`](./aggregates.md) describe aggregate projections, result types, and empty-result behavior.
+- [Aggregates](./aggregates.md) describes aggregate projections, result types, and empty-result behavior.
 - [`DbOne<T>`](./db-one.md) is the optional-row wrapper reserved for ORM single-result operations.
 - [`ExecResult`](./exec-result.md) reports affected rows and the last inserted row ID.
 - [`DbError`](./errors.md) contains a stable error code and readable message.

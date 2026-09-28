@@ -28,6 +28,10 @@ Puedes combinar varias agregaciones en un `SELECT`.
 
 ## GROUP BY
 
-Usa `GROUP BY` para combinar columnas normales y agregaciones. Toda columna normal seleccionada debe aparecer en la lista de agrupación, mediante su nombre, su nombre calificado o su alias explícito de `SELECT`. `SELECT *` no se admite con `GROUP BY`; enumera las columnas de resultado de forma explícita. `ORDER BY` puede referirse a una columna agrupada o a un alias de agregación. El resultado contiene una fila por grupo o un array vacío si no hay grupos coincidentes. `HAVING` todavía no se admite.
+Usa `GROUP BY` para combinar columnas normales y agregaciones. Toda columna normal seleccionada debe aparecer en la lista de agrupación, mediante su nombre, su nombre calificado o su alias explícito de `SELECT`. `SELECT *` no se admite con `GROUP BY`; enumera las columnas de resultado de forma explícita. `ORDER BY` puede referirse a una columna agrupada o a un alias de agregación. El resultado contiene una fila por grupo o un array vacío si no hay grupos coincidentes. `HAVING` está planificado, pero todavía no se admite.
+
+Este ejemplo devuelve una fila por cada valor de `id`:
+
+<!-- @include: ../../../.fragments/modules/db/aggregates/group-by.md -->
 
 El SQL debe ser un literal de cadena, y los valores dinámicos van en el array separado de parámetros.

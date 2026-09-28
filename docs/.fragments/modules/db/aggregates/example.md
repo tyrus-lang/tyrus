@@ -24,7 +24,10 @@ const main = (): void => {
         Err(error) => { printError(error.code); }
     }
 
-    const stats = db.query<StatsRow>("SELECT SUM(id) AS sum, AVG(id) AS average, MIN(id) AS minimum, MAX(id) AS maximum FROM db_examples", []);
+    const stats = db.query<StatsRow>("""
+        SELECT SUM(id) AS sum, AVG(id) AS average, MIN(id) AS minimum, MAX(id) AS maximum
+        FROM db_examples
+    """, []);
     match (stats) {
         Ok(rows) => { print(rows[0].average ?? 0.0); }
         Err(error) => { printError(error.code); }
