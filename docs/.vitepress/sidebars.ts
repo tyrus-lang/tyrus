@@ -56,6 +56,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     dbSecurity: 'SQL Safety',
     dbAggregates: 'Aggregates',
     dbJoins: 'SQL Joins',
+    dbModels: 'Models',
     createRouter: 'createRouter',
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
@@ -238,6 +239,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     dbSecurity: 'Segurança SQL',
     dbAggregates: 'Agregações',
     dbJoins: 'Joins SQL',
+    dbModels: 'Modelos',
     createRouter: 'createRouter',
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
@@ -420,6 +422,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     dbSecurity: 'Seguridad SQL',
     dbAggregates: 'Agregaciones',
     dbJoins: 'Joins SQL',
+    dbModels: 'Modelos',
     createRouter: 'createRouter',
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
@@ -864,7 +867,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.select, link: withLocale('/modules/cli/select') },
             { text: t.multiselect, link: withLocale('/modules/cli/multiselect') },
             { text: t.number, link: withLocale('/modules/cli/number') },
-            { text: t.integer, link: withLocale('/modules/cli/integer') }
+            { text: t.integer, link: withLocale('/modules/cli/integer') },
+            { text: 'isTTY', link: withLocale('/modules/cli/isTTY') }
           ]
         },
         {
@@ -882,6 +886,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           items: [
             { text: t.guideOverview, link: withLocale('/modules/db/') },
             { text: 'query', link: withLocale('/modules/db/query') },
+            { text: 'findMany', link: withLocale('/modules/db/find-many') },
+            { text: t.dbModels, link: withLocale('/modules/db/models') },
             { text: t.dbJoins, link: withLocale('/modules/db/joins') },
             { text: t.dbAggregates, link: withLocale('/modules/db/aggregates') },
             { text: 'DbOne', link: withLocale('/modules/db/db-one') },
