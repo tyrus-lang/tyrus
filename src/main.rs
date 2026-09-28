@@ -34,6 +34,9 @@ Usage:
   tyrus db migrate create <name>  Create a numbered SQLite migration file
   tyrus db migrate status         Show applied and pending migrations
   tyrus db migrate apply          Apply pending migrations atomically
+  tyrus db seed create <name>     Create a named SQLite seed file
+  tyrus db seed status            Show applied and pending seeds
+  tyrus db seed apply             Apply pending seeds atomically
   tyrus build [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
                [--pgo-generate | --pgo-use]
                             Compile the project in the current directory

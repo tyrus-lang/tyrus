@@ -611,9 +611,12 @@ tyrus new <name> [--target script|cli|api]
 tyrus info          # show name, version, description, and authors
 tyrus db introspect # write a versioned snapshot of the configured SQLite schema
 tyrus db check      # compare SQLite schema with the snapshot, read-only
-tyrus db migrate create <name> # create a numbered SQLite migration
+tyrus db migrate create add_users # create a numbered SQLite migration
 tyrus db migrate status        # list applied and pending migrations
 tyrus db migrate apply         # apply pending migrations atomically
+tyrus db seed create default_roles # create a named SQL seed
+tyrus db seed status               # list applied and pending seeds
+tyrus db seed apply                # apply pending seeds atomically
 tyrus build [--rotate-seal-key]
                    # compile the project; rotate the sealed-env key when requested
 tyrus run [<path>] [--rotate-seal-key]
@@ -648,6 +651,8 @@ Set a project-relative SQLite path in `tyrus.json`; database configuration conta
 `tyrus db introspect` reads the database in read-only mode and atomically writes a deterministic, versioned schema snapshot. `tyrus db check` compares the current schema with that snapshot and reports missing or stale metadata without changing the database. Pipe one SQL statement to `tyrus db explain-sql` to inspect its normalized form, inferred parameter types, and result fields; literal values are redacted and no database connection is opened. Builds and the Language Server also remain offline. Inside `db.query` SQL string literals, the Language Server suggests snapshot tables and columns and shows their types on hover.
 
 `tyrus db migrate create <name>` creates a numbered SQL file under `db/migrations/`. After editing it, `tyrus db migrate status` lists pending and applied files, and `tyrus db migrate apply` applies the pending batch in one SQLite transaction with checksum history. Applied files cannot be changed or removed. Run `tyrus db introspect` after a schema migration to refresh the snapshot. Migration generation from typed models is still pending.
+
+`tyrus db seed create <name>` creates a named SQL file under `db/seeds/`. Apply all migrations first. `tyrus db seed status` lists its state, and `tyrus db seed apply` applies pending seeds once in one transaction and records checksums. Seed SQL should use idempotent statements such as `INSERT ... ON CONFLICT`; add a new seed file for later data changes.
 
 Public compiler diagnostics use stable `E####` codes. Run `tyrus explain <error-code>` for a terminal reference, or see [Errors and Diagnostics](docs/language/errors.md#error-codes) for the complete generated table.
 

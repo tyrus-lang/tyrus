@@ -47,6 +47,9 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus db migrate create <name>` | Cria o próximo arquivo numerado de migration SQLite em `db/migrations/`. |
 | `tyrus db migrate status` | Lista migrations aplicadas e pendentes sem alterar o banco. |
 | `tyrus db migrate apply` | Aplica as migrations pendentes em uma transação SQLite e registra seus checksums. |
+| `tyrus db seed create <name>` | Cria uma seed SQL nomeada em `db/seeds/`. |
+| `tyrus db seed status` | Lista seeds aplicadas e pendentes sem alterar o banco. |
+| `tyrus db seed apply` | Aplica seeds pendentes em uma transação SQLite e registra seus checksums. |
 
 Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem alterar `src/main.tyr`. Isso é útil para experimentos rápidos e exemplos que contêm statements de topo:
 
@@ -77,6 +80,8 @@ Crie uma migration, edite seu SQL, consulte a lista de pendências e aplique-a e
 <!-- @include: ../../.fragments/tooling/cli/db-migrate.md -->
 
 Os arquivos usam nomes como `0001_add_users.sql`. Cada arquivo pode conter várias instruções SQLite. A CLI registra um checksum SHA-256 em `_tyrus_migrations`, recusa arquivos aplicados alterados ou ausentes e versões pendentes anteriores a uma versão aplicada, além de serializar aplicações concorrentes com um lock de escrita do SQLite. Uma falha reverte todo o lote pendente. `status` abre um banco existente em modo somente leitura; nem `status` nem um build aplica migrations. Os arquivos devem ser arquivos regulares UTF-8 de até 4 MiB. Migrations gerenciadas não aceitam comandos de transação, `PRAGMA`, `ATTACH`, `DETACH` ou `VACUUM`; o controle de transação pertence à CLI. Migrations exigem um caminho SQLite persistente e não têm downgrade automático.
+
+Seeds usam arquivos nomeados como `default_roles.sql`. Aplique todas as migrations antes das seeds. A CLI aplica arquivos pendentes uma vez, registra um checksum SHA-256 em `_tyrus_seeds` e recusa arquivos aplicados alterados ou ausentes. O SQL de seed deve ser idempotente, por exemplo usando SQLite `INSERT ... ON CONFLICT`; o ledger impede que a mesma seed inalterada execute novamente. Uma seed que falha reverte todo o lote pendente. Use um novo arquivo de seed para mudanças posteriores nos dados.
 
 ## Comandos de tooling
 

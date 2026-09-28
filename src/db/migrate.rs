@@ -9,9 +9,16 @@ use std::time::Duration;
 
 const MAX_MIGRATION_BYTES: u64 = 4 * 1024 * 1024;
 const HISTORY_TABLE: &str = "_tyrus_migrations";
+const SEED_HISTORY_TABLE: &str = "_tyrus_seeds";
 
 struct Migration {
     version: i64,
+    name: String,
+    sql: String,
+    checksum: String,
+}
+
+struct Seed {
     name: String,
     sql: String,
     checksum: String,
@@ -23,6 +30,15 @@ pub(super) fn run(project_root: &Path, args: &[String]) -> Result<(), String> {
         [command] if command == "status" => run_async(project_root, false),
         [command] if command == "apply" => run_async(project_root, true),
         _ => Err("usage: tyrus db migrate <create <name>|status|apply>".to_string()),
+    }
+}
+
+pub(super) fn run_seed(project_root: &Path, args: &[String]) -> Result<(), String> {
+    match args {
+        [command, name] if command == "create" => create_seed(project_root, name),
+        [command] if command == "status" => run_seed_async(project_root, false),
+        [command] if command == "apply" => run_seed_async(project_root, true),
+        _ => Err("usage: tyrus db seed <create <name>|status|apply>".to_string()),
     }
 }
 
@@ -41,6 +57,27 @@ fn migration_dir(project_root: &Path) -> Result<PathBuf, String> {
         if !metadata.is_dir() || metadata.file_type().is_symlink() {
             return Err(
                 "migrations directory must be a regular directory inside the project".to_string(),
+            );
+        }
+    }
+    Ok(dir)
+}
+
+fn seed_dir(project_root: &Path) -> Result<PathBuf, String> {
+    let root = project_root
+        .canonicalize()
+        .map_err(|_| "could not resolve the project root".to_string())?;
+    let db_dir = root.join("db");
+    let dir = db_dir.join("seeds");
+    for path in [&db_dir, &dir] {
+        let metadata = match fs::symlink_metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err("could not inspect the seeds directory".to_string()),
+        };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return Err(
+                "seeds directory must be a regular directory inside the project".to_string(),
             );
         }
     }
@@ -131,7 +168,6 @@ fn load_migrations(dir: &Path) -> Result<Vec<Migration>, String> {
         }
         let sql = fs::read_to_string(path)
             .map_err(|_| format!("could not read migration `{name}` as UTF-8"))?;
-        validate_migration_sql(&sql).map_err(|detail| format!("migration `{name}`: {detail}"))?;
         let checksum = Sha256::digest(sql.as_bytes())
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -154,7 +190,275 @@ fn load_migrations(dir: &Path) -> Result<Vec<Migration>, String> {
     Ok(migrations.into_values().collect())
 }
 
-fn validate_migration_sql(sql: &str) -> Result<(), String> {
+fn create_seed(project_root: &Path, name: &str) -> Result<(), String> {
+    let _ = resolve_config(project_root)?;
+    validate_name(name)?;
+    let dir = seed_dir(project_root)?;
+    fs::create_dir_all(&dir).map_err(|_| "could not create seeds directory".to_string())?;
+    let path = dir.join(format!("{name}.sql"));
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|_| "could not create seed file".to_string())?;
+    file.write_all(b"-- Write idempotent SQLite seed statements here.\n")
+        .map_err(|_| "could not write seed file".to_string())?;
+    println!("Created seed: {}", path.display());
+    Ok(())
+}
+
+fn validate_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        || !name
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_lowercase())
+    {
+        return Err("name must start with a lowercase letter and contain only lowercase letters, digits, or underscores".to_string());
+    }
+    Ok(())
+}
+
+fn load_seeds(dir: &Path) -> Result<Vec<Seed>, String> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut seeds = BTreeMap::new();
+    for entry in fs::read_dir(dir).map_err(|_| "could not read seeds directory".to_string())? {
+        let entry = entry.map_err(|_| "could not read seed entry".to_string())?;
+        let path = entry.path();
+        let file_name = entry.file_name();
+        let Some(file_name) = file_name.to_str() else {
+            return Err("seed file name must be UTF-8".to_string());
+        };
+        if !file_name.ends_with(".sql") {
+            continue;
+        }
+        let name = file_name.strip_suffix(".sql").unwrap_or_default();
+        validate_name(name).map_err(|_| format!("invalid seed file name `{file_name}`"))?;
+        let metadata =
+            fs::symlink_metadata(&path).map_err(|_| "could not inspect seed file".to_string())?;
+        if !metadata.is_file()
+            || metadata.file_type().is_symlink()
+            || metadata.len() > MAX_MIGRATION_BYTES
+        {
+            return Err(format!(
+                "seed `{file_name}` must be a regular SQL file no larger than 4 MiB"
+            ));
+        }
+        let sql = fs::read_to_string(path)
+            .map_err(|_| format!("could not read seed `{file_name}` as UTF-8"))?;
+        let checksum = Sha256::digest(sql.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        seeds.insert(
+            name.to_string(),
+            Seed {
+                name: name.to_string(),
+                sql,
+                checksum,
+            },
+        );
+    }
+    Ok(seeds.into_values().collect())
+}
+
+fn run_seed_async(project_root: &Path, apply: bool) -> Result<(), String> {
+    let (config, database_path, _) = resolve_config(project_root)?;
+    if database_path == Path::new(":memory:") {
+        return Err("seeds require a persistent SQLite database".to_string());
+    }
+    let seeds = load_seeds(&seed_dir(project_root)?)?;
+    let migrations = load_migrations(&migration_dir(project_root)?)?;
+    if apply && seeds.is_empty() {
+        return Err("no seeds found in db/seeds".to_string());
+    }
+    if apply {
+        let parent = database_path
+            .parent()
+            .ok_or_else(|| "database path has no parent directory".to_string())?;
+        fs::create_dir_all(parent)
+            .map_err(|_| "could not create SQLite database directory".to_string())?;
+        if config.resolve_database_path(project_root)? != database_path {
+            return Err("database path changed while creating its directory".to_string());
+        }
+    }
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "could not initialize SQLite seeds".to_string())?;
+    runtime.block_on(async move {
+        if apply {
+            apply_seeds(&database_path, &seeds, &migrations).await
+        } else {
+            seed_status(&database_path, &seeds).await
+        }
+    })
+}
+
+async fn seed_history(
+    connection: &mut SqliteConnection,
+) -> Result<BTreeMap<String, String>, String> {
+    let exists: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?")
+            .bind(SEED_HISTORY_TABLE)
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(|_| "could not inspect seed history".to_string())?;
+    if exists == 0 {
+        return Ok(BTreeMap::new());
+    }
+    let rows = sqlx::query("SELECT name, checksum FROM _tyrus_seeds ORDER BY name")
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|_| "could not read seed history".to_string())?;
+    let mut applied = BTreeMap::new();
+    for row in rows {
+        let name: String = row
+            .try_get("name")
+            .map_err(|_| "invalid seed history name".to_string())?;
+        let checksum: String = row
+            .try_get("checksum")
+            .map_err(|_| "invalid seed history checksum".to_string())?;
+        applied.insert(name, checksum);
+    }
+    Ok(applied)
+}
+
+fn verify_seed_history(seeds: &[Seed], applied: &BTreeMap<String, String>) -> Result<(), String> {
+    let known = seeds
+        .iter()
+        .map(|seed| seed.name.as_str())
+        .collect::<BTreeSet<_>>();
+    for name in applied.keys() {
+        if !known.contains(name.as_str()) {
+            return Err(format!("applied seed `{name}` is missing from db/seeds"));
+        }
+    }
+    for seed in seeds {
+        if applied
+            .get(&seed.name)
+            .is_some_and(|checksum| checksum != &seed.checksum)
+        {
+            return Err(format!(
+                "applied seed `{}` has changed; restore the original file and add a new seed",
+                seed.name
+            ));
+        }
+    }
+    Ok(())
+}
+
+async fn seed_status(path: &Path, seeds: &[Seed]) -> Result<(), String> {
+    let applied = if path.exists() {
+        let mut connection = SqliteConnection::connect_with(&connect_options(path, false))
+            .await
+            .map_err(|_| "could not open SQLite database in read-only mode".to_string())?;
+        seed_history(&mut connection).await?
+    } else {
+        BTreeMap::new()
+    };
+    verify_seed_history(seeds, &applied)?;
+    for seed in seeds {
+        let state = if applied.contains_key(&seed.name) {
+            "applied"
+        } else {
+            "pending"
+        };
+        println!("{state}: {}", seed.name);
+    }
+    println!(
+        "{} applied, {} pending",
+        applied.len(),
+        seeds.len() - applied.len()
+    );
+    Ok(())
+}
+
+async fn apply_seeds(path: &Path, seeds: &[Seed], migrations: &[Migration]) -> Result<(), String> {
+    let mut connection = SqliteConnection::connect_with(&connect_options(path, true))
+        .await
+        .map_err(|_| "could not open SQLite database for seeds".to_string())?;
+    sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut connection)
+        .await
+        .map_err(|_| "could not acquire SQLite seed lock".to_string())?;
+    let result = apply_seeds_locked(&mut connection, seeds, migrations).await;
+    match result {
+        Ok(applied) => {
+            sqlx::query("COMMIT")
+                .execute(&mut connection)
+                .await
+                .map_err(|_| "could not commit SQLite seeds".to_string())?;
+            for name in &applied {
+                println!("applied: {name}");
+            }
+            println!("{} seed(s) applied", applied.len());
+            Ok(())
+        }
+        Err(error) => {
+            sqlx::query("ROLLBACK")
+                .execute(&mut connection)
+                .await
+                .map_err(|_| format!("{error}; SQLite rollback also failed"))?;
+            Err(error)
+        }
+    }
+}
+
+async fn apply_seeds_locked(
+    connection: &mut SqliteConnection,
+    seeds: &[Seed],
+    migrations: &[Migration],
+) -> Result<Vec<String>, String> {
+    if !migrations.is_empty() {
+        let applied_migrations = history(connection).await?;
+        verify_history(migrations, &applied_migrations)?;
+        if applied_migrations.len() != migrations.len() {
+            return Err("apply all pending migrations before applying seeds".to_string());
+        }
+    }
+    sqlx::query("CREATE TABLE IF NOT EXISTS _tyrus_seeds (name TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        .execute(&mut *connection).await
+        .map_err(|_| "could not create SQLite seed history".to_string())?;
+    let applied = seed_history(connection).await?;
+    verify_seed_history(seeds, &applied)?;
+    let mut completed = Vec::new();
+    for seed in seeds {
+        if applied.contains_key(&seed.name) {
+            continue;
+        }
+        let has_statement = validate_migration_sql(&seed.sql)
+            .map_err(|detail| format!("seed `{}`: {detail}", seed.name))?;
+        if !has_statement {
+            return Err(format!("seed `{}` contains no SQL statement", seed.name));
+        }
+        sqlx::raw_sql(sqlx::AssertSqlSafe(seed.sql.clone()))
+            .execute(&mut *connection)
+            .await
+            .map_err(|_| {
+                format!(
+                    "seed `{}` failed; all pending seeds will be rolled back",
+                    seed.name
+                )
+            })?;
+        sqlx::query("INSERT INTO _tyrus_seeds (name, checksum) VALUES (?, ?)")
+            .bind(&seed.name)
+            .bind(&seed.checksum)
+            .execute(&mut *connection)
+            .await
+            .map_err(|_| "could not record seed history".to_string())?;
+        completed.push(seed.name.clone());
+    }
+    Ok(completed)
+}
+
+fn validate_migration_sql(sql: &str) -> Result<bool, String> {
     let bytes = sql.as_bytes();
     let mut index = 0;
     let mut has_statement = false;
@@ -280,10 +584,7 @@ fn validate_migration_sql(sql: &str) -> Result<(), String> {
             }
         }
     }
-    if !has_statement {
-        return Err("migration contains no SQL statement".to_string());
-    }
-    Ok(())
+    Ok(has_statement)
 }
 
 fn run_async(project_root: &Path, apply: bool) -> Result<(), String> {
@@ -466,6 +767,14 @@ async fn apply_locked(
     for migration in migrations {
         if applied.contains_key(&migration.version) {
             continue;
+        }
+        let has_statement = validate_migration_sql(&migration.sql)
+            .map_err(|detail| format!("migration `{}`: {detail}", migration.name))?;
+        if !has_statement {
+            return Err(format!(
+                "migration `{}` contains no SQL statement",
+                migration.name
+            ));
         }
         sqlx::raw_sql(sqlx::AssertSqlSafe(migration.sql.clone()))
             .execute(&mut *connection)

@@ -24,6 +24,7 @@ pub fn run(project_root: &Path, args: &[String]) {
         "check" if args.len() == 1 => check(project_root),
         "explain-sql" if args.len() == 1 => explain_sql::run(project_root),
         "migrate" => migrate::run(project_root, &args[1..]),
+        "seed" => migrate::run_seed(project_root, &args[1..]),
         _ => Err("usage: tyrus db <introspect|check|explain-sql|migrate>".to_string()),
     };
     if let Err(error) = result {
