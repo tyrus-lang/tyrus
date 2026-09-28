@@ -1884,6 +1884,9 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         self.store_var(storage, slot, stored_type);
+        // Without the flag the frame drop skips this slot, and a task cancelled
+        // while a case expression is suspended leaks the subject.
+        self.mark_async_frame_slot_initialized(slot, true);
         let _ = poll;
         Ok(())
     }

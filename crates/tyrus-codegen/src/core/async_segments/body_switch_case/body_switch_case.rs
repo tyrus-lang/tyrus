@@ -37,13 +37,21 @@ impl<'ctx> Codegen<'ctx> {
                 );
             }
             let subject = self.emit_expr(expr)?;
+            // A borrowed place such as a parameter keeps its own copy, which the
+            // frame drop releases; freeing it here as well was a double free.
+            // A string temporary such as `subject.toUpperCase()` is cloned into
+            // the frame too, and nothing else releases the original.
+            let release_source = !tyrus_core::ast::is_borrowed_place(expr)
+                && (self.async_owned_local_expression(subject_type, expr)
+                    || (matches!(transparent_codegen_type(subject_type), Type::Str)
+                        && self.async_owned_string_expression(expr)));
             self.store_async_switch_subject(
                 poll,
                 subject_storage,
                 subject_type,
                 subject,
                 false,
-                self.async_owned_local_expression(subject_type, expr),
+                release_source,
             )?;
             return self
                 .emit_async_switch_case_dispatch(
