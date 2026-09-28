@@ -13,6 +13,8 @@ description: Execute typed SQLite queries and parameterized mutations.
 
 `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX` are supported in `SELECT`. See [SQL aggregates](./aggregates.md) for result types, aliases, examples, and empty-result behavior.
 
+Inside a `db.query` string, the Language Server completes aggregate expressions, SQL clauses, tables, and columns from the local schema snapshot. Hover over a table or column to see its schema, or over an aggregate name to see its signature and result behavior.
+
 Inner and outer joins require result fields to reflect which side may be absent. See [SQL joins](./joins.md).
 
 ```tyrus

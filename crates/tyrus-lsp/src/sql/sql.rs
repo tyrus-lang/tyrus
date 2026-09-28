@@ -155,6 +155,17 @@ pub(super) fn sql_completion_items(
     }
     let tables = bindings(&all_tokens, snapshot);
     if tables.is_empty() {
+        if prefix_tokens.is_empty() {
+            return Some(vec![sql_keyword("SELECT", "Start a query")]);
+        }
+        if prefix_tokens
+            .last()
+            .is_some_and(|token| token.text.eq_ignore_ascii_case("SELECT"))
+        {
+            let mut items = sql_projection_completions();
+            items.push(sql_keyword("FROM", "Choose a source table"));
+            return Some(items);
+        }
         return None;
     }
     let mut items = Vec::new();
@@ -198,7 +209,85 @@ pub(super) fn sql_completion_items(
             });
         }
     }
+    let words = prefix_tokens
+        .iter()
+        .filter(|token| token.kind == SqlTokenKind::Word)
+        .map(|token| token.text.to_ascii_uppercase())
+        .collect::<Vec<_>>();
+    let last = words.last().map(String::as_str).unwrap_or_default();
+    let has_where = words.iter().any(|word| word == "WHERE");
+    let has_group = words.iter().any(|word| word == "GROUP");
+    let has_order = words.iter().any(|word| word == "ORDER");
+    if last == "GROUP" || last == "ORDER" {
+        items.push(sql_keyword("BY", "Complete the clause"));
+    } else if has_where || last == "ON" || last == "AND" || last == "OR" {
+        for operator in ["=", "!=", "<>", "<", "<=", ">", ">=", "AND", "OR"] {
+            items.push(sql_keyword(operator, "SQL predicate operator"));
+        }
+    } else if has_group || has_order {
+        if has_order {
+            items.extend(
+                ["ASC", "DESC"]
+                    .into_iter()
+                    .map(|keyword| sql_keyword(keyword, "Sort direction")),
+            );
+        }
+    } else if last == "SELECT"
+        || prefix_tokens
+            .last()
+            .is_some_and(|token| token.kind == SqlTokenKind::Comma)
+    {
+        items.extend(sql_projection_completions());
+    } else if !has_where {
+        for (keyword, detail) in [
+            ("WHERE", "Filter rows"),
+            ("INNER JOIN", "Join matching rows"),
+            ("LEFT JOIN", "Keep every row from the left table"),
+            ("ORDER BY", "Sort result rows"),
+            ("GROUP BY", "Group result rows"),
+            ("LIMIT", "Limit result rows"),
+        ] {
+            items.push(sql_keyword(keyword, detail));
+        }
+    }
     Some(items)
+}
+
+fn sql_keyword(label: &str, detail: &str) -> CompletionItem {
+    CompletionItem {
+        label: label.to_string(),
+        kind: Some(CompletionItemKind::KEYWORD),
+        detail: Some(detail.to_string()),
+        insert_text: Some(label.to_string()),
+        ..CompletionItem::default()
+    }
+}
+
+fn sql_projection_completions() -> Vec<CompletionItem> {
+    [
+        ("COUNT(*) AS ${1:total}", "Count rows"),
+        ("SUM(${1:column}) AS ${2:total}", "Sum a numeric column"),
+        (
+            "AVG(${1:column}) AS ${2:average}",
+            "Average a numeric column",
+        ),
+        ("MIN(${1:column}) AS ${2:minimum}", "Minimum column value"),
+        ("MAX(${1:column}) AS ${2:maximum}", "Maximum column value"),
+    ]
+    .into_iter()
+    .map(|(snippet, detail)| CompletionItem {
+        label: snippet
+            .split_once('(')
+            .map_or(snippet, |(name, _)| name)
+            .trim_end_matches("(*) AS ${1:total}")
+            .to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some(detail.to_string()),
+        insert_text: Some(snippet.to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        ..CompletionItem::default()
+    })
+    .collect()
 }
 
 pub(super) fn sql_hover_at(
@@ -219,6 +308,25 @@ pub(super) fn sql_hover_at(
         return None;
     }
     let range = literal.start + token.span.start..literal.start + token.span.end;
+    if tokens
+        .get(index + 1)
+        .is_some_and(|next| next.kind == SqlTokenKind::LeftParen)
+    {
+        let aggregate = match token.text.to_ascii_uppercase().as_str() {
+            "COUNT" => Some(("COUNT(*) AS alias", "Counts matching rows, or nonempty values when given a column. The result is `i64` and is `0` when no rows match.")),
+            "SUM" => Some(("SUM(column) AS alias", "Adds an `i64` or `f64` column. The result is optional because an empty input has no sum.")),
+            "AVG" => Some(("AVG(column) AS alias", "Averages an `i64` or `f64` column. The result is optional because an empty input has no average.")),
+            "MIN" => Some(("MIN(column) AS alias", "Returns the minimum `i64`, `f64`, or `string` value, or an empty optional for no matching rows.")),
+            "MAX" => Some(("MAX(column) AS alias", "Returns the maximum `i64`, `f64`, or `string` value, or an empty optional for no matching rows.")),
+            _ => None,
+        };
+        if let Some((signature, detail)) = aggregate {
+            return Some((
+                range,
+                format!("**SQL aggregate** `{signature}`\n\n{detail}"),
+            ));
+        }
+    }
     if index > 0
         && ["FROM", "JOIN", "INTO", "UPDATE"]
             .iter()

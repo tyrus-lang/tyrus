@@ -36,6 +36,7 @@ O arquivo é um objeto JSON plano que mapeia nomes de regras para severidades. N
 | `controller-must-send-response` | `error` | correctness | no | Exige que todo caminho de sucesso do controller envie uma resposta. |
 | `controller-no-db-access` | `error` | safety | no | Proíbe acesso direto ao banco em controllers. |
 | `controller-no-try-catch` | `warn` | safety | no | Avisa quando controllers capturam erros esperados em vez de delegar o mapeamento. |
+| `db-explicit-select-columns` | `info` | style | yes | Prefere projeções explícitas em `SELECT` e expande campos da interface de resultado local. |
 | `exhaustive-match` | `error` | correctness | no | Exige que `match` sobre tipos fechados cubra todos os casos. |
 | `http-no-raw-status-code` | `warn` | safety | no | Sugere `HttpStatus` em vez de códigos numéricos crus em respostas. |
 | `no-duplicate-case` | `error` | correctness | no | Detecta cases duplicados em `switch` ou `match`. |

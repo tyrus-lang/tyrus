@@ -11,6 +11,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "api-prefer-plural-resources" => api_prefer_plural_resources(ctx),
         "api-prefer-resource-nouns" => api_prefer_resource_nouns(ctx),
         "controller-no-try-catch" => controller_no_try_catch(ctx),
+        "db-explicit-select-columns" => db_explicit_select_columns(ctx),
         "http-no-raw-status-code" => http_no_raw_status_code(ctx),
         "no-layer-skip" => no_layer_skip(ctx),
         "no-unused-vars" => no_unused_vars(ctx),
@@ -38,6 +39,81 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "service-no-reply" => service_no_reply(ctx),
         _ => Vec::new(),
     }
+}
+
+fn db_explicit_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let mut diagnostics = Vec::new();
+    for index in 0..ctx.tokens.len().saturating_sub(6) {
+        if !matches!(&ctx.tokens[index].token, Token::Ident(name) if name == "db")
+            || !matches!(ctx.tokens[index + 1].token, Token::Dot)
+            || !matches!(&ctx.tokens[index + 2].token, Token::Ident(name) if name == "query")
+            || !matches!(ctx.tokens[index + 3].token, Token::Lt)
+        {
+            continue;
+        }
+        let Token::Ident(interface_name) = &ctx.tokens[index + 4].token else {
+            continue;
+        };
+        if !matches!(ctx.tokens[index + 5].token, Token::Gt)
+            || !matches!(ctx.tokens[index + 6].token, Token::LParen)
+        {
+            continue;
+        }
+        let Some((sql, sql_range)) = ctx.tokens.get(index + 7).and_then(|token| {
+            let Token::StringLit(sql) = &token.token else {
+                return None;
+            };
+            Some((sql, token.range.clone()))
+        }) else {
+            continue;
+        };
+        let Ok(sql_tokens) = tyrus_core::db::tokenize_sql(sql) else {
+            continue;
+        };
+        if !matches!(
+            sql_tokens.as_slice(),
+            [select, star, from, ..]
+                if select.text.eq_ignore_ascii_case("SELECT")
+                    && star.kind == tyrus_core::db::SqlTokenKind::Star
+                    && from.text.eq_ignore_ascii_case("FROM")
+        ) {
+            continue;
+        }
+        let Some(fields) = ctx.program.items.iter().find_map(|item| match item {
+            Item::InterfaceDecl { name, fields, .. } if name == interface_name => Some(fields),
+            _ => None,
+        }) else {
+            continue;
+        };
+        if fields.is_empty() {
+            continue;
+        }
+        let raw = ctx.source.get(sql_range.clone()).unwrap_or_default();
+        if !raw.starts_with('"') || raw.get(1..raw.len().saturating_sub(1)) != Some(sql.as_str()) {
+            continue;
+        }
+        let columns = fields
+            .iter()
+            .map(|field| format!("\"{}\"", field.name.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let star_range = sql_range.start + 1 + sql_tokens[1].span.start
+            ..sql_range.start + 1 + sql_tokens[1].span.end;
+        diagnostics.push(RuleDiagnostic {
+            range: star_range.clone(),
+            message: "prefer an explicit projection over `SELECT *`".to_string(),
+            help: Some("select only the fields required by the result interface".to_string()),
+            note: Some(format!(
+                "`{interface_name}` declares the exact result fields"
+            )),
+            fix: Some(LintFix {
+                message: "Replace `*` with the fields declared by the result interface".to_string(),
+                range: star_range,
+                replacement: columns,
+            }),
+        });
+    }
+    diagnostics
 }
 
 const HTTP_ROUTE_METHODS: &[&str] = &[

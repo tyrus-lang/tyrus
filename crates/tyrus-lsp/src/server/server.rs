@@ -1090,6 +1090,16 @@ pub(super) fn quick_fixes_for_diagnostics(
         if is_validator_diagnostic(diagnostic) {
             push_validator_code_actions(&mut actions, uri, source, diagnostic);
         }
+        if diagnostic_code_is(diagnostic, "E3303")
+            && diagnostic
+                .message
+                .contains("mutation statements do not take a result interface type")
+        {
+            if let Some(fix) = db_mutation_result_type_argument_fix(source, diagnostic) {
+                push_lint_fix_code_action(&mut actions, uri, source, diagnostic, &fix);
+            }
+            continue;
+        }
         if let Some(fix) = matching_lint_fix(lint_diagnostics, source, diagnostic) {
             push_lint_fix_code_action(&mut actions, uri, source, diagnostic, fix);
         }
@@ -1923,6 +1933,57 @@ pub(super) fn push_lint_fix_code_action(
         is_preferred: Some(true),
         ..CodeAction::default()
     }));
+}
+
+fn db_mutation_result_type_argument_fix(
+    source: &str,
+    diagnostic: &Diagnostic,
+) -> Option<tyrus_lint::LintFix> {
+    let diagnostic_start = position_to_byte_offset(source, diagnostic.range.start);
+    let diagnostic_end = position_to_byte_offset(source, diagnostic.range.end);
+    let tokens = tyrus_core::lexer::lex_spanned(source).ok()?;
+    for (index, (token, range)) in tokens.iter().enumerate() {
+        if !matches!(token, tyrus_core::lexer::Token::Ident(name) if name == "query")
+            || range.start < diagnostic_start
+            || range.end > diagnostic_end
+            || index < 2
+            || !matches!(tokens[index - 1].0, tyrus_core::lexer::Token::Dot)
+            || !matches!(&tokens[index - 2].0, tyrus_core::lexer::Token::Ident(name) if name == "db")
+            || !matches!(
+                tokens.get(index + 1).map(|token| &token.0),
+                Some(tyrus_core::lexer::Token::Lt)
+            )
+        {
+            continue;
+        }
+        let mut depth = 0_usize;
+        for (generic_index, (generic_token, generic_range)) in
+            tokens.iter().enumerate().skip(index + 1)
+        {
+            match generic_token {
+                tyrus_core::lexer::Token::Lt => depth += 1,
+                tyrus_core::lexer::Token::Gt => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        if !matches!(
+                            tokens.get(generic_index + 1).map(|token| &token.0),
+                            Some(tyrus_core::lexer::Token::LParen)
+                        ) {
+                            break;
+                        }
+                        return Some(tyrus_lint::LintFix {
+                            message: "Remove the result type argument from this mutation"
+                                .to_string(),
+                            range: range.start..generic_range.end,
+                            replacement: String::new(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 fn push_trim_cors_origin_code_action(

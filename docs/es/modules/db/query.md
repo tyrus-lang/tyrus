@@ -13,6 +13,8 @@ description: Ejecuta consultas tipadas y mutaciones SQLite parametrizadas.
 
 `COUNT`, `SUM`, `AVG`, `MIN` y `MAX` se admiten en `SELECT`. Consulta [Agregaciones SQL](./aggregates.md) para los tipos de resultado, los alias, ejemplos y el comportamiento sin coincidencias.
 
+Dentro de una cadena de `db.query`, el Language Server completa expresiones de agregación, cláusulas SQL, tablas y columnas del snapshot local del schema. Pasa el cursor sobre una tabla o columna para ver el schema, o sobre el nombre de una agregación para ver su firma y el comportamiento del resultado.
+
 Los joins internos y externos requieren que los campos de resultado reflejen el lado que puede faltar. Consulta [Joins SQL](./joins.md).
 
 ```tyrus

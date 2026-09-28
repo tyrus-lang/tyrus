@@ -104,6 +104,14 @@ pub static RULES: &[RuleMeta] = &[
         description: "Warns when HTTP controllers catch expected errors instead of letting services map them.",
     },
     RuleMeta {
+        name: "db-explicit-select-columns",
+        default: Severity::Info,
+        category: Category::Style,
+        fixable: true,
+        implemented: true,
+        description: "Encourages explicit SELECT projections and can expand them from the local result interface.",
+    },
+    RuleMeta {
         name: "exhaustive-match",
         default: Severity::Error,
         category: Category::Correctness,
