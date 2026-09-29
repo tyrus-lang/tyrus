@@ -175,7 +175,7 @@ pub struct DbModelFieldMetadata {
     pub column: String,
     pub id: bool,
     pub unique: bool,
-    pub has_default: bool,
+    pub default_value: Option<Expr>,
     pub foreign_key: Option<(String, String)>,
     pub span: Span,
 }

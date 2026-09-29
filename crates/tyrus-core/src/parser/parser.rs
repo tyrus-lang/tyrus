@@ -84,7 +84,7 @@ fn parse_db_model_field_decorators(
     let mut has_column = false;
     let mut id = false;
     let mut unique = false;
-    let mut has_default = false;
+    let mut default_value = None;
     let mut foreign_key = None;
     for decorator in decorators {
         match decorator.name.as_str() {
@@ -119,13 +119,30 @@ fn parse_db_model_field_decorators(
                 column = name.clone();
                 has_column = true;
             }
-            "default" if decorator.args.is_empty() => {
-                if has_default {
+            "default" => {
+                if default_value.is_some() {
                     return Err(format!(
                         "field `{field}` has more than one `@default` decoration"
                     ));
                 }
-                has_default = true;
+                let [value] = decorator.args.as_slice() else {
+                    return Err(
+                        "`@default` requires exactly one compatible literal value".to_string()
+                    );
+                };
+                if !matches!(
+                    value.kind(),
+                    ExprKind::StrLit(_)
+                        | ExprKind::IntLit(_)
+                        | ExprKind::UIntLit(_)
+                        | ExprKind::FloatLit(_)
+                        | ExprKind::BoolLit(_)
+                ) {
+                    return Err(
+                        "`@default` requires a string, numeric, or boolean literal".to_string()
+                    );
+                }
+                default_value = Some(value.clone());
             }
             "foreignKey" => {
                 if foreign_key.is_some() {
@@ -153,7 +170,6 @@ fn parse_db_model_field_decorators(
                 foreign_key = Some((table.clone(), column.clone()));
             }
             "id" => return Err("`@id` does not accept arguments".to_string()),
-            "default" => return Err("`@default` does not accept arguments".to_string()),
             _ => remaining.push(decorator),
         }
     }
@@ -164,7 +180,7 @@ fn parse_db_model_field_decorators(
             column,
             id,
             unique,
-            has_default,
+            default_value,
             foreign_key,
             span,
         },
@@ -984,7 +1000,7 @@ impl Parser {
                 imports.push(self.parse_import()?);
                 continue;
             }
-            let mut exported = false;
+            let mut exported = matches!(self.peek(), Some(Token::AtSign));
             let mut default_export_span = None;
             if matches!(self.peek(), Some(Token::Export)) {
                 let export_start = self.start_span();
@@ -1133,6 +1149,9 @@ impl Parser {
         } else {
             None
         };
+        if model_decorator.is_some() && matches!(self.peek(), Some(Token::Export)) {
+            self.advance();
+        }
         if model_decorator.is_some() && !matches!(self.peek(), Some(Token::Interface)) {
             return Err("`@model` must be followed by an interface declaration".to_string());
         }

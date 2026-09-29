@@ -541,6 +541,74 @@ impl TypeChecker {
         fields: &[crate::ast::Field],
         model: &crate::ast::DbModelMetadata,
     ) {
+        for metadata in &model.fields {
+            let Some(default) = &metadata.default_value else {
+                continue;
+            };
+            let Some(field) = fields.iter().find(|field| field.name == metadata.field) else {
+                continue;
+            };
+            let field_type = match &field.ty {
+                crate::ast::Type::Optional(inner) => inner.as_ref(),
+                other => other,
+            };
+            let compatible = match default.kind() {
+                crate::ast::ExprKind::StrLit(_) => *field_type == crate::ast::Type::Str,
+                crate::ast::ExprKind::BoolLit(_) => *field_type == crate::ast::Type::Bool,
+                crate::ast::ExprKind::IntLit(value) => match field_type {
+                    crate::ast::Type::I8
+                    | crate::ast::Type::I16
+                    | crate::ast::Type::I32
+                    | crate::ast::Type::I64
+                    | crate::ast::Type::I128
+                    | crate::ast::Type::Isize => true,
+                    crate::ast::Type::U8
+                    | crate::ast::Type::U16
+                    | crate::ast::Type::U32
+                    | crate::ast::Type::U64
+                    | crate::ast::Type::U128
+                    | crate::ast::Type::Usize => *value >= 0,
+                    crate::ast::Type::F32 | crate::ast::Type::F64 | crate::ast::Type::Decimal => {
+                        true
+                    }
+                    _ => false,
+                },
+                crate::ast::ExprKind::UIntLit(_) => matches!(
+                    field_type,
+                    crate::ast::Type::U8
+                        | crate::ast::Type::U16
+                        | crate::ast::Type::U32
+                        | crate::ast::Type::U64
+                        | crate::ast::Type::U128
+                        | crate::ast::Type::Usize
+                        | crate::ast::Type::I8
+                        | crate::ast::Type::I16
+                        | crate::ast::Type::I32
+                        | crate::ast::Type::I64
+                        | crate::ast::Type::I128
+                        | crate::ast::Type::Isize
+                        | crate::ast::Type::F32
+                        | crate::ast::Type::F64
+                        | crate::ast::Type::Decimal
+                ),
+                crate::ast::ExprKind::FloatLit(_) => matches!(
+                    field_type,
+                    crate::ast::Type::F32 | crate::ast::Type::F64 | crate::ast::Type::Decimal
+                ),
+                _ => false,
+            };
+            if !compatible {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "default value for model field `{}.{}` is incompatible with type `{}`",
+                        name, metadata.field, field.ty
+                    ),
+                    metadata.span,
+                    vec![format!("use a literal compatible with `{}`", field.ty)],
+                );
+            }
+        }
         let Some(snapshot) = self.db_schema.as_ref() else {
             return;
         };
@@ -661,10 +729,10 @@ impl TypeChecker {
                     vec!["add a unique constraint to the database and refresh the snapshot".to_string()],
                 );
             }
-            if metadata.has_default && column.default.is_none() {
+            if metadata.default_value.is_some() && column.default.is_none() {
                 self.error_at_with_help(
                     "E3304",
-                    format!("model field `{}.{}` is marked `@default`, but database column `{}.{}` has no default", name, metadata.field, model.table, metadata.column),
+                    format!("model field `{}.{}` declares `@default`, but database column `{}.{}` has no default", name, metadata.field, model.table, metadata.column),
                     metadata.span,
                     vec!["add a SQLite DEFAULT expression to the column and refresh the snapshot".to_string()],
                 );

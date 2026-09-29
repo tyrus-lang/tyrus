@@ -1,12 +1,20 @@
 ```tyrus
-export @model("users") interface User {
-    @id id: i64;
-    @column("email_address")
-    @unique email: string;
-    @default displayName: string;
+@model("users")
+export interface User {
+    @id
+    id: i64;
+
+    @email()
+    @unique
+    email: string;
+
+    @default("Anonymous")
+    displayName: string;
+
     @column("team_id")
     @foreignKey("teams", "id")
     teamId: i64?;
+
     deletedAt: string?;
 }
 ```
