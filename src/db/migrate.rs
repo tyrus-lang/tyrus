@@ -731,6 +731,7 @@ fn validate_generated_schema_migration(
             .execute(&mut connection)
             .await
             .map_err(|_| "generated migration is incompatible with the existing SQLite schema dependencies; revise affected views or triggers, or create a manual migration".to_string())?;
+        validate_sqlite_foreign_keys(&mut connection).await?;
 
         let views = sqlx::query_scalar::<_, String>(
             "SELECT name FROM sqlite_schema WHERE type = 'view' ORDER BY name",
@@ -783,6 +784,226 @@ fn validate_generated_schema_migration(
             .await
             .map_err(|_| "could not close SQLite migration validation".to_string())
     })
+}
+
+async fn validate_sqlite_foreign_keys(connection: &mut SqliteConnection) -> Result<(), String> {
+    let tables = sqlx::query_scalar::<_, String>(
+        "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(|_| "could not inspect generated SQLite tables for foreign keys".to_string())?;
+
+    for child_table in &tables {
+        let foreign_key_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "PRAGMA foreign_key_list({})",
+            quote_identifier(child_table)
+        )))
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|_| format!("could not inspect foreign keys on table `{child_table}`"))?;
+        let mut foreign_keys =
+            BTreeMap::<i64, (String, BTreeMap<i64, (String, Option<String>)>)>::new();
+        for row in foreign_key_rows {
+            let id = row
+                .try_get::<i64, _>("id")
+                .map_err(|_| format!("could not read foreign keys on table `{child_table}`"))?;
+            let sequence = row
+                .try_get::<i64, _>("seq")
+                .map_err(|_| format!("could not read foreign keys on table `{child_table}`"))?;
+            let parent_table = row
+                .try_get::<String, _>("table")
+                .map_err(|_| format!("could not read foreign keys on table `{child_table}`"))?;
+            let source_column = row
+                .try_get::<String, _>("from")
+                .map_err(|_| format!("could not read foreign keys on table `{child_table}`"))?;
+            let target_column = row
+                .try_get::<Option<String>, _>("to")
+                .map_err(|_| format!("could not read foreign keys on table `{child_table}`"))?;
+            let entry = foreign_keys
+                .entry(id)
+                .or_insert_with(|| (parent_table.clone(), BTreeMap::new()));
+            entry.1.insert(sequence, (source_column, target_column));
+        }
+
+        for (_, (parent_table, columns)) in foreign_keys {
+            let Some(actual_parent) = tables
+                .iter()
+                .find(|table| table.eq_ignore_ascii_case(&parent_table))
+            else {
+                return Err(format!(
+                    "generated foreign key on `{child_table}` references missing table `{parent_table}`"
+                ));
+            };
+            let parent_columns = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "PRAGMA table_info({})",
+                quote_identifier(actual_parent)
+            )))
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(|_| format!("could not inspect foreign-key target `{parent_table}`"))?;
+            let mut primary_key = parent_columns
+                .iter()
+                .filter_map(|column| {
+                    let ordinal = column.try_get::<i64, _>("pk").ok()?;
+                    (ordinal > 0).then(|| {
+                        column
+                            .try_get::<String, _>("name")
+                            .ok()
+                            .map(|name| (ordinal, name))
+                    })?
+                })
+                .collect::<Vec<_>>();
+            primary_key.sort_by_key(|(ordinal, _)| *ordinal);
+            let target_columns = if columns.values().all(|(_, target)| target.is_none()) {
+                primary_key
+                    .iter()
+                    .map(|(_, column)| column.clone())
+                    .collect::<Vec<_>>()
+            } else if columns.values().all(|(_, target)| target.is_some()) {
+                columns
+                    .values()
+                    .map(|(_, target)| target.clone().unwrap())
+                    .collect::<Vec<_>>()
+            } else {
+                return Err(format!(
+                    "generated foreign key on `{child_table}` mixes implicit and explicit target columns"
+                ));
+            };
+            if target_columns.len() != columns.len() || target_columns.is_empty() {
+                return Err(format!(
+                    "generated foreign key on `{child_table}` does not match a key on `{parent_table}`"
+                ));
+            }
+            let child_columns = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "PRAGMA table_info({})",
+                quote_identifier(child_table)
+            )))
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(|_| format!("could not inspect foreign-key source `{child_table}`"))?;
+            for ((source_column, _), target_column) in columns.values().zip(&target_columns) {
+                let source_declared_type = child_columns
+                    .iter()
+                    .find(|column| {
+                        column
+                            .try_get::<String, _>("name")
+                            .is_ok_and(|name| name.eq_ignore_ascii_case(source_column))
+                    })
+                    .ok_or_else(|| {
+                        format!(
+                            "generated foreign key on `{child_table}` references missing source column `{source_column}`"
+                        )
+                    })?
+                    .try_get::<String, _>("type")
+                    .map_err(|_| format!("could not inspect foreign-key source `{child_table}.{source_column}`"))?;
+                let target_declared_type = parent_columns
+                    .iter()
+                    .find(|column| {
+                        column
+                            .try_get::<String, _>("name")
+                            .is_ok_and(|name| name.eq_ignore_ascii_case(target_column))
+                    })
+                    .ok_or_else(|| {
+                        format!(
+                            "generated foreign key on `{child_table}` references missing column `{parent_table}.{target_column}`"
+                        )
+                    })?
+                    .try_get::<String, _>("type")
+                    .map_err(|_| format!("could not inspect foreign-key target `{parent_table}.{target_column}`"))?;
+                if sqlite_affinity(&source_declared_type) != sqlite_affinity(&target_declared_type)
+                {
+                    return Err(format!(
+                        "generated foreign key on `{child_table}.{source_column}` has a different SQLite type affinity than `{parent_table}.{target_column}`"
+                    ));
+                }
+            }
+            let target_is_primary_key = primary_key.len() == target_columns.len()
+                && primary_key
+                    .iter()
+                    .zip(&target_columns)
+                    .all(|((_, primary), target)| primary.eq_ignore_ascii_case(target));
+            let target_is_unique = if target_is_primary_key {
+                true
+            } else {
+                let indexes = sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "PRAGMA index_list({})",
+                    quote_identifier(actual_parent)
+                )))
+                .fetch_all(&mut *connection)
+                .await
+                .map_err(|_| format!("could not inspect unique keys on `{parent_table}`"))?;
+                let mut found = false;
+                for index in indexes {
+                    if index.try_get::<i64, _>("unique").unwrap_or_default() == 0
+                        || index.try_get::<i64, _>("partial").unwrap_or_default() != 0
+                    {
+                        continue;
+                    }
+                    let index_name = index.try_get::<String, _>("name").map_err(|_| {
+                        format!("could not inspect unique keys on `{parent_table}`")
+                    })?;
+                    let index_columns = sqlx::query(sqlx::AssertSqlSafe(format!(
+                        "PRAGMA index_info({})",
+                        quote_identifier(&index_name)
+                    )))
+                    .fetch_all(&mut *connection)
+                    .await
+                    .map_err(|_| format!("could not inspect unique index `{index_name}`"))?
+                    .into_iter()
+                    .map(|column| column.try_get::<Option<String>, _>("name").unwrap_or(None))
+                    .collect::<Option<Vec<_>>>();
+                    if index_columns.is_some_and(|index_columns| {
+                        index_columns.len() == target_columns.len()
+                            && index_columns.iter().zip(&target_columns).all(
+                                |(index_column, target_column)| {
+                                    index_column.eq_ignore_ascii_case(target_column)
+                                },
+                            )
+                    }) {
+                        found = true;
+                        break;
+                    }
+                }
+                found
+            };
+            if !target_is_unique {
+                return Err(format!(
+                    "generated foreign key on `{child_table}` references `{parent_table}({})`, which is not a primary key or unique key",
+                    target_columns.join(", ")
+                ));
+            }
+        }
+    }
+
+    sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|_| {
+            "generated SQLite schema contains an invalid foreign-key definition".to_string()
+        })?;
+    Ok(())
+}
+
+fn sqlite_affinity(declared_type: &str) -> &'static str {
+    let declared_type = declared_type.to_ascii_uppercase();
+    if declared_type.contains("INT") {
+        "INTEGER"
+    } else if declared_type.contains("CHAR")
+        || declared_type.contains("CLOB")
+        || declared_type.contains("TEXT")
+    {
+        "TEXT"
+    } else if declared_type.contains("BLOB") || declared_type.is_empty() {
+        "BLOB"
+    } else if declared_type.contains("REAL")
+        || declared_type.contains("FLOA")
+        || declared_type.contains("DOUB")
+    {
+        "REAL"
+    } else {
+        "NUMERIC"
+    }
 }
 
 pub(super) fn diff_models(

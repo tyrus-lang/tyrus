@@ -177,7 +177,12 @@ fn diff_reports_model_changes_against_snapshot_without_mutating_either() {
         &project.database(),
         "CREATE TABLE users (id INTEGER PRIMARY KEY);",
     ));
-    assert!(project.command(&["db", "introspect"]).status.success());
+    let introspected = project.command(&["db", "introspect"]);
+    assert!(
+        introspected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspected.stderr)
+    );
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
@@ -383,6 +388,166 @@ const main = (): void => {};
         fs::read_to_string(project.path().join("db/migrations/0001_initial_schema.sql")).unwrap();
     assert!(migration.contains("REFERENCES \"teams\" (\"id\")"));
     assert!(!project.database().exists());
+}
+
+#[test]
+fn incremental_migrations_validate_foreign_key_targets_in_the_current_schema() {
+    let cases = [
+        (
+            "CREATE TABLE unrelated (id INTEGER PRIMARY KEY);",
+            r#"@foreignKey("missing", "id")
+    teamId: i64?;"#,
+            "references missing table `missing`",
+        ),
+        (
+            "CREATE TABLE teams (id INTEGER PRIMARY KEY);",
+            r#"@foreignKey("teams", "missing")
+    teamId: i64?;"#,
+            "references missing column `teams.missing`",
+        ),
+        (
+            "CREATE TABLE teams (id INTEGER PRIMARY KEY, code TEXT);",
+            r#"@foreignKey("teams", "code")
+    teamCode: string?;"#,
+            "which is not a primary key or unique key",
+        ),
+        (
+            "CREATE TABLE teams (id TEXT PRIMARY KEY);",
+            r#"@foreignKey("teams", "id")
+    teamId: i64?;"#,
+            "has a different SQLite type affinity",
+        ),
+    ];
+
+    for (schema, foreign_key, expected_error) in cases {
+        let project = TestProject::new();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(create_database(&project.database(), schema));
+        let introspect = project.command(&["db", "introspect"]);
+        assert!(
+            introspect.status.success(),
+            "{}",
+            String::from_utf8_lossy(&introspect.stderr)
+        );
+        fs::create_dir_all(project.path().join("src")).unwrap();
+        fs::write(
+            project.path().join("src/main.tyr"),
+            format!(
+                "@model(\"users\")\ninterface User {{\n    @id\n    id: i64;\n    {foreign_key}\n}}\nconst main = (): void => {{}};\n"
+            ),
+        )
+        .unwrap();
+        let generated = project.command(&["db", "migrate", "generate", "add_user"]);
+        assert!(!generated.status.success());
+        assert!(
+            String::from_utf8_lossy(&generated.stderr).contains(expected_error),
+            "expected `{expected_error}`, got: {}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+        assert!(!project.path().join("db/migrations").exists());
+    }
+
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE teams (id INTEGER PRIMARY KEY);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    @foreignKey("teams", "id")
+    teamId: i64?;
+}
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+    let generated = project.command(&["db", "migrate", "generate", "add_user"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE teams (id INTEGER PRIMARY KEY, code TEXT NOT NULL); CREATE UNIQUE INDEX teams_code_unique ON teams(code);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    @foreignKey("teams", "code")
+    teamCode: string?;
+}
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+    let generated = project.command(&["db", "migrate", "generate", "add_user"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration =
+        fs::read_to_string(project.path().join("db/migrations/0001_add_user.sql")).unwrap();
+    assert!(migration.contains("REFERENCES \"teams\" (\"code\")"));
+
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE teams (region TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY (region, code));",
+    ));
+    let introspected = project.command(&["db", "introspect"]);
+    assert!(
+        introspected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspected.stderr)
+    );
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+}
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+    let generated = project.command(&["db", "migrate", "generate", "add_user"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
 }
 
 #[test]
