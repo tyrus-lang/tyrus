@@ -130,14 +130,14 @@
           "match": "(@)(model|id|default|column|foreignKey)\\b",
           "captures": {
             "1": { "name": "punctuation.definition.decorator.tyr" },
-            "2": { "name": "string.quoted.double.tyr" }
+            "2": { "name": "keyword.control.import.tyr" }
           }
         },
         {
           "match": "(@)(unique)\\b(?!\\s*\\()",
           "captures": {
             "1": { "name": "punctuation.definition.decorator.tyr" },
-            "2": { "name": "string.quoted.double.tyr" }
+            "2": { "name": "keyword.control.import.tyr" }
           }
         },
         {
