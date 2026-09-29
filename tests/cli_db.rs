@@ -270,6 +270,122 @@ const main = async (): Promise<void> => {
 }
 
 #[test]
+fn initial_migrations_validate_model_foreign_key_targets() {
+    let cases = [
+        (
+            r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    @foreignKey("teams", "id")
+    teamId: i64?;
+}
+"#,
+            "that table has no project Model",
+        ),
+        (
+            r#"@model("teams")
+interface Team {
+    @id
+    id: i64;
+}
+@model("users")
+interface User {
+    @id
+    id: i64;
+    @foreignKey("teams", "missing")
+    teamId: i64?;
+}
+"#,
+            "references missing Model column",
+        ),
+        (
+            r#"@model("teams")
+interface Team {
+    id: i64;
+    name: string;
+}
+@model("users")
+interface User {
+    @id
+    id: i64;
+    @foreignKey("teams", "id")
+    teamId: i64?;
+}
+"#,
+            "must be a single-column primary key or unique column",
+        ),
+        (
+            r#"@model("teams")
+interface Team {
+    @id
+    id: string;
+}
+@model("users")
+interface User {
+    @id
+    id: i64;
+    @foreignKey("teams", "id")
+    teamId: i64?;
+}
+"#,
+            "has type `i64` but referenced Model column `teams.id` has type `string`",
+        ),
+    ];
+
+    for (source, expected_error) in cases {
+        let project = TestProject::new();
+        fs::create_dir_all(project.path().join("src")).unwrap();
+        fs::write(
+            project.path().join("src/main.tyr"),
+            format!("{source}\nconst main = (): void => {{}};\n"),
+        )
+        .unwrap();
+        let generated = project.command(&["db", "migrate", "generate", "initial_schema"]);
+        assert!(!generated.status.success());
+        assert!(
+            String::from_utf8_lossy(&generated.stderr).contains(expected_error),
+            "expected `{expected_error}`, got: {}",
+            String::from_utf8_lossy(&generated.stderr)
+        );
+        assert!(!project.path().join("db/migrations").exists());
+        assert!(!project.database().exists());
+    }
+
+    let project = TestProject::new();
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("teams")
+interface Team {
+    @id
+    id: i64;
+}
+@model("users")
+interface User {
+    @id
+    id: i64;
+    @foreignKey("teams", "id")
+    teamId: i64?;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+    let generated = project.command(&["db", "migrate", "generate", "initial_schema"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration =
+        fs::read_to_string(project.path().join("db/migrations/0001_initial_schema.sql")).unwrap();
+    assert!(migration.contains("REFERENCES \"teams\" (\"id\")"));
+    assert!(!project.database().exists());
+}
+
+#[test]
 fn migrate_generate_adds_nullable_model_columns_against_the_snapshot() {
     let project = TestProject::new();
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -325,6 +441,67 @@ const main = async (): Promise<void> => {
     assert!(migration
         .contains("ALTER TABLE \"users\" ADD COLUMN \"title\" TEXT DEFAULT 'untitled' NOT NULL;"));
     assert_eq!(fs::read(project.database()).unwrap(), database_before);
+}
+
+#[test]
+fn migrate_generate_adds_nullable_byte_array_columns_as_blobs() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE assets (id INTEGER PRIMARY KEY);",
+    ));
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
+    let database_before = fs::read(project.database()).unwrap();
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("assets")
+export interface Asset {
+    @id
+    id: i64;
+    payload: u8[]?;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "add_payload"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration =
+        fs::read_to_string(project.path().join("db/migrations/0001_add_payload.sql")).unwrap();
+    assert!(migration.contains("ALTER TABLE \"assets\" ADD COLUMN \"payload\" BLOB;"));
+    assert_eq!(fs::read(project.database()).unwrap(), database_before);
+
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let refreshed = project.command(&["db", "introspect"]);
+    assert!(
+        refreshed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&refreshed.stderr)
+    );
+    let snapshot = fs::read_to_string(project.path().join("tyrus-db-schema.json")).unwrap();
+    assert!(snapshot.contains("\"name\": \"payload\""));
+    assert!(snapshot.contains("\"type\": \"bytes\""));
 }
 
 #[test]

@@ -5,11 +5,13 @@ use sqlx::{Connection, Row, SqliteConnection};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const MAX_MIGRATION_BYTES: u64 = 4 * 1024 * 1024;
 const HISTORY_TABLE: &str = "_tyrus_migrations";
 const SEED_HISTORY_TABLE: &str = "_tyrus_seeds";
+static NEXT_ARTIFACT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 struct Migration {
     version: i64,
@@ -69,7 +71,10 @@ fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
                     .to_string(),
             );
         }
-        generate_model_schema(&program.items)?
+        validate_initial_model_foreign_keys(&program.items)?;
+        let sql = generate_model_schema(&program.items)?;
+        validate_generated_schema_migration(&[], &sql)?;
+        sql
     };
     if sql.is_empty() {
         return Err("no `@model` declarations were found in the project".to_string());
@@ -87,14 +92,7 @@ fn create_with_sql(project_root: &Path, name: &str, sql: &str) -> Result<(), Str
             .ok_or_else(|| "migration version is out of range".to_string())
     })?;
     let path = dir.join(format!("{next:04}_{name}.sql"));
-    use std::io::Write;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|_| "could not create migration file".to_string())?;
-    file.write_all(sql.as_bytes())
-        .map_err(|_| "could not write migration file".to_string())?;
+    write_new_file_atomically(&path, sql.as_bytes(), "migration")?;
     println!("Created model migration: {}", path.display());
     Ok(())
 }
@@ -204,6 +202,94 @@ fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, Stri
         .collect::<Vec<_>>()
         .join("\n\n")
         + "\n")
+}
+
+fn validate_initial_model_foreign_keys(items: &[tyrus_core::ast::Item]) -> Result<(), String> {
+    use tyrus_core::ast::{Field, Item, Type};
+
+    type Model<'a> = (&'a str, &'a [Field], &'a tyrus_core::ast::DbModelMetadata);
+    let mut models = BTreeMap::<&str, Model<'_>>::new();
+    for item in items {
+        if let Item::InterfaceDecl {
+            name,
+            fields,
+            db_model: Some(model),
+            ..
+        } = item
+        {
+            models.insert(
+                model.table.as_str(),
+                (name.as_str(), fields.as_slice(), model),
+            );
+        }
+    }
+
+    for (_, source_fields, source_model) in models.values() {
+        for source_metadata in &source_model.fields {
+            let Some((target_table, target_column)) = &source_metadata.foreign_key else {
+                continue;
+            };
+            let source_field = source_fields
+                .iter()
+                .find(|field| field.name == source_metadata.field)
+                .ok_or_else(|| {
+                    format!(
+                        "model field `{}.{}` has inconsistent foreign-key metadata",
+                        source_model.table, source_metadata.field
+                    )
+                })?;
+            let (target_name, target_fields, target_model) = models
+                .iter()
+                .find(|(table, _)| table.eq_ignore_ascii_case(target_table))
+                .map(|(_, model)| *model)
+                .ok_or_else(|| {
+                    format!(
+                        "model field `{}.{}` references table `{target_table}`, but that table has no project Model for the initial migration",
+                        source_model.table, source_metadata.field
+                    )
+                })?;
+            let target_metadata = target_model
+                .fields
+                .iter()
+                .find(|field| field.column.eq_ignore_ascii_case(target_column))
+                .ok_or_else(|| {
+                    format!(
+                        "model field `{}.{}` references missing Model column `{target_table}.{target_column}`",
+                        source_model.table, source_metadata.field
+                    )
+                })?;
+            let target_field = target_fields
+                .iter()
+                .find(|field| field.name == target_metadata.field)
+                .ok_or_else(|| {
+                    format!(
+                        "model `{target_name}` has inconsistent metadata for column `{target_column}`"
+                    )
+                })?;
+            let target_id_count = target_model.fields.iter().filter(|field| field.id).count();
+            if !target_metadata.unique && !(target_metadata.id && target_id_count == 1) {
+                return Err(format!(
+                    "model field `{}.{}` references `{target_table}.{target_column}`, which must be a single-column primary key or unique column",
+                    source_model.table, source_metadata.field
+                ));
+            }
+            let source_type = match &source_field.ty {
+                Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            let target_type = match &target_field.ty {
+                Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            if source_type != target_type {
+                return Err(format!(
+                    "model field `{}.{}` has type `{source_type}` but referenced Model column `{target_table}.{target_column}` has type `{target_type}`",
+                    source_model.table, source_metadata.field
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn generate_incremental_schema(
@@ -831,7 +917,8 @@ fn sqlite_default(kind: &tyrus_core::ast::ExprKind) -> String {
 
 #[cfg(test)]
 mod model_migration_tests {
-    use super::generate_model_schema;
+    use super::{generate_model_schema, write_new_file_atomically, NEXT_ARTIFACT_TEMP};
+    use std::sync::atomic::Ordering;
 
     fn parse_items(source: &str) -> Vec<tyrus_core::ast::Item> {
         tyrus_core::parser::Parser::from_source(source)
@@ -899,6 +986,37 @@ export interface Asset {
         assert!(generate_model_schema(&items)
             .unwrap_err()
             .contains("cannot be represented"));
+    }
+
+    #[test]
+    fn generated_files_are_published_atomically_without_overwriting() {
+        let root = std::env::temp_dir().join(format!(
+            "tyrus-db-atomic-write-{}-{}",
+            std::process::id(),
+            NEXT_ARTIFACT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).expect("temporary test directory should be created");
+        let path = root.join("0001_initial.sql");
+
+        write_new_file_atomically(&path, b"CREATE TABLE users (id INTEGER);", "migration")
+            .expect("migration file should be published");
+        assert_eq!(
+            std::fs::read(&path).expect("published file should be readable"),
+            b"CREATE TABLE users (id INTEGER);"
+        );
+        assert!(write_new_file_atomically(&path, b"replacement", "migration").is_err());
+        assert_eq!(
+            std::fs::read(&path).expect("existing file should remain readable"),
+            b"CREATE TABLE users (id INTEGER);"
+        );
+        assert_eq!(
+            std::fs::read_dir(&root)
+                .expect("temporary test directory should be readable")
+                .count(),
+            1,
+            "temporary files should be removed after publication"
+        );
+        std::fs::remove_dir_all(root).expect("temporary test directory should be removed");
     }
 }
 
@@ -975,14 +1093,11 @@ fn create(project_root: &Path, name: &str) -> Result<(), String> {
             .ok_or_else(|| "migration version is out of range".to_string())
     })?;
     let path = dir.join(format!("{next:04}_{name}.sql"));
-    use std::io::Write;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|_| "could not create migration file".to_string())?;
-    file.write_all(b"-- Write SQLite schema changes here.\n")
-        .map_err(|_| "could not write migration file".to_string())?;
+    write_new_file_atomically(
+        &path,
+        b"-- Write SQLite schema changes here.\n",
+        "migration",
+    )?;
     println!("Created migration: {}", path.display());
     Ok(())
 }
@@ -1065,16 +1180,61 @@ fn create_seed(project_root: &Path, name: &str) -> Result<(), String> {
     let dir = seed_dir(project_root)?;
     fs::create_dir_all(&dir).map_err(|_| "could not create seeds directory".to_string())?;
     let path = dir.join(format!("{name}.sql"));
-    use std::io::Write;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|_| "could not create seed file".to_string())?;
-    file.write_all(b"-- Write idempotent SQLite seed statements here.\n")
-        .map_err(|_| "could not write seed file".to_string())?;
+    write_new_file_atomically(
+        &path,
+        b"-- Write idempotent SQLite seed statements here.\n",
+        "seed",
+    )?;
     println!("Created seed: {}", path.display());
     Ok(())
+}
+
+fn write_new_file_atomically(path: &Path, contents: &[u8], kind: &str) -> Result<(), String> {
+    use std::io::Write;
+
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("could not resolve {kind} directory"))?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("could not resolve {kind} file name"))?
+        .to_string_lossy();
+    let mut temp_path = None;
+    let mut temp_file = None;
+    for _ in 0..16 {
+        let sequence = NEXT_ARTIFACT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(
+            ".{file_name}.{}.{}.tmp",
+            std::process::id(),
+            sequence
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                temp_path = Some(candidate);
+                temp_file = Some(file);
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err(format!("could not create temporary {kind} file")),
+        }
+    }
+    let temp_path = temp_path.ok_or_else(|| format!("could not reserve temporary {kind} file"))?;
+    let mut temp_file = temp_file.expect("temporary path and file are set together");
+    let write_result = temp_file
+        .write_all(contents)
+        .and_then(|()| temp_file.sync_all());
+    drop(temp_file);
+    let result = write_result
+        .map_err(|_| format!("could not write {kind} file"))
+        .and_then(|()| {
+            fs::hard_link(&temp_path, path).map_err(|_| format!("could not create {kind} file"))
+        });
+    let _ = fs::remove_file(temp_path);
+    result
 }
 
 fn validate_name(name: &str) -> Result<(), String> {
