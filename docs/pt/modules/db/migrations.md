@@ -19,7 +19,7 @@ Para um banco existente, altere o Model, compare-o com o banco ativo e o snapsho
 
 <!-- @include: ../../../.fragments/modules/db/migrations/commands.md -->
 
-Inspecione e edite o SQL gerado antes de aplicá-lo. Mapeamentos de tipos SQLite que possam perder valores são recusados. Depois que uma migration altera o schema, execute `tyrus db introspect` para atualizar o snapshot local usado pelo compilador e pelo Language Server.
+Inspecione e edite o SQL gerado antes de aplicá-lo. Mapeamentos de tipos SQLite que possam perder valores são recusados; campos `u8[]` do model são mapeados para colunas SQLite `BLOB` e para o tipo lógico de snapshot `bytes`. Depois que uma migration altera o schema, execute `tyrus db introspect` para atualizar o snapshot local usado pelo compilador e pelo Language Server.
 
 ## Aplicar e acompanhar migrations
 

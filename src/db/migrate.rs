@@ -327,6 +327,7 @@ fn generate_incremental_schema(
                 let expected_type = match sql_type {
                     "INTEGER" => "i64",
                     "REAL" => "f64",
+                    "BLOB" => "bytes",
                     "NUMERIC" | "TEXT" => "string",
                     _ => unreachable!("SQLite type has a logical mapping"),
                 };
@@ -463,6 +464,7 @@ fn generate_incremental_schema(
                 let expected_type = match sql_type {
                     "INTEGER" => "i64",
                     "REAL" => "f64",
+                    "BLOB" => "bytes",
                     "NUMERIC" | "TEXT" => "string",
                     _ => unreachable!("SQLite type has a logical mapping"),
                 };
@@ -767,6 +769,7 @@ fn sqlite_type(ty: &tyrus_core::ast::Type) -> Option<&'static str> {
         Type::F32 | Type::F64 | Type::F128 => "REAL",
         Type::Decimal => "NUMERIC",
         Type::Str | Type::Char => "TEXT",
+        Type::Array(element) if **element == Type::U8 => "BLOB",
         _ => return None,
     })
 }
@@ -860,6 +863,20 @@ export interface User {
         assert!(sql.contains("\"email\" TEXT UNIQUE NOT NULL"));
         assert!(sql.contains("\"displayName\" TEXT DEFAULT 'Anonymous' NOT NULL"));
         assert!(sql.contains("FOREIGN KEY (\"teamId\") REFERENCES \"teams\" (\"id\")"));
+    }
+
+    #[test]
+    fn generates_blob_columns_for_byte_arrays() {
+        let items = parse_items(
+            r#"@model("assets")
+export interface Asset {
+    @id
+    id: i64;
+    payload: u8[];
+}"#,
+        );
+        let sql = generate_model_schema(&items).expect("model schema should generate");
+        assert!(sql.contains("\"payload\" BLOB NOT NULL"));
     }
 
     #[test]

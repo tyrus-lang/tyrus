@@ -19,7 +19,7 @@ Para una base existente, modifica el Model, compáralo con la base activa y el s
 
 <!-- @include: ../../../.fragments/modules/db/migrations/commands.md -->
 
-Inspecciona y edita el SQL generado antes de aplicarlo. Se rechazan los mapeos de tipos SQLite que puedan perder valores. Después de que una migración cambie el schema, ejecuta `tyrus db introspect` para actualizar el snapshot local que usan el compilador y el Language Server.
+Inspecciona y edita el SQL generado antes de aplicarlo. Se rechazan los mapeos de tipos SQLite que puedan perder valores; los campos `u8[]` del modelo se mapean a columnas SQLite `BLOB` y al tipo lógico de snapshot `bytes`. Después de que una migración cambie el schema, ejecuta `tyrus db introspect` para actualizar el snapshot local que usan el compilador y el Language Server.
 
 ## Aplicar y seguir las migraciones
 

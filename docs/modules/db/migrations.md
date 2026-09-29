@@ -19,7 +19,7 @@ For an existing database, edit the Model, compare it with the live database and 
 
 <!-- @include: ../../.fragments/modules/db/migrations/commands.md -->
 
-Inspect and edit generated SQL before applying it. SQLite type mappings that can lose values are rejected. After a migration changes the schema, run `tyrus db introspect` to refresh the local snapshot used by the compiler and Language Server.
+Inspect and edit generated SQL before applying it. SQLite type mappings that can lose values are rejected; `u8[]` model fields map to SQLite `BLOB` columns and the logical snapshot type `bytes`. After a migration changes the schema, run `tyrus db introspect` to refresh the local snapshot used by the compiler and Language Server.
 
 ## Apply and track migrations
 
