@@ -1,0 +1,24 @@
+---
+title: Migrations
+description: Gerar, revisar e aplicar migrations de schema SQLite e seeds nomeados.
+---
+
+# Migrations SQLite
+
+As migrations do Tyrus são arquivos SQL numerados que o desenvolvedor revisa antes de aplicar. Builds e conexões normais com o banco nunca criam nem aplicam migrations automaticamente. Consulte [Comandos de schema do banco](../../../tooling/cli.md#comandos-de-schema-do-banco) para ver a referência completa da CLI.
+
+## Gerar e revisar
+
+`tyrus db migrate generate <name>` cria uma migration inicial a partir dos Models do projeto quando o banco configurado não existe. Para um banco existente, exige um snapshot atual do schema e pode criar tabelas para Models novos, adicionar colunas opcionais ou colunas com valores padrão literais e reconstruir uma tabela quando um Model remove colunas. As reconstruções copiam os valores mantidos e são recusadas quando índices, chaves estrangeiras, views, triggers ou adições simultâneas impedem a preservação segura. Alterações em definições de colunas existentes e outras constraints exigem uma migration escrita manualmente. O comando grava um arquivo SQL numerado e nunca altera o banco. Nomes como `initial_schema` nos exemplos são ilustrativos; substitua-os por um nome descritivo para sua migration ou seed.
+
+<!-- @include: ../../../.fragments/modules/db/migrations/commands.md -->
+
+Inspecione e edite o SQL gerado antes de aplicá-lo. Mapeamentos de tipos SQLite que possam perder valores são recusados. Depois que uma migration altera o schema, execute `tyrus db introspect` para atualizar o snapshot local usado pelo compilador e pelo Language Server.
+
+## Aplicar e acompanhar migrations
+
+`tyrus db migrate status` lista arquivos aplicados e pendentes sem alterar o banco. `tyrus db migrate apply` aplica as migrations pendentes em uma única transação SQLite e registra o checksum de cada arquivo em `_tyrus_migrations`. A aplicação concorrente é serializada por um lock de escrita do banco. Se uma migration falhar, o lote pendente é revertido. Arquivos aplicados não podem ser editados nem removidos, e não existe comando automático de downgrade.
+
+## Seeds
+
+Seeds SQL nomeados ficam em `db/seeds/` e usam `tyrus db seed create`, `status` e `apply`. Aplique as migrations antes dos seeds. A CLI registra cada seed aplicado e recusa alterações em seu checksum; use um novo arquivo de seed para mudanças posteriores nos dados. Escreva instruções idempotentes porque um lote com falha pode ser executado novamente.

@@ -21,6 +21,7 @@ description: SQLite schema snapshots and the tyrus:db API.
 - [`Model.count(filter)`](./count.md) returns the number of matching records as `Promise<Result<u64, DbError>>` and accepts `{}` to count all records.
 - [`Page<T>`](./page.md) documents the explicitly imported pagination result type.
 - [Database models](./models.md) declare and validate explicit SQLite table and column mappings.
+- [Migrations](./migrations.md) explain how to generate, review, and apply schema migrations and seeds.
 - [SQL joins](./joins.md) describe inner and outer joins and the optional result fields they require.
 - [Aggregates](./aggregates.md) describes aggregate projections, result types, and empty-result behavior.
 - [`ExecResult`](./exec-result.md) reports affected rows and the last inserted row ID.

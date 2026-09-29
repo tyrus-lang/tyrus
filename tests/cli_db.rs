@@ -129,6 +129,34 @@ fn check_reports_drift_and_does_not_modify_the_database() {
 }
 
 #[test]
+fn explain_sql_accepts_a_quoted_sql_argument() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE db_examples (id INTEGER PRIMARY KEY);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+
+    let output = project.command(&[
+        "db",
+        "explain-sql",
+        "SELECT COUNT(*) AS total FROM db_examples WHERE id >= ?",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("?1: i64 (value hidden)"), "{stdout}");
+    assert!(stdout.contains("total: i64"), "{stdout}");
+}
+
+#[test]
 fn diff_reports_model_changes_against_snapshot_without_mutating_either() {
     let project = TestProject::new();
     let runtime = tokio::runtime::Builder::new_current_thread()

@@ -31,7 +31,7 @@ Usage:
   tyrus db introspect       Create or refresh the SQLite schema snapshot
   tyrus db check            Compare the SQLite schema with its snapshot
   tyrus db diff             Show Model, snapshot, and database differences
-  tyrus db explain-sql      Normalize SQL from stdin and show parameter types
+  tyrus db explain-sql [SQL] Normalize SQL and show inferred parameter types
   tyrus db migrate create <name>  Create a numbered SQLite migration file
   tyrus db migrate generate <name> Generate a migration from @model declarations
   tyrus db migrate status         Show applied and pending migrations

@@ -10,14 +10,19 @@ use tyrus_core::db::{
 use tyrus_core::project;
 use tyrus_core::span::Span;
 
-pub(super) fn run(project_root: &Path) -> Result<(), String> {
-    let mut sql = String::new();
-    std::io::stdin()
-        .read_to_string(&mut sql)
-        .map_err(|_| "could not read SQL from stdin".to_string())?;
+pub(super) fn run(project_root: &Path, sql_argument: Option<&str>) -> Result<(), String> {
+    let mut stdin_sql = String::new();
+    let sql = if let Some(sql) = sql_argument {
+        sql
+    } else {
+        std::io::stdin()
+            .read_to_string(&mut stdin_sql)
+            .map_err(|_| "could not read SQL from stdin".to_string())?;
+        &stdin_sql
+    };
     let sql = sql.trim();
     if sql.is_empty() {
-        return Err("provide one SQL statement through stdin".to_string());
+        return Err("provide one SQL statement as an argument or through stdin".to_string());
     }
 
     let config = project::load_project(project_root)
@@ -63,7 +68,7 @@ fn explain(
     let tokens = tokenize_sql(sql).map_err(|error| error.message)?;
     let first = tokens
         .first()
-        .ok_or_else(|| "provide one SQL statement through stdin".to_string())?;
+        .ok_or_else(|| "provide one SQL statement as an argument or through stdin".to_string())?;
     if first.text.eq_ignore_ascii_case("SELECT") {
         explain_select(snapshot, sql)
     } else {

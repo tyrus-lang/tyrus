@@ -613,9 +613,11 @@ tyrus db introspect # write a versioned snapshot of the configured SQLite schema
 tyrus db check      # compare SQLite schema with the snapshot, read-only
 tyrus db diff       # compare Models, snapshot, and database without writing
 tyrus db migrate create add_users # create a numbered SQLite migration
+# Replace initial_schema with a descriptive migration name.
 tyrus db migrate generate initial_schema # generate CREATE TABLE statements from @model declarations
 tyrus db migrate status        # list applied and pending migrations
 tyrus db migrate apply         # apply pending migrations atomically
+# Replace default_roles with a descriptive seed name.
 tyrus db seed create default_roles # create a named SQL seed
 tyrus db seed status               # list applied and pending seeds
 tyrus db seed apply                # apply pending seeds atomically
@@ -650,7 +652,11 @@ Set a project-relative SQLite path in `tyrus.json`; database configuration conta
 }
 ```
 
-`tyrus db introspect` reads the database in read-only mode and atomically writes a deterministic, versioned schema snapshot. `tyrus db check` compares the current schema with that snapshot and reports missing or stale metadata without changing the database. Pipe one SQL statement to `tyrus db explain-sql` to inspect its normalized form, inferred parameter types, and result fields; literal values are redacted and no database connection is opened. Builds and the Language Server also remain offline. Inside `db.query` SQL string literals, the Language Server completes snapshot tables, columns, aggregate expressions, and SQL clauses; hover shows table and column metadata plus aggregate signatures, and the **Explain SQL query** Code Action analyzes SQL strings up to 64 KiB.
+`tyrus db introspect` reads the database in read-only mode and atomically writes a deterministic, versioned schema snapshot. `tyrus db check` compares the current schema with that snapshot and reports missing or stale metadata without changing the database. Pass one quoted SQL statement to `tyrus db explain-sql` or pipe it through stdin to inspect its normalized form, inferred parameter types, and result fields; literal values are redacted and no database connection is opened. Builds and the Language Server also remain offline. Inside `db.query` SQL string literals, the Language Server completes snapshot tables, columns, aggregate expressions, and SQL clauses; hover shows table and column metadata plus aggregate signatures, and the **Explain SQL query** Code Action analyzes SQL strings up to 64 KiB.
+
+```sh
+tyrus db explain-sql "SELECT COUNT(*) AS total FROM db_examples WHERE id >= ?"
+```
 
 `tyrus db diff` prints differences between Models and the schema snapshot, then between the live SQLite database and snapshot. It reports table, column, type, nullability, default expression, key, foreign key, unique constraint, and index changes without writing; use `tyrus db check` when CI should fail on drift.
 

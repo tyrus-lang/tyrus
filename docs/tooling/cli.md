@@ -44,7 +44,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus db introspect` | Reads the configured SQLite database in read-only mode and atomically writes `tyrus-db-schema.json`. |
 | `tyrus db check` | Compares the live SQLite schema with the snapshot without changing the database. |
 | `tyrus db diff` | Shows differences between Models, the schema snapshot, and the current SQLite database without writing either schema. |
-| `tyrus db explain-sql` | Reads one SQL statement from stdin, validates it against the local snapshot, and prints normalized SQL, inferred parameter types, and result fields with values hidden. |
+| `tyrus db explain-sql [SQL]` | Validates one SQL statement against the local snapshot and prints normalized SQL, inferred parameter types, and result fields with values hidden. Pass SQL as a quoted argument or through stdin. |
 | `tyrus db migrate create <name>` | Creates the next numbered SQLite migration file in `db/migrations/`. |
 | `tyrus db migrate generate <name>` | Generates a numbered SQLite migration from the project's `@model` declarations. Review the SQL before applying it. |
 | `tyrus db migrate status` | Lists applied and pending migrations without changing the database. |
@@ -73,7 +73,7 @@ Run `tyrus db introspect` when the database schema changes to create or refresh 
 
 Use `tyrus db diff` to review differences between project Models, the local snapshot, and the current database before changing any of them. It reports model table and column changes, SQLite schema version changes, type, nullability, and default-expression differences, and changes to primary keys, unique constraints, foreign keys, and indexes. It is read-only; `tyrus db check` remains the CI command that fails when database drift exists.
 
-Pipe one statement into `tyrus db explain-sql` to inspect normalized SQL, inferred parameter types, and result fields without opening a database connection. For `SELECT`, each result field includes its type and optionality; mutations show `ExecResult`. Literal string and numeric values are redacted in the displayed SQL, and bound parameter values are never displayed.
+Pass one quoted SQL statement to `tyrus db explain-sql` or pipe it through stdin to inspect normalized SQL, inferred parameter types, and result fields without opening a database connection. For `SELECT`, each result field includes its type and optionality; mutations show `ExecResult`. Literal string and numeric values are redacted in the displayed SQL, and bound parameter values are never displayed.
 
 <!-- @include: ../.fragments/tooling/cli/db-explain.md -->
 

@@ -1,0 +1,24 @@
+---
+title: Migrations
+description: Generate, review, and apply SQLite schema migrations and named seeds.
+---
+
+# SQLite migrations
+
+Tyrus migrations are numbered SQL files reviewed by the developer before application. Builds and normal database connections never create or apply migrations automatically. See [Database schema commands](../../tooling/cli.md#database-schema-commands) for the full CLI reference.
+
+## Generate and review
+
+`tyrus db migrate generate <name>` creates an initial migration from project Models when the configured database does not exist. For an existing database, it requires a current schema snapshot and can create tables for new Models, add nullable columns or columns with literal defaults, and rebuild a table when a Model removes columns. Rebuilds copy retained values and are refused when indexes, foreign keys, views, triggers, or simultaneous additions prevent safe preservation. Changes to existing column definitions and other constraints require a manually authored migration. The command writes a numbered SQL file and never changes the database. Names such as `initial_schema` below are examples; replace them with a descriptive name for your migration or seed.
+
+<!-- @include: ../../.fragments/modules/db/migrations/commands.md -->
+
+Inspect and edit generated SQL before applying it. SQLite type mappings that can lose values are rejected. After a migration changes the schema, run `tyrus db introspect` to refresh the local snapshot used by the compiler and Language Server.
+
+## Apply and track migrations
+
+`tyrus db migrate status` lists applied and pending files without changing the database. `tyrus db migrate apply` applies pending migrations in one SQLite transaction and records each file's checksum in `_tyrus_migrations`. Concurrent application is serialized by a database write lock. If one migration fails, the pending batch rolls back. Applied files cannot be edited or removed, and there is no automatic downgrade command.
+
+## Seeds
+
+Named SQL seeds live in `db/seeds/` and use `tyrus db seed create`, `status`, and `apply`. Apply migrations before seeds. The CLI records each applied seed and rejects changes to its checksum; use a new seed file for later data changes. Make seed statements idempotent because a failed batch can be retried.

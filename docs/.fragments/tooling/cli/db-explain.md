@@ -1,5 +1,5 @@
 ```sh
-printf '%s\n' 'SELECT COUNT(*) AS total FROM db_examples WHERE id >= ?' | tyrus db explain-sql
+tyrus db explain-sql "SELECT COUNT(*) AS total FROM db_examples WHERE id >= ?"
 ```
 
 ```text

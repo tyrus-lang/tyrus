@@ -1,0 +1,24 @@
+---
+title: Migraciones
+description: Generar, revisar y aplicar migraciones de schema SQLite y seeds con nombre.
+---
+
+# Migraciones SQLite
+
+Las migraciones de Tyrus son archivos SQL numerados que el desarrollador revisa antes de aplicarlos. Los builds y las conexiones normales a la base nunca crean ni aplican migraciones automáticamente. Consulta [Comandos de schema de la base](../../../tooling/cli.md#comandos-del-schema-de-la-base) para ver la referencia completa de la CLI.
+
+## Generar y revisar
+
+`tyrus db migrate generate <name>` crea una migración inicial a partir de los Models del proyecto cuando la base configurada no existe. Para una base existente, requiere un snapshot actualizado del schema y puede crear tablas para Models nuevos, añadir columnas opcionales o columnas con valores predeterminados literales y reconstruir una tabla cuando un Model elimina columnas. Las reconstrucciones copian los valores conservados y se rechazan cuando índices, claves foráneas, vistas, triggers o adiciones simultáneas impiden conservar los datos de forma segura. Los cambios en definiciones de columnas existentes y otras constraints requieren una migración escrita manualmente. El comando guarda un archivo SQL numerado y nunca modifica la base. Los nombres como `initial_schema` de los ejemplos son ilustrativos; sustitúyelos por un nombre descriptivo para tu migración o seed.
+
+<!-- @include: ../../../.fragments/modules/db/migrations/commands.md -->
+
+Inspecciona y edita el SQL generado antes de aplicarlo. Se rechazan los mapeos de tipos SQLite que puedan perder valores. Después de que una migración cambie el schema, ejecuta `tyrus db introspect` para actualizar el snapshot local que usan el compilador y el Language Server.
+
+## Aplicar y seguir las migraciones
+
+`tyrus db migrate status` lista los archivos aplicados y pendientes sin modificar la base. `tyrus db migrate apply` aplica las migraciones pendientes en una sola transacción SQLite y registra el checksum de cada archivo en `_tyrus_migrations`. La aplicación concurrente se serializa mediante un bloqueo de escritura de la base. Si una migración falla, se revierte el lote pendiente. Los archivos aplicados no se pueden editar ni eliminar, y no existe un comando de downgrade automático.
+
+## Seeds
+
+Los seeds SQL con nombre se guardan en `db/seeds/` y usan `tyrus db seed create`, `status` y `apply`. Aplica las migraciones antes de los seeds. La CLI registra cada seed aplicado y rechaza cambios en su checksum; usa un nuevo archivo de seed para cambios de datos posteriores. Escribe instrucciones idempotentes porque un lote fallido se puede volver a ejecutar.

@@ -44,7 +44,7 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus db introspect` | Lê o banco SQLite configurado em modo somente leitura e grava atomicamente `tyrus-db-schema.json`. |
 | `tyrus db check` | Compara o schema SQLite atual com o snapshot sem alterar o banco. |
 | `tyrus db diff` | Mostra diferenças entre Models, o snapshot do schema e o banco SQLite atual sem gravar em nenhum schema. |
-| `tyrus db explain-sql` | Lê uma instrução SQL do stdin, valida-a com o snapshot local e exibe o SQL normalizado, tipos de parâmetros inferidos e campos de resultado com valores ocultos. |
+| `tyrus db explain-sql [SQL]` | Valida uma instrução SQL com o snapshot local e exibe o SQL normalizado, os tipos de parâmetros inferidos e os campos de resultado com valores ocultos. Passe SQL entre aspas como argumento ou pelo stdin. |
 | `tyrus db migrate create <name>` | Cria o próximo arquivo numerado de migration SQLite em `db/migrations/`. |
 | `tyrus db migrate generate <name>` | Gera uma migration SQLite numerada a partir das declarações `@model` do projeto. Revise o SQL antes de aplicá-la. |
 | `tyrus db migrate status` | Lista migrations aplicadas e pendentes sem alterar o banco. |
@@ -73,7 +73,7 @@ Execute `tyrus db introspect` quando o schema do banco mudar para criar ou atual
 
 Use `tyrus db diff` para revisar diferenças entre os Models do projeto, o snapshot local e o banco atual antes de alterar qualquer um deles. O comando lista mudanças nas tabelas e colunas dos Models, na versão do schema SQLite, no tipo, na nulabilidade e na expressão default, além de alterações em chaves primárias, constraints unique, foreign keys e índices. Ele é somente leitura; `tyrus db check` continua sendo o comando de CI que falha quando há drift no banco.
 
-Redirecione uma instrução para `tyrus db explain-sql` para inspecionar o SQL normalizado, os tipos de parâmetros inferidos e os campos de resultado sem abrir uma conexão com o banco. Para `SELECT`, cada campo de resultado inclui tipo e opcionalidade; mutações mostram `ExecResult`. Literais string e numéricos são ocultados no SQL exibido, e os valores vinculados nunca são exibidos.
+Passe uma instrução SQL entre aspas para `tyrus db explain-sql` ou redirecione-a pelo stdin para inspecionar o SQL normalizado, os tipos de parâmetros inferidos e os campos de resultado sem abrir uma conexão com o banco. Para `SELECT`, cada campo de resultado inclui tipo e opcionalidade; mutações mostram `ExecResult`. Literais string e numéricos são ocultados no SQL exibido, e os valores vinculados nunca são exibidos.
 
 <!-- @include: ../../.fragments/tooling/cli/db-explain.md -->
 
