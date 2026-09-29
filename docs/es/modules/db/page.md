@@ -1,9 +1,9 @@
 ---
-title: Types
-description: Tipos públicos exportados por tyrus:db.
+title: Page
+description: Tipo de paginación exportado por tyrus:db.
 ---
 
-# Types
+# Page
 
 Importa desde `tyrus:db` los tipos usados en anotaciones. En particular, importa `Page` explícitamente siempre que una firma de función use el tipo de resultado paginado.
 

@@ -11,8 +11,6 @@ description: Snapshots de schema SQLite e API tyrus:db.
 
 - [`db.query<T>`](./query.md) executa um `SELECT` validado e retorna `Promise<Result<T[], DbError>>`; mutações SQL usam a mesma função e retornam `Promise<Result<ExecResult, DbError>>`.
 - [`Model.findMany(filter)`](./find-many.md)
-- [`Model.count(filter)`](./count.md) retorna a quantidade de registros correspondentes como `Promise<Result<u64, DbError>>` e aceita `{}` para contar todos os registros.
-- [Types](./types.md) lista os tipos públicos exportados por `tyrus:db`, incluindo o tipo `Page<T>`, que deve ser importado explicitamente.
 - [`Model.findOne(filter)`](./find-one.md) retorna um registro correspondente ou um valor de ausência tipado usando um filtro tipado e parametrizado.
 - [`Model.insertOne(data)`](./insert-one.md) insere um registro do modelo e retorna `Promise<Result<ExecResult, DbError>>`.
 - [`Model.insertMany(rows)`](./insert-many.md) insere um lote limitado de registros do modelo e retorna `Promise<Result<ExecResult, DbError>>`.
@@ -20,6 +18,8 @@ description: Snapshots de schema SQLite e API tyrus:db.
 - [`Model.updateMany(filter, changes)`](./update-many.md) atualiza todos os registros que correspondem a um filtro não vazio.
 - [`Model.deleteOne(filter)`](./delete-one.md) exclui um registro identificado por um campo único.
 - [`Model.deleteMany(filter)`](./delete-many.md) exclui todos os registros que correspondem a um filtro não vazio.
+- [`Model.count(filter)`](./count.md) retorna a quantidade de registros correspondentes como `Promise<Result<u64, DbError>>` e aceita `{}` para contar todos os registros.
+- [`Page<T>`](./page.md) documenta o tipo de retorno da paginação, que deve ser importado explicitamente.
 - [Modelos de banco de dados](./models.md) declaram e validam mapeamentos explícitos de tabelas e colunas SQLite.
 - [Joins SQL](./joins.md) descrevem joins internos e externos e os campos opcionais exigidos no resultado.
 - [Agregações](./aggregates.md) descreve projeções de agregação, tipos de retorno e o comportamento sem correspondências.

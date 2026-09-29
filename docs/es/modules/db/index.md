@@ -11,8 +11,6 @@ description: Snapshots de schema SQLite y API tyrus:db.
 
 - [`db.query<T>`](./query.md) ejecuta un `SELECT` validado y devuelve `Promise<Result<T[], DbError>>`; las mutaciones SQL usan la misma función y devuelven `Promise<Result<ExecResult, DbError>>`.
 - [`Model.findMany(filter)`](./find-many.md)
-- [`Model.count(filter)`](./count.md) devuelve la cantidad de registros coincidentes como `Promise<Result<u64, DbError>>` y acepta `{}` para contar todos los registros.
-- [Types](./types.md) enumera los tipos públicos exportados por `tyrus:db`, incluido el tipo `Page<T>`, que debe importarse explícitamente.
 - [`Model.findOne(filter)`](./find-one.md) devuelve un registro coincidente o un valor de ausencia tipado mediante un filtro tipado y parametrizado.
 - [`Model.insertOne(data)`](./insert-one.md) inserta un registro del modelo y devuelve `Promise<Result<ExecResult, DbError>>`.
 - [`Model.insertMany(rows)`](./insert-many.md) inserta un lote limitado de registros del modelo y devuelve `Promise<Result<ExecResult, DbError>>`.
@@ -20,6 +18,8 @@ description: Snapshots de schema SQLite y API tyrus:db.
 - [`Model.updateMany(filter, changes)`](./update-many.md) actualiza todos los registros que coinciden con un filtro no vacío.
 - [`Model.deleteOne(filter)`](./delete-one.md) elimina un registro identificado por un campo único.
 - [`Model.deleteMany(filter)`](./delete-many.md) elimina todos los registros que coinciden con un filtro no vacío.
+- [`Model.count(filter)`](./count.md) devuelve la cantidad de registros coincidentes como `Promise<Result<u64, DbError>>` y acepta `{}` para contar todos los registros.
+- [`Page<T>`](./page.md) documenta el tipo de resultado de paginación, que debe importarse explícitamente.
 - [Modelos de base de datos](./models.md) declaran y validan mapeos explícitos de tablas y columnas SQLite.
 - [Joins SQL](./joins.md) describen los joins internos y externos y los campos opcionales que requieren en el resultado.
 - [Agregaciones](./aggregates.md) describen las proyecciones agregadas, los tipos de resultado y el comportamiento sin coincidencias.
