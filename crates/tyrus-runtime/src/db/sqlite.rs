@@ -146,6 +146,19 @@ impl SqliteDatabase {
         rows.iter().map(decode_row).collect::<Result<Vec<_>, _>>()
     }
 
+    pub(crate) async fn query_one_in(
+        &self,
+        transaction: &mut Transaction<'static, Sqlite>,
+        statement: &DbStatement,
+    ) -> Result<Option<DbRow>, SqliteDbError> {
+        let (sql, params) = statement.parts();
+        let row = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
+            .fetch_optional(&mut **transaction)
+            .await
+            .map_err(|error| map_sqlite_error(&error, SqliteOperation::Query))?;
+        row.as_ref().map(decode_row).transpose()
+    }
+
     pub(crate) async fn commit(
         transaction: Transaction<'static, Sqlite>,
     ) -> Result<(), SqliteDbError> {
@@ -287,7 +300,7 @@ impl SqliteDbError {
         }
     }
 
-    fn decode() -> Self {
+    pub(super) fn decode() -> Self {
         Self {
             code: "ERR_DB_DECODE_FAILED",
             message: "SQLite returned an unsupported value",

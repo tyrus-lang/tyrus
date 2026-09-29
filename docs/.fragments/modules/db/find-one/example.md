@@ -1,15 +1,11 @@
 ```tyrus
-const result = User.findOne({ id: 1 });
-match (result) {
-    Ok(user) => {
-        if (user) {
-            const email: string = user.email;
-        } else {
-            const missing: bool = true;
-        }
-    }
-    Err(error) => {
-        const message: string = error.message;
-    }
+import { DbError } from "tyrus:db";
+import { User } from "./models/User";
+
+async function findUser(): Promise<Result<Optional<User, void>, DbError>> {
+    const data = await User.findOne({ id: 1 }) onfail {
+        return Err(data);
+    };
+    return Ok(data);
 }
 ```

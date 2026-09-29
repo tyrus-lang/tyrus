@@ -5,17 +5,17 @@ description: SQLite schema snapshots and the tyrus:db API.
 
 # tyrus:db
 
-`tyrus:db` provides SQLite statements with offline schema validation. Configure `database` in `tyrus.json`, create the database schema, and run `tyrus db introspect` before building. See [Database schema commands](/tooling/cli#database-schema-commands).
+`tyrus:db` provides SQLite statements with offline schema validation. Every SQL and ORM/ODM operation is asynchronous: use `await` and handle its `Promise<Result<..., DbError>>`. Configure `database` in `tyrus.json`, create the database schema, and run `tyrus db introspect` before building. See [Database schema commands](/tooling/cli#database-schema-commands).
 
 ## Available API
 
-- [`db.query<T>`](./query.md) executes a validated `SELECT` and returns `Result<T[], DbError>`; SQL mutations use the same function and return `Result<ExecResult, DbError>`.
+- [`db.query<T>`](./query.md) executes a validated `SELECT` and returns `Promise<Result<T[], DbError>>`; SQL mutations use the same function and return `Promise<Result<ExecResult, DbError>>`.
 - [`Model.findMany(filter)`](./find-many.md)
-- [`Model.count(filter)`](./count.md) returns the number of matching records as `Result<u64, DbError>` and accepts `{}` to count all records.
+- [`Model.count(filter)`](./count.md) returns the number of matching records as `Promise<Result<u64, DbError>>` and accepts `{}` to count all records.
 - [Types](./types.md) lists the public types exported by `tyrus:db`, including the explicitly imported `Page<T>` type.
 - [`Model.findOne(filter)`](./find-one.md) returns one matching record or a typed absent value using a typed, parameterized filter.
-- [`Model.insertOne(data)`](./insert-one.md) inserts one model record and returns `Result<ExecResult, DbError>`.
-- [`Model.insertMany(rows)`](./insert-many.md) inserts a bounded batch of model records and returns `Result<ExecResult, DbError>`.
+- [`Model.insertOne(data)`](./insert-one.md) inserts one model record and returns `Promise<Result<ExecResult, DbError>>`.
+- [`Model.insertMany(rows)`](./insert-many.md) inserts a bounded batch of model records and returns `Promise<Result<ExecResult, DbError>>`.
 - [`Model.updateOne(filter, changes)`](./update-one.md) updates a row identified by a unique field.
 - [`Model.updateMany(filter, changes)`](./update-many.md) updates every row matching a non-empty filter.
 - [`Model.deleteOne(filter)`](./delete-one.md) deletes a row identified by a unique field.

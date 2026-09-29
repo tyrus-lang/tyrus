@@ -289,6 +289,7 @@ impl std::fmt::Display for Type {
                     .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(", ");
+                let name = if name == "DbPromise" { "Promise" } else { name };
                 write!(f, "{name}<{args}>")
             }
             Type::KeyOf(inner) => write!(f, "keyof {inner}"),

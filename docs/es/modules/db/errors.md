@@ -16,7 +16,7 @@ description: Consulta errores recuperables de las operaciones de tyrus:db.
 | `code` | `string` | Identificador estable para el tratamiento programático, como `ERR_DB_QUERY_FAILED`. |
 | `message` | `string` | Explicación legible del fallo. |
 
-Las operaciones de base devuelven `Result<T, DbError>`. Trata los fallos con `onfail`, `?` o pattern matching. La API `tyrus:db` no usa `throws`.
+Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada llamada para recibir el `Result` y luego trata los fallos con `onfail`, `?` o pattern matching. La API `tyrus:db` no usa `throws`.
 
 ## Códigos en runtime
 

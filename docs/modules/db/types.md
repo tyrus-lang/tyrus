@@ -9,4 +9,4 @@ Import the types used in annotations from `tyrus:db`. In particular, import `Pag
 
 <SignatureBlock>interface Page&lt;T&gt; { readonly items: T[]; readonly total: u64; readonly pageSize: u64; readonly page?: u64; readonly totalPages?: u64; readonly nextCursor?: string; readonly hasMore?: boolean }</SignatureBlock>
 
-For numbered pagination, `items`, `total`, `pageSize`, `page` and `totalPages` are present. For cursor pagination, `items`, `total`, `pageSize` and `hasMore` are present; `nextCursor` is present when another page is available.
+Numbered pagination returns `items`, `total`, `pageSize`, `page`, and `totalPages`. Cursor pagination returns `items`, `total`, `pageSize`, and `hasMore`, plus `nextCursor` when another page is available. Fields for the inactive pagination mode are omitted.

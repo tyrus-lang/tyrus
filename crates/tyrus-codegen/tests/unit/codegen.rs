@@ -9228,3 +9228,17 @@ fn thrown_type_tags_that_collide_are_reported_by_name() {
         None
     );
 }
+
+#[test]
+fn discarding_void_expression_results_skips_value_cleanup() {
+    let ir = compile_to_ir(
+        r#"
+            function main(): void {
+                console.log("ready");
+            }
+        "#,
+        "discard-void-expression-result",
+    );
+    assert!(!ir.is_empty());
+    assert!(!ir.contains("native.cleanup.owned"));
+}

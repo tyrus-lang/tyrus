@@ -50,7 +50,7 @@ pub(super) fn expression_can_end_loop(expression: &Expr) -> bool {
 pub(super) fn async_promise_handle(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Apply { name, args } if matches!(name.as_str(), "Promise" | "JoinHandle") && args.len() == 1
+        Type::Apply { name, args } if matches!(name.as_str(), "Promise" | "DbPromise" | "JoinHandle") && args.len() == 1
     )
 }
 
@@ -1173,7 +1173,11 @@ pub(super) fn literal_target_type(ty: &Type) -> &Type {
 
 pub(super) fn promise_payload(ty: &Type) -> Option<&Type> {
     match transparent_type(ty) {
-        Type::Apply { name, args } if name == "Promise" && args.len() == 1 => args.first(),
+        Type::Apply { name, args }
+            if matches!(name.as_str(), "Promise" | "DbPromise") && args.len() == 1 =>
+        {
+            args.first()
+        }
         _ => None,
     }
 }
@@ -2447,12 +2451,16 @@ pub(super) fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                         _ => false,
                     }
                 }
-                Type::Apply { name, args } if name == "Promise" && args.len() == 1 => {
+                Type::Apply { name, args }
+                    if matches!(name.as_str(), "Promise" | "DbPromise") && args.len() == 1 =>
+                {
                     match actual {
                         Type::Apply {
                             name: actual_name,
                             args: actual_args,
-                        } if actual_name == "Promise" && actual_args.len() == 1 => {
+                        } if matches!(actual_name.as_str(), "Promise" | "DbPromise")
+                            && actual_args.len() == 1 =>
+                        {
                             is_assignable(&args[0], &ValueType::Known(actual_args[0].clone()))
                         }
                         _ => false,

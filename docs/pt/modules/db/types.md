@@ -9,4 +9,4 @@ Importe de `tyrus:db` os tipos usados em anotações. Em especial, importe `Page
 
 <SignatureBlock>interface Page&lt;T&gt; { readonly items: T[]; readonly total: u64; readonly pageSize: u64; readonly page?: u64; readonly totalPages?: u64; readonly nextCursor?: string; readonly hasMore?: boolean }</SignatureBlock>
 
-Na paginação numerada, `items`, `total`, `pageSize`, `page` e `totalPages` estão presentes. Na paginação por cursor, `items`, `total`, `pageSize` e `hasMore` estão presentes; `nextCursor` está presente quando há outra página disponível.
+A paginação numerada retorna `items`, `total`, `pageSize`, `page` e `totalPages`. A paginação por cursor retorna `items`, `total`, `pageSize` e `hasMore`, além de `nextCursor` quando existe outra página. Os campos do modo de paginação inativo são omitidos.

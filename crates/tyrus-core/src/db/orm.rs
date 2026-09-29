@@ -234,6 +234,39 @@ pub fn find_many_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSele
     })
 }
 
+pub fn find_many_page_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSelect, String> {
+    let primary_key =
+        model.fields.iter().find(|field| field.id).ok_or_else(|| {
+            "paginated models require an `@id` field for stable ordering".to_string()
+        })?;
+    let mut query = find_many_query(model, filter)?;
+    query.sql.push_str(&format!(
+        " ORDER BY {} ASC",
+        quote_identifier(&primary_key.column)
+    ));
+    Ok(query)
+}
+
+pub fn find_many_cursor_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSelect, String> {
+    let primary_key = model.fields.iter().find(|field| field.id).ok_or_else(|| {
+        "cursor pagination requires a model `@id` field for stable ordering".to_string()
+    })?;
+    let mut query = find_many_query(model, filter)?;
+    let cursor_predicate = format!("(? = 0 OR {} > ?)", quote_identifier(&primary_key.column));
+    if query.sql.contains(" WHERE ") {
+        query.sql.push_str(" AND ");
+        query.sql.push_str(&cursor_predicate);
+    } else {
+        query.sql.push_str(" WHERE ");
+        query.sql.push_str(&cursor_predicate);
+    }
+    query.sql.push_str(&format!(
+        " ORDER BY {} ASC",
+        quote_identifier(&primary_key.column)
+    ));
+    Ok(query)
+}
+
 pub fn find_one_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSelect, String> {
     let mut query = find_many_query(model, filter)?;
     query.sql.push_str(" LIMIT 1");

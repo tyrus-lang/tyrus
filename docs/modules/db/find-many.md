@@ -5,9 +5,9 @@ description: Query model records with checked, parameterized filters.
 
 # findMany
 
-Import an exported `@model` interface and call `Model.findMany(filter)` to retrieve its records. The method returns `Result<Model[], DbError>` and applies the model's physical table and column mappings.
+Import an exported `@model` interface and call `Model.findMany(filter)` to retrieve its records. The method returns `Promise<Result<Model[], DbError>>` and applies the model's physical table and column mappings.
 
-Flat filter fields combine with `AND`. A scalar value means equality, as in `User.findMany({ active: true })`. For comparisons, use a nested object with one or more of `eq`, `ne`, `gt`, `gte`, `lt`, and `lte`, such as `User.findMany({ age: { gte: 18 } })`.
+Await the method before using its `Result`. Flat filter fields combine with `AND`. A scalar value means equality, as in `User.findMany({ active: true })`. For comparisons, use a nested object with one or more of `eq`, `ne`, `gt`, `gte`, `lt`, and `lte`, such as `User.findMany({ age: { gte: 18 } })`.
 
 Use `or` with a nonempty array of filter objects to match any alternative. Fields in each object combine with `AND`, the objects combine with `OR`, and fields beside `or` still combine with the whole group using `AND`.
 
@@ -16,6 +16,16 @@ Use `in` with a nonempty array to match any listed value, and `like` with a stri
 This example assumes the model declares `active`, `age`, and `role` fields.
 
 <!-- @include: ../../.fragments/modules/db/find-many/or-filter.md -->
+
+## Numbered pagination
+
+Pass `{ paginate: true, pageSize, page? }` as the second argument to return a numbered page. The default page is 1. `Page<T>` contains `items`, `total`, `pageSize`, `page`, and `totalPages`; `total` counts all records matching the filter before pagination. Import `Page` from `tyrus:db` when naming this result in a function signature.
+
+<!-- @include: ../../.fragments/modules/db/find-many/pagination.md -->
+
+## Cursor pagination
+
+Set `cursor: true` to use cursor pagination. Omit `after` on the first request; for the next request, pass the previous page's `nextCursor`. Results are ordered by the model's `@id`, and `hasMore` indicates whether another page exists. `total` still counts all matching records, independent of the cursor position.
 
 The compiler checks each field against the model and validates the generated query and parameter types against the local SQLite schema snapshot. Values bind through placeholders; table and column identifiers come only from the model declaration.
 

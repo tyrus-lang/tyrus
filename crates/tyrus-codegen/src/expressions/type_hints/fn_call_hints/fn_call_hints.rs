@@ -250,6 +250,11 @@ impl Codegen<'_> {
                 .or_else(|| tyrus_core::module_loader::native_target_return_type(callee))
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
                 .or_else(|| {
+                    self.fn_signatures
+                        .get(tyrus_core::module_loader::original_global_name(callee))
+                        .map(|(_, ret)| ret.clone())
+                })
+                .or_else(|| {
                     self.load_var(callee)
                         .map(|(_, ty)| ty)
                         .or_else(|| self.async_prescan_types.get(callee).cloned())

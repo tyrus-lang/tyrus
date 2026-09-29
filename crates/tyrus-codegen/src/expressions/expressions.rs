@@ -3855,6 +3855,25 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.resolve_type(&inferred))
     }
 
+    pub(super) fn resolve_onfail_binding_type(
+        &self,
+        ty: &Type,
+        value: &Expr,
+        has_onfail: bool,
+    ) -> Result<Type, String> {
+        if !has_onfail || !matches!(ty, Type::Infer) {
+            return self.resolve_binding_type(ty, Some(value));
+        }
+        let source_type = self
+            .expr_type_hint(value)
+            .map(|source_type| self.resolve_type(&source_type))
+            .ok_or("internal: cannot determine the Result type used by `onfail`")?;
+        let Type::Result { success, .. } = source_type else {
+            return self.resolve_binding_type(ty, Some(value));
+        };
+        Ok(self.resolve_type(&success))
+    }
+
     pub(super) fn declare_int_pow(&mut self, int_type: IntType<'ctx>) -> FunctionValue<'ctx> {
         let name = format!("__tyrus_pow_i{}", int_type.get_bit_width());
         if let Some(function) = self.module.get_function(&name) {

@@ -161,7 +161,59 @@ pub unsafe extern "C" fn tyrus_db_get_many(
     finish_json_result(result, output, error)
 }
 
-fn decode_parameters(source: &str) -> Result<Vec<DbValue>, SqliteDbError> {
+/// Executes a paginated model query and its total count in one SQLite read transaction.
+///
+/// # Safety
+///
+/// The string arguments must be valid borrowed Tyrus strings. Both output
+/// pointers must refer to initialized, writable values for this call.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_db_get_page(
+    path: TyrusString,
+    rows_sql: TyrusString,
+    rows_parameters: TyrusString,
+    count_sql: TyrusString,
+    count_parameters: TyrusString,
+    page_size: u64,
+    page_number: u64,
+    output: *mut TyrusString,
+    error: *mut DbErrorTaken,
+) -> i32 {
+    if output.is_null() || error.is_null() {
+        return 0;
+    }
+    let result = (|| {
+        if page_size == 0 || page_number == 0 {
+            return Err(SqliteDbError {
+                code: "ERR_DB_INVALID_PAGINATION",
+                message: "page and pageSize must be greater than zero",
+            });
+        }
+        let rows_parameters = decode_parameters(unsafe { rows_parameters.as_str() })?;
+        let count_parameters = decode_parameters(unsafe { count_parameters.as_str() })?;
+        let (rows, total) = service::query_page(
+            unsafe { path.as_str() }.to_owned(),
+            unsafe { rows_sql.as_str() }.to_owned(),
+            rows_parameters,
+            unsafe { count_sql.as_str() }.to_owned(),
+            count_parameters,
+            page_size,
+            page_number,
+        )?;
+        let items = rows.iter().map(row_json).collect::<Result<Vec<_>, _>>()?;
+        let mut page_json = serde_json::Map::new();
+        page_json.insert("items".to_string(), Value::Array(items));
+        page_json.insert("total".to_string(), Value::Number(total.into()));
+        page_json.insert("pageSize".to_string(), Value::Number(page_size.into()));
+        page_json.insert("page".to_string(), Value::Number(page_number.into()));
+        let total_pages = total.div_ceil(page_size);
+        page_json.insert("totalPages".to_string(), Value::Number(total_pages.into()));
+        encode_result(&Value::Object(page_json))
+    })();
+    finish_json_result(result, output, error)
+}
+
+pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, SqliteDbError> {
     let Value::Array(values) =
         serde_json::from_str::<Value>(source).map_err(|_| INVALID_PARAMETERS)?
     else {
@@ -196,7 +248,7 @@ fn decode_parameters(source: &str) -> Result<Vec<DbValue>, SqliteDbError> {
         .collect()
 }
 
-fn row_json(row: &DbRow) -> Result<Value, SqliteDbError> {
+pub(super) fn row_json(row: &DbRow) -> Result<Value, SqliteDbError> {
     let mut object = serde_json::Map::with_capacity(row.values().len());
     for (name, value) in row.columns().iter().zip(row.values()) {
         let value = match value {
@@ -215,7 +267,7 @@ fn row_json(row: &DbRow) -> Result<Value, SqliteDbError> {
     Ok(Value::Object(object))
 }
 
-fn encode_result(value: &Value) -> Result<TyrusString, SqliteDbError> {
+pub(super) fn encode_result(value: &Value) -> Result<TyrusString, SqliteDbError> {
     let text = serde_json::to_string(value).map_err(|_| INVALID_RESULT)?;
     TyrusString::from_str_owned(&text).ok_or(INVALID_RESULT)
 }

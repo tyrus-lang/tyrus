@@ -600,7 +600,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub(super) fn emit_automatic_json_decode_type(
+    pub(crate) fn emit_automatic_json_decode_type(
         &mut self,
         value_type: &Type,
         input: StructValue<'ctx>,
@@ -1088,6 +1088,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) => {
                 return self.emit_automatic_json_nested_field(document, field, name);
             }
+            Type::Object(_) => {
+                return self.emit_automatic_json_nested_typed_field(document, field, ty);
+            }
             Type::Union(variants) => {
                 let variants = variants.clone();
                 return self.emit_automatic_json_union_field(document, field, &variants);
@@ -1128,10 +1131,18 @@ impl<'ctx> Codegen<'ctx> {
         field: &str,
         name: &str,
     ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
+        self.emit_automatic_json_nested_typed_field(document, field, &Type::Named(name.to_string()))
+    }
+
+    fn emit_automatic_json_nested_typed_field(
+        &mut self,
+        document: PointerValue<'ctx>,
+        field: &str,
+        nested_type: &Type,
+    ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
-        let nested_type = Type::Named(name.to_string());
-        let out = self.entry_alloca(self.llvm_type(&nested_type), "automatic.json.nested.out")?;
+        let out = self.entry_alloca(self.llvm_type(nested_type), "automatic.json.nested.out")?;
         let key = self.const_string_abi(field, "automatic.json.nested.key");
         let raw_get = self.declare_libc_fn(
             "tyrus_json_document_get_raw",
@@ -1187,7 +1198,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_unconditional_branch(done)
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(present);
-        let result = self.emit_automatic_json_decode_value(name, raw)?;
+        let result = self.emit_automatic_json_decode_type(nested_type, raw)?;
         self.emit_string_release(raw)?;
         let variants = vec![nested_type.clone(), Type::Named("JsonError".to_string())];
         let result_slot = self.entry_alloca(

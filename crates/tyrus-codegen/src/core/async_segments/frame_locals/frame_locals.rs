@@ -32,10 +32,15 @@ impl Codegen<'_> {
                 name,
                 ty,
                 value,
+                onfail,
                 ..
             } = stmt.kind()
             {
-                let resolved = self.resolve_binding_type(ty, value.as_ref())?;
+                let resolved = if let Some(value) = value {
+                    self.resolve_onfail_binding_type(ty, value, onfail.is_some())?
+                } else {
+                    self.resolve_binding_type(ty, None)?
+                };
                 if after_last_suspension && resolved.is_copy() {
                     continue;
                 }
@@ -47,7 +52,7 @@ impl Codegen<'_> {
                 let promise_handle = matches!(
                     transparent_codegen_type(&resolved),
                     Type::Apply { name, args }
-                        if matches!(name.as_str(), "Promise" | "JoinHandle") && args.len() == 1
+                        if matches!(name.as_str(), "Promise" | "DbPromise" | "JoinHandle") && args.len() == 1
                 );
                 let channel_endpoint =
                     tyrus_core::native_handles::is_handle_type(transparent_codegen_type(&resolved));
@@ -209,10 +214,18 @@ impl Codegen<'_> {
             }
             if let StmtKind::For { init, .. } = stmt.kind() {
                 if let StmtKind::VarDecl {
-                    name, ty, value, ..
+                    name,
+                    ty,
+                    value,
+                    onfail,
+                    ..
                 } = init.kind()
                 {
-                    let resolved = self.resolve_binding_type(ty, value.as_ref())?;
+                    let resolved = if let Some(value) = value {
+                        self.resolve_onfail_binding_type(ty, value, onfail.is_some())?
+                    } else {
+                        self.resolve_binding_type(ty, None)?
+                    };
                     if !resolved.is_copy() {
                         return Err(format!(
                             "error: async for initializer `{name}` of type `{resolved}` requires owned frame storage"

@@ -446,8 +446,11 @@ fn analyze_parsed_program(
     let reachable_interfaces = context.reachable_interfaces.unwrap_or(&empty_reachable);
 
     crate::module_loader::desugar_namespace_imports(&mut program);
-    let resolve_diagnostics =
-        crate::type_resolve::normalize_program_with_imports(&mut program, import_type_aliases);
+    let resolve_diagnostics = crate::type_resolve::normalize_program_with_imports(
+        &mut program,
+        import_type_aliases,
+        import_types,
+    );
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::default();
     let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);

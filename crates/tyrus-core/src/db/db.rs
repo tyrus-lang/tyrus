@@ -20,8 +20,8 @@ pub use exec_sql::{
     parse_exec_sql, validate_exec_against_snapshot, SqlExec, SqlExecBinding, SqlExecKind,
 };
 pub use orm::{
-    count_query, find_many_query, find_one_query, mutation_query, OrmSelect, MAX_BATCH_ROWS,
-    SQLITE_SAFE_PARAMETER_LIMIT,
+    count_query, find_many_cursor_query, find_many_page_query, find_many_query, find_one_query,
+    mutation_query, OrmSelect, MAX_BATCH_ROWS, SQLITE_SAFE_PARAMETER_LIMIT,
 };
 pub use schema::{
     DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache, DbSchemaSnapshot,
@@ -141,9 +141,14 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                         constraint: None,
                     }],
                     params: vec![Type::Str, Type::Array(Box::new(Type::Unknown))],
-                    ret: Box::new(Type::Result {
-                        success: Box::new(Type::Generic("T".to_string())),
-                        error: Box::new(Type::Named("DbError".to_string())),
+                    ret: Box::new(Type::Apply {
+                        name: "DbPromise".to_string(),
+                        args: vec![Type::Result {
+                            success: Box::new(Type::Array(Box::new(Type::Generic(
+                                "T".to_string(),
+                            )))),
+                            error: Box::new(Type::Named("DbError".to_string())),
+                        }],
                     }),
                 },
                 interface_fields: None,

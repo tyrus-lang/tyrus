@@ -552,6 +552,9 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
         plan: &ReleasePlan,
     ) {
+        if matches!(transparent_codegen_type(ty), Type::Void | Type::Never) {
+            return;
+        }
         match plan {
             ReleasePlan::Deep => self.emit_owned_native_value_free(value, ty),
             ReleasePlan::Buffer => self.emit_owned_native_buffer_free(value),
@@ -2900,6 +2903,18 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) => self.type_aliases.get(name).cloned().unwrap_or(substituted),
             Type::Apply { name, .. } if name == "HttpReply" || name == "__HttpReplyStatus" => {
                 substituted
+            }
+            Type::Apply { name, args } if name == "Page" && args.len() == 1 => {
+                let fields = tyrus_core::builtin_interfaces::db_page_fields()
+                    .into_iter()
+                    .map(|mut field| {
+                        if field.name == "items" {
+                            field.ty = Type::Array(Box::new(args[0].clone()));
+                        }
+                        field
+                    })
+                    .collect();
+                Type::Object(fields)
             }
             _ => substituted,
         }
@@ -5880,7 +5895,11 @@ fn validate_async_codegen_stmts(stmts: &[Stmt]) -> Result<(), String> {
 
 pub(crate) fn promise_payload_type(ty: &Type) -> Option<&Type> {
     match ty {
-        Type::Apply { name, args } if name == "Promise" && args.len() == 1 => args.first(),
+        Type::Apply { name, args }
+            if matches!(name.as_str(), "Promise" | "DbPromise") && args.len() == 1 =>
+        {
+            args.first()
+        }
         _ => None,
     }
 }
@@ -6740,6 +6759,9 @@ enum AsyncAwaitKind {
     Binding {
         name: String,
         ty: Type,
+        onfail: Option<OnFail>,
+        declared_ty: Option<Type>,
+        value: Option<Expr>,
     },
     Assignment {
         name: String,
@@ -7387,7 +7409,7 @@ struct AsyncFinallyCompletionStorage {
 }
 
 fn async_promise_handle(ty: &Type) -> bool {
-    matches!(transparent_codegen_type(ty), Type::Apply { name, args } if name == "Promise" && args.len() == 1)
+    matches!(transparent_codegen_type(ty), Type::Apply { name, args } if matches!(name.as_str(), "Promise" | "DbPromise") && args.len() == 1)
 }
 
 fn async_http_reply_handle(ty: &Type) -> bool {

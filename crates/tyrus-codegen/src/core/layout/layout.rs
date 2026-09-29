@@ -98,6 +98,7 @@ impl<'ctx> Codegen<'ctx> {
                 if matches!(
                     name.as_str(),
                     "Promise"
+                        | "DbPromise"
                         | "JoinHandle"
                         | "Sender"
                         | "Receiver"

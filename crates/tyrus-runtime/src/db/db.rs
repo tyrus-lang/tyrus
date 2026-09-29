@@ -2,6 +2,8 @@ use super::abi::DbErrorTaken;
 use std::ffi::CStr;
 use tyrus_string::TyrusString;
 
+#[path = "async_ffi.rs"]
+mod async_ffi;
 #[path = "ffi.rs"]
 mod ffi;
 #[path = "service.rs"]

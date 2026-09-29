@@ -8,12 +8,14 @@ enum Operation {
     Exec,
     One,
     Many,
+    Page(DbStatement),
 }
 
 pub(super) enum DbResponse {
     Exec(SqliteExecResult),
     One(Option<DbRow>),
     Many(Vec<DbRow>),
+    Page { rows: Vec<DbRow>, total: u64 },
 }
 
 struct Request {
@@ -60,6 +62,78 @@ pub(super) fn query_many(
         unreachable!("database worker returned the wrong operation")
     };
     Ok(rows)
+}
+
+pub(super) fn query_page(
+    path: String,
+    rows_sql: String,
+    rows_parameters: Vec<DbValue>,
+    count_sql: String,
+    count_parameters: Vec<DbValue>,
+    page_size: u64,
+    page_number: u64,
+) -> Result<(Vec<DbRow>, u64), SqliteDbError> {
+    if page_size == 0 || page_number == 0 {
+        return Err(invalid_pagination());
+    }
+    let offset = page_number
+        .checked_sub(1)
+        .and_then(|page| page.checked_mul(page_size))
+        .ok_or_else(invalid_pagination)?;
+    let mut rows_parameters = rows_parameters;
+    rows_parameters.push(DbValue::Unsigned(page_size));
+    rows_parameters.push(DbValue::Unsigned(offset));
+    let DbResponse::Page { rows, total } = request(
+        path,
+        format!("{rows_sql} LIMIT ? OFFSET ?"),
+        rows_parameters,
+        Operation::Page(DbStatement::new(
+            count_sql.into_boxed_str(),
+            count_parameters,
+        )),
+    )?
+    else {
+        unreachable!("database worker returned the wrong operation")
+    };
+    Ok((rows, total))
+}
+
+pub(super) fn query_cursor_page(
+    path: String,
+    rows_sql: String,
+    mut rows_parameters: Vec<DbValue>,
+    count_sql: String,
+    count_parameters: Vec<DbValue>,
+    page_size: u64,
+    cursor: Option<DbValue>,
+) -> Result<(Vec<DbRow>, u64), SqliteDbError> {
+    if page_size == 0 {
+        return Err(invalid_pagination());
+    }
+    let fetch_size = page_size.checked_add(1).ok_or_else(invalid_pagination)?;
+    rows_parameters.push(DbValue::Bool(cursor.is_some()));
+    rows_parameters.push(cursor.unwrap_or(DbValue::Null));
+    rows_parameters.push(DbValue::Unsigned(fetch_size));
+    let DbResponse::Page { rows, total } = request(
+        path,
+        format!("{rows_sql} LIMIT ?"),
+        rows_parameters,
+        Operation::Page(DbStatement::new(
+            count_sql.into_boxed_str(),
+            count_parameters,
+        )),
+    )?
+    else {
+        unreachable!("database worker returned the wrong operation")
+    };
+    Ok((rows, total))
+}
+
+fn invalid_pagination() -> SqliteDbError {
+    SqliteDbError {
+        code: "ERR_DB_INVALID_PAGINATION",
+        message: "page and pageSize must be positive and their offset must fit in u64",
+    }
 }
 
 fn request(
@@ -118,6 +192,29 @@ fn worker(receiver: mpsc::Receiver<Request>) {
                         .query_many(&request.statement)
                         .await
                         .map(DbResponse::Many),
+                    Operation::Page(count_statement) => {
+                        let mut transaction = database.begin().await?;
+                        let result = async {
+                            let count_row = database
+                                .query_one_in(&mut transaction, &count_statement)
+                                .await?
+                                .ok_or_else(SqliteDbError::decode)?;
+                            let total = match count_row.values().first() {
+                                Some(DbValue::Signed(value)) => {
+                                    u64::try_from(*value).map_err(|_| SqliteDbError::decode())?
+                                }
+                                Some(DbValue::Unsigned(value)) => *value,
+                                _ => return Err(SqliteDbError::decode()),
+                            };
+                            let rows = database
+                                .query_many_in(&mut transaction, &request.statement)
+                                .await?;
+                            SqliteDatabase::commit(transaction).await?;
+                            Ok(DbResponse::Page { rows, total })
+                        }
+                        .await;
+                        result
+                    }
                 }
             }),
             Err(_) => Err(unavailable()),

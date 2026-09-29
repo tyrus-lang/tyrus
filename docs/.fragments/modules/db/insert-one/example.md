@@ -1,7 +1,11 @@
 ```tyrus
-const result = User.insertOne({ email: "ada@example.com" });
-match (result) {
-    Ok(value) => { print(value.rowsAffected); } // 1
-    Err(error) => { printError(error.code); }
+import { DbError, ExecResult } from "tyrus:db";
+import { User } from "./models/User";
+
+async function createUser(): Promise<Result<ExecResult, DbError>> {
+    const data = await User.insertOne({ email: "ada@example.com" }) onfail {
+        return Err(data);
+    };
+    return Ok(data);
 }
 ```

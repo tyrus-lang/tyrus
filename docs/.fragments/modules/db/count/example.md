@@ -1,6 +1,18 @@
 ```tyrus
-const activeCount = User.count({ active: true });
-const allUsersCount = User.count({});
-```
+import { DbError } from "tyrus:db";
+import { User } from "./models/User";
 
-Both values have type `Result<u64, DbError>`.
+async function countActiveUsers(): Promise<Result<u64, DbError>> {
+    const data = await User.count({ active: true }) onfail {
+        return Err(data);
+    };
+    return Ok(data);
+}
+
+async function countAllUsers(): Promise<Result<u64, DbError>> {
+    const data = await User.count({}) onfail {
+        return Err(data);
+    };
+    return Ok(data);
+}
+```

@@ -1,10 +1,14 @@
 ```tyrus
-const result = User.insertMany([
-    { email: "ada@example.com" },
-    { email: "grace@example.com" },
-]);
-match (result) {
-    Ok(value) => { print(value.rowsAffected); } // 2
-    Err(error) => { printError(error.code); }
+import { DbError, ExecResult } from "tyrus:db";
+import { User } from "./models/User";
+
+async function createUsers(): Promise<Result<ExecResult, DbError>> {
+    const data = await User.insertMany([
+        { email: "ada@example.com" },
+        { email: "grace@example.com" },
+    ]) onfail {
+        return Err(data);
+    };
+    return Ok(data);
 }
 ```

@@ -293,7 +293,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     };
-                    if matches!(self.expr_type_hint(value).map(|ty| self.resolve_type(&ty)), Some(Type::Apply { name, .. }) if name == "Promise")
+                    if matches!(self.expr_type_hint(value).map(|ty| self.resolve_type(&ty)), Some(Type::Apply { name, .. }) if matches!(name.as_str(), "Promise" | "DbPromise"))
                     {
                         let promise = self.emit_expr(value)?.into_pointer_value();
                         let retain = self.declare_libc_fn(
@@ -780,7 +780,7 @@ impl<'ctx> Codegen<'ctx> {
         else {
             return None;
         };
-        if name != "Promise" || promise_args.len() != 1 {
+        if !matches!(name.as_str(), "Promise" | "DbPromise") || promise_args.len() != 1 {
             return None;
         }
         let payload = promise_args[0].clone();
@@ -900,7 +900,7 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .map_err(|error| error.to_string())?;
             let returned = if let Type::Apply { name, .. } = &callback_return {
-                if name == "Promise" {
+                if matches!(name.as_str(), "Promise" | "DbPromise") {
                     call.try_as_basic_value()
                         .basic()
                         .ok_or("internal: Promise callback lost its returned Promise")?
@@ -1024,7 +1024,7 @@ impl<'ctx> Codegen<'ctx> {
         ) && self.expr_type_hint(expression).is_some_and(|ty| {
             matches!(
                 self.resolve_type(&ty),
-                Type::Apply { name, args } if name == "Promise" && args.len() == 1
+                Type::Apply { name, args } if matches!(name.as_str(), "Promise" | "DbPromise") && args.len() == 1
             )
         })
     }

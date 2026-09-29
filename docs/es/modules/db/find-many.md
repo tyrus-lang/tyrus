@@ -5,9 +5,9 @@ description: Consulta registros de modelos con filtros validados y parametrizado
 
 # findMany
 
-Importa una interfaz `@model` exportada y llama a `Model.findMany(filter)` para buscar sus registros. El método devuelve `Result<Model[], DbError>` y aplica los mapeos físicos de tabla y columna del modelo.
+Importa una interfaz `@model` exportada y llama a `Model.findMany(filter)` para buscar sus registros. El método devuelve `Promise<Result<Model[], DbError>>` y aplica los mapeos físicos de tabla y columna del modelo.
 
-Los campos de un filtro plano se combinan con `AND`. Un valor escalar significa igualdad, como en `User.findMany({ active: true })`. Para comparar, usa un objeto anidado con uno o más operadores entre `eq`, `ne`, `gt`, `gte`, `lt` y `lte`, por ejemplo `User.findMany({ age: { gte: 18 } })`.
+Espera el método antes de usar el `Result`. Los campos de un filtro plano se combinan con `AND`. Un valor escalar significa igualdad, como en `User.findMany({ active: true })`. Para comparar, usa un objeto anidado con uno o más operadores entre `eq`, `ne`, `gt`, `gte`, `lt` y `lte`, por ejemplo `User.findMany({ age: { gte: 18 } })`.
 
 Usa `or` con un array no vacío de objetos de filtro para encontrar cualquier alternativa. Los campos de cada objeto se combinan con `AND`, los objetos se combinan con `OR`, y los campos junto a `or` siguen combinándose con todo el grupo mediante `AND`.
 
@@ -16,6 +16,16 @@ Usa `in` con un array no vacío para buscar cualquiera de los valores indicados 
 Este ejemplo supone que el modelo declara los campos `active`, `age` y `role`.
 
 <!-- @include: ../../../.fragments/modules/db/find-many/or-filter.md -->
+
+## Paginación numerada
+
+Pasa `{ paginate: true, pageSize, page? }` como segundo argumento para devolver una página numerada. La página predeterminada es 1. `Page<T>` contiene `items`, `total`, `pageSize`, `page` y `totalPages`; `total` cuenta todos los registros que coinciden con el filtro antes de paginar. Importa `Page` desde `tyrus:db` cuando incluyas este resultado en la firma de una función.
+
+<!-- @include: ../../../.fragments/modules/db/find-many/pagination.md -->
+
+## Paginación por cursor
+
+Define `cursor: true` para usar paginación por cursor. Omite `after` en la primera llamada; en la siguiente, pasa el `nextCursor` de la página anterior. Los resultados se ordenan por el `@id` del modelo, y `hasMore` indica si existe otra página. `total` sigue contando todos los registros coincidentes, independientemente de la posición del cursor.
 
 El compilador comprueba cada campo con el modelo y valida la consulta generada y los tipos de parámetros con el snapshot local del schema SQLite. Los valores se vinculan mediante placeholders; los identificadores de tabla y columna provienen únicamente de la declaración del modelo.
 

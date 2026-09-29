@@ -1,5 +1,5 @@
 ```tyrus
-import { db } from "tyrus:db";
+import { DbError, db } from "tyrus:db";
 
 interface CountRow {
     total: i64;
@@ -17,29 +17,30 @@ interface GroupRow {
     total: i64;
 }
 
-const main = (): void => {
-    const count = db.query<CountRow>("SELECT COUNT(*) AS total FROM db_examples", []);
-    match (count) {
-        Ok(rows) => { print(rows[0].total); }
-        Err(error) => { printError(error.code); }
-    }
+async function countExamples(): Promise<Result<CountRow[], DbError>> {
+    const rows = await db.query<CountRow>("SELECT COUNT(*) AS total FROM db_examples", []) onfail {
+        return Err(data);
+    };
+    return Ok(rows);
+}
 
-    const stats = db.query<StatsRow>("""
+async function readStats(): Promise<Result<StatsRow[], DbError>> {
+    const rows = await db.query<StatsRow>("""
         SELECT SUM(id) AS sum,
                AVG(id) AS average,
                MIN(id) AS minimum,
                MAX(id) AS maximum
         FROM db_examples
-    """, []);
-    match (stats) {
-        Ok(rows) => { print(rows[0].average ?? 0.0); }
-        Err(error) => { printError(error.code); }
-    }
+    """, []) onfail {
+        return Err(data);
+    };
+    return Ok(rows);
+}
 
-    const groups = db.query<GroupRow>("SELECT id AS groupId, COUNT(*) AS total FROM db_examples GROUP BY groupId ORDER BY total DESC", []);
-    match (groups) {
-        Ok(rows) => { print(rows.length); }
-        Err(error) => { printError(error.code); }
-    }
-};
+async function listGroups(): Promise<Result<GroupRow[], DbError>> {
+    const rows = await db.query<GroupRow>("SELECT id AS groupId, COUNT(*) AS total FROM db_examples GROUP BY groupId ORDER BY total DESC", []) onfail {
+        return Err(data);
+    };
+    return Ok(rows);
+}
 ```

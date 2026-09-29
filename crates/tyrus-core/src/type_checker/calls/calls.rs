@@ -593,10 +593,10 @@ impl TypeChecker {
     fn check_db_query_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) -> Type {
         let error = Box::new(Type::Named("DbError".to_string()));
         let Some(source) = self.source_text.as_deref() else {
-            return Type::Result {
+            return db_promise(Type::Result {
                 success: Box::new(Type::Named("ExecResult".to_string())),
                 error,
-            };
+            });
         };
         let captured =
             match crate::db::CapturedSqlCall::capture_arguments(source, args, span.to_range()) {
@@ -611,10 +611,10 @@ impl TypeChecker {
                                 .to_string(),
                         ],
                     );
-                    return Type::Result {
+                    return db_promise(Type::Result {
                         success: Box::new(Type::Named("ExecResult".to_string())),
                         error,
-                    };
+                    });
                 }
             };
         let parameter_types = captured
@@ -633,10 +633,10 @@ impl TypeChecker {
         if first_keyword.as_deref() == Some("SELECT") {
             self.check_db_select_call("db.query", type_args, args, span);
             let row_type = type_args.first().cloned().unwrap_or(Type::Unknown);
-            return Type::Result {
+            return db_promise(Type::Result {
                 success: Box::new(Type::Array(Box::new(row_type))),
                 error,
-            };
+            });
         }
         if !type_args.is_empty() {
             self.error_at_with_help(
@@ -679,10 +679,10 @@ impl TypeChecker {
                 ],
             );
         }
-        Type::Result {
+        db_promise(Type::Result {
             success: Box::new(Type::Named("ExecResult".to_string())),
             error,
-        }
+        })
     }
 
     fn check_db_find_many_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) -> Type {
@@ -707,16 +707,19 @@ impl TypeChecker {
     ) -> Type {
         let error_type = Type::Named("DbError".to_string());
         let row_type = type_args.first().cloned().unwrap_or(Type::Unknown);
-        let result = Type::Result {
+        let pagination = !single && !count && self.check_db_find_many_pagination(args);
+        let result = db_promise(Type::Result {
             success: Box::new(if count {
                 Type::U64
             } else if single {
                 Type::Optional(Box::new(row_type.clone()))
+            } else if pagination {
+                db_page_type(&row_type)
             } else {
                 Type::Array(Box::new(row_type.clone()))
             }),
             error: Box::new(error_type.clone()),
-        };
+        });
         let method_name = if count {
             "count"
         } else if single {
@@ -735,15 +738,24 @@ impl TypeChecker {
             );
             return result;
         };
-        if args.len() != 1 {
+        let valid_arity = if method_name == "findMany" {
+            (1..=2).contains(&args.len())
+        } else {
+            args.len() == 1
+        };
+        if !valid_arity {
             self.error_at_with_help(
                 "E3304",
                 format!(
-                    "`Model.{method_name}` expects one filter argument, but {} were provided",
+                    "`Model.{method_name}` received an invalid number of arguments: {}",
                     args.len()
                 ),
                 Span::new(span.start, span.end),
-                vec!["pass one object literal containing the model filter".to_string()],
+                vec![if method_name == "findMany" {
+                    "pass a filter and optional pagination options".to_string()
+                } else {
+                    "pass one object literal containing the model filter".to_string()
+                }],
             );
             return result;
         }
@@ -763,6 +775,8 @@ impl TypeChecker {
             crate::db::find_many_query(&model, &args[0])
         } else if single {
             crate::db::find_one_query(&model, &args[0])
+        } else if pagination {
+            crate::db::find_many_page_query(&model, &args[0])
         } else {
             crate::db::find_many_query(&model, &args[0])
         } {
@@ -844,6 +858,132 @@ impl TypeChecker {
         result
     }
 
+    fn check_db_find_many_pagination(&mut self, args: &[Expr]) -> bool {
+        if args.len() < 2 {
+            return false;
+        }
+        let ExprKind::ObjectLit(options) = args[1].kind() else {
+            self.error_at_with_help(
+                "E3304",
+                "`findMany` pagination options must be an object literal".to_string(),
+                args[1].span,
+                vec!["pass `{ paginate: true, pageSize: 25 }` as the second argument".to_string()],
+            );
+            return false;
+        };
+        let allowed = ["paginate", "pageSize", "page", "cursor", "after"];
+        for (name, value) in options {
+            if !allowed.contains(&name.as_str()) {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("unknown `findMany` pagination option `{name}`"),
+                    value.span,
+                    vec!["use `paginate`, `pageSize`, `page`, `cursor`, or `after`".to_string()],
+                );
+            }
+        }
+        let paginate = options.iter().find(|(name, _)| name == "paginate");
+        let Some((_, paginate_value)) = paginate else {
+            self.error_at_with_help(
+                "E3304",
+                "pagination options require `paginate: true`".to_string(),
+                args[1].span,
+                vec!["set `paginate: true` to enable pagination".to_string()],
+            );
+            return false;
+        };
+        if !matches!(paginate_value.kind(), ExprKind::BoolLit(true)) {
+            self.error_at_with_help(
+                "E3304",
+                "`findMany` pagination requires the literal `paginate: true`".to_string(),
+                paginate_value.span,
+                vec!["set `paginate: true` or omit the options argument".to_string()],
+            );
+            return false;
+        }
+        let cursor_mode = options
+            .iter()
+            .find(|(name, _)| name == "cursor")
+            .is_some_and(|(_, value)| matches!(value.kind(), ExprKind::BoolLit(true)));
+        if let Some((_, cursor)) = options.iter().find(|(name, _)| name == "cursor") {
+            if !matches!(
+                cursor.kind(),
+                ExprKind::BoolLit(true) | ExprKind::BoolLit(false)
+            ) {
+                self.error_at_with_help(
+                    "E3304",
+                    "`cursor` must be the literal `true` when cursor pagination is selected"
+                        .to_string(),
+                    cursor.span,
+                    vec!["use `cursor: true` or omit `cursor` for numbered pagination".to_string()],
+                );
+            }
+        }
+        if options.iter().all(|(name, _)| name != "pageSize") {
+            self.error_at_with_help(
+                "E3304",
+                "numbered pagination requires `pageSize`".to_string(),
+                args[1].span,
+                vec!["set a positive integer `pageSize`".to_string()],
+            );
+            return false;
+        };
+        for name in if cursor_mode {
+            ["pageSize", "after"]
+        } else {
+            ["pageSize", "page"]
+        } {
+            if let Some((_, value)) = options.iter().find(|(field, _)| field == name) {
+                let actual = self.check_expr(value);
+                let valid = if name == "after" {
+                    matches!(
+                        actual,
+                        ValueType::Known(Type::Str) | ValueType::Unknown | ValueType::Error
+                    )
+                } else {
+                    is_integer_value(&actual)
+                };
+                if !valid {
+                    self.error_at_with_help(
+                        "E3304",
+                        if name == "after" {
+                            "pagination option `after` must be a string cursor".to_string()
+                        } else {
+                            format!("pagination option `{name}` must be an integer")
+                        },
+                        value.span,
+                        vec![if name == "after" {
+                            "pass a `nextCursor` string returned by a previous cursor page"
+                                .to_string()
+                        } else {
+                            format!("pass a positive integer for `{name}`")
+                        }],
+                    );
+                }
+            }
+        }
+        if cursor_mode && options.iter().any(|(name, _)| name == "page") {
+            let page = options.iter().find(|(name, _)| name == "page").unwrap();
+            self.error_at_with_help(
+                "E3304",
+                "`page` cannot be combined with cursor pagination".to_string(),
+                page.1.span,
+                vec!["remove `page` when `cursor: true` is set".to_string()],
+            );
+        }
+        if !cursor_mode {
+            if let Some((_, after)) = options.iter().find(|(name, _)| name == "after") {
+                self.error_at_with_help(
+                    "E3304",
+                    "`after` is only valid with cursor pagination".to_string(),
+                    after.span,
+                    vec!["set `cursor: true` or remove `after`".to_string()],
+                );
+            }
+        }
+        true
+    }
+
     fn check_db_model_mutation_call(
         &mut self,
         method: &str,
@@ -851,10 +991,10 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> Type {
-        let result = Type::Result {
+        let result = db_promise(Type::Result {
             success: Box::new(Type::Named("ExecResult".to_string())),
             error: Box::new(Type::Named("DbError".to_string())),
-        };
+        });
         let Some(model) = self.db_models.get(model_name).cloned() else {
             self.error_at_with_help(
                 "E3304",
@@ -2222,5 +2362,25 @@ impl TypeChecker {
                 }
             }
         }
+    }
+}
+
+fn db_page_type(row_type: &Type) -> Type {
+    let fields = crate::builtin_interfaces::db_page_fields()
+        .into_iter()
+        .map(|mut field| {
+            if field.name == "items" {
+                field.ty = Type::Array(Box::new(row_type.clone()));
+            }
+            field
+        })
+        .collect();
+    Type::Object(fields)
+}
+
+fn db_promise(result: Type) -> Type {
+    Type::Apply {
+        name: "DbPromise".to_string(),
+        args: vec![result],
     }
 }

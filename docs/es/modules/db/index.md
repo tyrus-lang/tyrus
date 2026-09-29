@@ -5,17 +5,17 @@ description: Snapshots de schema SQLite y API tyrus:db.
 
 # tyrus:db
 
-`tyrus:db` ofrece comandos SQLite con validación offline del schema. Configura `database` en `tyrus.json`, crea el schema de la base y ejecuta `tyrus db introspect` antes de compilar. Consulta [Comandos de schema de la base](/es/tooling/cli#comandos-del-schema-de-la-base).
+`tyrus:db` ofrece comandos SQLite con validación offline del schema. Todas las operaciones SQL y ORM/ODM son asíncronas: usa `await` y trata su `Promise<Result<..., DbError>>`. Configura `database` en `tyrus.json`, crea el schema de la base y ejecuta `tyrus db introspect` antes de compilar. Consulta [Comandos de schema de la base](/es/tooling/cli#comandos-del-schema-de-la-base).
 
 ## API disponible
 
-- [`db.query<T>`](./query.md) ejecuta un `SELECT` validado y devuelve `Result<T[], DbError>`; las mutaciones SQL usan la misma función y devuelven `Result<ExecResult, DbError>`.
+- [`db.query<T>`](./query.md) ejecuta un `SELECT` validado y devuelve `Promise<Result<T[], DbError>>`; las mutaciones SQL usan la misma función y devuelven `Promise<Result<ExecResult, DbError>>`.
 - [`Model.findMany(filter)`](./find-many.md)
-- [`Model.count(filter)`](./count.md) devuelve la cantidad de registros coincidentes como `Result<u64, DbError>` y acepta `{}` para contar todos los registros.
+- [`Model.count(filter)`](./count.md) devuelve la cantidad de registros coincidentes como `Promise<Result<u64, DbError>>` y acepta `{}` para contar todos los registros.
 - [Types](./types.md) enumera los tipos públicos exportados por `tyrus:db`, incluido el tipo `Page<T>`, que debe importarse explícitamente.
 - [`Model.findOne(filter)`](./find-one.md) devuelve un registro coincidente o un valor de ausencia tipado mediante un filtro tipado y parametrizado.
-- [`Model.insertOne(data)`](./insert-one.md) inserta un registro del modelo y devuelve `Result<ExecResult, DbError>`.
-- [`Model.insertMany(rows)`](./insert-many.md) inserta un lote limitado de registros del modelo y devuelve `Result<ExecResult, DbError>`.
+- [`Model.insertOne(data)`](./insert-one.md) inserta un registro del modelo y devuelve `Promise<Result<ExecResult, DbError>>`.
+- [`Model.insertMany(rows)`](./insert-many.md) inserta un lote limitado de registros del modelo y devuelve `Promise<Result<ExecResult, DbError>>`.
 - [`Model.updateOne(filter, changes)`](./update-one.md) actualiza un registro identificado por un campo único.
 - [`Model.updateMany(filter, changes)`](./update-many.md) actualiza todos los registros que coinciden con un filtro no vacío.
 - [`Model.deleteOne(filter)`](./delete-one.md) elimina un registro identificado por un campo único.

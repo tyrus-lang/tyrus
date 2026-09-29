@@ -25,6 +25,9 @@ pub const WORKER_THREADS_ENV: &str = "TYRUS_WORKER_THREADS";
 
 pub const REPORT_PENDING_TASKS_ENV: &str = "TYRUS_REPORT_PENDING_TASKS";
 
+type TyrusBlockingCallback = unsafe extern "C" fn(*mut c_void, *mut TyrusPromise);
+type TyrusBlockingContextDrop = unsafe extern "C" fn(*mut c_void);
+
 static EXECUTOR: OnceLock<Runtime> = OnceLock::new();
 
 static CONFIGURED_WORKER_THREADS: AtomicUsize = AtomicUsize::new(0);
@@ -90,6 +93,55 @@ pub(crate) fn executor() -> &'static Runtime {
 #[no_mangle]
 pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
     LIVE_TASKS.load(Ordering::Acquire) as u64
+}
+
+/// Schedules a synchronous native callback on the runtime's blocking pool.
+///
+/// # Safety
+///
+/// `callback` must be a valid generated-code function for the process lifetime.
+/// `context` must remain valid until `drop_context` runs, and both callbacks
+/// must obey the native ABI and must not unwind across it.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_spawn_blocking(
+    callback: Option<TyrusBlockingCallback>,
+    context: *mut c_void,
+    drop_context: Option<TyrusBlockingContextDrop>,
+) -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    let Some(callback) = callback else {
+        unsafe {
+            crate::tyrus_promise_reject_pending(
+                promise,
+                TyrusString::literal("database blocking callback is unavailable"),
+            );
+            if let Some(drop_context) = drop_context {
+                drop_context(context);
+            }
+        }
+        return promise;
+    };
+    unsafe { crate::tyrus_promise_retain(promise) };
+    let promise_address = promise as usize;
+    let context_address = context as usize;
+    executor().spawn_blocking(move || {
+        let promise = promise_address as *mut TyrusPromise;
+        let context = context_address as *mut c_void;
+        unsafe {
+            callback(context, promise);
+            if crate::tyrus_promise_state(promise) == TYRUS_PROMISE_PENDING {
+                crate::tyrus_promise_reject_pending(
+                    promise,
+                    TyrusString::literal("blocking callback returned without settling its Promise"),
+                );
+            }
+            if let Some(drop_context) = drop_context {
+                drop_context(context);
+            }
+            crate::tyrus_promise_free(promise);
+        }
+    });
+    promise
 }
 
 #[no_mangle]

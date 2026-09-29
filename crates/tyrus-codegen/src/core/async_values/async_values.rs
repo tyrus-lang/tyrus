@@ -719,7 +719,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         match transparent_codegen_type(&ty) {
             Type::Apply { name, args }
-                if (name == "Promise" || name == "JoinHandle")
+                if (name == "Promise" || name == "DbPromise" || name == "JoinHandle")
                     && args.len() == 1
                     && (self.owned_promise_expression(expression)
                         || self.owned_join_handle_expression(expression)) =>

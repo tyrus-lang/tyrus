@@ -5,11 +5,11 @@ description: Executa consultas tipadas e mutações SQLite parametrizadas.
 
 # db.query
 
-<SignatureBlock>query&lt;T&gt;(sql: string, parameters: unknown[]): Result&lt;T[], DbError&gt;</SignatureBlock>
+<SignatureBlock>query&lt;T&gt;(sql: string, parameters: unknown[]): Promise&lt;Result&lt;T[], DbError&gt;&gt;</SignatureBlock>
 
-<SignatureBlock>query(sql: string, parameters: unknown[]): Result&lt;ExecResult, DbError&gt;</SignatureBlock>
+<SignatureBlock>query(sql: string, parameters: unknown[]): Promise&lt;Result&lt;ExecResult, DbError&gt;&gt;</SignatureBlock>
 
-`db.query<T>` executa um `SELECT` validado e decodifica cada linha retornada na interface `T`, que deve ser citada explicitamente. Uma consulta sem linhas correspondentes retorna um array vazio. Para `INSERT`, `UPDATE` e `DELETE`, chame `db.query` sem argumento de tipo; o retorno é `ExecResult`, com a quantidade de linhas afetadas e o ID da última inserção.
+`db.query<T>` retorna `Promise<Result<T[], DbError>>` para instruções `SELECT` validadas e decodifica cada linha retornada na interface `T`, que deve ser citada explicitamente. Aguarde toda chamada ao banco; uma consulta sem linhas correspondentes resolve para um array vazio dentro de `Ok`. Para `INSERT`, `UPDATE` e `DELETE`, chame `db.query` sem argumento de tipo; a chamada resolve para `ExecResult`, com a quantidade de linhas afetadas e o ID da última inserção dentro de `Ok`.
 
 `COUNT`, `SUM`, `AVG`, `MIN` e `MAX` são aceitos em `SELECT`. Consulte [Agregações SQL](./aggregates.md) para tipos de resultado, aliases, exemplos e o comportamento sem correspondências.
 
@@ -19,27 +19,6 @@ Para inspecionar uma consulta no editor, posicione o cursor dentro da string SQL
 
 Joins internos e externos exigem que os campos de resultado reflitam o lado que pode estar ausente. Consulte [Joins SQL](./joins.md).
 
-```tyrus
-import { db } from "tyrus:db";
-
-interface DbExample {
-    id: i64;
-    label: string;
-}
-
-const main = (): void => {
-    const id: i64 = 1;
-    const updated = db.query("UPDATE db_examples SET label = ? WHERE id = ?", ["Ada", id]);
-    match (updated) {
-        Ok(result) => { print(result.rowsAffected); } // 1
-        Err(error) => { printError(error.code); }
-    }
-    const selected = db.query<DbExample>("SELECT * FROM db_examples WHERE id = ?", [id]);
-    match (selected) {
-        Ok(rows) => { print(rows.length); } // 1
-        Err(error) => { printError(error.code); }
-    }
-};
-```
+<!-- @include: ../../../.fragments/modules/db/query/example.md -->
 
 O compilador valida o tipo da instrução, as colunas selecionadas, os aliases, a quantidade e os tipos dos parâmetros com o snapshot local do schema. O SQL deve ser um literal de string e os valores devem ser enviados em um literal de array separado. Consulte [Segurança SQL](./security.md) para o subconjunto de instruções aceito e as regras de vinculação.

@@ -1,7 +1,7 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
-    pub(super) fn emit_result_onfail(
+    pub(crate) fn emit_result_onfail(
         &mut self,
         _mutable: bool,
         name: &str,
@@ -97,7 +97,12 @@ impl<'ctx> Codegen<'ctx> {
             success.as_ref(),
             "onfail.success.value",
         )?;
-        let success_slot = self.entry_alloca(self.llvm_type(&success_ty), name)?;
+        let success_slot = self
+            .async_frame_slot(name)
+            .filter(|(_, frame_ty)| self.resolve_type(frame_ty) == success_ty)
+            .map(|(slot, _)| slot)
+            .map(Ok)
+            .unwrap_or_else(|| self.entry_alloca(self.llvm_type(&success_ty), name))?;
         self.builder
             .build_store(success_slot, success_value)
             .unwrap();

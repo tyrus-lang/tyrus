@@ -7,7 +7,7 @@ description: Actualiza un registro del modelo seleccionado por un campo único.
 
 Llama a `User.updateOne(filter, changes)` en un modelo importado. El filtro debe contener una condición de igualdad para un campo marcado con `@id` o `@unique`, y `changes` debe contener al menos un campo conocido del modelo. El campo `@id` no se puede modificar.
 
-La actualización está parametrizada y devuelve `Result<ExecResult, DbError>`. Los errores de constraints o conexión con la base de datos son valores `DbError` recuperables. El requisito de un filtro único evita que la operación coincida con varios registros.
+La actualización está parametrizada y devuelve `Promise<Result<ExecResult, DbError>>`; espera la llamada antes de usar el `Result`. Los errores de constraints o conexión con la base de datos son valores `DbError` recuperables. El requisito de un filtro único evita que la operación coincida con varios registros.
 
 Este fragmento supone un modelo `User` importado con `id` marcado con `@id` y un campo `email`.
 

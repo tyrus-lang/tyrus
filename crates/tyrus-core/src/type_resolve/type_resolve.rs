@@ -283,6 +283,12 @@ impl GenericDefs {
                     args,
                 };
             }
+            "DbPromise" if args.len() == 1 => {
+                return Type::Apply {
+                    name: name.to_string(),
+                    args,
+                };
+            }
             "Promise" => {
                 diags.push(ResolveDiag {
                     code: "E3048",
@@ -1591,8 +1597,12 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
 pub fn normalize_program_with_imports(
     program: &mut Program,
     imported_aliases: &HashMap<String, Type>,
+    imported_types: &HashMap<String, Type>,
 ) -> Vec<ResolveDiag> {
     let mut defs = GenericDefs::collect(program);
+    if imported_types.contains_key("Page") {
+        defs.register_db_page();
+    }
     for (alias, ty) in imported_aliases {
         if let Type::Named(canonical) = ty {
             defs.register_stream_alias(alias, canonical);
@@ -1603,6 +1613,7 @@ pub fn normalize_program_with_imports(
 
 pub fn normalize_program_for_backend(program: &mut Program) -> Vec<ResolveDiag> {
     let mut defs = GenericDefs::collect(program);
+    defs.register_db_page();
     defs.lower_unknown = true;
     normalize_program_with(program, &defs)
 }

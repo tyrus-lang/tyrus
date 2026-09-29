@@ -1,0 +1,308 @@
+use super::ffi::{decode_parameters, encode_result, row_json};
+use super::service;
+use super::sqlite::{SqliteDbError, SqliteExecResult};
+use super::{DbRow, DbValue};
+use crate::TyrusPromise;
+use serde_json::{Map, Value};
+use std::ffi::c_void;
+use tyrus_string::TyrusString;
+
+const INVALID_OPERATION: SqliteDbError = SqliteDbError {
+    code: "ERR_DB_INVALID_OPERATION",
+    message: "database operation code is not supported",
+};
+const PAYLOAD_TOO_LARGE: SqliteDbError = SqliteDbError {
+    code: "ERR_DB_RESULT_TOO_LARGE",
+    message: "database result exceeds the supported string size",
+};
+const INVALID_CURSOR: SqliteDbError = SqliteDbError {
+    code: "ERR_DB_INVALID_CURSOR",
+    message: "cursor token is malformed or does not match the model id type",
+};
+
+#[derive(Clone, Copy)]
+enum AsyncDbOperation {
+    Exec,
+    One,
+    Many,
+    Count,
+    Page,
+    CursorPage,
+}
+
+struct AsyncDbInput {
+    operation: AsyncDbOperation,
+    path: String,
+    sql: String,
+    parameters: String,
+    count_sql: String,
+    count_parameters: String,
+    after: String,
+    cursor_field: String,
+    page_size: u64,
+    page_number: u64,
+}
+
+/// Schedules a database operation and fulfills the returned Promise with a JSON envelope.
+///
+/// # Safety
+///
+/// String arguments must be valid borrowed Tyrus strings. The function copies
+/// their contents before returning and retains the Promise until the worker settles it.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_db_async_query(
+    operation: u32,
+    path: *const TyrusString,
+    sql: *const TyrusString,
+    parameters: *const TyrusString,
+    count_sql: *const TyrusString,
+    count_parameters: *const TyrusString,
+    after: *const TyrusString,
+    cursor_field: *const TyrusString,
+    page_size: u64,
+    page_number: u64,
+) -> *mut TyrusPromise {
+    let Some(operation) = operation_from_code(operation) else {
+        let promise = crate::tyrus_promise_pending();
+        fulfill_envelope(promise, Err(INVALID_OPERATION));
+        return promise;
+    };
+    let input = AsyncDbInput {
+        operation,
+        path: unsafe { &*path }.as_str().to_owned(),
+        sql: unsafe { &*sql }.as_str().to_owned(),
+        parameters: unsafe { &*parameters }.as_str().to_owned(),
+        count_sql: unsafe { &*count_sql }.as_str().to_owned(),
+        count_parameters: unsafe { &*count_parameters }.as_str().to_owned(),
+        after: unsafe { &*after }.as_str().to_owned(),
+        cursor_field: unsafe { &*cursor_field }.as_str().to_owned(),
+        page_size,
+        page_number,
+    };
+    let context = Box::into_raw(Box::new(Some(input))).cast::<c_void>();
+    unsafe {
+        crate::executor::tyrus_spawn_blocking(
+            Some(run_async_db_task),
+            context,
+            Some(drop_async_db_task),
+        )
+    }
+}
+
+unsafe extern "C" fn run_async_db_task(context: *mut c_void, promise: *mut TyrusPromise) {
+    let input = unsafe { &mut *context.cast::<Option<AsyncDbInput>>() };
+    let Some(input) = input.take() else {
+        fulfill_envelope(promise, Err(INVALID_OPERATION));
+        return;
+    };
+    fulfill_envelope(promise, run_operation(input));
+}
+
+unsafe extern "C" fn drop_async_db_task(context: *mut c_void) {
+    if !context.is_null() {
+        drop(unsafe { Box::from_raw(context.cast::<Option<AsyncDbInput>>()) });
+    }
+}
+
+fn operation_from_code(operation: u32) -> Option<AsyncDbOperation> {
+    match operation {
+        0 => Some(AsyncDbOperation::Exec),
+        1 => Some(AsyncDbOperation::One),
+        2 => Some(AsyncDbOperation::Many),
+        3 => Some(AsyncDbOperation::Count),
+        4 => Some(AsyncDbOperation::Page),
+        5 => Some(AsyncDbOperation::CursorPage),
+        _ => None,
+    }
+}
+
+fn run_operation(input: AsyncDbInput) -> Result<Value, SqliteDbError> {
+    let parameters = decode_parameters(&input.parameters)?;
+    match input.operation {
+        AsyncDbOperation::Exec => {
+            service::execute(input.path, input.sql, parameters).map(exec_result_json)
+        }
+        AsyncDbOperation::One => service::query_one(input.path, input.sql, parameters)?
+            .as_ref()
+            .map(row_json)
+            .transpose()
+            .map(|value| value.unwrap_or(Value::Null)),
+        AsyncDbOperation::Many => service::query_many(input.path, input.sql, parameters)?
+            .iter()
+            .map(row_json)
+            .collect::<Result<Vec<_>, _>>()
+            .map(Value::Array),
+        AsyncDbOperation::Count => {
+            let row = service::query_one(input.path, input.sql, parameters)?
+                .ok_or_else(SqliteDbError::decode)?;
+            count_row_value(&row).map(|value| Value::Number(value.into()))
+        }
+        AsyncDbOperation::Page => {
+            let count_parameters = decode_parameters(&input.count_parameters)?;
+            let (rows, total) = service::query_page(
+                input.path,
+                input.sql,
+                parameters,
+                input.count_sql,
+                count_parameters,
+                input.page_size,
+                input.page_number,
+            )?;
+            page_json(rows, total, input.page_size, input.page_number)
+        }
+        AsyncDbOperation::CursorPage => {
+            let count_parameters = decode_parameters(&input.count_parameters)?;
+            let cursor = if input.after.is_empty() {
+                None
+            } else {
+                if input.after.len() > 4096 {
+                    return Err(INVALID_CURSOR);
+                }
+                let encoded = format!("[{}]", input.after);
+                let mut values = decode_parameters(&encoded).map_err(|_| INVALID_CURSOR)?;
+                match values.pop() {
+                    Some(
+                        value @ (DbValue::Bool(_)
+                        | DbValue::Signed(_)
+                        | DbValue::Unsigned(_)
+                        | DbValue::Real(_)
+                        | DbValue::Text(_)),
+                    ) => Some(value),
+                    _ => return Err(INVALID_CURSOR),
+                }
+            };
+            let (mut rows, total) = service::query_cursor_page(
+                input.path,
+                input.sql,
+                parameters,
+                input.count_sql,
+                count_parameters,
+                input.page_size,
+                cursor,
+            )?;
+            let has_more = rows.len() as u64 > input.page_size;
+            if has_more {
+                rows.pop();
+            }
+            cursor_page_json(rows, total, input.page_size, has_more, &input.cursor_field)
+        }
+    }
+}
+
+fn exec_result_json(result: SqliteExecResult) -> Value {
+    let mut object = Map::new();
+    object.insert(
+        "rowsAffected".to_string(),
+        Value::Number(result.rows_affected.into()),
+    );
+    object.insert(
+        "lastInsertRowId".to_string(),
+        Value::Number(result.last_insert_rowid.into()),
+    );
+    Value::Object(object)
+}
+
+fn count_row_value(row: &DbRow) -> Result<u64, SqliteDbError> {
+    match row.values().first() {
+        Some(DbValue::Signed(value)) => u64::try_from(*value).map_err(|_| SqliteDbError::decode()),
+        Some(DbValue::Unsigned(value)) => Ok(*value),
+        _ => Err(SqliteDbError::decode()),
+    }
+}
+
+fn page_json(
+    rows: Vec<DbRow>,
+    total: u64,
+    page_size: u64,
+    page_number: u64,
+) -> Result<Value, SqliteDbError> {
+    let items = rows.iter().map(row_json).collect::<Result<Vec<_>, _>>()?;
+    let mut object = Map::new();
+    object.insert("items".to_string(), Value::Array(items));
+    object.insert("total".to_string(), Value::Number(total.into()));
+    object.insert("pageSize".to_string(), Value::Number(page_size.into()));
+    object.insert("page".to_string(), Value::Number(page_number.into()));
+    object.insert(
+        "totalPages".to_string(),
+        Value::Number(total.div_ceil(page_size).into()),
+    );
+    Ok(Value::Object(object))
+}
+
+fn cursor_page_json(
+    rows: Vec<DbRow>,
+    total: u64,
+    page_size: u64,
+    has_more: bool,
+    cursor_field: &str,
+) -> Result<Value, SqliteDbError> {
+    let next_cursor = if has_more {
+        let row = rows.last().ok_or(INVALID_CURSOR)?;
+        let index = row
+            .columns()
+            .iter()
+            .position(|column| column == cursor_field)
+            .ok_or(INVALID_CURSOR)?;
+        let value = row.values().get(index).ok_or(INVALID_CURSOR)?;
+        let value = match value {
+            DbValue::Bool(value) => Value::Bool(*value),
+            DbValue::Signed(value) => Value::from(*value),
+            DbValue::Unsigned(value) => Value::from(*value),
+            DbValue::Real(value) => serde_json::Number::from_f64(*value)
+                .map(Value::Number)
+                .ok_or(INVALID_CURSOR)?,
+            DbValue::Text(value) => Value::String(value.clone()),
+            DbValue::Null | DbValue::Blob(_) => return Err(INVALID_CURSOR),
+        };
+        Some(serde_json::to_string(&value).map_err(|_| INVALID_CURSOR)?)
+    } else {
+        None
+    };
+    let items = rows.iter().map(row_json).collect::<Result<Vec<_>, _>>()?;
+    let mut object = Map::new();
+    object.insert("items".to_string(), Value::Array(items));
+    object.insert("total".to_string(), Value::Number(total.into()));
+    object.insert("pageSize".to_string(), Value::Number(page_size.into()));
+    object.insert("hasMore".to_string(), Value::Bool(has_more));
+    if let Some(cursor) = next_cursor {
+        object.insert("nextCursor".to_string(), Value::String(cursor));
+    }
+    Ok(Value::Object(object))
+}
+
+fn fulfill_envelope(promise: *mut TyrusPromise, result: Result<Value, SqliteDbError>) {
+    let mut envelope = Map::new();
+    match result {
+        Ok(value) => {
+            envelope.insert("ok".to_string(), Value::Bool(true));
+            envelope.insert("value".to_string(), value);
+        }
+        Err(error) => {
+            envelope.insert("ok".to_string(), Value::Bool(false));
+            let mut details = Map::new();
+            details.insert("code".to_string(), Value::String(error.code.to_string()));
+            details.insert(
+                "message".to_string(),
+                Value::String(error.message.to_string()),
+            );
+            envelope.insert("error".to_string(), Value::Object(details));
+        }
+    }
+    let payload = encode_result(&Value::Object(envelope)).unwrap_or_else(|_| {
+        TyrusString::from_str_owned(
+            "{\"ok\":false,\"error\":{\"code\":\"ERR_DB_RESULT_TOO_LARGE\",\"message\":\"database result exceeds the supported string size\"}}",
+        )
+        .unwrap_or_else(|| TyrusString::literal(PAYLOAD_TOO_LARGE.message))
+    });
+    let payload = Box::into_raw(Box::new(payload)).cast::<c_void>();
+    unsafe {
+        crate::tyrus_promise_fulfill_owned(promise, payload, Some(drop_payload));
+    }
+}
+
+unsafe extern "C" fn drop_payload(payload: *mut c_void) {
+    if !payload.is_null() {
+        let value = unsafe { Box::from_raw(payload.cast::<TyrusString>()) };
+        unsafe { value.release() };
+    }
+}
