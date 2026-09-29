@@ -107,7 +107,7 @@ pub fn find_many_with_relations_query(
                 .ok_or_else(|| format!("relationship `{field_name}` has no target pivot key"))?;
             let pivot_alias = format!("__tyrus_pivot_{index}");
             selected.push(format!(
-                "(SELECT json_group_array(json(__tyrus_json)) FROM (SELECT {} AS __tyrus_json FROM {} AS {} INNER JOIN {} AS {} ON {} = {} WHERE {} = {})) AS {}",
+                "(SELECT json_group_array(json(__tyrus_json)) FROM (SELECT {} AS __tyrus_json FROM {} AS {} INNER JOIN {} AS {} ON {} = {} WHERE {} = {} ORDER BY {})) AS {}",
                 json_object_sql(related, &alias),
                 quote_identifier(&related.table),
                 quote_identifier(&alias),
@@ -117,6 +117,7 @@ pub fn find_many_with_relations_query(
                 qualified_column(&pivot_alias, pivot_target_column),
                 qualified_column(&pivot_alias, pivot_source_column),
                 qualified_column("__tyrus_root", &source_key.column),
+                qualified_column(&alias, &target_key.column),
                 quote_identifier(&format!("{JSON_RELATION_ALIAS_PREFIX}{field_name}")),
             ));
             continue;
@@ -160,12 +161,23 @@ pub fn find_many_with_relations_query(
                 ));
             }
             DbModelRelationKind::HasMany => {
+                let related_id = related
+                    .fields
+                    .iter()
+                    .find(|field| field.id)
+                    .ok_or_else(|| {
+                        format!(
+                            "related Model `{}` requires an `@id` field",
+                            relation.target_model
+                        )
+                    })?;
                 selected.push(format!(
-                    "(SELECT json_group_array(json(__tyrus_json)) FROM (SELECT {object} AS __tyrus_json FROM {} AS {} WHERE {} = {})) AS {}",
+                    "(SELECT json_group_array(json(__tyrus_json)) FROM (SELECT {object} AS __tyrus_json FROM {} AS {} WHERE {} = {} ORDER BY {})) AS {}",
                     quote_identifier(&related.table),
                     quote_identifier(&alias),
                     qualified_column(&alias, related_column),
                     qualified_column("__tyrus_root", root_column),
+                    qualified_column(&alias, &related_id.column),
                     quote_identifier(&format!("{JSON_RELATION_ALIAS_PREFIX}{field_name}"))
                 ));
             }
