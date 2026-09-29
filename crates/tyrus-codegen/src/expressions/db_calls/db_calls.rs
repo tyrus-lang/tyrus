@@ -713,22 +713,63 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 &[]
             };
-            let includes = options
-                .iter()
-                .find(|(name, _)| name == "include")
-                .and_then(|(_, value)| match value.kind() {
-                    ExprKind::ArrayLit(items) => Some(
-                        items
-                            .iter()
-                            .filter_map(|item| match item.kind() {
-                                ExprKind::StrLit(name) => Some(name.clone()),
-                                _ => None,
+            let includes = if let Some((_, value)) =
+                options.iter().find(|(name, _)| name == "include")
+            {
+                let ExprKind::ArrayLit(items) = value.kind() else {
+                    return Err("internal: checked `findMany` include is invalid".to_string());
+                };
+                items
+                    .iter()
+                    .map(|item| match item.kind() {
+                        ExprKind::StrLit(field) => Ok(tyrus_core::db::DbRelationInclude {
+                            field: field.clone(),
+                            projection: None,
+                        }),
+                        ExprKind::ObjectLit(properties) if properties.len() == 1 => {
+                            let (field, projection) = &properties[0];
+                            let ExprKind::ArrayLit(names) = projection.kind() else {
+                                return Err("internal: checked relationship projection is invalid"
+                                    .to_string());
+                            };
+                            let selected =
+                                names
+                                    .iter()
+                                    .map(|name| match name.kind() {
+                                        ExprKind::StrLit(name) => Ok(name.clone()),
+                                        _ => Err("internal: checked projected field is invalid"
+                                            .to_string()),
+                                    })
+                                    .collect::<Result<Vec<_>, _>>()?;
+                            Ok(tyrus_core::db::DbRelationInclude {
+                                field: field.clone(),
+                                projection: Some(selected),
                             })
-                            .collect::<Vec<_>>(),
-                    ),
+                        }
+                        _ => Err("internal: checked relationship include is invalid".to_string()),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                Vec::new()
+            };
+            let row_type = if includes.iter().any(|include| include.projection.is_some()) {
+                tyrus_core::db::project_model_result_type(
+                    type_name,
+                    &self.db_models,
+                    &self.declared_interfaces,
+                    &includes,
+                )?
+            } else {
+                Type::Named(type_name.clone())
+            };
+            let relation_limit = options
+                .iter()
+                .find(|(name, _)| name == "relationLimit")
+                .and_then(|(_, value)| match value.kind() {
+                    ExprKind::UIntLit(limit) => u64::try_from(*limit).ok(),
+                    ExprKind::IntLit(limit) => u64::try_from(*limit).ok(),
                     _ => None,
-                })
-                .unwrap_or_default();
+                });
             let paginate = options.iter().any(|(name, value)| {
                 name == "paginate" && matches!(value.kind(), ExprKind::BoolLit(true))
             });
@@ -740,11 +781,12 @@ impl<'ctx> Codegen<'ctx> {
                     &includes,
                     false,
                     false,
+                    relation_limit,
                 )
                 .map_err(|_| "internal: checked model relationships are invalid")?;
                 let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
                 let result_type = Type::Result {
-                    success: Box::new(Type::Array(Box::new(type_args[0].clone()))),
+                    success: Box::new(Type::Array(Box::new(row_type.clone()))),
                     error: Box::new(Type::Named("DbError".to_string())),
                 };
                 return self
@@ -753,7 +795,7 @@ impl<'ctx> Codegen<'ctx> {
                         &sql,
                         &query.parameters,
                         result_type,
-                        Some(&type_args[0]),
+                        Some(&row_type),
                         None,
                         &[],
                         None,
@@ -775,6 +817,7 @@ impl<'ctx> Codegen<'ctx> {
                         &includes,
                         true,
                         cursor_mode,
+                        relation_limit,
                     )
                 } else if cursor_mode {
                     tyrus_core::db::find_many_cursor_query(&model, &args[0])
@@ -807,7 +850,7 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|_| "internal: checked `findMany` count filter is invalid")?;
                 let rows_sql = Expr::synthetic(ExprKind::StrLit(query.sql));
                 let result_type = Type::Result {
-                    success: Box::new(db_page_result_type(&type_args[0])),
+                    success: Box::new(db_page_result_type(&row_type)),
                     error: Box::new(Type::Named("DbError".to_string())),
                 };
                 return self
@@ -816,7 +859,7 @@ impl<'ctx> Codegen<'ctx> {
                         &rows_sql,
                         &query.parameters,
                         result_type,
-                        Some(&type_args[0]),
+                        Some(&row_type),
                         Some(&count.sql),
                         &count.parameters,
                         Some(page_size),
@@ -830,7 +873,7 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|_| "internal: checked model `findMany` filter is invalid")?;
             let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
             let result_type = Type::Result {
-                success: Box::new(Type::Array(Box::new(type_args[0].clone()))),
+                success: Box::new(Type::Array(Box::new(row_type.clone()))),
                 error: Box::new(Type::Named("DbError".to_string())),
             };
             return self
@@ -839,7 +882,7 @@ impl<'ctx> Codegen<'ctx> {
                     &sql,
                     &query.parameters,
                     result_type,
-                    Some(&type_args[0]),
+                    Some(&row_type),
                     None,
                     &[],
                     None,

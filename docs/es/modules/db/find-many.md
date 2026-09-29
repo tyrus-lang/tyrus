@@ -19,7 +19,7 @@ Este ejemplo supone que el modelo declara los campos `active`, `age` y `role`.
 
 ## Carga de relaciones
 
-Declara relaciones de modelo con `@belongsTo("foreignKeyField")`, `@hasOne("foreignKeyField")`, `@hasMany("foreignKeyField")` o `@manyToMany("pivotTable", "sourceKey", "targetKey")` y pasa los nombres de campo en `{ include: ["team"] }`. El resultado conserva el mismo tipo de modelo, con los campos opcionales de relación no cargados ausentes. La carga es explícita, usa una instrucción SQL y admite un solo nivel. Las relaciones incluidas devuelven todos los campos mapeados del Model relacionado; las proyecciones parciales y los límites de filas por relación aún no están disponibles. Las colecciones relacionadas se ordenan por el `@id` del Model relacionado para mantener resultados estables.
+Declara relaciones de modelo con `@belongsTo("foreignKeyField")`, `@hasOne("foreignKeyField")`, `@hasMany("foreignKeyField")` o `@manyToMany("pivotTable", "sourceKey", "targetKey")` y pasa sus nombres en `{ include: ["team"] }`. Selecciona un subconjunto de campos escalares con `{ include: [{ team: ["id", "name"] }] }`; el tipo del resultado refleja los campos seleccionados. Los includes sin proyección devuelven el Model relacionado completo. La carga es explícita, usa una instrucción SQL y admite un solo nivel. Incluir una relación `hasMany` o `manyToMany` requiere `relationLimit` de 1 a 500, que limita cada colección incluida. Las colecciones relacionadas se ordenan por el `@id` del Model relacionado para mantener resultados estables.
 
 <!-- @include: ../../../.fragments/modules/db/find-many/relationships.md -->
 

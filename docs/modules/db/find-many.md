@@ -19,7 +19,7 @@ This example assumes the model declares `active`, `age`, and `role` fields.
 
 ## Relationship loading
 
-Declare model relationships with `@belongsTo("foreignKeyField")`, `@hasOne("foreignKeyField")`, `@hasMany("foreignKeyField")`, or `@manyToMany("pivotTable", "sourceKey", "targetKey")`, then pass their field names in `{ include: ["team"] }`. The result keeps the same model type, with unloaded optional relation fields absent. Relationship loading is explicit, uses one SQL statement, and supports one level only. Included relations currently return all mapped fields of the related Model; partial relation projections and per-relation row limits are not available yet. Related collections are ordered by the related Model's `@id` for stable results.
+Declare model relationships with `@belongsTo("foreignKeyField")`, `@hasOne("foreignKeyField")`, `@hasMany("foreignKeyField")`, or `@manyToMany("pivotTable", "sourceKey", "targetKey")`, then pass their names in `{ include: ["team"] }`. Select a subset of scalar fields with `{ include: [{ team: ["id", "name"] }] }`; the result type reflects the selected fields. Unprojected includes return the full related Model. Relationship loading is explicit, uses one SQL statement, and supports one level only. Including a `hasMany` or `manyToMany` relation requires `relationLimit` from 1 through 500, which caps each included collection. Related collections are ordered by the related Model's `@id` for stable results.
 
 <!-- @include: ../../.fragments/modules/db/find-many/relationships.md -->
 

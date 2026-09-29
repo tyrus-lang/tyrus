@@ -1,4 +1,4 @@
-use crate::ast::{DbModelMetadata, DbModelRelationKind, Expr, ExprKind};
+use crate::ast::{DbModelMetadata, DbModelRelationKind, Expr, ExprKind, Field, Type};
 use crate::collections::HashMap;
 
 #[derive(Clone, Debug)]
@@ -8,17 +8,82 @@ pub struct OrmSelect {
 }
 
 pub const MAX_BATCH_ROWS: usize = 500;
+pub const MAX_RELATION_ROWS: u64 = 500;
 pub const SQLITE_SAFE_PARAMETER_LIMIT: usize = 999;
 
 pub const JSON_RELATION_ALIAS_PREFIX: &str = "__tyrus_json__";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DbRelationInclude {
+    pub field: String,
+    pub projection: Option<Vec<String>>,
+}
+
+pub fn project_model_result_type(
+    model_name: &str,
+    models: &HashMap<String, DbModelMetadata>,
+    interfaces: &HashMap<String, Vec<Field>>,
+    includes: &[DbRelationInclude],
+) -> Result<Type, String> {
+    let model = models
+        .get(model_name)
+        .ok_or_else(|| format!("unknown database Model `{model_name}`"))?;
+    let fields = interfaces
+        .get(model_name)
+        .ok_or_else(|| format!("Model `{model_name}` has no interface fields"))?;
+    let mut projected = fields.clone();
+    for include in includes {
+        let relation = model
+            .relations
+            .iter()
+            .find(|relation| relation.field == include.field)
+            .ok_or_else(|| format!("unknown relationship `{}`", include.field))?;
+        let Some(selection) = &include.projection else {
+            continue;
+        };
+        let target_fields = interfaces.get(&relation.target_model).ok_or_else(|| {
+            format!(
+                "related Model `{}` has no interface fields",
+                relation.target_model
+            )
+        })?;
+        let selected = target_fields
+            .iter()
+            .filter(|field| selection.iter().any(|name| name == &field.name))
+            .cloned()
+            .collect::<Vec<_>>();
+        if selected.len() != selection.len() {
+            return Err(format!(
+                "projection for relationship `{}` contains an unknown field",
+                include.field
+            ));
+        }
+        let target = Type::Object(selected);
+        let relation_type = match relation.kind {
+            DbModelRelationKind::BelongsTo | DbModelRelationKind::HasOne => {
+                Type::Optional(Box::new(target))
+            }
+            DbModelRelationKind::HasMany | DbModelRelationKind::ManyToMany => {
+                Type::Optional(Box::new(Type::Array(Box::new(target))))
+            }
+        };
+        let field = projected
+            .iter_mut()
+            .find(|field| field.name == include.field)
+            .ok_or_else(|| format!("relationship `{}` is not an interface field", include.field))?;
+        field.ty = relation_type;
+    }
+    Ok(Type::Object(projected))
+}
 
 pub fn find_many_with_relations_query(
     model_name: &str,
     models: &HashMap<String, DbModelMetadata>,
     filter: &Expr,
-    includes: &[String],
+    includes: &[DbRelationInclude],
     paginate: bool,
     cursor: bool,
+    relation_limit: Option<u64>,
 ) -> Result<OrmSelect, String> {
     let model = models
         .get(model_name)
@@ -62,8 +127,9 @@ pub fn find_many_with_relations_query(
     )?;
     let mut seen = std::collections::HashSet::new();
 
-    for (index, field_name) in includes.iter().enumerate() {
-        if !seen.insert(field_name.as_str()) {
+    for (index, include) in includes.iter().enumerate() {
+        let field_name = include.field.as_str();
+        if !seen.insert(field_name) {
             return Err(format!(
                 "relation `{field_name}` is included more than once"
             ));
@@ -78,6 +144,22 @@ pub fn find_many_with_relations_query(
         let related = models
             .get(&relation.target_model)
             .ok_or_else(|| format!("relationship `{field_name}` targets an unavailable Model"))?;
+        let collection_relation = matches!(
+            relation.kind,
+            DbModelRelationKind::HasMany | DbModelRelationKind::ManyToMany
+        );
+        if collection_relation && relation_limit.is_none() {
+            return Err(format!(
+                "relationship `{field_name}` requires an explicit row limit"
+            ));
+        }
+        if let Some(limit) = relation_limit {
+            if !(1..=MAX_RELATION_ROWS).contains(&limit) {
+                return Err(format!(
+                    "relationship row limit must be between 1 and {MAX_RELATION_ROWS}"
+                ));
+            }
+        }
         let alias = format!("__tyrus_relation_{index}");
         if relation.kind == DbModelRelationKind::ManyToMany {
             let source_key = model.fields.iter().find(|field| field.id).ok_or_else(|| {
@@ -106,9 +188,12 @@ pub fn find_many_with_relations_query(
                 .as_deref()
                 .ok_or_else(|| format!("relationship `{field_name}` has no target pivot key"))?;
             let pivot_alias = format!("__tyrus_pivot_{index}");
+            let row_limit = relation_limit
+                .map(|limit| format!(" LIMIT {limit}"))
+                .unwrap_or_default();
             selected.push(format!(
-                "(SELECT json_group_array(json(__tyrus_json)) FROM (SELECT {} AS __tyrus_json FROM {} AS {} INNER JOIN {} AS {} ON {} = {} WHERE {} = {} ORDER BY {})) AS {}",
-                json_object_sql(related, &alias),
+                "(SELECT json_group_array(json(__tyrus_json)) FROM (SELECT {} AS __tyrus_json FROM {} AS {} INNER JOIN {} AS {} ON {} = {} WHERE {} = {} ORDER BY {}{})) AS {}",
+                json_object_sql(related, &alias, include.projection.as_deref()),
                 quote_identifier(&related.table),
                 quote_identifier(&alias),
                 quote_identifier(pivot_table),
@@ -118,12 +203,13 @@ pub fn find_many_with_relations_query(
                 qualified_column(&pivot_alias, pivot_source_column),
                 qualified_column("__tyrus_root", &source_key.column),
                 qualified_column(&alias, &target_key.column),
+                row_limit,
                 quote_identifier(&format!("{JSON_RELATION_ALIAS_PREFIX}{field_name}")),
             ));
             continue;
         }
         let (root_column, related_column) = relation_columns(model, related, relation)?;
-        let object = json_object_sql(related, &alias);
+        let object = json_object_sql(related, &alias, include.projection.as_deref());
         match relation.kind {
             DbModelRelationKind::BelongsTo | DbModelRelationKind::HasOne => {
                 let related_id = related
@@ -171,13 +257,17 @@ pub fn find_many_with_relations_query(
                             relation.target_model
                         )
                     })?;
+                let row_limit = relation_limit
+                    .map(|limit| format!(" LIMIT {limit}"))
+                    .unwrap_or_default();
                 selected.push(format!(
-                    "(SELECT json_group_array(json(__tyrus_json)) FROM (SELECT {object} AS __tyrus_json FROM {} AS {} WHERE {} = {} ORDER BY {})) AS {}",
+                    "(SELECT json_group_array(json(__tyrus_json)) FROM (SELECT {object} AS __tyrus_json FROM {} AS {} WHERE {} = {} ORDER BY {}{})) AS {}",
                     quote_identifier(&related.table),
                     quote_identifier(&alias),
                     qualified_column(&alias, related_column),
                     qualified_column("__tyrus_root", root_column),
                     qualified_column(&alias, &related_id.column),
+                    row_limit,
                     quote_identifier(&format!("{JSON_RELATION_ALIAS_PREFIX}{field_name}"))
                 ));
             }
@@ -280,12 +370,16 @@ fn relation_columns<'a>(
     }
 }
 
-fn json_object_sql(model: &DbModelMetadata, alias: &str) -> String {
+fn json_object_sql(model: &DbModelMetadata, alias: &str, projection: Option<&[String]>) -> String {
     format!(
         "json_object({})",
         model
             .fields
             .iter()
+            .filter(|field| {
+                projection
+                    .is_none_or(|projection| projection.iter().any(|name| name == &field.field))
+            })
             .flat_map(|field| [
                 format!("'{}'", field.field.replace('\'', "''")),
                 qualified_column(alias, &field.column),
