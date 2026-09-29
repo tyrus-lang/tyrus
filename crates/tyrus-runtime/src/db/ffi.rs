@@ -95,6 +95,42 @@ pub unsafe extern "C" fn tyrus_db_get_one(
     finish_json_result(result, output, error)
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_db_count(
+    path: TyrusString,
+    sql: TyrusString,
+    parameters: TyrusString,
+    output: *mut u64,
+    error: *mut DbErrorTaken,
+) -> i32 {
+    if output.is_null() || error.is_null() {
+        return 0;
+    }
+    let result = (|| {
+        let parameters = decode_parameters(unsafe { parameters.as_str() })?;
+        let row = service::query_one(
+            unsafe { path.as_str() }.to_owned(),
+            unsafe { sql.as_str() }.to_owned(),
+            parameters,
+        )?
+        .ok_or(INVALID_RESULT)?;
+        match row.values().first() {
+            Some(DbValue::Signed(value)) => u64::try_from(*value).map_err(|_| INVALID_RESULT),
+            _ => Err(INVALID_RESULT),
+        }
+    })();
+    match result {
+        Ok(value) => {
+            unsafe { output.write(value) };
+            1
+        }
+        Err(failure) => {
+            unsafe { write_error(error, failure) };
+            0
+        }
+    }
+}
+
 /// Returns rows as a JSON array of objects keyed by selected column names.
 ///
 /// # Safety

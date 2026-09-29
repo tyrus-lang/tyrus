@@ -240,6 +240,30 @@ pub fn find_one_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSelec
     Ok(query)
 }
 
+pub fn count_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSelect, String> {
+    let mut parameters = Vec::new();
+    let mut predicates = Vec::new();
+    append_filter(model, filter, &mut predicates, &mut parameters)?;
+    if parameters.len() > SQLITE_SAFE_PARAMETER_LIMIT {
+        return Err(format!(
+            "count filter exceeds SQLite's safe limit of {SQLITE_SAFE_PARAMETER_LIMIT} parameters"
+        ));
+    }
+    let where_clause = if predicates.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", predicates.join(" AND "))
+    };
+    Ok(OrmSelect {
+        sql: format!(
+            "SELECT COUNT(*) AS \"count\" FROM {}{}",
+            quote_identifier(&model.table),
+            where_clause
+        ),
+        parameters,
+    })
+}
+
 fn append_filter(
     model: &DbModelMetadata,
     expression: &Expr,

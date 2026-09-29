@@ -26,6 +26,9 @@ impl Codegen<'_> {
                         .flatten()
                 })
                 .or_else(|| {
+                    (callee == tyrus_core::db::COUNT_TARGET).then(|| self.db_count_result_type())
+                })
+                .or_else(|| {
                     (callee == tyrus_core::simd::ADD_TARGET
                         || callee == tyrus_core::simd::SUB_TARGET
                         || callee == tyrus_core::simd::MUL_TARGET

@@ -887,6 +887,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.guideOverview, link: withLocale('/modules/db/') },
             { text: 'query', link: withLocale('/modules/db/query') },
             { text: 'findMany', link: withLocale('/modules/db/find-many') },
+            { text: 'count', link: withLocale('/modules/db/count') },
             { text: 'findOne', link: withLocale('/modules/db/find-one') },
             { text: 'insertOne', link: withLocale('/modules/db/insert-one') },
             { text: 'insertMany', link: withLocale('/modules/db/insert-many') },

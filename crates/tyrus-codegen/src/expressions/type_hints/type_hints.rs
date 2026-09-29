@@ -26,6 +26,13 @@ impl Codegen<'_> {
         })
     }
 
+    pub(super) fn db_count_result_type(&self) -> Type {
+        Type::Result {
+            success: Box::new(Type::U64),
+            error: Box::new(Type::Named("DbError".to_string())),
+        }
+    }
+
     pub(super) fn db_query_result_type(&self, type_args: &[Type], args: &[Expr]) -> Option<Type> {
         let is_select = args
             .first()
@@ -615,6 +622,9 @@ impl Codegen<'_> {
                 ..
             } if callee == tyrus_core::db::FIND_ONE_TARGET => {
                 self.db_find_one_result_type(type_args)
+            }
+            ExprKind::FnCall { callee, .. } if callee == tyrus_core::db::COUNT_TARGET => {
+                Some(self.db_count_result_type())
             }
             ExprKind::MethodCall { object, method, .. } if method == "toJson" => self
                 .expr_type_hint(object)

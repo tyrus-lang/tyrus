@@ -11,6 +11,7 @@ description: Snapshots de schema SQLite y API tyrus:db.
 
 - [`db.query<T>`](./query.md) ejecuta un `SELECT` validado y devuelve `Result<T[], DbError>`; las mutaciones SQL usan la misma función y devuelven `Result<ExecResult, DbError>`.
 - [`Model.findMany(filter)`](./find-many.md)
+- [`Model.count(filter)`](./count.md) devuelve la cantidad de registros coincidentes como `Result<u64, DbError>` y acepta `{}` para contar todos los registros.
 - [`Model.findOne(filter)`](./find-one.md) devuelve un registro coincidente o un valor de ausencia tipado mediante un filtro tipado y parametrizado.
 - [`Model.insertOne(data)`](./insert-one.md) inserta un registro del modelo y devuelve `Result<ExecResult, DbError>`.
 - [`Model.insertMany(rows)`](./insert-many.md) inserta un lote limitado de registros del modelo y devuelve `Result<ExecResult, DbError>`.

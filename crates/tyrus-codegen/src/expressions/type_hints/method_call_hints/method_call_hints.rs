@@ -34,7 +34,20 @@ impl Codegen<'_> {
                         }
                     }
                 }
-                if tyrus_core::db::model_method_target(method).is_some()
+                if method == "count" {
+                    if let ExprKind::Ident(model_name) = object.kind() {
+                        let model_exists = self.db_models.contains_key(model_name)
+                            || self
+                                .db_models
+                                .keys()
+                                .any(|name| name.ends_with(&format!("_{model_name}")));
+                        if model_exists {
+                            return Some(self.db_count_result_type());
+                        }
+                    }
+                }
+                if method != "count"
+                    && tyrus_core::db::model_method_target(method).is_some()
                     && matches!(object.kind(), ExprKind::Ident(name) if self.db_models.contains_key(name))
                 {
                     return Some(Type::Result {

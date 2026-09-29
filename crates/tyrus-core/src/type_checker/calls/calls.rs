@@ -686,11 +686,15 @@ impl TypeChecker {
     }
 
     fn check_db_find_many_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) -> Type {
-        self.check_db_model_find_call(type_args, args, span, false)
+        self.check_db_model_find_call(type_args, args, span, false, false)
     }
 
     fn check_db_find_one_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) -> Type {
-        self.check_db_model_find_call(type_args, args, span, true)
+        self.check_db_model_find_call(type_args, args, span, true, false)
+    }
+
+    fn check_db_count_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) -> Type {
+        self.check_db_model_find_call(type_args, args, span, false, true)
     }
 
     fn check_db_model_find_call(
@@ -699,18 +703,27 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
         single: bool,
+        count: bool,
     ) -> Type {
         let error_type = Type::Named("DbError".to_string());
         let row_type = type_args.first().cloned().unwrap_or(Type::Unknown);
         let result = Type::Result {
-            success: Box::new(if single {
+            success: Box::new(if count {
+                Type::U64
+            } else if single {
                 Type::Optional(Box::new(row_type.clone()))
             } else {
                 Type::Array(Box::new(row_type.clone()))
             }),
             error: Box::new(error_type.clone()),
         };
-        let method_name = if single { "findOne" } else { "findMany" };
+        let method_name = if count {
+            "count"
+        } else if single {
+            "findOne"
+        } else {
+            "findMany"
+        };
         let Some(Type::Named(model_name)) = type_args.first() else {
             self.error_at_with_help(
                 "E3304",
@@ -746,7 +759,9 @@ impl TypeChecker {
         let Some(fields) = self.interfaces.get(model_name).cloned() else {
             return result;
         };
-        let query = match if single {
+        let query = match if count {
+            crate::db::find_many_query(&model, &args[0])
+        } else if single {
             crate::db::find_one_query(&model, &args[0])
         } else {
             crate::db::find_many_query(&model, &args[0])
@@ -1191,6 +1206,14 @@ impl TypeChecker {
                 if self.db_models.contains_key(model_name) && method == "findOne" {
                     self.mark_used(model_name);
                     return ValueType::Known(self.check_db_find_one_call(
+                        &[Type::Named(model_name.clone())],
+                        args,
+                        method_span.unwrap_or(object.span),
+                    ));
+                }
+                if self.db_models.contains_key(model_name) && method == "count" {
+                    self.mark_used(model_name);
+                    return ValueType::Known(self.check_db_count_call(
                         &[Type::Named(model_name.clone())],
                         args,
                         method_span.unwrap_or(object.span),

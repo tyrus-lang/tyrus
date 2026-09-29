@@ -20,7 +20,7 @@ pub use exec_sql::{
     parse_exec_sql, validate_exec_against_snapshot, SqlExec, SqlExecBinding, SqlExecKind,
 };
 pub use orm::{
-    find_many_query, find_one_query, mutation_query, OrmSelect, MAX_BATCH_ROWS,
+    count_query, find_many_query, find_one_query, mutation_query, OrmSelect, MAX_BATCH_ROWS,
     SQLITE_SAFE_PARAMETER_LIMIT,
 };
 pub use schema::{
@@ -41,6 +41,7 @@ pub fn db_error_fields() -> Vec<Field> {
 pub const QUERY_TARGET: &str = "__tyrus_db_query";
 pub const FIND_MANY_TARGET: &str = "__tyrus_db_find_many";
 pub const FIND_ONE_TARGET: &str = "__tyrus_db_find_one";
+pub const COUNT_TARGET: &str = "__tyrus_db_count";
 pub const INSERT_ONE_TARGET: &str = "__tyrus_db_insert_one";
 pub const INSERT_MANY_TARGET: &str = "__tyrus_db_insert_many";
 pub const UPDATE_ONE_TARGET: &str = "__tyrus_db_update_one";
@@ -51,6 +52,7 @@ pub const DELETE_MANY_TARGET: &str = "__tyrus_db_delete_many";
 pub fn model_method_target(method: &str) -> Option<&'static str> {
     match method {
         "findOne" => Some(FIND_ONE_TARGET),
+        "count" => Some(COUNT_TARGET),
         "insertOne" => Some(INSERT_ONE_TARGET),
         "insertMany" => Some(INSERT_MANY_TARGET),
         "updateOne" => Some(UPDATE_ONE_TARGET),
@@ -64,6 +66,7 @@ pub fn model_method_target(method: &str) -> Option<&'static str> {
 pub fn model_method_name(target: &str) -> Option<&'static str> {
     match target {
         FIND_ONE_TARGET => Some("findOne"),
+        COUNT_TARGET => Some("count"),
         INSERT_ONE_TARGET => Some("insertOne"),
         INSERT_MANY_TARGET => Some("insertMany"),
         UPDATE_ONE_TARGET => Some("updateOne"),

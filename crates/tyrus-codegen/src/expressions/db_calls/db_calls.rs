@@ -960,12 +960,188 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
+    fn emit_db_count(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
+        if args.len() != 2 {
+            return Err("internal: checked model `count` call has invalid arguments".to_string());
+        }
+        let path = self
+            .database_path
+            .as_ref()
+            .ok_or("database.path must be configured before calling `Model.count`")?
+            .clone();
+        let ExprKind::ArrayLit(parameters) = args[1].kind() else {
+            return Err("internal: checked model `count` parameters are not an array".to_string());
+        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let builder = self
+            .builder
+            .build_call(
+                self.declare_libc_fn("tyrus_json_array_builder_new", &[], Some(pointer.into())),
+                &[],
+                "db.count.params.builder",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: db count parameter builder returned no handle")?
+            .into_pointer_value();
+        for parameter in parameters {
+            let ty = self
+                .expr_type_hint(parameter)
+                .ok_or("internal: missing count filter parameter type")?;
+            let value = self.emit_expr(parameter)?;
+            if let Type::Optional(inner) = &ty {
+                self.emit_db_optional_parameter(builder, value.into_pointer_value(), inner)?;
+            } else {
+                self.emit_automatic_json_array_add(builder, value, &ty)?;
+            }
+        }
+        let encoded = self
+            .builder
+            .build_call(
+                self.declare_libc_fn(
+                    "tyrus_json_array_builder_finish",
+                    &[pointer.into()],
+                    Some(self.string_abi_type()),
+                ),
+                &[builder.into()],
+                "db.count.params.encoded",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: count parameter encoder returned no text")?
+            .into_struct_value();
+        self.builder
+            .build_call(
+                self.declare_libc_fn("tyrus_json_array_builder_free", &[pointer.into()], None),
+                &[builder.into()],
+                "db.count.params.builder.free",
+            )
+            .map_err(|error| error.to_string())?;
+
+        let error_type = Type::Named("DbError".to_string());
+        let result_type = Type::Result {
+            success: Box::new(Type::U64),
+            error: Box::new(error_type.clone()),
+        };
+        let variants = vec![Type::U64, error_type.clone()];
+        let result_slot = self.entry_alloca(self.union_llvm_type(&variants), "db.count.result")?;
+        let output_slot = self.entry_alloca(self.context.i64_type(), "db.count.output")?;
+        let error_slot = self.entry_alloca(self.llvm_type(&error_type), "db.count.error")?;
+        let query = self.declare_libc_fn(
+            "tyrus_db_count",
+            &[
+                self.string_abi_type(),
+                self.string_abi_type(),
+                self.string_abi_type(),
+                pointer.into(),
+                pointer.into(),
+            ],
+            Some(i32_type.into()),
+        );
+        let sql = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+        let db_path = self.const_string_abi(&path, "db.path").into_struct_value();
+        let status = self
+            .builder
+            .build_call(
+                query,
+                &[
+                    db_path.into(),
+                    sql.into(),
+                    encoded.into(),
+                    output_slot.into(),
+                    error_slot.into(),
+                ],
+                "db.count.status",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: db count returned no status")?
+            .into_int_value();
+        self.emit_string_release(encoded)?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: db count outside a function")?;
+        let success = self
+            .context
+            .append_basic_block(function, "db.count.success");
+        let failure = self
+            .context
+            .append_basic_block(function, "db.count.failure");
+        let merge = self.context.append_basic_block(function, "db.count.merge");
+        let succeeded = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                status,
+                i32_type.const_int(1, false),
+                "db.count.succeeded",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(succeeded, success, failure)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(success);
+        let value = self
+            .builder
+            .build_load(self.context.i64_type(), output_slot, "db.count.value")
+            .map_err(|error| error.to_string())?;
+        self.store_union_variant(&variants, result_slot, 0, value)?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(failure);
+        let error = self
+            .builder
+            .build_load(self.llvm_type(&error_type), error_slot, "db.count.db_error")
+            .map_err(|error| error.to_string())?;
+        self.store_union_variant(&variants, result_slot, 1, error)?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(merge);
+        let value = self
+            .builder
+            .build_load(
+                self.union_llvm_type(&variants),
+                result_slot,
+                "db.count.result.value",
+            )
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(value, result_type);
+        Ok(value)
+    }
+
     pub(crate) fn emit_db_call(
         &mut self,
         callee: &str,
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if callee == tyrus_core::db::COUNT_TARGET {
+            if type_args.len() != 1 {
+                return Err(
+                    "internal: checked model `count` call has invalid type arguments".to_string(),
+                );
+            }
+            let Type::Named(model_name) = &type_args[0] else {
+                return Err("internal: checked model `count` type is invalid".to_string());
+            };
+            let model = self
+                .db_models
+                .get(model_name)
+                .ok_or("internal: checked model `count` metadata is unavailable")?;
+            let query = tyrus_core::db::count_query(model, &args[0])
+                .map_err(|_| "internal: checked model `count` filter is invalid")?;
+            let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+            let parameters = Expr::synthetic(ExprKind::ArrayLit(query.parameters));
+            return self.emit_db_count(&[sql, parameters]).map(Some);
+        }
         if callee == tyrus_core::db::FIND_ONE_TARGET {
             if args.len() != 1 || type_args.len() != 1 {
                 return Err(
