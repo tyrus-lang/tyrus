@@ -14,6 +14,10 @@ description: Snapshots de schema SQLite y API tyrus:db.
 - [`Model.findOne(filter)`](./find-one.md) devuelve un registro coincidente o un valor de ausencia tipado mediante un filtro tipado y parametrizado.
 - [`Model.insertOne(data)`](./insert-one.md) inserta un registro del modelo y devuelve `Result<ExecResult, DbError>`.
 - [`Model.insertMany(rows)`](./insert-many.md) inserta un lote limitado de registros del modelo y devuelve `Result<ExecResult, DbError>`.
+- [`Model.updateOne(filter, changes)`](./update-one.md) actualiza un registro identificado por un campo único.
+- [`Model.updateMany(filter, changes)`](./update-many.md) actualiza todos los registros que coinciden con un filtro no vacío.
+- [`Model.deleteOne(filter)`](./delete-one.md) elimina un registro identificado por un campo único.
+- [`Model.deleteMany(filter)`](./delete-many.md) elimina todos los registros que coinciden con un filtro no vacío.
 - [Modelos de base de datos](./models.md) declaran y validan mapeos explícitos de tablas y columnas SQLite.
 - [Joins SQL](./joins.md) describen los joins internos y externos y los campos opcionales que requieren en el resultado.
 - [Agregaciones](./aggregates.md) describen las proyecciones agregadas, los tipos de resultado y el comportamiento sin coincidencias.

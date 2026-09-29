@@ -11,7 +11,7 @@ Placeholders cannot represent table names, column names, operators, or SQL fragm
 
 The compiler validates supported statements against the local schema snapshot. `db.query` accepts a single-table `INSERT`, `UPDATE`, or `DELETE`; `UPDATE` and `DELETE` require `WHERE`. `db.query<T>` accepts the documented `SELECT` subset, including [inner and outer joins](./joins.md) with equality comparisons in `ON`. `CROSS JOIN` is not supported yet. Qualify columns with a table name or alias when more than one joined table contains that name; ambiguous references are rejected.
 
-[`GROUP BY`](./aggregates.md#group-by) accepts explicit grouping columns and validates every plain projection against them. `HAVING` is not supported yet.
+[`GROUP BY`](./aggregates.md#group-by) accepts explicit grouping columns and validates every plain projection against them. `HAVING` is supported for filtering groups after aggregation and may refer to grouped columns or aggregate aliases. See the [GROUP BY example](./aggregates.md#group-by), which uses a bound parameter in `HAVING`.
 
 For `SELECT *`, code generation replaces `*` with the quoted fields of the requested result interface, so SQLite returns only the columns the decoder needs. With joins, each requested result field must map to one unambiguous column; otherwise, select and alias the columns explicitly. Explicit projections may use aliases, but their output names must uniquely and exactly match the result interface fields. Unknown columns, missing fields, extra fields, ambiguous aliases, unsupported expressions, and mismatched parameter types or counts are rejected during validation.
 
