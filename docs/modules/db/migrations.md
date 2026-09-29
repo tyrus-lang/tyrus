@@ -11,6 +11,12 @@ Tyrus migrations are numbered SQL files reviewed by the developer before applica
 
 `tyrus db migrate generate <name>` creates an initial migration from project Models when the configured database does not exist. For an existing database, it requires a current schema snapshot and can create tables for new Models, add nullable columns or columns with literal defaults, and rebuild a table when a Model removes columns or changes primary-key or `@unique` constraints. Rebuilds copy retained values and restore custom index definitions from SQLite's schema catalog. They are refused when a removed column is used by an index, or when foreign keys, views, triggers, or simultaneous additions prevent safe preservation. Changing a key constraint can fail during apply if existing rows violate the new constraint; the SQLite transaction then rolls back. Changes to existing column definitions and foreign-key constraints require a manually authored migration. The command writes a numbered SQL file and never changes the database. Names such as `initial_schema` below are examples; replace them with a descriptive name for your migration or seed.
 
+## Typical workflow
+
+For an existing database, edit the Model, compare it with the live database and current snapshot, generate a migration, review the numbered SQL file under `db/migrations/`, then apply it and refresh the snapshot. In the example below, `add_profile` is a name chosen by the developer. For a new database, generate an initial migration from the Models, review and apply it, then run `tyrus db introspect` to create the snapshot.
+
+<!-- @include: ../../.fragments/modules/db/migrations/workflow.md -->
+
 <!-- @include: ../../.fragments/modules/db/migrations/commands.md -->
 
 Inspect and edit generated SQL before applying it. SQLite type mappings that can lose values are rejected. After a migration changes the schema, run `tyrus db introspect` to refresh the local snapshot used by the compiler and Language Server.

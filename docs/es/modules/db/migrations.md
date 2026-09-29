@@ -11,6 +11,12 @@ Las migraciones de Tyrus son archivos SQL numerados que el desarrollador revisa 
 
 `tyrus db migrate generate <name>` crea una migración inicial a partir de los Models del proyecto cuando la base configurada no existe. Para una base existente, requiere un snapshot actualizado del schema y puede crear tablas para Models nuevos, añadir columnas opcionales o columnas con valores predeterminados literales y reconstruir una tabla cuando un Model elimina columnas o cambia la clave primaria o constraints `@unique`. Las reconstrucciones copian los valores conservados y restauran las definiciones de índices personalizados desde el catálogo de schema de SQLite. Se rechazan cuando una columna eliminada se usa en un índice o cuando claves foráneas, vistas, triggers o adiciones simultáneas impiden conservar los datos de forma segura. La aplicación puede fallar si los registros existentes infringen una nueva constraint; en ese caso, la transacción SQLite se revierte. Los cambios en definiciones de columnas existentes y en constraints de claves foráneas requieren una migración escrita manualmente. El comando guarda un archivo SQL numerado y nunca modifica la base. Los nombres como `initial_schema` de los ejemplos son ilustrativos; sustitúyelos por un nombre descriptivo para tu migración o seed.
 
+## Flujo habitual
+
+Para una base existente, modifica el Model, compáralo con la base activa y el snapshot actual, genera una migración, revisa el archivo SQL numerado en `db/migrations/`, aplícala y actualiza el snapshot. En el ejemplo, `add_profile` es un nombre elegido por el desarrollador. Para una base nueva, genera una migración inicial a partir de los Models, revisa y aplica el archivo y luego ejecuta `tyrus db introspect` para crear el snapshot.
+
+<!-- @include: ../../../.fragments/modules/db/migrations/workflow.md -->
+
 <!-- @include: ../../../.fragments/modules/db/migrations/commands.md -->
 
 Inspecciona y edita el SQL generado antes de aplicarlo. Se rechazan los mapeos de tipos SQLite que puedan perder valores. Después de que una migración cambie el schema, ejecuta `tyrus db introspect` para actualizar el snapshot local que usan el compilador y el Language Server.

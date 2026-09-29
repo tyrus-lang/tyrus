@@ -11,6 +11,12 @@ As migrations do Tyrus são arquivos SQL numerados que o desenvolvedor revisa an
 
 `tyrus db migrate generate <name>` cria uma migration inicial a partir dos Models do projeto quando o banco configurado não existe. Para um banco existente, exige um snapshot atual do schema e pode criar tabelas para Models novos, adicionar colunas opcionais ou colunas com valores padrão literais e reconstruir uma tabela quando um Model remove colunas ou altera a chave primária ou constraints `@unique`. As reconstruções copiam os valores mantidos e recriam as definições dos índices personalizados a partir do catálogo SQLite. Elas são recusadas quando uma coluna removida é usada por um índice ou quando chaves estrangeiras, views, triggers ou adições simultâneas impedem a preservação segura. A aplicação pode falhar se os registros existentes violarem uma nova constraint; nesse caso, a transação SQLite é revertida. Alterações em definições de colunas existentes e constraints de chave estrangeira exigem uma migration escrita manualmente. O comando grava um arquivo SQL numerado e nunca altera o banco. Nomes como `initial_schema` nos exemplos são ilustrativos; substitua-os por um nome descritivo para sua migration ou seed.
 
+## Fluxo típico
+
+Para um banco existente, altere o Model, compare-o com o banco ativo e o snapshot atual, gere uma migration, revise o arquivo SQL numerado em `db/migrations/`, aplique-a e atualize o snapshot. No exemplo abaixo, `add_profile` é um nome escolhido pelo desenvolvedor. Para um banco novo, gere uma migration inicial a partir dos Models, revise e aplique o arquivo e então execute `tyrus db introspect` para criar o snapshot.
+
+<!-- @include: ../../../.fragments/modules/db/migrations/workflow.md -->
+
 <!-- @include: ../../../.fragments/modules/db/migrations/commands.md -->
 
 Inspecione e edite o SQL gerado antes de aplicá-lo. Mapeamentos de tipos SQLite que possam perder valores são recusados. Depois que uma migration altera o schema, execute `tyrus db introspect` para atualizar o snapshot local usado pelo compilador e pelo Language Server.
