@@ -113,17 +113,11 @@ fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, Stri
         if model.fields.is_empty() {
             return Err(format!("model `{name}` has no fields to generate"));
         }
+        validate_model_column_names(name, model)?;
         let mut columns = Vec::new();
-        let mut column_names = std::collections::BTreeSet::new();
         let mut primary_keys = Vec::new();
         let mut foreign_keys = Vec::new();
         for metadata in &model.fields {
-            if !column_names.insert(&metadata.column) {
-                return Err(format!(
-                    "model `{name}` maps multiple fields to column `{}`",
-                    metadata.column
-                ));
-            }
             let field = fields
                 .iter()
                 .find(|field| field.name == metadata.field)
@@ -190,11 +184,15 @@ fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, Stri
         ));
     }
     models.sort_by(|left, right| left.0.cmp(&right.0));
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = Vec::new();
     for (table, _) in &models {
-        if !seen.insert(table) {
+        if seen
+            .iter()
+            .any(|existing: &&String| sqlite_identifier_eq(existing, table))
+        {
             return Err(format!("multiple models map to table `{table}`"));
         }
+        seen.push(table);
     }
     Ok(models
         .into_iter()
@@ -208,7 +206,7 @@ fn validate_initial_model_foreign_keys(items: &[tyrus_core::ast::Item]) -> Resul
     use tyrus_core::ast::{Field, Item, Type};
 
     type Model<'a> = (&'a str, &'a [Field], &'a tyrus_core::ast::DbModelMetadata);
-    let mut models = BTreeMap::<&str, Model<'_>>::new();
+    let mut models = Vec::<Model<'_>>::new();
     for item in items {
         if let Item::InterfaceDecl {
             name,
@@ -217,14 +215,17 @@ fn validate_initial_model_foreign_keys(items: &[tyrus_core::ast::Item]) -> Resul
             ..
         } = item
         {
-            models.insert(
-                model.table.as_str(),
-                (name.as_str(), fields.as_slice(), model),
-            );
+            if models
+                .iter()
+                .any(|(_, _, existing)| sqlite_identifier_eq(&existing.table, &model.table))
+            {
+                return Err(format!("multiple models map to table `{}`", model.table));
+            }
+            models.push((name.as_str(), fields.as_slice(), model));
         }
     }
 
-    for (_, source_fields, source_model) in models.values() {
+    for (_, source_fields, source_model) in &models {
         for source_metadata in &source_model.fields {
             let Some((target_table, target_column)) = &source_metadata.foreign_key else {
                 continue;
@@ -240,8 +241,8 @@ fn validate_initial_model_foreign_keys(items: &[tyrus_core::ast::Item]) -> Resul
                 })?;
             let (target_name, target_fields, target_model) = models
                 .iter()
-                .find(|(table, _)| table.eq_ignore_ascii_case(target_table))
-                .map(|(_, model)| *model)
+                .find(|(_, _, model)| sqlite_identifier_eq(&model.table, target_table))
+                .copied()
                 .ok_or_else(|| {
                     format!(
                         "model field `{}.{}` references table `{target_table}`, but that table has no project Model for the initial migration",
@@ -300,13 +301,10 @@ fn generate_incremental_schema(
     trigger_sql_by_table: &BTreeMap<String, Vec<String>>,
 ) -> Result<String, String> {
     use tyrus_core::ast::{ExprKind, Item, Type};
-    let tables = existing_tables
-        .iter()
-        .map(|table| (table.name.as_str(), table))
-        .collect::<BTreeMap<_, _>>();
+    let tables = existing_tables.iter().collect::<Vec<_>>();
     let mut changes = Vec::new();
     let mut views_dropped = false;
-    let mut seen = BTreeSet::new();
+    let mut seen = Vec::new();
     for item in items {
         let Item::InterfaceDecl {
             name,
@@ -317,10 +315,19 @@ fn generate_incremental_schema(
         else {
             continue;
         };
-        if !seen.insert(model.table.as_str()) {
+        validate_model_column_names(name, model)?;
+        if seen
+            .iter()
+            .any(|table: &&str| sqlite_identifier_eq(table, &model.table))
+        {
             return Err(format!("multiple models map to table `{}`", model.table));
         }
-        let Some(existing) = tables.get(model.table.as_str()) else {
+        seen.push(model.table.as_str());
+        let Some(existing) = tables
+            .iter()
+            .find(|table| sqlite_identifier_eq(&table.name, &model.table))
+            .copied()
+        else {
             changes.push(generate_model_schema(std::slice::from_ref(item))?);
             continue;
         };
@@ -331,17 +338,15 @@ fn generate_incremental_schema(
             .map(|field| field.column.clone())
             .collect::<Vec<_>>();
         let actual_primary = existing.primary_key.clone();
-        let primary_changed = expected_primary != actual_primary;
-        let mut expected_unique = model
+        let primary_changed = !sqlite_identifier_list_eq(&expected_primary, &actual_primary);
+        let expected_unique = model
             .fields
             .iter()
             .filter(|field| field.unique)
             .map(|field| vec![field.column.clone()])
             .collect::<Vec<_>>();
-        expected_unique.sort();
-        let mut actual_unique = existing.unique.clone();
-        actual_unique.sort();
-        let unique_changed = expected_unique != actual_unique;
+        let actual_unique = existing.unique.clone();
+        let unique_changed = !sqlite_unique_keys_eq(&expected_unique, &actual_unique);
         let expected_foreign = model
             .fields
             .iter()
@@ -369,29 +374,42 @@ fn generate_incremental_schema(
                     })
             })
             .collect::<BTreeSet<_>>();
-        let foreign_changed = expected_foreign != actual_foreign;
+        let foreign_changed = expected_foreign.len() != actual_foreign.len()
+            || expected_foreign.iter().any(|(column, table, target)| {
+                !actual_foreign
+                    .iter()
+                    .any(|(actual_column, actual_table, actual_target)| {
+                        sqlite_identifier_eq(column, actual_column)
+                            && sqlite_identifier_eq(table, actual_table)
+                            && sqlite_identifier_eq(target, actual_target)
+                    })
+            });
         let existing_columns = existing
             .columns
             .iter()
             .map(|column| (column.name.as_str(), column))
-            .collect::<BTreeMap<_, _>>();
+            .collect::<Vec<_>>();
         let model_columns = model
             .fields
             .iter()
             .map(|field| field.column.as_str())
-            .collect::<BTreeSet<_>>();
+            .collect::<Vec<_>>();
         let removed_columns = existing
             .columns
             .iter()
-            .filter(|column| !model_columns.contains(column.name.as_str()))
+            .filter(|column| {
+                !model_columns
+                    .iter()
+                    .any(|name| sqlite_identifier_eq(name, &column.name))
+            })
             .map(|column| column.name.as_str())
             .collect::<Vec<_>>();
         if !removed_columns.is_empty() || primary_changed || unique_changed || foreign_changed {
-            if model
-                .fields
-                .iter()
-                .any(|field| !existing_columns.contains_key(field.column.as_str()))
-            {
+            if model.fields.iter().any(|field| {
+                !existing_columns
+                    .iter()
+                    .any(|(name, _)| sqlite_identifier_eq(name, &field.column))
+            }) {
                 return Err(format!("model `{name}` combines a column change with a primary-key or unique-constraint change in table `{}`; split this into separate reviewed migrations", model.table));
             }
             for metadata in &model.fields {
@@ -421,7 +439,16 @@ fn generate_incremental_schema(
                     .default_value
                     .as_ref()
                     .map(|value| sqlite_default(value.kind()));
-                let column = existing_columns[metadata.column.as_str()];
+                let column = existing_columns
+                    .iter()
+                    .find(|(name, _)| sqlite_identifier_eq(name, &metadata.column))
+                    .map(|(_, column)| *column)
+                    .ok_or_else(|| {
+                        format!(
+                            "could not inspect existing column `{}.{}`",
+                            model.table, metadata.column
+                        )
+                    })?;
                 if column.logical_type != expected_type
                     || column.nullable != nullable
                     || column.default != expected_default
@@ -429,8 +456,7 @@ fn generate_incremental_schema(
                     return Err(format!("model `{name}` also changes existing column `{}.{}`; split destructive changes into separate reviewed migrations", model.table, metadata.column));
                 }
             }
-            if trigger_sql_by_table
-                .get(&model.table)
+            if lookup_sqlite_identifier(trigger_sql_by_table, &model.table)
                 .into_iter()
                 .flatten()
                 .any(|sql| trigger_references_removed_column(sql, &removed_columns))
@@ -446,11 +472,10 @@ fn generate_incremental_schema(
                 views_dropped = true;
             }
             if existing_tables.iter().any(|table| {
-                table.name != model.table
-                    && table
-                        .foreign_keys
-                        .iter()
-                        .any(|foreign_key| foreign_key.referenced_table == model.table)
+                !sqlite_identifier_eq(&table.name, &model.table)
+                    && table.foreign_keys.iter().any(|foreign_key| {
+                        sqlite_identifier_eq(&foreign_key.referenced_table, &model.table)
+                    })
             }) {
                 return Err(format!("model `{name}` changes table `{}` while another table references it; create a manual migration", model.table));
             }
@@ -468,15 +493,15 @@ fn generate_incremental_schema(
                 !removed_columns.is_empty()
                     && (index.partial
                         || index.expression
-                        || index
-                            .columns
-                            .iter()
-                            .any(|column| removed_columns.contains(&column.as_str())))
+                        || index.columns.iter().any(|column| {
+                            removed_columns
+                                .iter()
+                                .any(|removed| sqlite_identifier_eq(column, removed))
+                        }))
             }) {
                 return Err(format!("model `{name}` removes columns referenced by custom indexes on table `{}`; create a manual migration", model.table));
             }
-            let index_sql = index_sql_by_table
-                .get(&model.table)
+            let index_sql = lookup_sqlite_identifier(index_sql_by_table, &model.table)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             if custom_indexes.len() != index_sql.len() {
@@ -484,7 +509,11 @@ fn generate_incremental_schema(
             }
             let retained = model_columns
                 .iter()
-                .filter(|column| existing_columns.contains_key(**column))
+                .filter(|column| {
+                    existing_columns
+                        .iter()
+                        .any(|(existing, _)| sqlite_identifier_eq(existing, column))
+                })
                 .copied()
                 .collect::<Vec<_>>();
             if retained.is_empty() {
@@ -519,8 +548,7 @@ fn generate_incremental_schema(
                 format!("{sql};")
             }));
             changes.extend(
-                trigger_sql_by_table
-                    .get(&model.table)
+                lookup_sqlite_identifier(trigger_sql_by_table, &model.table)
                     .into_iter()
                     .flatten()
                     .map(|sql| {
@@ -546,7 +574,11 @@ fn generate_incremental_schema(
                     field.name
                 )
             })?;
-            if let Some(column) = existing_columns.get(metadata.column.as_str()) {
+            if let Some(column) = existing_columns
+                .iter()
+                .find(|(existing, _)| sqlite_identifier_eq(existing, &metadata.column))
+                .map(|(_, column)| *column)
+            {
                 let expected_type = match sql_type {
                     "INTEGER" => "i64",
                     "REAL" => "f64",
@@ -1081,8 +1113,64 @@ fn sqlite_type(ty: &tyrus_core::ast::Type) -> Option<&'static str> {
     })
 }
 
+fn validate_model_column_names(
+    model_name: &str,
+    model: &tyrus_core::ast::DbModelMetadata,
+) -> Result<(), String> {
+    let mut columns = Vec::new();
+    for field in &model.fields {
+        if columns
+            .iter()
+            .any(|column: &&str| sqlite_identifier_eq(column, &field.column))
+        {
+            return Err(format!(
+                "model `{model_name}` maps multiple fields to column `{}`",
+                field.column
+            ));
+        }
+        columns.push(field.column.as_str());
+    }
+    Ok(())
+}
+
 fn quote_identifier(identifier: &str) -> String {
     format!("\"{}\"", identifier.replace('"', "\"\""))
+}
+
+fn sqlite_identifier_eq(left: &str, right: &str) -> bool {
+    left.eq_ignore_ascii_case(right)
+}
+
+fn sqlite_identifier_list_eq(left: &[String], right: &[String]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| sqlite_identifier_eq(left, right))
+}
+
+fn sqlite_unique_keys_eq(left: &[Vec<String>], right: &[Vec<String>]) -> bool {
+    left.len() == right.len()
+        && left.iter().all(|key| {
+            right.iter().any(|candidate| {
+                key.len() == candidate.len()
+                    && key.iter().all(|column| {
+                        candidate
+                            .iter()
+                            .any(|candidate| sqlite_identifier_eq(column, candidate))
+                    })
+            })
+        })
+}
+
+fn lookup_sqlite_identifier<'a>(
+    entries: &'a BTreeMap<String, Vec<String>>,
+    identifier: &str,
+) -> Option<&'a Vec<String>> {
+    entries
+        .iter()
+        .find(|(name, _)| sqlite_identifier_eq(name, identifier))
+        .map(|(_, value)| value)
 }
 
 fn trigger_references_removed_column(trigger_sql: &str, removed_columns: &[&str]) -> bool {

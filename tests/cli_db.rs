@@ -336,6 +336,33 @@ interface User {
 "#,
             "has type `i64` but referenced Model column `teams.id` has type `string`",
         ),
+        (
+            r#"@model("Teams")
+interface Team {
+    @id
+    id: i64;
+}
+@model("teams")
+interface OtherTeam {
+    @id
+    id: i64;
+}
+"#,
+            "multiple models map to table `teams`",
+        ),
+        (
+            r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    @column("name")
+    firstName: string;
+    @column("NAME")
+    lastName: string;
+}
+"#,
+            "maps multiple fields to column `NAME`",
+        ),
     ];
 
     for (source, expected_error) in cases {
@@ -361,10 +388,10 @@ interface User {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("teams")
+        r#"@model("Teams")
 interface Team {
     @id
-    id: i64;
+    ID: i64;
 }
 @model("users")
 interface User {
@@ -597,6 +624,104 @@ const main = (): void => {};
         "{}",
         String::from_utf8_lossy(&generated.stderr)
     );
+}
+
+#[test]
+fn model_migrations_match_existing_sqlite_identifiers_without_case_sensitivity() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE Teams (ID INTEGER PRIMARY KEY); CREATE TABLE Users (ID INTEGER PRIMARY KEY, DisplayName TEXT NOT NULL);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    displayName: string;
+}
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+    let generated = project.command(&["db", "migrate", "generate", "no_change"]);
+    assert!(!generated.status.success());
+    assert!(String::from_utf8_lossy(&generated.stderr)
+        .contains("models match the database schema; no migration is needed"));
+    assert!(!project.path().join("db/migrations").exists());
+
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE Teams (ID INTEGER PRIMARY KEY);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    @foreignKey("teams", "id")
+    teamId: i64?;
+}
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+    let generated = project.command(&["db", "migrate", "generate", "add_user"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration =
+        fs::read_to_string(project.path().join("db/migrations/0001_add_user.sql")).unwrap();
+    assert!(migration.contains("REFERENCES \"teams\" (\"id\")"));
+
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    @column("name")
+    firstName: string;
+    @column("NAME")
+    lastName: string;
+}
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+    let generated = project.command(&["db", "migrate", "generate", "invalid_mapping"]);
+    assert!(!generated.status.success());
+    assert!(String::from_utf8_lossy(&generated.stderr)
+        .contains("maps multiple fields to column `NAME`"));
+    assert!(!project.path().join("db/migrations").exists());
 }
 
 #[test]
