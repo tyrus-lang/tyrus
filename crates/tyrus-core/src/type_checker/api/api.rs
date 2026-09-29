@@ -16,6 +16,7 @@ impl TypeChecker {
             source_text: None,
             db_schema: None,
             db_schema_error: None,
+            validate_db_schema: true,
             db_models: HashMap::default(),
             expression_types_by_span: HashMap::default(),
             user_validators: HashMap::default(),
@@ -77,6 +78,10 @@ impl TypeChecker {
     ) {
         self.db_schema = schema;
         self.db_schema_error = error.map(str::to_string);
+    }
+
+    pub fn set_db_schema_validation(&mut self, enabled: bool) {
+        self.validate_db_schema = enabled;
     }
 
     pub fn set_import_targets(&mut self, targets: HashMap<String, String>) {
@@ -611,6 +616,9 @@ impl TypeChecker {
                     vec![format!("use a literal compatible with `{}`", field.ty)],
                 );
             }
+        }
+        if !self.validate_db_schema {
+            return;
         }
         let Some(snapshot) = self.db_schema.as_ref() else {
             return;

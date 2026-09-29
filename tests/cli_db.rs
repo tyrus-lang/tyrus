@@ -129,6 +129,51 @@ fn check_reports_drift_and_does_not_modify_the_database() {
 }
 
 #[test]
+fn diff_reports_model_changes_against_snapshot_without_mutating_either() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    nickname: string?;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+    let database_before = fs::read(project.database()).unwrap();
+    let snapshot_before = fs::read(project.path().join("tyrus-db-schema.json")).unwrap();
+
+    let diff = project.command(&["db", "diff"]);
+    assert!(
+        diff.status.success(),
+        "{}",
+        String::from_utf8_lossy(&diff.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&diff.stdout);
+    assert!(stdout.contains("Differences between Models and the database schema snapshot"));
+    assert!(stdout.contains("+ column `users.nickname` (string)"));
+    assert_eq!(fs::read(project.database()).unwrap(), database_before);
+    assert_eq!(
+        fs::read(project.path().join("tyrus-db-schema.json")).unwrap(),
+        snapshot_before
+    );
+}
+
+#[test]
 fn check_requires_a_snapshot_without_leaking_configuration_values() {
     let project = TestProject::new();
     fs::write(
@@ -149,7 +194,13 @@ fn migrate_generate_writes_reviewable_sql_from_models_without_applying_it() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"import { db } from "tyrus:db";
+
+interface UserRow {
+    nickname: string;
+}
+
+@model("users")
 export interface User {
     @id
     id: i64;
@@ -159,7 +210,9 @@ export interface User {
     displayName: string;
 }
 
-const main = (): void => {};
+const main = async (): Promise<void> => {
+    const rows = await db.query<UserRow>("SELECT nickname FROM users", []);
+};
 "#,
     )
     .unwrap();
@@ -176,6 +229,353 @@ const main = (): void => {};
     assert!(migration.contains("PRIMARY KEY (\"id\")"));
     assert!(migration.contains("DEFAULT 'Anonymous'"));
     assert!(!project.database().exists());
+}
+
+#[test]
+fn migrate_generate_adds_nullable_model_columns_against_the_snapshot() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL); INSERT INTO users (name) VALUES ('Ada');",
+    ));
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
+    let database_before = fs::read(project.database()).unwrap();
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"import { db } from "tyrus:db";
+
+interface UserRow {
+    nickname: string;
+}
+
+@model("users")
+export interface User {
+    @id
+    id: i64;
+    name: string;
+    nickname: string?;
+    @default("untitled")
+    title: string;
+}
+
+const main = async (): Promise<void> => {
+    const rows = await db.query<UserRow>("SELECT nickname FROM users", []);
+};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "add_nickname"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration =
+        fs::read_to_string(project.path().join("db/migrations/0001_add_nickname.sql")).unwrap();
+    assert!(migration.contains("ALTER TABLE \"users\" ADD COLUMN \"nickname\" TEXT;"));
+    assert!(migration
+        .contains("ALTER TABLE \"users\" ADD COLUMN \"title\" TEXT DEFAULT 'untitled' NOT NULL;"));
+    assert_eq!(fs::read(project.database()).unwrap(), database_before);
+}
+
+#[test]
+fn migrate_generate_rebuilds_removed_columns_and_preserves_existing_rows() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, obsolete TEXT); INSERT INTO users (id, name, obsolete) VALUES (7, 'Ada', 'legacy');",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    name: string;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration = fs::read_to_string(
+        project
+            .path()
+            .join("db/migrations/0001_remove_obsolete.sql"),
+    )
+    .unwrap();
+    assert!(migration.contains("INSERT INTO \"__tyrus_migrate_users\""));
+    assert!(migration.contains("SELECT \"id\", \"name\" FROM \"users\""));
+    assert!(migration.contains("DROP TABLE \"users\""));
+
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let (row, obsolete_columns): ((i64, String), i64) = runtime.block_on(async {
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(&project.database()),
+        )
+        .await
+        .unwrap();
+        let row = sqlx::query_as("SELECT id, name FROM users")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+        let columns: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'obsolete'",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+        (row, columns)
+    });
+    assert_eq!(row, (7, "Ada".to_string()));
+    assert_eq!(obsolete_columns, 0);
+}
+
+#[test]
+fn migrate_generate_refuses_column_rebuild_when_an_index_must_be_preserved() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, obsolete TEXT); CREATE INDEX users_name_idx ON users(name);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    name: string;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
+    assert!(!generated.status.success());
+    assert!(String::from_utf8_lossy(&generated.stderr).contains("indexed table"));
+    assert!(!project
+        .path()
+        .join("db/migrations/0001_remove_obsolete.sql")
+        .exists());
+}
+
+#[test]
+fn migrate_generate_refuses_a_required_column_without_a_default() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    name: string;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "add_name"]);
+    assert!(!generated.status.success());
+    assert!(String::from_utf8_lossy(&generated.stderr).contains("without a default"));
+    assert!(!project
+        .path()
+        .join("db/migrations/0001_add_name.sql")
+        .exists());
+}
+
+#[test]
+fn migrate_generate_refuses_to_use_a_stale_schema_snapshot() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    runtime.block_on(create_database(
+        &project.database(),
+        "ALTER TABLE users ADD COLUMN external_change TEXT;",
+    ));
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "add_field"]);
+    assert!(!generated.status.success());
+    assert!(String::from_utf8_lossy(&generated.stderr).contains("schema drift detected"));
+    assert!(!project
+        .path()
+        .join("db/migrations/0001_add_field.sql")
+        .exists());
+}
+
+#[test]
+fn migrate_apply_is_atomic_and_can_retry_after_a_failed_batch() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE bootstrap (id INTEGER PRIMARY KEY);",
+    ));
+    let migrations = project.path().join("db/migrations");
+    fs::create_dir_all(&migrations).unwrap();
+    fs::write(
+        migrations.join("0001_create_users.sql"),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY);\n",
+    )
+    .unwrap();
+    fs::write(
+        migrations.join("0002_invalid_statement.sql"),
+        "INSERT INTO missing_table VALUES (1);\n",
+    )
+    .unwrap();
+
+    let failed = project.command(&["db", "migrate", "apply"]);
+    assert!(!failed.status.success());
+    let users: i64 = runtime.block_on(async {
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(&project.database()),
+        )
+        .await
+        .unwrap();
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'users'",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .unwrap()
+    });
+    assert_eq!(users, 0, "the failed batch must roll back earlier DDL");
+
+    fs::write(
+        migrations.join("0002_invalid_statement.sql"),
+        "CREATE TABLE roles (id INTEGER PRIMARY KEY);\n",
+    )
+    .unwrap();
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let repeated = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        repeated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&repeated.stderr)
+    );
+    assert!(String::from_utf8_lossy(&repeated.stdout).contains("0 migration(s) applied"));
+    let rollback = project.command(&["db", "migrate", "rollback"]);
+    assert!(
+        !rollback.status.success(),
+        "SQLite migrations have no automatic downgrade command"
+    );
+}
+
+#[test]
+fn concurrent_migrate_apply_processes_record_each_migration_once() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE bootstrap (id INTEGER PRIMARY KEY);",
+    ));
+    let migrations = project.path().join("db/migrations");
+    fs::create_dir_all(&migrations).unwrap();
+    fs::write(
+        migrations.join("0001_create_concurrent.sql"),
+        "CREATE TABLE concurrent_rows (id INTEGER PRIMARY KEY);\n",
+    )
+    .unwrap();
+
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| project.command(&["db", "migrate", "apply"]));
+        let second = scope.spawn(|| project.command(&["db", "migrate", "apply"]));
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let applied_once = [first.stdout, second.stdout]
+        .iter()
+        .filter(|output| String::from_utf8_lossy(output).contains("1 migration(s) applied"))
+        .count();
+    assert_eq!(applied_once, 1);
 }
 
 #[test]
@@ -222,62 +622,72 @@ interface AggregateRow {
     maximum: i64?;
 }
 
-const main = (): void => {
-    const inserted = db.query("INSERT INTO users (label) VALUES (?)", ["Grace"]);
+const main = async (): Promise<void> => {
+    const inserted = await db.query("INSERT INTO users (label) VALUES (?)", ["Grace"]);
     match (inserted) {
         Ok(result) => { print(result.rowsAffected); print(result.lastInsertRowId); }
         Err(error) => { printError(error.code); }
     }
     const selectedId: i64 = 2;
-    const selected = db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [selectedId]);
+    const selected = await db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [selectedId]);
     match (selected) {
         Ok(rows) => { print(rows[0].label); }
         Err(error) => { printError(error.code); }
     }
-    match (db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [selectedId])) {
+    const selectedMany = await db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [selectedId]);
+    match (selectedMany) {
         Ok(rows) => { print(rows.length); }
         Err(error) => { printError(error.code); }
     }
-    match (db.query<JoinedRow>("SELECT * FROM users JOIN roles ON users.role_id = roles.id WHERE users.id = ?", [selectedId])) {
+    const joined = await db.query<JoinedRow>("SELECT * FROM users JOIN roles ON users.role_id = roles.id WHERE users.id = ?", [selectedId]);
+    match (joined) {
         Ok(rows) => { print(rows[0].label); print(rows[0].title); }
         Err(error) => { printError(error.code); }
     }
-    match (db.query<JoinedRow>("SELECT r.title AS title, u.label AS label FROM users AS u INNER JOIN roles AS r ON u.role_id = r.id WHERE u.id = ?", [selectedId])) {
+    const aliasedJoin = await db.query<JoinedRow>("SELECT r.title AS title, u.label AS label FROM users AS u INNER JOIN roles AS r ON u.role_id = r.id WHERE u.id = ?", [selectedId]);
+    match (aliasedJoin) {
         Ok(rows) => { print(rows[0].label); print(rows[0].title); }
         Err(error) => { printError(error.code); }
     }
     const payload = "Grace'); DELETE FROM users; --";
-    const updated = db.query("UPDATE users SET label = ? WHERE id = ?", [payload, selectedId]);
+    const updated = await db.query("UPDATE users SET label = ? WHERE id = ?", [payload, selectedId]);
     match (updated) {
         Ok(result) => { print(result.rowsAffected); }
         Err(error) => { printError(error.code); }
     }
-    match (db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [selectedId])) {
+    const selectedAfterUpdate = await db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [selectedId]);
+    match (selectedAfterUpdate) {
         Ok(rows) => { print(rows[0].label); }
         Err(error) => { printError(error.code); }
     }
     const firstId: i64 = 1;
-    match (db.query<CountRow>("SELECT COUNT(*) AS total FROM users WHERE id >= ?", [firstId])) {
+    const filteredCount = await db.query<CountRow>("SELECT COUNT(*) AS total FROM users WHERE id >= ?", [firstId]);
+    match (filteredCount) {
         Ok(rows) => { print(rows[0].total); }
         Err(error) => { printError(error.code); }
     }
-    match (db.query<CountRow>("SELECT COUNT(id) AS total FROM users", [])) {
+    const totalCount = await db.query<CountRow>("SELECT COUNT(id) AS total FROM users", []);
+    match (totalCount) {
         Ok(rows) => { print(rows[0].total); }
         Err(error) => { printError(error.code); }
     }
-    match (db.query<AggregateRow>("SELECT COUNT(*) AS total, SUM(id) AS sum, AVG(id) AS average, MIN(id) AS minimum, MAX(id) AS maximum FROM users", [])) {
+    const allAggregates = await db.query<AggregateRow>("SELECT COUNT(*) AS total, SUM(id) AS sum, AVG(id) AS average, MIN(id) AS minimum, MAX(id) AS maximum FROM users", []);
+    match (allAggregates) {
         Ok(rows) => { print(rows[0].total); print(rows[0].sum ?? 0); print(rows[0].average ?? 0.0); print(rows[0].minimum ?? 0); print(rows[0].maximum ?? 0); }
         Err(error) => { printError(error.code); }
     }
-    match (db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [firstId])) {
+    const firstRows = await db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [firstId]);
+    match (firstRows) {
         Ok(rows) => { print(rows.length); }
         Err(error) => { printError(error.code); }
     }
-    match (db.query("DELETE FROM users WHERE id = ?", [selectedId])) {
+    const deleted = await db.query("DELETE FROM users WHERE id = ?", [selectedId]);
+    match (deleted) {
         Ok(result) => { print(result.rowsAffected); }
         Err(error) => { printError(error.code); }
     }
-    match (db.query<AggregateRow>("SELECT COUNT(*) AS total, SUM(id) AS sum, AVG(id) AS average, MIN(id) AS minimum, MAX(id) AS maximum FROM users WHERE id = ?", [selectedId])) {
+    const remainingAggregates = await db.query<AggregateRow>("SELECT COUNT(*) AS total, SUM(id) AS sum, AVG(id) AS average, MIN(id) AS minimum, MAX(id) AS maximum FROM users WHERE id = ?", [selectedId]);
+    match (remainingAggregates) {
         Ok(rows) => { print(rows[0].total); print(rows[0].sum ?? 0); }
         Err(error) => { printError(error.code); }
     }

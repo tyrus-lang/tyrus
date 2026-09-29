@@ -93,6 +93,7 @@ fn diff(project_root: &Path) -> Result<(), String> {
         }
         println!("Review the changes, then run `tyrus db introspect` to update the snapshot.");
     }
+    migrate::diff_models(project_root, &expected)?;
     Ok(())
 }
 

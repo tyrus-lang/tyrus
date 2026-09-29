@@ -489,6 +489,19 @@ pub fn load_program_sandboxed(
     env_schema: Option<&EnvSchema>,
     sandbox: ModuleRestriction,
 ) -> Result<Program, String> {
+    load_program_with_db_model_validation(entry, env_schema, sandbox, true)
+}
+
+pub fn load_program_for_db_migrations(entry: &Path) -> Result<Program, String> {
+    load_program_with_db_model_validation(entry, None, ModuleRestriction::None, false)
+}
+
+fn load_program_with_db_model_validation(
+    entry: &Path,
+    env_schema: Option<&EnvSchema>,
+    sandbox: ModuleRestriction,
+    validate_db_models: bool,
+) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
         .map_err(|error| format!("error: could not resolve `{}`: {error}", entry.display()))?;
@@ -526,6 +539,7 @@ pub fn load_program_sandboxed(
         env_schema,
         db_schema,
         db_schema_error,
+        validate_db_models,
         root,
         imports,
         sandbox,
@@ -566,6 +580,7 @@ struct ModuleLoader<'a> {
     env_schema: Option<&'a EnvSchema>,
     db_schema: Option<std::sync::Arc<crate::db::DbSchemaSnapshot>>,
     db_schema_error: Option<String>,
+    validate_db_models: bool,
     sandbox: ModuleRestriction,
 }
 
@@ -903,7 +918,12 @@ impl ModuleLoader<'_> {
             }
         }
 
-        let analysis = crate::analysis::analyze_parsed(
+        let analyze = if self.validate_db_models {
+            crate::analysis::analyze_parsed
+        } else {
+            crate::analysis::analyze_parsed_for_db_migrations
+        };
+        let analysis = analyze(
             &source,
             tokens,
             analysis_program,

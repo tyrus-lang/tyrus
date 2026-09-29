@@ -311,6 +311,7 @@ pub struct TypeChecker {
     source_text: Option<String>,
     db_schema: Option<crate::db::DbSchemaSnapshot>,
     db_schema_error: Option<String>,
+    validate_db_schema: bool,
     db_models: HashMap<String, crate::ast::DbModelMetadata>,
     expression_types_by_span: HashMap<Span, Type>,
     user_validators: HashMap<String, Type>,

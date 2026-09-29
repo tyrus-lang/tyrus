@@ -43,7 +43,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus dev [--debounce <ms>] [--clear]` | Rebuilds and restarts the project after every source change using the same watcher and graceful process replacement as `tyrus watch --run`. |
 | `tyrus db introspect` | Reads the configured SQLite database in read-only mode and atomically writes `tyrus-db-schema.json`. |
 | `tyrus db check` | Compares the live SQLite schema with the snapshot without changing the database. |
-| `tyrus db diff` | Prints added, removed, and changed tables, columns, and constraints without writing either schema. |
+| `tyrus db diff` | Shows differences between Models, the schema snapshot, and the current SQLite database without writing either schema. |
 | `tyrus db explain-sql` | Reads one SQL statement from stdin, validates it against the local snapshot, and prints normalized SQL, inferred parameter types, and result fields with values hidden. |
 | `tyrus db migrate create <name>` | Creates the next numbered SQLite migration file in `db/migrations/`. |
 | `tyrus db migrate generate <name>` | Generates a numbered SQLite migration from the project's `@model` declarations. Review the SQL before applying it. |
@@ -71,7 +71,7 @@ Configure a project-relative SQLite path in `tyrus.json`. The configuration has 
 
 Run `tyrus db introspect` when the database schema changes to create or refresh the versioned snapshot, including SQLite column default expressions. Builds and the Language Server remain offline; they do not connect to the database. Run `tyrus db check` in CI or before a build to detect a missing or stale snapshot. It opens the database read-only and never applies migrations or writes schema changes.
 
-Use `tyrus db diff` to review the difference between the current database and the local snapshot before changing either one. It reports SQLite schema version changes, table and column additions/removals, type, nullability, and default-expression changes, and changes to primary keys, unique constraints, foreign keys, and indexes. It is read-only; `tyrus db check` remains the CI command that fails when a difference exists.
+Use `tyrus db diff` to review differences between project Models, the local snapshot, and the current database before changing any of them. It reports model table and column changes, SQLite schema version changes, type, nullability, and default-expression differences, and changes to primary keys, unique constraints, foreign keys, and indexes. It is read-only; `tyrus db check` remains the CI command that fails when database drift exists.
 
 Pipe one statement into `tyrus db explain-sql` to inspect normalized SQL, inferred parameter types, and result fields without opening a database connection. For `SELECT`, each result field includes its type and optionality; mutations show `ExecResult`. Literal string and numeric values are redacted in the displayed SQL, and bound parameter values are never displayed.
 
@@ -79,7 +79,7 @@ Pipe one statement into `tyrus db explain-sql` to inspect normalized SQL, inferr
 
 ## SQLite Migrations
 
-Create a migration, edit its SQL, inspect the pending list, and apply it explicitly. Use `tyrus db migrate generate <name>` to create `CREATE TABLE` statements from project models, including SQLite-compatible field types, primary and unique keys, foreign keys, and literal defaults. Types without a lossless SQLite mapping are rejected rather than silently losing precision. Generation creates a reviewable file and never changes the database. Refresh the schema snapshot after applying a schema migration.
+Create a migration, edit its SQL, inspect the pending list, and apply it explicitly. Use `tyrus db migrate generate <name>` to create initial `CREATE TABLE` statements when the configured database does not exist. For an existing database, it can create tables for new Models, safe additive `ALTER TABLE ... ADD COLUMN` statements for nullable fields or fields with literal defaults, and a table rebuild when a Model removes columns. Rebuilds copy retained columns and are refused if indexes, foreign keys, views, triggers, or simultaneous additions prevent safe preservation. Incremental generation requires a current schema snapshot. It rejects schema drift and other changes to existing columns or constraints; write those migrations manually. Types without a lossless SQLite mapping are rejected. Generation creates a reviewable file and never changes the database. Refresh the schema snapshot after applying a schema migration.
 
 <!-- @include: ../.fragments/tooling/cli/db-migrate.md -->
 

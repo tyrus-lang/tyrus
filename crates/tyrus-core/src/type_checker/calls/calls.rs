@@ -631,7 +631,9 @@ impl TypeChecker {
             .ok()
             .and_then(|tokens| tokens.first().map(|token| token.text.to_ascii_uppercase()));
         if first_keyword.as_deref() == Some("SELECT") {
-            self.check_db_select_call("db.query", type_args, args, span);
+            if self.validate_db_schema {
+                self.check_db_select_call("db.query", type_args, args, span);
+            }
             let row_type = type_args.first().cloned().unwrap_or(Type::Unknown);
             return db_promise(Type::Result {
                 success: Box::new(Type::Array(Box::new(row_type))),
@@ -648,6 +650,12 @@ impl TypeChecker {
                         .to_string(),
                 ],
             );
+        }
+        if !self.validate_db_schema {
+            return db_promise(Type::Result {
+                success: Box::new(Type::Named("ExecResult".to_string())),
+                error,
+            });
         }
         if let Some(schema) = self.db_schema.as_ref() {
             let captured = captured.clone();
@@ -802,6 +810,9 @@ impl TypeChecker {
                 }
             };
             parameter_types.push(parameter_type);
+        }
+        if !self.validate_db_schema {
+            return result;
         }
         let Some(schema) = self.db_schema.as_ref() else {
             let detail = self
@@ -1031,6 +1042,9 @@ impl TypeChecker {
                     .unwrap_or(Type::Unknown)
             })
             .collect::<Vec<_>>();
+        if !self.validate_db_schema {
+            return result;
+        }
         let Some(schema) = self.db_schema.clone() else {
             let detail = self
                 .db_schema_error

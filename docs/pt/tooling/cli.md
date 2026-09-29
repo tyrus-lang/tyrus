@@ -43,7 +43,7 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus dev [--debounce <ms>] [--clear]` | Compila de novo e reinicia o projeto depois de cada mudança de fonte usando o mesmo watcher e a mesma substituição graciosa de processo de `tyrus watch --run`. |
 | `tyrus db introspect` | Lê o banco SQLite configurado em modo somente leitura e grava atomicamente `tyrus-db-schema.json`. |
 | `tyrus db check` | Compara o schema SQLite atual com o snapshot sem alterar o banco. |
-| `tyrus db diff` | Exibe tabelas, colunas e constraints adicionadas, removidas ou alteradas sem gravar em nenhum schema. |
+| `tyrus db diff` | Mostra diferenças entre Models, o snapshot do schema e o banco SQLite atual sem gravar em nenhum schema. |
 | `tyrus db explain-sql` | Lê uma instrução SQL do stdin, valida-a com o snapshot local e exibe o SQL normalizado, tipos de parâmetros inferidos e campos de resultado com valores ocultos. |
 | `tyrus db migrate create <name>` | Cria o próximo arquivo numerado de migration SQLite em `db/migrations/`. |
 | `tyrus db migrate generate <name>` | Gera uma migration SQLite numerada a partir das declarações `@model` do projeto. Revise o SQL antes de aplicá-la. |
@@ -71,7 +71,7 @@ Configure um caminho SQLite relativo ao projeto em `tyrus.json`. A configuraçã
 
 Execute `tyrus db introspect` quando o schema do banco mudar para criar ou atualizar o snapshot versionado, incluindo expressões default das colunas SQLite. Builds e o Language Server permanecem offline e não se conectam ao banco. Execute `tyrus db check` na CI ou antes de um build para detectar snapshot ausente ou desatualizado. O comando abre o banco em modo somente leitura e nunca aplica migrations nem grava alterações no schema.
 
-Use `tyrus db diff` para revisar as diferenças entre o banco atual e o snapshot local antes de alterar qualquer um deles. O comando lista mudanças na versão do schema SQLite, adições e remoções de tabelas e colunas, mudanças de tipo, nulabilidade e expressão default e alterações em chaves primárias, constraints unique, foreign keys e índices. Ele é somente leitura; `tyrus db check` continua sendo o comando de CI que falha quando há diferenças.
+Use `tyrus db diff` para revisar diferenças entre os Models do projeto, o snapshot local e o banco atual antes de alterar qualquer um deles. O comando lista mudanças nas tabelas e colunas dos Models, na versão do schema SQLite, no tipo, na nulabilidade e na expressão default, além de alterações em chaves primárias, constraints unique, foreign keys e índices. Ele é somente leitura; `tyrus db check` continua sendo o comando de CI que falha quando há drift no banco.
 
 Redirecione uma instrução para `tyrus db explain-sql` para inspecionar o SQL normalizado, os tipos de parâmetros inferidos e os campos de resultado sem abrir uma conexão com o banco. Para `SELECT`, cada campo de resultado inclui tipo e opcionalidade; mutações mostram `ExecResult`. Literais string e numéricos são ocultados no SQL exibido, e os valores vinculados nunca são exibidos.
 
@@ -79,7 +79,7 @@ Redirecione uma instrução para `tyrus db explain-sql` para inspecionar o SQL n
 
 ## Migrations SQLite
 
-Crie uma migration, edite seu SQL, consulte a lista de pendências e aplique-a explicitamente. Use `tyrus db migrate generate <name>` para criar instruções `CREATE TABLE` a partir dos Models do projeto, incluindo tipos de campo compatíveis com SQLite, chaves primárias e únicas, chaves estrangeiras e valores padrão literais. Tipos sem mapeamento sem perda para SQLite são recusados em vez de perder precisão silenciosamente. A geração cria um arquivo para revisão e nunca altera o banco. Atualize o snapshot do schema depois de aplicar uma migration de schema.
+Crie uma migration, edite seu SQL, consulte a lista de pendências e aplique-a explicitamente. Use `tyrus db migrate generate <name>` para criar instruções iniciais `CREATE TABLE` quando o banco configurado ainda não existir. Para um banco existente, ele pode criar tabelas para Models novos, instruções aditivas seguras `ALTER TABLE ... ADD COLUMN` para campos opcionais ou com valores padrão literais e reconstruir uma tabela quando um Model remove colunas. A reconstrução copia as colunas mantidas e é recusada se índices, chaves estrangeiras, views, triggers ou adições simultâneas impedirem a preservação segura. A geração incremental exige um snapshot atual do schema. Ela recusa divergências no schema e outras alterações em colunas ou constraints existentes; escreva essas migrations manualmente. Tipos sem mapeamento sem perda para SQLite são recusados. A geração cria um arquivo para revisão e nunca altera o banco. Atualize o snapshot do schema depois de aplicar uma migration de schema.
 
 <!-- @include: ../../.fragments/tooling/cli/db-migrate.md -->
 

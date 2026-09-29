@@ -37,12 +37,31 @@ pub(super) fn run(project_root: &Path, args: &[String]) -> Result<(), String> {
 }
 
 fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
-    let _ = resolve_config(project_root)?;
+    let (config, database_path, snapshot_path) = resolve_config(project_root)?;
     validate_name(name).map_err(|_| "migration name must start with a lowercase letter and contain only lowercase letters, digits, or underscores".to_string())?;
     let entry = project_root.join("src/main.tyr");
-    let program = tyrus_core::module_loader::load_program(&entry, None)
+    let program = tyrus_core::module_loader::load_program_for_db_migrations(&entry)
         .map_err(|error| format!("could not load project models: {error}"))?;
-    let sql = generate_model_schema(&program.items)?;
+    let sql = if database_path.exists() {
+        let snapshot = tyrus_core::db::DbSchemaSnapshot::load(&snapshot_path).map_err(|_| {
+            "database schema snapshot is missing or invalid; run `tyrus db introspect` first"
+                .to_string()
+        })?;
+        let actual = super::inspect_sqlite(&database_path, config.path)?;
+        if snapshot.schema_version != actual.schema_version || snapshot.tables != actual.tables {
+            return Err("database schema drift detected; run `tyrus db diff` and `tyrus db introspect` before generating a model migration".to_string());
+        }
+        let has_dependent_objects = has_sqlite_views_or_triggers(&database_path)?;
+        generate_incremental_schema(&program.items, &snapshot.tables, has_dependent_objects)?
+    } else {
+        if snapshot_path.exists() {
+            return Err(
+                "database schema snapshot exists but the configured database file is missing"
+                    .to_string(),
+            );
+        }
+        generate_model_schema(&program.items)?
+    };
     if sql.is_empty() {
         return Err("no `@model` declarations were found in the project".to_string());
     }
@@ -176,6 +195,356 @@ fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, Stri
         .collect::<Vec<_>>()
         .join("\n\n")
         + "\n")
+}
+
+fn generate_incremental_schema(
+    items: &[tyrus_core::ast::Item],
+    existing_tables: &[tyrus_core::db::DbTableSchema],
+    has_dependent_objects: bool,
+) -> Result<String, String> {
+    use tyrus_core::ast::{ExprKind, Item, Type};
+    let tables = existing_tables
+        .iter()
+        .map(|table| (table.name.as_str(), table))
+        .collect::<BTreeMap<_, _>>();
+    let mut changes = Vec::new();
+    let mut seen = BTreeSet::new();
+    for item in items {
+        let Item::InterfaceDecl {
+            name,
+            fields,
+            db_model: Some(model),
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if !seen.insert(model.table.as_str()) {
+            return Err(format!("multiple models map to table `{}`", model.table));
+        }
+        let Some(existing) = tables.get(model.table.as_str()) else {
+            changes.push(generate_model_schema(std::slice::from_ref(item))?);
+            continue;
+        };
+        let expected_primary = model
+            .fields
+            .iter()
+            .filter(|field| field.id)
+            .map(|field| field.column.clone())
+            .collect::<Vec<_>>();
+        let actual_primary = existing.primary_key.clone();
+        if expected_primary != actual_primary {
+            return Err(format!(
+                "model `{name}` changes the primary key of table `{}`; create a manual migration",
+                model.table
+            ));
+        }
+        let mut expected_unique = model
+            .fields
+            .iter()
+            .filter(|field| field.unique)
+            .map(|field| vec![field.column.clone()])
+            .collect::<Vec<_>>();
+        expected_unique.sort();
+        let mut actual_unique = existing.unique.clone();
+        actual_unique.sort();
+        if expected_unique != actual_unique {
+            return Err(format!("model `{name}` changes unique constraints of table `{}`; create a manual migration", model.table));
+        }
+        let expected_foreign = model
+            .fields
+            .iter()
+            .filter_map(|field| {
+                field
+                    .foreign_key
+                    .as_ref()
+                    .map(|(table, column)| (field.column.clone(), table.clone(), column.clone()))
+            })
+            .collect::<BTreeSet<_>>();
+        let actual_foreign = existing
+            .foreign_keys
+            .iter()
+            .flat_map(|foreign_key| {
+                foreign_key
+                    .columns
+                    .iter()
+                    .zip(&foreign_key.referenced_columns)
+                    .map(move |(column, target)| {
+                        (
+                            column.clone(),
+                            foreign_key.referenced_table.clone(),
+                            target.clone(),
+                        )
+                    })
+            })
+            .collect::<BTreeSet<_>>();
+        if expected_foreign != actual_foreign {
+            return Err(format!(
+                "model `{name}` changes foreign keys of table `{}`; create a manual migration",
+                model.table
+            ));
+        }
+        let existing_columns = existing
+            .columns
+            .iter()
+            .map(|column| (column.name.as_str(), column))
+            .collect::<BTreeMap<_, _>>();
+        let model_columns = model
+            .fields
+            .iter()
+            .map(|field| field.column.as_str())
+            .collect::<BTreeSet<_>>();
+        let removed_columns = existing
+            .columns
+            .iter()
+            .filter(|column| !model_columns.contains(column.name.as_str()))
+            .map(|column| column.name.as_str())
+            .collect::<Vec<_>>();
+        if !removed_columns.is_empty() {
+            if model
+                .fields
+                .iter()
+                .any(|field| !existing_columns.contains_key(field.column.as_str()))
+            {
+                return Err(format!("model `{name}` removes and adds columns in table `{}` in the same migration; split this into separate reviewed migrations", model.table));
+            }
+            for metadata in &model.fields {
+                let field = fields
+                    .iter()
+                    .find(|field| field.name == metadata.field)
+                    .ok_or_else(|| format!("model `{name}` field metadata is inconsistent"))?;
+                let nullable = matches!(field.ty, Type::Optional(_));
+                let base_type = match &field.ty {
+                    Type::Optional(inner) => inner.as_ref(),
+                    ty => ty,
+                };
+                let sql_type = sqlite_type(base_type).ok_or_else(|| {
+                    format!(
+                        "model `{name}` field `{}` uses a type that cannot be represented in SQLite",
+                        field.name
+                    )
+                })?;
+                let expected_type = match sql_type {
+                    "INTEGER" => "i64",
+                    "REAL" => "f64",
+                    "NUMERIC" | "TEXT" => "string",
+                    _ => unreachable!("SQLite type has a logical mapping"),
+                };
+                let expected_default = metadata
+                    .default_value
+                    .as_ref()
+                    .map(|value| sqlite_default(value.kind()));
+                let column = existing_columns[metadata.column.as_str()];
+                if column.logical_type != expected_type
+                    || column.nullable != nullable
+                    || column.default != expected_default
+                {
+                    return Err(format!("model `{name}` also changes existing column `{}.{}`; split destructive changes into separate reviewed migrations", model.table, metadata.column));
+                }
+            }
+            if has_dependent_objects {
+                return Err(format!("model `{name}` removes columns from table `{}` while the database contains views or triggers; create a manual migration", model.table));
+            }
+            if existing_tables.iter().any(|table| {
+                !table.foreign_keys.is_empty()
+                    || table
+                        .foreign_keys
+                        .iter()
+                        .any(|foreign_key| foreign_key.referenced_table == model.table)
+            }) {
+                return Err(format!("model `{name}` removes columns from table `{}` while foreign keys exist; create a manual migration", model.table));
+            }
+            if !existing.indexes.is_empty() {
+                return Err(format!("model `{name}` removes columns from indexed table `{}`; create a manual migration to preserve index definitions", model.table));
+            }
+            let retained = model_columns
+                .iter()
+                .filter(|column| existing_columns.contains_key(**column))
+                .copied()
+                .collect::<Vec<_>>();
+            if retained.is_empty() {
+                return Err(format!("model `{name}` removes every existing column from table `{}`; row preservation cannot be guaranteed", model.table));
+            }
+            let generated = generate_model_schema(std::slice::from_ref(item))?;
+            let old_table = format!("CREATE TABLE {}", quote_identifier(&model.table));
+            let temporary_name = format!("__tyrus_migrate_{}", model.table);
+            let new_table = format!("CREATE TABLE {}", quote_identifier(&temporary_name));
+            let create_table = generated
+                .strip_prefix(&old_table)
+                .ok_or_else(|| format!("could not generate rebuilt table for model `{name}`"))?;
+            changes.push(format!("{new_table}{create_table}"));
+            let retained_columns = retained
+                .iter()
+                .map(|column| quote_identifier(column))
+                .collect::<Vec<_>>()
+                .join(", ");
+            changes.push(format!(
+                "INSERT INTO {} ({retained_columns}) SELECT {retained_columns} FROM {};",
+                quote_identifier(&temporary_name),
+                quote_identifier(&model.table)
+            ));
+            changes.push(format!("DROP TABLE {};", quote_identifier(&model.table)));
+            changes.push(format!(
+                "ALTER TABLE {} RENAME TO {};",
+                quote_identifier(&temporary_name),
+                quote_identifier(&model.table)
+            ));
+            continue;
+        }
+        for metadata in &model.fields {
+            let field = fields
+                .iter()
+                .find(|field| field.name == metadata.field)
+                .ok_or_else(|| format!("model `{name}` field metadata is inconsistent"))?;
+            let nullable = matches!(field.ty, Type::Optional(_));
+            let base_type = match &field.ty {
+                Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            let sql_type = sqlite_type(base_type).ok_or_else(|| {
+                format!(
+                    "model `{name}` field `{}` uses a type that cannot be represented in SQLite",
+                    field.name
+                )
+            })?;
+            if let Some(column) = existing_columns.get(metadata.column.as_str()) {
+                let expected_type = match sql_type {
+                    "INTEGER" => "i64",
+                    "REAL" => "f64",
+                    "NUMERIC" | "TEXT" => "string",
+                    _ => unreachable!("SQLite type has a logical mapping"),
+                };
+                let expected_default = metadata.default_value.as_ref().map(|value| {
+                    let (ExprKind::StrLit(_)
+                    | ExprKind::IntLit(_)
+                    | ExprKind::UIntLit(_)
+                    | ExprKind::FloatLit(_)
+                    | ExprKind::DecimalLit(_)
+                    | ExprKind::BoolLit(_)) = value.kind()
+                    else {
+                        unreachable!("model defaults are validated as literals")
+                    };
+                    sqlite_default(value.kind())
+                });
+                if column.logical_type != expected_type
+                    || column.nullable != nullable
+                    || column.default.as_deref() != expected_default.as_deref()
+                {
+                    return Err(format!(
+                        "model `{name}` changes existing column `{}.{}`; create a manual migration",
+                        model.table, metadata.column
+                    ));
+                }
+                continue;
+            }
+            if !nullable && metadata.default_value.is_none() {
+                return Err(format!("model `{name}` adds required column `{}.{}` without a default; existing rows would be invalid", model.table, metadata.column));
+            }
+            if metadata.id || metadata.unique || metadata.foreign_key.is_some() {
+                return Err(format!(
+                    "model `{name}` adds constrained column `{}.{}`; create a manual migration",
+                    model.table, metadata.column
+                ));
+            }
+            let mut definition = format!("{} {sql_type}", quote_identifier(&metadata.column));
+            if let Some(value) = &metadata.default_value {
+                definition.push_str(" DEFAULT ");
+                definition.push_str(&sqlite_default(value.kind()));
+            }
+            if !nullable {
+                definition.push_str(" NOT NULL");
+            }
+            changes.push(format!(
+                "ALTER TABLE {} ADD COLUMN {definition};",
+                quote_identifier(&model.table)
+            ));
+        }
+    }
+    if changes.is_empty() {
+        return Err("models match the database schema; no migration is needed".to_string());
+    }
+    Ok(changes.join("\n\n") + "\n")
+}
+
+fn has_sqlite_views_or_triggers(database_path: &Path) -> Result<bool, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "could not inspect SQLite dependencies".to_string())?;
+    runtime.block_on(async {
+        let options = SqliteConnectOptions::new()
+            .filename(database_path)
+            .read_only(true);
+        let mut connection = SqliteConnection::connect_with(&options)
+            .await
+            .map_err(|_| "could not inspect SQLite dependencies".to_string())?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type IN ('view', 'trigger')",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .map_err(|_| "could not inspect SQLite dependencies".to_string())?;
+        connection
+            .close()
+            .await
+            .map_err(|_| "could not close SQLite dependency inspection".to_string())?;
+        Ok(count != 0)
+    })
+}
+
+pub(super) fn diff_models(
+    project_root: &Path,
+    snapshot: &tyrus_core::db::DbSchemaSnapshot,
+) -> Result<(), String> {
+    let entry = project_root.join("src/main.tyr");
+    if !entry.is_file() {
+        println!("Model schema comparison skipped: `src/main.tyr` was not found.");
+        return Ok(());
+    }
+    let program = tyrus_core::module_loader::load_program_for_db_migrations(&entry)
+        .map_err(|error| format!("could not load project models: {error}"))?;
+    let model_sql = match generate_model_schema(&program.items) {
+        Ok(sql) if !sql.trim().is_empty() => sql,
+        Ok(_) => {
+            println!("No `@model` declarations were found in the project.");
+            return Ok(());
+        }
+        Err(error) => return Err(error),
+    };
+    let model_snapshot = inspect_model_sql(&model_sql)?;
+    let mut snapshot_at_model_version = snapshot.clone();
+    snapshot_at_model_version.schema_version = model_snapshot.schema_version;
+    let changes = super::schema_diff(&snapshot_at_model_version, &model_snapshot);
+    if changes.is_empty() {
+        println!("Model schema matches the database schema snapshot.");
+    } else {
+        println!("Differences between Models and the database schema snapshot:");
+        for change in changes {
+            println!("{change}");
+        }
+        println!("Review the Model or create a migration for the intended schema change.");
+    }
+    Ok(())
+}
+
+fn inspect_model_sql(sql: &str) -> Result<tyrus_core::db::DbSchemaSnapshot, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "could not initialize model schema comparison".to_string())?;
+    runtime.block_on(async {
+        let options = SqliteConnectOptions::new()
+            .in_memory(true)
+            .create_if_missing(true);
+        let mut connection = SqliteConnection::connect_with(&options)
+            .await
+            .map_err(|_| "could not initialize an in-memory SQLite schema".to_string())?;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_string()))
+            .execute(&mut connection)
+            .await
+            .map_err(|_| "could not build the schema declared by project Models".to_string())?;
+        super::inspect_connection(&mut connection, "model-schema.sqlite".to_string()).await
+    })
 }
 
 fn sqlite_type(ty: &tyrus_core::ast::Type) -> Option<&'static str> {

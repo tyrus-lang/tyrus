@@ -376,7 +376,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         .map(|(token, range)| SpannedToken { token, range })
         .collect::<Vec<_>>();
 
-    analyze_parsed_program(source, tokens, program, context, diagnostics)
+    analyze_parsed_program(source, tokens, program, context, diagnostics, true)
 }
 
 /// Lexes and parses `source` the way `analyze_with_context` does, for a caller
@@ -419,7 +419,33 @@ pub fn analyze_parsed(
     program: Program,
     context: AnalyzeContext,
 ) -> DocumentAnalysis {
-    analyze_parsed_program(source, tokens, program, context, Vec::new())
+    analyze_parsed_with_db_model_schema_validation(source, tokens, program, context, true)
+}
+
+pub fn analyze_parsed_for_db_migrations(
+    source: &str,
+    tokens: Vec<SpannedToken>,
+    program: Program,
+    context: AnalyzeContext,
+) -> DocumentAnalysis {
+    analyze_parsed_with_db_model_schema_validation(source, tokens, program, context, false)
+}
+
+fn analyze_parsed_with_db_model_schema_validation(
+    source: &str,
+    tokens: Vec<SpannedToken>,
+    program: Program,
+    context: AnalyzeContext,
+    validate_db_models: bool,
+) -> DocumentAnalysis {
+    analyze_parsed_program(
+        source,
+        tokens,
+        program,
+        context,
+        Vec::new(),
+        validate_db_models,
+    )
 }
 
 #[allow(clippy::too_many_lines)]
@@ -429,6 +455,7 @@ fn analyze_parsed_program(
     mut program: Program,
     context: AnalyzeContext,
     mut diagnostics: Vec<AnalysisDiagnostic>,
+    validate_db_models: bool,
 ) -> DocumentAnalysis {
     let empty_types = HashMap::default();
     let empty_interfaces = HashMap::default();
@@ -589,6 +616,7 @@ fn analyze_parsed_program(
     let mut checker = TypeChecker::new();
     checker.set_source_text(source);
     checker.set_db_schema(context.db_schema.cloned(), context.db_schema_error);
+    checker.set_db_schema_validation(validate_db_models);
     if let Some(schema) = context.env_schema {
         checker.set_env_schema(schema.object_type());
     }
