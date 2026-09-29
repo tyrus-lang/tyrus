@@ -389,7 +389,7 @@ const main = (): void => {};
 }
 
 #[test]
-fn migrate_generate_refuses_column_rebuild_when_an_index_must_be_preserved() {
+fn migrate_generate_rebuilds_a_table_and_preserves_custom_indexes() {
     let project = TestProject::new();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -416,8 +416,71 @@ const main = (): void => {};
     .unwrap();
 
     let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration = fs::read_to_string(
+        project
+            .path()
+            .join("db/migrations/0001_remove_obsolete.sql"),
+    )
+    .unwrap();
+    assert!(migration.contains("CREATE INDEX users_name_idx ON users(name)"));
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let index_exists: i64 = runtime.block_on(async {
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(&project.database()),
+        )
+        .await
+        .unwrap();
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'index' AND name = 'users_name_idx'",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .unwrap()
+    });
+    assert_eq!(index_exists, 1);
+}
+
+#[test]
+fn migrate_generate_refuses_to_remove_a_column_used_by_a_custom_index() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, obsolete TEXT); CREATE INDEX users_obsolete_idx ON users(obsolete);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    name: string;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
     assert!(!generated.status.success());
-    assert!(String::from_utf8_lossy(&generated.stderr).contains("indexed table"));
+    assert!(String::from_utf8_lossy(&generated.stderr)
+        .contains("removes columns referenced by custom indexes"));
     assert!(!project
         .path()
         .join("db/migrations/0001_remove_obsolete.sql")

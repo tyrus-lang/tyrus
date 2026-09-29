@@ -51,8 +51,14 @@ fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
         if snapshot.schema_version != actual.schema_version || snapshot.tables != actual.tables {
             return Err("database schema drift detected; run `tyrus db diff` and `tyrus db introspect` before generating a model migration".to_string());
         }
-        let has_dependent_objects = has_sqlite_views_or_triggers(&database_path)?;
-        generate_incremental_schema(&program.items, &snapshot.tables, has_dependent_objects)?
+        let (has_dependent_objects, index_sql_by_table) =
+            inspect_sqlite_rebuild_metadata(&database_path)?;
+        generate_incremental_schema(
+            &program.items,
+            &snapshot.tables,
+            has_dependent_objects,
+            &index_sql_by_table,
+        )?
     } else {
         if snapshot_path.exists() {
             return Err(
@@ -201,6 +207,7 @@ fn generate_incremental_schema(
     items: &[tyrus_core::ast::Item],
     existing_tables: &[tyrus_core::db::DbTableSchema],
     has_dependent_objects: bool,
+    index_sql_by_table: &BTreeMap<String, Vec<String>>,
 ) -> Result<String, String> {
     use tyrus_core::ast::{ExprKind, Item, Type};
     let tables = existing_tables
@@ -344,13 +351,33 @@ fn generate_incremental_schema(
             {
                 return Err(format!("model `{name}` changes columns or key constraints in table `{}` while foreign keys exist; create a manual migration", model.table));
             }
-            if existing.indexes.iter().any(|index| {
-                !(index.name.starts_with("sqlite_autoindex_")
-                    && index.unique
-                    && !index.partial
-                    && !index.expression)
+            let custom_indexes = existing
+                .indexes
+                .iter()
+                .filter(|index| {
+                    !(index.name.starts_with("sqlite_autoindex_")
+                        && index.unique
+                        && !index.partial
+                        && !index.expression)
+                })
+                .collect::<Vec<_>>();
+            if custom_indexes.iter().any(|index| {
+                !removed_columns.is_empty()
+                    && (index.partial
+                        || index.expression
+                        || index
+                            .columns
+                            .iter()
+                            .any(|column| removed_columns.contains(&column.as_str())))
             }) {
-                return Err(format!("model `{name}` changes columns or key constraints in indexed table `{}`; create a manual migration to preserve custom index definitions", model.table));
+                return Err(format!("model `{name}` removes columns referenced by custom indexes on table `{}`; create a manual migration", model.table));
+            }
+            let index_sql = index_sql_by_table
+                .get(&model.table)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            if custom_indexes.len() != index_sql.len() {
+                return Err(format!("model `{name}` cannot safely recover all custom index definitions for table `{}`; create a manual migration", model.table));
             }
             let retained = model_columns
                 .iter()
@@ -384,6 +411,10 @@ fn generate_incremental_schema(
                 quote_identifier(&temporary_name),
                 quote_identifier(&model.table)
             ));
+            changes.extend(index_sql.iter().map(|sql| {
+                let sql = sql.trim_end().trim_end_matches(';').trim_end();
+                format!("{sql};")
+            }));
             continue;
         }
         for metadata in &model.fields {
@@ -461,7 +492,9 @@ fn generate_incremental_schema(
     Ok(changes.join("\n\n") + "\n")
 }
 
-fn has_sqlite_views_or_triggers(database_path: &Path) -> Result<bool, String> {
+fn inspect_sqlite_rebuild_metadata(
+    database_path: &Path,
+) -> Result<(bool, BTreeMap<String, Vec<String>>), String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -479,11 +512,27 @@ fn has_sqlite_views_or_triggers(database_path: &Path) -> Result<bool, String> {
         .fetch_one(&mut connection)
         .await
         .map_err(|_| "could not inspect SQLite dependencies".to_string())?;
+        let mut index_sql_by_table = BTreeMap::<String, Vec<String>>::new();
+        let indexes = sqlx::query(
+            "SELECT tbl_name, sql FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL ORDER BY tbl_name, name",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|_| "could not inspect SQLite index definitions".to_string())?;
+        for index in indexes {
+            let table: String = index
+                .try_get("tbl_name")
+                .map_err(|_| "could not read SQLite index table".to_string())?;
+            let sql: String = index
+                .try_get("sql")
+                .map_err(|_| "could not read SQLite index definition".to_string())?;
+            index_sql_by_table.entry(table).or_default().push(sql);
+        }
         connection
             .close()
             .await
             .map_err(|_| "could not close SQLite dependency inspection".to_string())?;
-        Ok(count != 0)
+        Ok((count != 0, index_sql_by_table))
     })
 }
 
