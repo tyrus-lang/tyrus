@@ -214,16 +214,27 @@ impl DbSchemaSnapshot {
                         .to_string(),
                 );
             }
-            for key in std::iter::once(&table.primary_key).chain(table.unique.iter()) {
+            if table
+                .primary_key
+                .iter()
+                .any(|column| !columns.contains_key(column.as_str()))
+            {
+                return Err(format!(
+                    "database schema snapshot primary key on table `{}` references an unknown column",
+                    table.name
+                ));
+            }
+            for key in &table.unique {
                 if key.is_empty()
                     || key
                         .iter()
                         .any(|column| !columns.contains_key(column.as_str()))
                 {
-                    return Err(
-                        "database schema snapshot constraint references an unknown column"
-                            .to_string(),
-                    );
+                    return Err(format!(
+                        "database schema snapshot unique constraint on table `{}` references an unknown column in `{}`",
+                        table.name,
+                        key.join(", ")
+                    ));
                 }
             }
             for foreign_key in &table.foreign_keys {

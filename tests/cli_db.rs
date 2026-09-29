@@ -522,13 +522,31 @@ const main = (): void => {};
         .unwrap();
     runtime.block_on(create_database(
         &project.database(),
-        "CREATE TABLE teams (region TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY (region, code));",
+        "CREATE TABLE teams (region TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY (region, code)); CREATE TABLE roster (region TEXT NOT NULL, team_code TEXT NOT NULL, FOREIGN KEY (region, team_code) REFERENCES teams (region, code));",
     ));
     let introspected = project.command(&["db", "introspect"]);
     assert!(
         introspected.status.success(),
         "{}",
         String::from_utf8_lossy(&introspected.stderr)
+    );
+    let snapshot: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.path().join("tyrus-db-schema.json")).unwrap())
+            .unwrap();
+    let roster = snapshot["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|table| table["name"] == "roster")
+        .unwrap();
+    assert_eq!(roster["primaryKey"], serde_json::json!([]));
+    assert_eq!(
+        roster["foreignKeys"][0]["columns"],
+        serde_json::json!(["region", "team_code"])
+    );
+    assert_eq!(
+        roster["foreignKeys"][0]["referencedColumns"],
+        serde_json::json!(["region", "code"])
     );
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
