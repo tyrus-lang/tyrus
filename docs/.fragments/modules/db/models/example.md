@@ -1,5 +1,6 @@
 ```tyrus
 @model("users")
+@timestamps
 export interface User {
     @id
     id: i64;
@@ -10,6 +11,9 @@ export interface User {
 
     @default("Anonymous")
     displayName: string;
+
+    createdAt: string;
+    updatedAt: string;
 
     @column("team_id")
     @foreignKey("teams", "id")

@@ -1,4 +1,5 @@
-use crate::ast::{DbModelMetadata, Expr, ExprKind};
+use crate::ast::{DbModelMetadata, DbModelRelationKind, Expr, ExprKind};
+use crate::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct OrmSelect {
@@ -8,6 +9,409 @@ pub struct OrmSelect {
 
 pub const MAX_BATCH_ROWS: usize = 500;
 pub const SQLITE_SAFE_PARAMETER_LIMIT: usize = 999;
+
+pub const JSON_RELATION_ALIAS_PREFIX: &str = "__tyrus_json__";
+
+pub fn find_many_with_relations_query(
+    model_name: &str,
+    models: &HashMap<String, DbModelMetadata>,
+    filter: &Expr,
+    includes: &[String],
+    paginate: bool,
+    cursor: bool,
+) -> Result<OrmSelect, String> {
+    let model = models
+        .get(model_name)
+        .ok_or_else(|| format!("unknown database Model `{model_name}`"))?;
+    if includes.is_empty() {
+        let mut query = find_many_query(model, filter)?;
+        if cursor {
+            let primary = model
+                .fields
+                .iter()
+                .find(|field| field.id)
+                .ok_or_else(|| "cursor pagination requires a model `@id` field".to_string())?;
+            append_cursor_filter(&mut query.sql, &primary.column);
+        }
+        if paginate || cursor {
+            append_model_ordering(&mut query.sql, model)?;
+        }
+        return Ok(query);
+    }
+
+    let mut selected = model
+        .fields
+        .iter()
+        .map(|field| {
+            format!(
+                "{} AS {}",
+                qualified_column("__tyrus_root", &field.column),
+                quote_identifier(&field.field)
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut joins = Vec::new();
+    let mut parameters = Vec::new();
+    let mut predicates = Vec::new();
+    append_filter_qualified(
+        model,
+        filter,
+        "__tyrus_root",
+        &mut predicates,
+        &mut parameters,
+    )?;
+    let mut seen = std::collections::HashSet::new();
+
+    for (index, field_name) in includes.iter().enumerate() {
+        if !seen.insert(field_name.as_str()) {
+            return Err(format!(
+                "relation `{field_name}` is included more than once"
+            ));
+        }
+        let relation = model
+            .relations
+            .iter()
+            .find(|relation| relation.field == *field_name)
+            .ok_or_else(|| {
+                format!("unknown relationship field `{field_name}` on Model `{model_name}`")
+            })?;
+        let related = models
+            .get(&relation.target_model)
+            .ok_or_else(|| format!("relationship `{field_name}` targets an unavailable Model"))?;
+        let alias = format!("__tyrus_relation_{index}");
+        if relation.kind == DbModelRelationKind::ManyToMany {
+            let source_key = model.fields.iter().find(|field| field.id).ok_or_else(|| {
+                format!("source Model `{model_name}` requires an `@id` field for pivot relations")
+            })?;
+            let target_key = related
+                .fields
+                .iter()
+                .find(|field| field.id)
+                .ok_or_else(|| {
+                    format!(
+                        "related Model `{}` requires an `@id` field",
+                        relation.target_model
+                    )
+                })?;
+            let pivot_table = relation
+                .pivot_table
+                .as_deref()
+                .ok_or_else(|| format!("relationship `{field_name}` has no pivot table"))?;
+            let pivot_source_column = relation
+                .pivot_source_column
+                .as_deref()
+                .ok_or_else(|| format!("relationship `{field_name}` has no source pivot key"))?;
+            let pivot_target_column = relation
+                .pivot_target_column
+                .as_deref()
+                .ok_or_else(|| format!("relationship `{field_name}` has no target pivot key"))?;
+            let pivot_alias = format!("__tyrus_pivot_{index}");
+            selected.push(format!(
+                "(SELECT json_group_array(json(__tyrus_json)) FROM (SELECT {} AS __tyrus_json FROM {} AS {} INNER JOIN {} AS {} ON {} = {} WHERE {} = {})) AS {}",
+                json_object_sql(related, &alias),
+                quote_identifier(&related.table),
+                quote_identifier(&alias),
+                quote_identifier(pivot_table),
+                quote_identifier(&pivot_alias),
+                qualified_column(&alias, &target_key.column),
+                qualified_column(&pivot_alias, pivot_target_column),
+                qualified_column(&pivot_alias, pivot_source_column),
+                qualified_column("__tyrus_root", &source_key.column),
+                quote_identifier(&format!("{JSON_RELATION_ALIAS_PREFIX}{field_name}")),
+            ));
+            continue;
+        }
+        let (root_column, related_column) = relation_columns(model, related, relation)?;
+        let object = json_object_sql(related, &alias);
+        match relation.kind {
+            DbModelRelationKind::BelongsTo | DbModelRelationKind::HasOne => {
+                let related_id = related
+                    .fields
+                    .iter()
+                    .find(|field| field.id)
+                    .ok_or_else(|| {
+                        format!(
+                            "related Model `{}` requires an `@id` field",
+                            relation.target_model
+                        )
+                    })?;
+                let join = if relation.kind == DbModelRelationKind::BelongsTo {
+                    format!(
+                        "LEFT JOIN {} AS {} ON {} = {}",
+                        quote_identifier(&related.table),
+                        quote_identifier(&alias),
+                        qualified_column("__tyrus_root", root_column),
+                        qualified_column(&alias, related_column)
+                    )
+                } else {
+                    format!(
+                        "LEFT JOIN {} AS {} ON {} = {}",
+                        quote_identifier(&related.table),
+                        quote_identifier(&alias),
+                        qualified_column("__tyrus_root", root_column),
+                        qualified_column(&alias, related_column)
+                    )
+                };
+                joins.push(join);
+                selected.push(format!(
+                    "CASE WHEN {} IS NULL THEN NULL ELSE {object} END AS {}",
+                    qualified_column(&alias, &related_id.column),
+                    quote_identifier(&format!("{JSON_RELATION_ALIAS_PREFIX}{field_name}"))
+                ));
+            }
+            DbModelRelationKind::HasMany => {
+                selected.push(format!(
+                    "(SELECT json_group_array(json(__tyrus_json)) FROM (SELECT {object} AS __tyrus_json FROM {} AS {} WHERE {} = {})) AS {}",
+                    quote_identifier(&related.table),
+                    quote_identifier(&alias),
+                    qualified_column(&alias, related_column),
+                    qualified_column("__tyrus_root", root_column),
+                    quote_identifier(&format!("{JSON_RELATION_ALIAS_PREFIX}{field_name}"))
+                ));
+            }
+            DbModelRelationKind::ManyToMany => unreachable!("handled before direct relations"),
+        }
+    }
+    let mut sql = format!(
+        "SELECT {} FROM {} AS {}",
+        selected.join(", "),
+        quote_identifier(&model.table),
+        quote_identifier("__tyrus_root")
+    );
+    if !joins.is_empty() {
+        sql.push(' ');
+        sql.push_str(&joins.join(" "));
+    }
+    if !predicates.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&predicates.join(" AND "));
+    }
+    if cursor {
+        let primary = model
+            .fields
+            .iter()
+            .find(|field| field.id)
+            .ok_or_else(|| "cursor pagination requires a model `@id` field".to_string())?;
+        append_cursor_filter(&mut sql, &primary.column);
+    }
+    if paginate || cursor {
+        append_model_ordering(&mut sql, model)?;
+    }
+    if parameters.len() > SQLITE_SAFE_PARAMETER_LIMIT {
+        return Err(format!("relationship query exceeds SQLite's safe limit of {SQLITE_SAFE_PARAMETER_LIMIT} parameters"));
+    }
+    Ok(OrmSelect { sql, parameters })
+}
+
+fn relation_columns<'a>(
+    model: &'a DbModelMetadata,
+    related: &'a DbModelMetadata,
+    relation: &'a crate::ast::DbModelRelationMetadata,
+) -> Result<(&'a str, &'a str), String> {
+    match relation.kind {
+        DbModelRelationKind::BelongsTo => {
+            let local = model
+                .fields
+                .iter()
+                .find(|field| field.field == relation.foreign_key_field)
+                .ok_or_else(|| {
+                    format!("relationship `{}` has no local foreign key", relation.field)
+                })?;
+            let (_, referenced_column) = local
+                .foreign_key
+                .as_ref()
+                .ok_or_else(|| format!("relationship `{}` has no `@foreignKey`", relation.field))?;
+            let target = related
+                .fields
+                .iter()
+                .find(|field| field.column.eq_ignore_ascii_case(referenced_column))
+                .ok_or_else(|| {
+                    format!(
+                        "relationship `{}` references an unknown target column",
+                        relation.field
+                    )
+                })?;
+            Ok((&local.column, &target.column))
+        }
+        DbModelRelationKind::HasOne | DbModelRelationKind::HasMany => {
+            let remote = related
+                .fields
+                .iter()
+                .find(|field| field.field == relation.foreign_key_field)
+                .ok_or_else(|| {
+                    format!(
+                        "relationship `{}` has no related foreign key",
+                        relation.field
+                    )
+                })?;
+            let (_, referenced_column) = remote.foreign_key.as_ref().ok_or_else(|| {
+                format!(
+                    "relationship `{}` has no related `@foreignKey`",
+                    relation.field
+                )
+            })?;
+            let local = model
+                .fields
+                .iter()
+                .find(|field| field.column.eq_ignore_ascii_case(referenced_column))
+                .ok_or_else(|| {
+                    format!(
+                        "relationship `{}` references an unknown local column",
+                        relation.field
+                    )
+                })?;
+            Ok((&local.column, &remote.column))
+        }
+        DbModelRelationKind::ManyToMany => {
+            Err("many-to-many relationships use pivot columns".to_string())
+        }
+    }
+}
+
+fn json_object_sql(model: &DbModelMetadata, alias: &str) -> String {
+    format!(
+        "json_object({})",
+        model
+            .fields
+            .iter()
+            .flat_map(|field| [
+                format!("'{}'", field.field.replace('\'', "''")),
+                qualified_column(alias, &field.column),
+            ])
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+fn append_model_ordering(sql: &mut String, model: &DbModelMetadata) -> Result<(), String> {
+    let primary =
+        model.fields.iter().find(|field| field.id).ok_or_else(|| {
+            "paginated Models require an `@id` field for stable ordering".to_string()
+        })?;
+    sql.push_str(&format!(
+        " ORDER BY {} ASC",
+        qualified_column("__tyrus_root", &primary.column)
+    ));
+    Ok(())
+}
+
+fn append_cursor_filter(sql: &mut String, id_column: &str) {
+    let predicate = format!(
+        "(? = 0 OR {} > ?)",
+        qualified_column("__tyrus_root", id_column)
+    );
+    sql.push_str(if sql.contains(" WHERE ") {
+        " AND "
+    } else {
+        " WHERE "
+    });
+    sql.push_str(&predicate);
+}
+
+fn qualified_column(alias: &str, column: &str) -> String {
+    format!("{}.{}", quote_identifier(alias), quote_identifier(column))
+}
+
+fn append_filter_qualified(
+    model: &DbModelMetadata,
+    expression: &Expr,
+    alias: &str,
+    output: &mut Vec<String>,
+    parameters: &mut Vec<Expr>,
+) -> Result<(), String> {
+    let ExprKind::ObjectLit(fields) = expression.kind() else {
+        return Err("database filters must be object literals".to_string());
+    };
+    for (name, value) in fields {
+        if name == "or" {
+            let ExprKind::ArrayLit(alternatives) = value.kind() else {
+                return Err("the `or` filter must be an array of filter objects".to_string());
+            };
+            if alternatives.is_empty() {
+                return Err("the `or` filter must contain at least one alternative".to_string());
+            }
+            let mut groups = Vec::new();
+            for alternative in alternatives {
+                let mut predicates = Vec::new();
+                append_filter_qualified(model, alternative, alias, &mut predicates, parameters)?;
+                if predicates.is_empty() {
+                    return Err("each `or` alternative must contain a filter".to_string());
+                }
+                groups.push(format!("({})", predicates.join(" AND ")));
+            }
+            output.push(format!("({})", groups.join(" OR ")));
+            continue;
+        }
+        let metadata = model
+            .fields
+            .iter()
+            .find(|field| field.field == *name)
+            .ok_or_else(|| format!("unknown model filter field `{name}`"))?;
+        append_qualified_field_filter(
+            &qualified_column(alias, &metadata.column),
+            value,
+            output,
+            parameters,
+        )?;
+    }
+    Ok(())
+}
+
+fn append_qualified_field_filter(
+    column: &str,
+    value: &Expr,
+    output: &mut Vec<String>,
+    parameters: &mut Vec<Expr>,
+) -> Result<(), String> {
+    if let ExprKind::ObjectLit(operators) = value.kind() {
+        if operators.is_empty() {
+            return Err("comparison filters must contain at least one operator".to_string());
+        }
+        for (operator, operand) in operators {
+            match operator.as_str() {
+                "eq" | "ne" | "gt" | "gte" | "lt" | "lte" => {
+                    let op = match operator.as_str() {
+                        "eq" => "=",
+                        "ne" => "<>",
+                        "gt" => ">",
+                        "gte" => ">=",
+                        "lt" => "<",
+                        "lte" => "<=",
+                        _ => unreachable!(),
+                    };
+                    output.push(format!("{column} {op} ?"));
+                    parameters.push(operand.clone());
+                }
+                "in" => {
+                    let ExprKind::ArrayLit(values) = operand.kind() else {
+                        return Err(
+                            "the `in` filter operator requires an array literal".to_string()
+                        );
+                    };
+                    if values.is_empty() {
+                        return Err(
+                            "the `in` filter operator requires at least one value".to_string()
+                        );
+                    }
+                    output.push(format!(
+                        "{column} IN ({})",
+                        vec!["?"; values.len()].join(", ")
+                    ));
+                    parameters.extend(values.iter().cloned());
+                }
+                "like" => {
+                    output.push(format!("{column} LIKE ?"));
+                    parameters.push(operand.clone());
+                }
+                _ => return Err(format!("unsupported filter operator `{operator}`")),
+            }
+        }
+    } else {
+        output.push(format!("{column} = ?"));
+        parameters.push(value.clone());
+    }
+    Ok(())
+}
 
 pub fn mutation_query(
     operation: &str,

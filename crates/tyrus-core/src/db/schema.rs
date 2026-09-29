@@ -40,6 +40,15 @@ pub struct DbTableSchema {
     #[serde(rename = "foreignKeys")]
     pub foreign_keys: Vec<DbForeignKeySchema>,
     pub indexes: Vec<DbIndexSchema>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<DbTriggerSchema>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DbTriggerSchema {
+    pub name: String,
+    pub sql: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -269,6 +278,21 @@ impl DbSchemaSnapshot {
                     );
                 }
             }
+            let mut trigger_names = Vec::new();
+            for trigger in &table.triggers {
+                if trigger.name.is_empty()
+                    || trigger.sql.trim().is_empty()
+                    || trigger_names
+                        .iter()
+                        .any(|name: &&str| name.eq_ignore_ascii_case(&trigger.name))
+                {
+                    return Err(
+                        "database schema snapshot contains an empty or duplicate trigger"
+                            .to_string(),
+                    );
+                }
+                trigger_names.push(trigger.name.as_str());
+            }
         }
         let table_columns = self
             .tables
@@ -401,6 +425,7 @@ mod tests {
             unique: vec![],
             foreign_keys: vec![],
             indexes: vec![],
+            triggers: vec![],
         }
     }
 

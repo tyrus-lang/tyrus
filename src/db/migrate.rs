@@ -155,6 +155,10 @@ fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, Stri
                 };
                 column.push_str(" DEFAULT ");
                 column.push_str(&sqlite_default(default.kind()));
+            } else if model.timestamps
+                && matches!(metadata.field.as_str(), "createdAt" | "updatedAt")
+            {
+                column.push_str(" DEFAULT CURRENT_TIMESTAMP");
             }
             if !nullable {
                 column.push_str(" NOT NULL");
@@ -174,14 +178,16 @@ fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, Stri
             definitions.push(format!("PRIMARY KEY ({})", primary_keys.join(", ")));
         }
         definitions.extend(foreign_keys);
-        models.push((
-            model.table.clone(),
-            format!(
-                "CREATE TABLE {} (\n    {}\n);",
-                quote_identifier(&model.table),
-                definitions.join(",\n    ")
-            ),
-        ));
+        let mut model_sql = format!(
+            "CREATE TABLE {} (\n    {}\n);",
+            quote_identifier(&model.table),
+            definitions.join(",\n    ")
+        );
+        if model.timestamps {
+            model_sql.push_str("\n\n");
+            model_sql.push_str(&sqlite_timestamps_trigger_sql(model)?);
+        }
+        models.push((model.table.clone(), model_sql));
     }
     models.sort_by(|left, right| left.0.cmp(&right.0));
     let mut seen = Vec::new();
@@ -331,6 +337,21 @@ fn generate_incremental_schema(
             changes.push(generate_model_schema(std::slice::from_ref(item))?);
             continue;
         };
+        let timestamp_trigger = sqlite_timestamps_trigger_name(&model.table);
+        let existing_triggers = lookup_sqlite_identifier(trigger_sql_by_table, &model.table)
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        let has_timestamp_trigger = existing_triggers.iter().any(|sql| {
+            sql.to_ascii_lowercase()
+                .contains(&timestamp_trigger.to_ascii_lowercase())
+        });
+        if !model.timestamps && has_timestamp_trigger {
+            changes.push(format!(
+                "DROP TRIGGER {};",
+                quote_identifier(&timestamp_trigger)
+            ));
+        }
         let expected_primary = model
             .fields
             .iter()
@@ -404,11 +425,25 @@ fn generate_incremental_schema(
             })
             .map(|column| column.name.as_str())
             .collect::<Vec<_>>();
-        if !removed_columns.is_empty() || primary_changed || unique_changed || foreign_changed {
+        let missing_timestamp_columns = model.timestamps
+            && model.fields.iter().any(|field| {
+                matches!(field.field.as_str(), "createdAt" | "updatedAt")
+                    && !existing_columns
+                        .iter()
+                        .any(|(name, _)| sqlite_identifier_eq(name, &field.column))
+            });
+        if !removed_columns.is_empty()
+            || primary_changed
+            || unique_changed
+            || foreign_changed
+            || missing_timestamp_columns
+        {
             if model.fields.iter().any(|field| {
                 !existing_columns
                     .iter()
                     .any(|(name, _)| sqlite_identifier_eq(name, &field.column))
+                    && !(model.timestamps
+                        && matches!(field.field.as_str(), "createdAt" | "updatedAt"))
             }) {
                 return Err(format!("model `{name}` combines a column change with a primary-key or unique-constraint change in table `{}`; split this into separate reviewed migrations", model.table));
             }
@@ -520,10 +555,17 @@ fn generate_incremental_schema(
                 return Err(format!("model `{name}` removes every existing column from table `{}`; row preservation cannot be guaranteed", model.table));
             }
             let generated = generate_model_schema(std::slice::from_ref(item))?;
+            let generated_table = if model.timestamps {
+                generated
+                    .split_once("\n\nCREATE TRIGGER ")
+                    .map_or(generated.as_str(), |(table, _)| table)
+            } else {
+                generated.as_str()
+            };
             let old_table = format!("CREATE TABLE {}", quote_identifier(&model.table));
             let temporary_name = format!("__tyrus_migrate_{}", model.table);
             let new_table = format!("CREATE TABLE {}", quote_identifier(&temporary_name));
-            let create_table = generated
+            let create_table = generated_table
                 .strip_prefix(&old_table)
                 .ok_or_else(|| format!("could not generate rebuilt table for model `{name}`"))?;
             changes.push(format!("{new_table}{create_table}"));
@@ -551,11 +593,20 @@ fn generate_incremental_schema(
                 lookup_sqlite_identifier(trigger_sql_by_table, &model.table)
                     .into_iter()
                     .flatten()
+                    .filter(|sql| {
+                        let is_timestamp_trigger = sql
+                            .to_ascii_lowercase()
+                            .contains(&timestamp_trigger.to_ascii_lowercase());
+                        !(is_timestamp_trigger && (!model.timestamps || missing_timestamp_columns))
+                    })
                     .map(|sql| {
                         let sql = sql.trim_end().trim_end_matches(';').trim_end();
                         format!("{sql};")
                     }),
             );
+            if model.timestamps && (!has_timestamp_trigger || missing_timestamp_columns) {
+                changes.push(sqlite_timestamps_trigger_sql(model)?);
+            }
             continue;
         }
         for metadata in &model.fields {
@@ -586,18 +637,26 @@ fn generate_incremental_schema(
                     "NUMERIC" | "TEXT" => "string",
                     _ => unreachable!("SQLite type has a logical mapping"),
                 };
-                let expected_default = metadata.default_value.as_ref().map(|value| {
-                    let (ExprKind::StrLit(_)
-                    | ExprKind::IntLit(_)
-                    | ExprKind::UIntLit(_)
-                    | ExprKind::FloatLit(_)
-                    | ExprKind::DecimalLit(_)
-                    | ExprKind::BoolLit(_)) = value.kind()
-                    else {
-                        unreachable!("model defaults are validated as literals")
-                    };
-                    sqlite_default(value.kind())
-                });
+                let expected_default = metadata
+                    .default_value
+                    .as_ref()
+                    .map(|value| {
+                        let (ExprKind::StrLit(_)
+                        | ExprKind::IntLit(_)
+                        | ExprKind::UIntLit(_)
+                        | ExprKind::FloatLit(_)
+                        | ExprKind::DecimalLit(_)
+                        | ExprKind::BoolLit(_)) = value.kind()
+                        else {
+                            unreachable!("model defaults are validated as literals")
+                        };
+                        sqlite_default(value.kind())
+                    })
+                    .or_else(|| {
+                        (model.timestamps
+                            && matches!(metadata.field.as_str(), "createdAt" | "updatedAt"))
+                        .then(|| "CURRENT_TIMESTAMP".to_string())
+                    });
                 if column.logical_type != expected_type
                     || column.nullable != nullable
                     || column.default.as_deref() != expected_default.as_deref()
@@ -609,7 +668,11 @@ fn generate_incremental_schema(
                 }
                 continue;
             }
-            if !nullable && metadata.default_value.is_none() {
+            if !nullable
+                && metadata.default_value.is_none()
+                && !(model.timestamps
+                    && matches!(metadata.field.as_str(), "createdAt" | "updatedAt"))
+            {
                 return Err(format!("model `{name}` adds required column `{}.{}` without a default; existing rows would be invalid", model.table, metadata.column));
             }
             if metadata.id || metadata.unique || metadata.foreign_key.is_some() {
@@ -622,6 +685,10 @@ fn generate_incremental_schema(
             if let Some(value) = &metadata.default_value {
                 definition.push_str(" DEFAULT ");
                 definition.push_str(&sqlite_default(value.kind()));
+            } else if model.timestamps
+                && matches!(metadata.field.as_str(), "createdAt" | "updatedAt")
+            {
+                definition.push_str(" DEFAULT CURRENT_TIMESTAMP");
             }
             if !nullable {
                 definition.push_str(" NOT NULL");
@@ -630,6 +697,9 @@ fn generate_incremental_schema(
                 "ALTER TABLE {} ADD COLUMN {definition};",
                 quote_identifier(&model.table)
             ));
+        }
+        if model.timestamps && !has_timestamp_trigger {
+            changes.push(sqlite_timestamps_trigger_sql(model)?);
         }
     }
     if changes.is_empty() {
@@ -1091,6 +1161,54 @@ fn inspect_model_sql(sql: &str) -> Result<tyrus_core::db::DbSchemaSnapshot, Stri
             .map_err(|_| "could not build the schema declared by project Models".to_string())?;
         super::inspect_connection(&mut connection, "model-schema.sqlite".to_string()).await
     })
+}
+
+fn sqlite_timestamps_trigger_name(table: &str) -> String {
+    format!(
+        "_tyrus_timestamps_{}_updated_at",
+        table.to_ascii_lowercase()
+    )
+}
+
+fn sqlite_timestamps_trigger_sql(
+    model: &tyrus_core::ast::DbModelMetadata,
+) -> Result<String, String> {
+    let updated_column = model
+        .fields
+        .iter()
+        .find(|field| field.field == "updatedAt")
+        .map(|field| field.column.as_str())
+        .ok_or_else(|| format!("model `{}` has no `updatedAt` field metadata", model.table))?;
+    let trigger_name = sqlite_timestamps_trigger_name(&model.table);
+    let primary_key = model
+        .fields
+        .iter()
+        .filter(|field| field.id)
+        .map(|field| {
+            format!(
+                "{} = NEW.{}",
+                quote_identifier(&field.column),
+                quote_identifier(&field.column)
+            )
+        })
+        .collect::<Vec<_>>();
+    if primary_key.is_empty() {
+        return Err(format!(
+            "model `{}` uses `@timestamps` without an `@id` field",
+            model.table
+        ));
+    }
+    Ok(format!(
+        "CREATE TRIGGER {} AFTER UPDATE ON {}\nFOR EACH ROW WHEN NEW.{} = OLD.{} AND CURRENT_TIMESTAMP <> OLD.{}\nBEGIN\n    UPDATE {} SET {} = CURRENT_TIMESTAMP WHERE {};\nEND;",
+        quote_identifier(&trigger_name),
+        quote_identifier(&model.table),
+        quote_identifier(updated_column),
+        quote_identifier(updated_column),
+        quote_identifier(updated_column),
+        quote_identifier(&model.table),
+        quote_identifier(updated_column),
+        primary_key.join(" AND ")
+    ))
 }
 
 fn sqlite_type(ty: &tyrus_core::ast::Type) -> Option<&'static str> {

@@ -1652,6 +1652,7 @@ mod tests {
                 unique: Vec::new(),
                 foreign_keys: Vec::new(),
                 indexes: Vec::new(),
+                triggers: Vec::new(),
             }],
         );
         let sql = "SELECT COUNT(*) AS total, COUNT(id) AS matching FROM users WHERE id >= ?";
@@ -1766,6 +1767,7 @@ mod tests {
                 unique: Vec::new(),
                 foreign_keys: Vec::new(),
                 indexes: Vec::new(),
+                triggers: Vec::new(),
             }],
         );
         let parsed = parse_select_sql("SELECT id, name FROM users WHERE id = ?").unwrap();

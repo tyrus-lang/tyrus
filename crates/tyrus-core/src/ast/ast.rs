@@ -166,7 +166,29 @@ pub struct ValidatorDecorator {
 pub struct DbModelMetadata {
     pub table: String,
     pub span: Span,
+    pub timestamps: bool,
     pub fields: Vec<DbModelFieldMetadata>,
+    pub relations: Vec<DbModelRelationMetadata>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DbModelRelationKind {
+    BelongsTo,
+    HasOne,
+    HasMany,
+    ManyToMany,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DbModelRelationMetadata {
+    pub field: String,
+    pub target_model: String,
+    pub foreign_key_field: String,
+    pub pivot_table: Option<String>,
+    pub pivot_source_column: Option<String>,
+    pub pivot_target_column: Option<String>,
+    pub kind: DbModelRelationKind,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]

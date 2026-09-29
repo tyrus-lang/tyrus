@@ -20,12 +20,13 @@ pub use exec_sql::{
     parse_exec_sql, validate_exec_against_snapshot, SqlExec, SqlExecBinding, SqlExecKind,
 };
 pub use orm::{
-    count_query, find_many_cursor_query, find_many_page_query, find_many_query, find_one_query,
-    mutation_query, OrmSelect, MAX_BATCH_ROWS, SQLITE_SAFE_PARAMETER_LIMIT,
+    count_query, find_many_cursor_query, find_many_page_query, find_many_query,
+    find_many_with_relations_query, find_one_query, mutation_query, OrmSelect,
+    JSON_RELATION_ALIAS_PREFIX, MAX_BATCH_ROWS, SQLITE_SAFE_PARAMETER_LIMIT,
 };
 pub use schema::{
     DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache, DbSchemaSnapshot,
-    DbTableSchema, DB_SCHEMA_FORMAT_VERSION,
+    DbTableSchema, DbTriggerSchema, DB_SCHEMA_FORMAT_VERSION,
 };
 pub use sql::{
     aggregate_projection_type, parse_select_sql, select_table_nullability, tokenize_sql,

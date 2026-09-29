@@ -54,7 +54,9 @@ fn found<T: std::fmt::Debug>(token: &Option<T>) -> String {
 
 fn parse_db_model_decorator(
     decorator: ValidatorDecorator,
+    timestamps: bool,
     fields: Vec<DbModelFieldMetadata>,
+    relations: Vec<DbModelRelationMetadata>,
 ) -> Result<DbModelMetadata, String> {
     let [argument] = decorator.args.as_slice() else {
         return Err("`@model` requires one string literal table name".to_string());
@@ -70,15 +72,25 @@ fn parse_db_model_decorator(
     Ok(DbModelMetadata {
         table: table.clone(),
         span: decorator.span,
+        timestamps,
         fields,
+        relations,
     })
 }
 
 fn parse_db_model_field_decorators(
     decorators: Vec<ValidatorDecorator>,
     field: &str,
+    field_type: &Type,
     span: Span,
-) -> Result<(Vec<ValidatorDecorator>, DbModelFieldMetadata), String> {
+) -> Result<
+    (
+        Vec<ValidatorDecorator>,
+        DbModelFieldMetadata,
+        Option<DbModelRelationMetadata>,
+    ),
+    String,
+> {
     let mut remaining = Vec::new();
     let mut column = field.to_string();
     let mut has_column = false;
@@ -86,6 +98,7 @@ fn parse_db_model_field_decorators(
     let mut unique = false;
     let mut default_value = None;
     let mut foreign_key = None;
+    let mut relation = None;
     for decorator in decorators {
         match decorator.name.as_str() {
             "id" if decorator.args.is_empty() => {
@@ -169,9 +182,123 @@ fn parse_db_model_field_decorators(
                 }
                 foreign_key = Some((table.clone(), column.clone()));
             }
+            "belongsTo" | "hasOne" | "hasMany" | "manyToMany" => {
+                if relation.is_some() {
+                    return Err(format!(
+                        "field `{field}` has more than one relationship metadata decorator"
+                    ));
+                }
+                let (foreign_key_field, pivot) = if decorator.name == "manyToMany" {
+                    let [table, source_column, target_column] = decorator.args.as_slice() else {
+                        return Err("`@manyToMany` requires a pivot table and its source and target foreign-key columns".to_string());
+                    };
+                    let (
+                        ExprKind::StrLit(table),
+                        ExprKind::StrLit(source_column),
+                        ExprKind::StrLit(target_column),
+                    ) = (table.kind(), source_column.kind(), target_column.kind())
+                    else {
+                        return Err("`@manyToMany` pivot table and foreign-key columns must be string literals".to_string());
+                    };
+                    if [table, source_column, target_column]
+                        .iter()
+                        .any(|value| value.is_empty() || value.chars().any(char::is_control))
+                    {
+                        return Err("`@manyToMany` pivot table and foreign-key columns must be nonempty names".to_string());
+                    }
+                    (
+                        String::new(),
+                        Some((table.clone(), source_column.clone(), target_column.clone())),
+                    )
+                } else {
+                    let [foreign_key_field] = decorator.args.as_slice() else {
+                        return Err(format!(
+                            "`@{}` requires one foreign-key field name",
+                            decorator.name
+                        ));
+                    };
+                    let ExprKind::StrLit(foreign_key_field) = foreign_key_field.kind() else {
+                        return Err(format!(
+                            "`@{}` foreign-key field name must be a string literal",
+                            decorator.name
+                        ));
+                    };
+                    if foreign_key_field.is_empty()
+                        || foreign_key_field.chars().any(char::is_control)
+                    {
+                        return Err(format!(
+                            "`@{}` foreign-key field name must be nonempty",
+                            decorator.name
+                        ));
+                    }
+                    (foreign_key_field.clone(), None)
+                };
+                let target_model = match (decorator.name.as_str(), field_type) {
+                    ("belongsTo" | "hasOne", Type::Optional(inner)) => match inner.as_ref() {
+                        Type::Named(name) => name.clone(),
+                        _ => return Err(format!("`@{}` relation field must have an optional named model type", decorator.name)),
+                    },
+                    ("hasMany", Type::Optional(inner)) => match inner.as_ref() {
+                        Type::Array(element) => match element.as_ref() {
+                            Type::Named(name) => name.clone(),
+                            _ => return Err("`@hasMany` relation field must have an optional array of a named model type".to_string()),
+                        },
+                        _ => return Err("`@hasMany` relation field must have an optional array of a named model type".to_string()),
+                    },
+                    ("manyToMany", Type::Optional(inner)) => match inner.as_ref() {
+                        Type::Array(element) => match element.as_ref() {
+                            Type::Named(name) => name.clone(),
+                            _ => return Err("`@manyToMany` relation field must have an optional array of a named model type".to_string()),
+                        },
+                        _ => return Err("`@manyToMany` relation field must have an optional array of a named model type".to_string()),
+                    },
+                    ("belongsTo" | "hasOne", _) => {
+                        return Err(format!("`@{}` relation field must use an optional model type such as `Team?`", decorator.name));
+                    }
+                    ("hasMany", _) => {
+                        return Err("`@hasMany` relation field must use an optional array type such as `User[]?`".to_string());
+                    }
+                    ("manyToMany", _) => {
+                        return Err("`@manyToMany` relation field must use an optional array type such as `Role[]?`".to_string());
+                    }
+                    _ => unreachable!(),
+                };
+                relation = Some((
+                    decorator.name.clone(),
+                    foreign_key_field.clone(),
+                    target_model,
+                    pivot,
+                ));
+            }
             "id" => return Err("`@id` does not accept arguments".to_string()),
             _ => remaining.push(decorator),
         }
+    }
+    let relation =
+        relation.map(
+            |(name, foreign_key_field, target_model, pivot)| DbModelRelationMetadata {
+                field: field.to_string(),
+                target_model,
+                foreign_key_field,
+                pivot_table: pivot.as_ref().map(|(table, _, _)| table.clone()),
+                pivot_source_column: pivot.as_ref().map(|(_, source, _)| source.clone()),
+                pivot_target_column: pivot.map(|(_, _, target)| target),
+                kind: match name.as_str() {
+                    "belongsTo" => DbModelRelationKind::BelongsTo,
+                    "hasOne" => DbModelRelationKind::HasOne,
+                    "hasMany" => DbModelRelationKind::HasMany,
+                    "manyToMany" => DbModelRelationKind::ManyToMany,
+                    _ => unreachable!(),
+                },
+                span,
+            },
+        );
+    if relation.is_some()
+        && (has_column || id || unique || default_value.is_some() || foreign_key.is_some())
+    {
+        return Err(format!(
+            "relationship field `{field}` cannot also declare database column metadata"
+        ));
     }
     Ok((
         remaining,
@@ -184,6 +311,7 @@ fn parse_db_model_field_decorators(
             foreign_key,
             span,
         },
+        relation,
     ))
 }
 
@@ -1140,12 +1268,24 @@ impl Parser {
     #[allow(clippy::too_many_lines)]
     fn parse_item(&mut self) -> Result<Item, String> {
         let __stmt_start = self.start_span();
+        let mut timestamps = false;
         let model_decorator = if matches!(self.peek(), Some(Token::AtSign)) {
             let decorators = self.parse_decorators()?;
-            if decorators.len() != 1 || decorators[0].name != "model" {
-                return Err("only `@model(\"table\")` may decorate an interface".to_string());
+            let mut model = None;
+            for decorator in decorators {
+                match decorator.name.as_str() {
+                    "model" if model.is_none() => model = Some(decorator),
+                    "timestamps" if decorator.args.is_empty() && !timestamps => {
+                        timestamps = true;
+                    }
+                    _ => {
+                        return Err(
+                            "interfaces accept `@model(\"table\")` and optional `@timestamps` metadata".to_string(),
+                        );
+                    }
+                }
             }
-            Some(decorators.into_iter().next().unwrap())
+            model
         } else {
             None
         };
@@ -1369,6 +1509,7 @@ impl Parser {
             }
             let mut fields = Vec::new();
             let mut db_model_fields = Vec::new();
+            let mut db_model_relations = Vec::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
                 let field_start = self.start_span();
                 let mut decorators = self.parse_decorators()?;
@@ -1390,10 +1531,14 @@ impl Parser {
                 let ty = self.parse_type()?;
                 let span = self.finish_span(field_start);
                 if model_decorator.is_some() {
-                    let (remaining, metadata) =
-                        parse_db_model_field_decorators(decorators, &field_name, span)?;
+                    let (remaining, metadata, relation) =
+                        parse_db_model_field_decorators(decorators, &field_name, &ty, span)?;
                     decorators = remaining;
-                    db_model_fields.push(metadata);
+                    if let Some(relation) = relation {
+                        db_model_relations.push(relation);
+                    } else {
+                        db_model_fields.push(metadata);
+                    }
                 }
                 self.skip_semicolon();
                 if matches!(self.peek(), Some(Token::Comma)) {
@@ -1412,8 +1557,18 @@ impl Parser {
             self.skip_semicolon();
             self.type_parameter_scopes.pop();
             let db_model = model_decorator
-                .map(|decorator| parse_db_model_decorator(decorator, db_model_fields))
+                .map(|decorator| {
+                    parse_db_model_decorator(
+                        decorator,
+                        timestamps,
+                        db_model_fields,
+                        db_model_relations,
+                    )
+                })
                 .transpose()?;
+            if let Some(model) = &db_model {
+                validate_db_model_timestamps(model, &fields)?;
+            }
             return Ok(Item::InterfaceDecl {
                 name,
                 type_params,
@@ -2549,6 +2704,37 @@ impl Parser {
 
         Ok(params)
     }
+}
+
+fn validate_db_model_timestamps(model: &DbModelMetadata, fields: &[Field]) -> Result<(), String> {
+    if !model.timestamps {
+        return Ok(());
+    }
+    if !model.fields.iter().any(|metadata| metadata.id) {
+        return Err("`@timestamps` requires a Model with at least one `@id` field".to_string());
+    }
+    for name in ["createdAt", "updatedAt"] {
+        let field = fields
+            .iter()
+            .find(|field| field.name == name)
+            .ok_or_else(|| format!("`@timestamps` requires a `{name}: string` field"))?;
+        if field.ty != Type::Str || field.optional {
+            return Err(format!(
+                "`@timestamps` field `{name}` must be a required `string`"
+            ));
+        }
+        let metadata = model
+            .fields
+            .iter()
+            .find(|metadata| metadata.field == name)
+            .ok_or_else(|| format!("`@timestamps` field `{name}` has no model metadata"))?;
+        if metadata.id || metadata.unique || metadata.default_value.is_some() {
+            return Err(format!(
+                "`@timestamps` field `{name}` cannot use `@id`, `@unique` or `@default`"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

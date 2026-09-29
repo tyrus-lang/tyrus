@@ -541,6 +541,252 @@ impl TypeChecker {
                 _ => {}
             }
         }
+        for item in &program.items {
+            let Item::InterfaceDecl {
+                name,
+                db_model: Some(model),
+                ..
+            } = item
+            else {
+                continue;
+            };
+            self.validate_db_model_relations(name, model);
+        }
+    }
+
+    fn validate_db_model_relations(&mut self, name: &str, model: &crate::ast::DbModelMetadata) {
+        for relation in &model.relations {
+            let Some(target) = self.db_models.get(&relation.target_model).cloned() else {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "relation `{}.{}` targets `{}`, which is not a database Model",
+                        name, relation.field, relation.target_model
+                    ),
+                    relation.span,
+                    vec![format!(
+                        "declare `{}` with `@model(\"table\")`",
+                        relation.target_model
+                    )],
+                );
+                continue;
+            };
+            let (source_field_name, target_field_name) = match relation.kind {
+                crate::ast::DbModelRelationKind::BelongsTo => {
+                    let Some(local_key) = model
+                        .fields
+                        .iter()
+                        .find(|field| field.field == relation.foreign_key_field)
+                    else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "local foreign-key field is missing from the Model",
+                        );
+                        continue;
+                    };
+                    let Some((table, column)) = &local_key.foreign_key else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "local field has no matching `@foreignKey` metadata",
+                        );
+                        continue;
+                    };
+                    if !table.eq_ignore_ascii_case(&target.table) {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "`@foreignKey` target table does not match the related Model",
+                        );
+                        continue;
+                    }
+                    let Some(target_key) = target.fields.iter().find(|field| {
+                        field.column.eq_ignore_ascii_case(column) && (field.id || field.unique)
+                    }) else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related key must be marked `@id` or `@unique`",
+                        );
+                        continue;
+                    };
+                    (local_key.field.as_str(), target_key.field.as_str())
+                }
+                crate::ast::DbModelRelationKind::HasOne
+                | crate::ast::DbModelRelationKind::HasMany => {
+                    let Some(target_key) = target
+                        .fields
+                        .iter()
+                        .find(|field| field.field == relation.foreign_key_field)
+                    else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related Model foreign-key field is missing",
+                        );
+                        continue;
+                    };
+                    let Some((table, column)) = &target_key.foreign_key else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related field has no matching `@foreignKey` metadata",
+                        );
+                        continue;
+                    };
+                    if !table.eq_ignore_ascii_case(&model.table) {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related field `@foreignKey` targets a different table",
+                        );
+                        continue;
+                    }
+                    let Some(source_key) = model
+                        .fields
+                        .iter()
+                        .find(|field| field.column.eq_ignore_ascii_case(column))
+                    else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related foreign key references a missing source field",
+                        );
+                        continue;
+                    };
+                    if !source_key.id && !source_key.unique {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "related foreign key must reference a unique field or `@id`",
+                        );
+                        continue;
+                    }
+                    if relation.kind == crate::ast::DbModelRelationKind::HasOne
+                        && !target_key.id
+                        && !target_key.unique
+                    {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "`@hasOne` requires a unique foreign-key field",
+                        );
+                        continue;
+                    }
+                    (source_key.field.as_str(), target_key.field.as_str())
+                }
+                crate::ast::DbModelRelationKind::ManyToMany => {
+                    let source_key = model.fields.iter().find(|field| field.id);
+                    let target_key = target.fields.iter().find(|field| field.id);
+                    let pivot_valid = !self.validate_db_schema
+                        || match (
+                            relation.pivot_table.as_deref(),
+                            relation.pivot_source_column.as_deref(),
+                            relation.pivot_target_column.as_deref(),
+                            self.db_schema.as_ref(),
+                        ) {
+                            (
+                                Some(table_name),
+                                Some(source_column),
+                                Some(target_column),
+                                Some(schema),
+                            ) => schema
+                                .tables
+                                .iter()
+                                .find(|table| table.name.eq_ignore_ascii_case(table_name))
+                                .is_some_and(|table| {
+                                    table.foreign_keys.iter().any(|foreign_key| {
+                                        foreign_key.columns.len() == 1
+                                            && foreign_key.columns[0]
+                                                .eq_ignore_ascii_case(source_column)
+                                            && foreign_key
+                                                .referenced_table
+                                                .eq_ignore_ascii_case(&model.table)
+                                            && source_key.is_some_and(|key| {
+                                                foreign_key.referenced_columns.len() == 1
+                                                    && foreign_key.referenced_columns[0]
+                                                        .eq_ignore_ascii_case(&key.column)
+                                            })
+                                    }) && table.foreign_keys.iter().any(|foreign_key| {
+                                        foreign_key.columns.len() == 1
+                                            && foreign_key.columns[0]
+                                                .eq_ignore_ascii_case(target_column)
+                                            && foreign_key
+                                                .referenced_table
+                                                .eq_ignore_ascii_case(&target.table)
+                                            && target_key.is_some_and(|key| {
+                                                foreign_key.referenced_columns.len() == 1
+                                                    && foreign_key.referenced_columns[0]
+                                                        .eq_ignore_ascii_case(&key.column)
+                                            })
+                                    })
+                                }),
+                            _ => false,
+                        };
+                    if !pivot_valid {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "pivot table and both foreign keys must match the schema snapshot",
+                        );
+                        continue;
+                    }
+                    let (Some(source_key), Some(target_key)) = (source_key, target_key) else {
+                        self.invalid_db_relation(
+                            name,
+                            relation,
+                            "many-to-many models require primary keys",
+                        );
+                        continue;
+                    };
+                    (source_key.field.as_str(), target_key.field.as_str())
+                }
+            };
+            let source_field = self
+                .interfaces
+                .get(name)
+                .and_then(|fields| fields.iter().find(|field| field.name == source_field_name));
+            let target_field = self
+                .interfaces
+                .get(&relation.target_model)
+                .and_then(|fields| fields.iter().find(|field| field.name == target_field_name));
+            let (Some(source_field), Some(target_field)) = (source_field, target_field) else {
+                self.invalid_db_relation(name, relation, "relationship key type is unavailable");
+                continue;
+            };
+            let source_type = match &source_field.ty {
+                crate::ast::Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            let target_type = match &target_field.ty {
+                crate::ast::Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            if source_type != target_type {
+                self.invalid_db_relation(name, relation, "relationship key types do not match");
+            }
+        }
+    }
+
+    fn invalid_db_relation(
+        &mut self,
+        model: &str,
+        relation: &crate::ast::DbModelRelationMetadata,
+        reason: &str,
+    ) {
+        self.error_at_with_help(
+            "E3304",
+            format!(
+                "relation `{}.{}` is invalid: {reason}",
+                model, relation.field
+            ),
+            relation.span,
+            vec![
+                "match the relation metadata to Model fields and a compatible `@foreignKey`"
+                    .to_string(),
+            ],
+        );
     }
 
     fn validate_db_model(
@@ -748,6 +994,27 @@ impl TypeChecker {
                     vec!["add a SQLite DEFAULT expression to the column and refresh the snapshot".to_string()],
                 );
             }
+            if model.timestamps
+                && matches!(metadata.field.as_str(), "createdAt" | "updatedAt")
+                && !column.default.as_deref().is_some_and(|default| {
+                    default
+                        .trim_matches(|character| matches!(character, '(' | ')' | '\'' | '"'))
+                        .eq_ignore_ascii_case("CURRENT_TIMESTAMP")
+                })
+            {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "timestamp field `{}.{}` must use the SQLite `CURRENT_TIMESTAMP` default",
+                        name, metadata.field
+                    ),
+                    metadata.span,
+                    vec![
+                        "generate and apply a migration from the Model with `@timestamps`"
+                            .to_string(),
+                    ],
+                );
+            }
             if let Some((referenced_table, referenced_column)) = &metadata.foreign_key {
                 let matches_schema = table.foreign_keys.iter().any(|foreign_key| {
                     foreign_key.columns.as_slice() == [metadata.column.as_str()]
@@ -762,6 +1029,26 @@ impl TypeChecker {
                         vec!["match `@foreignKey` to the SQLite foreign key and refresh the snapshot".to_string()],
                     );
                 }
+            }
+        }
+        if model.timestamps {
+            let trigger_name = format!(
+                "_tyrus_timestamps_{}_updated_at",
+                model.table.to_ascii_lowercase()
+            );
+            if !table
+                .triggers
+                .iter()
+                .any(|trigger| trigger.name.eq_ignore_ascii_case(&trigger_name))
+            {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "model `{name}` uses `@timestamps`, but trigger `{trigger_name}` is missing from the schema snapshot"
+                    ),
+                    model.span,
+                    vec!["generate and apply a migration from the Model with `@timestamps`, then run `tyrus db introspect`".to_string()],
+                );
             }
         }
         if id_fields.len() != 1

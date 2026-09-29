@@ -333,6 +333,7 @@ mod tests {
                 unique: Vec::new(),
                 foreign_keys: Vec::new(),
                 indexes: Vec::new(),
+                triggers: Vec::new(),
             }],
         );
         let error = captured
@@ -383,6 +384,7 @@ mod tests {
                 unique: Vec::new(),
                 foreign_keys: Vec::new(),
                 indexes: Vec::new(),
+                triggers: Vec::new(),
             }],
         );
         let error = captured

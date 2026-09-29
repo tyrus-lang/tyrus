@@ -251,6 +251,15 @@ pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, SqliteDbEr
 pub(super) fn row_json(row: &DbRow) -> Result<Value, SqliteDbError> {
     let mut object = serde_json::Map::with_capacity(row.values().len());
     for (name, value) in row.columns().iter().zip(row.values()) {
+        if let Some(field) = name.strip_prefix("__tyrus_json__") {
+            let related = match value {
+                DbValue::Null => Value::Null,
+                DbValue::Text(value) => serde_json::from_str(value).map_err(|_| INVALID_RESULT)?,
+                _ => return Err(INVALID_RESULT),
+            };
+            object.insert(field.to_string(), related);
+            continue;
+        }
         let value = match value {
             DbValue::Null => continue,
             DbValue::Bool(value) => Value::Bool(*value),

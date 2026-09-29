@@ -411,6 +411,7 @@ mod tests {
                 unique: Vec::new(),
                 foreign_keys: Vec::new(),
                 indexes: Vec::new(),
+                triggers: Vec::new(),
             }],
         )
     }

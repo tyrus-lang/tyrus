@@ -779,6 +779,45 @@ impl TypeChecker {
         let Some(fields) = self.interfaces.get(model_name).cloned() else {
             return result;
         };
+        if !single && !count && args.len() == 2 {
+            if let ExprKind::ObjectLit(options) = args[1].kind() {
+                if let Some((_, value)) = options.iter().find(|(name, _)| name == "include") {
+                    if let ExprKind::ArrayLit(items) = value.kind() {
+                        for item in items {
+                            let ExprKind::StrLit(name) = item.kind() else {
+                                self.error_at_with_help(
+                                    "E3304",
+                                    "each `findMany` included relationship must be a string literal".to_string(),
+                                    item.span,
+                                    vec!["use a declared relationship field name in `include`".to_string()],
+                                );
+                                continue;
+                            };
+                            if !model
+                                .relations
+                                .iter()
+                                .any(|relation| relation.field == *name)
+                            {
+                                self.error_at_with_help(
+                                    "E3304",
+                                    format!("`{name}` is not a relationship field on Model `{model_name}`"),
+                                    item.span,
+                                    vec!["declare the relationship on the model or remove it from `include`".to_string()],
+                                );
+                            }
+                        }
+                    } else {
+                        self.error_at_with_help(
+                            "E3304",
+                            "`findMany` `include` must be an array of relationship field names"
+                                .to_string(),
+                            value.span,
+                            vec!["pass an array such as `{ include: [\"team\"] }`".to_string()],
+                        );
+                    }
+                }
+            }
+        }
         let query = match if count {
             crate::db::find_many_query(&model, &args[0])
         } else if single {
@@ -841,6 +880,16 @@ impl TypeChecker {
                 return result;
             }
         };
+        let scalar_fields = fields
+            .iter()
+            .filter(|field| {
+                !model
+                    .relations
+                    .iter()
+                    .any(|relation| relation.field == field.name)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         let field_columns = model
             .fields
             .iter()
@@ -849,7 +898,7 @@ impl TypeChecker {
         if let Err(error) = crate::db::validate_select_against_snapshot_with_mappings(
             schema,
             &parsed,
-            &fields,
+            &scalar_fields,
             &parameter_types,
             &field_columns,
         ) {
@@ -882,7 +931,7 @@ impl TypeChecker {
             );
             return false;
         };
-        let allowed = ["paginate", "pageSize", "page", "cursor", "after"];
+        let allowed = ["paginate", "pageSize", "page", "cursor", "after", "include"];
         for (name, value) in options {
             if !allowed.contains(&name.as_str()) {
                 self.error_at_with_help(
@@ -895,6 +944,11 @@ impl TypeChecker {
         }
         let paginate = options.iter().find(|(name, _)| name == "paginate");
         let Some((_, paginate_value)) = paginate else {
+            if options.iter().any(|(name, _)| name == "include")
+                && options.iter().all(|(name, _)| name == "include")
+            {
+                return false;
+            }
             self.error_at_with_help(
                 "E3304",
                 "pagination options require `paginate: true`".to_string(),

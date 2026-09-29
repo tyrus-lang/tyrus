@@ -6,7 +6,7 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
 use tyrus_core::db::{
     DatabaseBackend, DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache,
-    DbSchemaSnapshot, DbTableSchema,
+    DbSchemaSnapshot, DbTableSchema, DbTriggerSchema,
 };
 use tyrus_core::project;
 
@@ -207,6 +207,36 @@ fn diff_table(expected: &DbTableSchema, actual: &DbTableSchema, changes: &mut Ve
     }
     if expected.indexes != actual.indexes {
         changes.push(format!("~ table `{}` indexes changed", expected.name));
+    }
+    let expected_triggers = expected
+        .triggers
+        .iter()
+        .map(|trigger| (trigger.name.as_str(), trigger))
+        .collect::<BTreeMap<_, _>>();
+    let actual_triggers = actual
+        .triggers
+        .iter()
+        .map(|trigger| (trigger.name.as_str(), trigger))
+        .collect::<BTreeMap<_, _>>();
+    for (name, trigger) in &expected_triggers {
+        if !actual_triggers.contains_key(name) {
+            changes.push(format!("- trigger `{}.{}`", expected.name, trigger.name));
+        }
+    }
+    for (name, trigger) in &actual_triggers {
+        if !expected_triggers.contains_key(name) {
+            changes.push(format!("+ trigger `{}.{}`", actual.name, trigger.name));
+        }
+    }
+    for (name, expected_trigger) in &expected_triggers {
+        if let Some(actual_trigger) = actual_triggers.get(name) {
+            if expected_trigger.sql != actual_trigger.sql {
+                changes.push(format!(
+                    "~ trigger `{}.{}` definition changed",
+                    expected.name, expected_trigger.name
+                ));
+            }
+        }
     }
 }
 
@@ -467,6 +497,24 @@ async fn inspect_table(
     }
     unique.sort();
     indexes.sort_by(|left, right| left.name.cmp(&right.name));
+    let mut triggers = Vec::new();
+    for row in sqlx::query(
+        "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ? AND sql IS NOT NULL ORDER BY name",
+    )
+    .bind(&name)
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(|_| "could not inspect SQLite table triggers".to_string())?
+    {
+        triggers.push(DbTriggerSchema {
+            name: row
+                .try_get("name")
+                .map_err(|_| "could not read SQLite trigger name".to_string())?,
+            sql: row
+                .try_get("sql")
+                .map_err(|_| "could not read SQLite trigger definition".to_string())?,
+        });
+    }
     Ok(DbTableSchema {
         name,
         columns,
@@ -474,6 +522,7 @@ async fn inspect_table(
         unique,
         foreign_keys,
         indexes,
+        triggers,
     })
 }
 

@@ -705,14 +705,78 @@ impl<'ctx> Codegen<'ctx> {
                 .get(type_name)
                 .cloned()
                 .ok_or("internal: checked model `findMany` metadata is unavailable")?;
-            if args.len() == 2 {
+            let options: &[(String, Expr)] = if args.len() == 2 {
                 let ExprKind::ObjectLit(options) = args[1].kind() else {
                     return Err("internal: checked `findMany` options are invalid".to_string());
                 };
+                options.as_slice()
+            } else {
+                &[]
+            };
+            let includes = options
+                .iter()
+                .find(|(name, _)| name == "include")
+                .and_then(|(_, value)| match value.kind() {
+                    ExprKind::ArrayLit(items) => Some(
+                        items
+                            .iter()
+                            .filter_map(|item| match item.kind() {
+                                ExprKind::StrLit(name) => Some(name.clone()),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>(),
+                    ),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let paginate = options.iter().any(|(name, value)| {
+                name == "paginate" && matches!(value.kind(), ExprKind::BoolLit(true))
+            });
+            if !includes.is_empty() && !paginate {
+                let query = tyrus_core::db::find_many_with_relations_query(
+                    type_name,
+                    &self.db_models,
+                    &args[0],
+                    &includes,
+                    false,
+                    false,
+                )
+                .map_err(|_| "internal: checked model relationships are invalid")?;
+                let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+                let result_type = Type::Result {
+                    success: Box::new(Type::Array(Box::new(type_args[0].clone()))),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                };
+                return self
+                    .emit_db_async_query(
+                        2,
+                        &sql,
+                        &query.parameters,
+                        result_type,
+                        Some(&type_args[0]),
+                        None,
+                        &[],
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map(Some);
+            }
+            if args.len() == 2 {
                 let cursor_mode = options.iter().any(|(name, value)| {
                     name == "cursor" && matches!(value.kind(), ExprKind::BoolLit(true))
                 });
-                let query = if cursor_mode {
+                let query = if !includes.is_empty() {
+                    tyrus_core::db::find_many_with_relations_query(
+                        type_name,
+                        &self.db_models,
+                        &args[0],
+                        &includes,
+                        true,
+                        cursor_mode,
+                    )
+                } else if cursor_mode {
                     tyrus_core::db::find_many_cursor_query(&model, &args[0])
                 } else {
                     tyrus_core::db::find_many_page_query(&model, &args[0])

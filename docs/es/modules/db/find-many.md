@@ -17,6 +17,12 @@ Este ejemplo supone que el modelo declara los campos `active`, `age` y `role`.
 
 <!-- @include: ../../../.fragments/modules/db/find-many/or-filter.md -->
 
+## Carga de relaciones
+
+Declara relaciones de modelo con `@belongsTo("foreignKeyField")`, `@hasOne("foreignKeyField")`, `@hasMany("foreignKeyField")` o `@manyToMany("pivotTable", "sourceKey", "targetKey")` y pasa los nombres de campo en `{ include: ["team"] }`. El resultado conserva el mismo tipo de modelo, con los campos opcionales de relación no cargados ausentes. La carga es explícita, usa una instrucción SQL y actualmente admite un solo nivel.
+
+<!-- @include: ../../../.fragments/modules/db/find-many/relationships.md -->
+
 ## Paginación numerada
 
 Pasa `{ paginate: true, pageSize, page? }` como segundo argumento para devolver una página numerada. La página predeterminada es 1. `Page<T>` contiene `items`, `total`, `pageSize`, `page` y `totalPages`; `total` cuenta todos los registros que coinciden con el filtro antes de paginar. Importa `Page` desde `tyrus:db` cuando incluyas este resultado en la firma de una función.
