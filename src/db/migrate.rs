@@ -51,16 +51,17 @@ fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
         if snapshot.schema_version != actual.schema_version || snapshot.tables != actual.tables {
             return Err("database schema drift detected; run `tyrus db diff` and `tyrus db introspect` before generating a model migration".to_string());
         }
-        let (view_sql, has_triggers, index_sql_by_table, trigger_sql_by_table) =
+        let (schema_sql, view_sql, index_sql_by_table, trigger_sql_by_table) =
             inspect_sqlite_rebuild_metadata(&database_path)?;
-        generate_incremental_schema(
+        let migration = generate_incremental_schema(
             &program.items,
             &snapshot.tables,
             &view_sql,
-            has_triggers,
             &index_sql_by_table,
             &trigger_sql_by_table,
-        )?
+        )?;
+        validate_generated_schema_migration(&schema_sql, &migration)?;
+        migration
     } else {
         if snapshot_path.exists() {
             return Err(
@@ -209,7 +210,6 @@ fn generate_incremental_schema(
     items: &[tyrus_core::ast::Item],
     existing_tables: &[tyrus_core::db::DbTableSchema],
     view_sql: &[(String, String)],
-    has_triggers: bool,
     index_sql_by_table: &BTreeMap<String, Vec<String>>,
     trigger_sql_by_table: &BTreeMap<String, Vec<String>>,
 ) -> Result<String, String> {
@@ -342,11 +342,13 @@ fn generate_incremental_schema(
                     return Err(format!("model `{name}` also changes existing column `{}.{}`; split destructive changes into separate reviewed migrations", model.table, metadata.column));
                 }
             }
-            if !view_sql.is_empty() && !removed_columns.is_empty() {
-                return Err(format!("model `{name}` cannot safely remove columns from table `{}` while views exist; create a manual migration", model.table));
-            }
-            if has_triggers && !removed_columns.is_empty() {
-                return Err(format!("model `{name}` cannot safely remove columns from table `{}` while triggers exist; create a manual migration", model.table));
+            if trigger_sql_by_table
+                .get(&model.table)
+                .into_iter()
+                .flatten()
+                .any(|sql| trigger_references_removed_column(sql, &removed_columns))
+            {
+                return Err(format!("model `{name}` removes a column referenced by a trigger on table `{}`; revise the trigger or create a manual migration", model.table));
             }
             if !view_sql.is_empty() && !views_dropped {
                 changes.extend(
@@ -526,8 +528,8 @@ fn inspect_sqlite_rebuild_metadata(
     database_path: &Path,
 ) -> Result<
     (
+        Vec<String>,
         Vec<(String, String)>,
-        bool,
         BTreeMap<String, Vec<String>>,
         BTreeMap<String, Vec<String>>,
     ),
@@ -544,6 +546,19 @@ fn inspect_sqlite_rebuild_metadata(
         let mut connection = SqliteConnection::connect_with(&options)
             .await
             .map_err(|_| "could not inspect SQLite dependencies".to_string())?;
+        let schema_rows = sqlx::query(
+            "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY CASE type WHEN 'table' THEN 0 WHEN 'index' THEN 1 WHEN 'view' THEN 2 WHEN 'trigger' THEN 3 ELSE 4 END, name",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|_| "could not inspect SQLite schema definitions".to_string())?;
+        let mut schema_sql = Vec::with_capacity(schema_rows.len());
+        for row in schema_rows {
+            schema_sql.push(
+                row.try_get("sql")
+                    .map_err(|_| "could not read SQLite schema definition".to_string())?,
+            );
+        }
         let views = sqlx::query(
             "SELECT name, sql FROM sqlite_schema WHERE type = 'view' AND sql IS NOT NULL ORDER BY name",
         )
@@ -560,12 +575,6 @@ fn inspect_sqlite_rebuild_metadata(
                 .map_err(|_| "could not read SQLite view definition".to_string())?;
             view_sql.push((name, sql));
         }
-        let trigger_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger'",
-        )
-        .fetch_one(&mut connection)
-        .await
-        .map_err(|_| "could not inspect SQLite dependencies".to_string())?;
         let mut index_sql_by_table = BTreeMap::<String, Vec<String>>::new();
         let indexes = sqlx::query(
             "SELECT tbl_name, sql FROM sqlite_schema WHERE type = 'index' AND sql IS NOT NULL ORDER BY tbl_name, name",
@@ -603,11 +612,88 @@ fn inspect_sqlite_rebuild_metadata(
             .await
             .map_err(|_| "could not close SQLite dependency inspection".to_string())?;
         Ok((
+            schema_sql,
             view_sql,
-            trigger_count != 0,
             index_sql_by_table,
             trigger_sql_by_table,
         ))
+    })
+}
+
+fn validate_generated_schema_migration(
+    schema_sql: &[String],
+    migration_sql: &str,
+) -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "could not validate SQLite migration dependencies".to_string())?;
+    runtime.block_on(async {
+        let options = SqliteConnectOptions::new().in_memory(true).foreign_keys(true);
+        let mut connection = SqliteConnection::connect_with(&options)
+            .await
+            .map_err(|_| "could not initialize SQLite migration validation".to_string())?;
+        for statement in schema_sql {
+            sqlx::raw_sql(sqlx::AssertSqlSafe(statement.clone()))
+                .execute(&mut connection)
+                .await
+                .map_err(|_| "could not reproduce the current SQLite schema for migration validation".to_string())?;
+        }
+        sqlx::raw_sql(sqlx::AssertSqlSafe(migration_sql.to_string()))
+            .execute(&mut connection)
+            .await
+            .map_err(|_| "generated migration is incompatible with the existing SQLite schema dependencies; revise affected views or triggers, or create a manual migration".to_string())?;
+
+        let views = sqlx::query_scalar::<_, String>(
+            "SELECT name FROM sqlite_schema WHERE type = 'view' ORDER BY name",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|_| "could not inspect validated SQLite views".to_string())?;
+        for view in views {
+            let sql = format!("EXPLAIN SELECT * FROM {} LIMIT 0", quote_identifier(&view));
+            sqlx::query(sqlx::AssertSqlSafe(sql))
+                .fetch_all(&mut connection)
+                .await
+                .map_err(|_| format!("generated migration breaks view `{view}`; revise the view or create a manual migration"))?;
+        }
+
+        let trigger_tables = sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT tbl_name FROM sqlite_schema WHERE type = 'trigger' ORDER BY tbl_name",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|_| "could not inspect validated SQLite triggers".to_string())?;
+        for table in trigger_tables {
+            let columns = sqlx::query(sqlx::AssertSqlSafe(format!(
+                "PRAGMA table_info({})",
+                quote_identifier(&table)
+            )))
+                .fetch_all(&mut connection)
+                .await
+                .map_err(|_| format!("could not inspect trigger target `{table}`"))?;
+            let column = columns
+                .first()
+                .ok_or_else(|| format!("trigger target `{table}` has no columns"))?
+                .try_get::<String, _>("name")
+                .map_err(|_| format!("could not inspect trigger target `{table}`"))?;
+            let target = quote_identifier(&table);
+            let column = quote_identifier(&column);
+            for event in [
+                format!("INSERT INTO {target} DEFAULT VALUES"),
+                format!("UPDATE {target} SET {column} = {column} WHERE 0"),
+                format!("DELETE FROM {target} WHERE 0"),
+            ] {
+                sqlx::query(sqlx::AssertSqlSafe(format!("EXPLAIN {event}")))
+                    .fetch_all(&mut connection)
+                    .await
+                    .map_err(|_| format!("generated migration breaks a trigger on `{table}`; revise the trigger or create a manual migration"))?;
+            }
+        }
+        connection
+            .close()
+            .await
+            .map_err(|_| "could not close SQLite migration validation".to_string())
     })
 }
 
@@ -687,6 +773,44 @@ fn sqlite_type(ty: &tyrus_core::ast::Type) -> Option<&'static str> {
 
 fn quote_identifier(identifier: &str) -> String {
     format!("\"{}\"", identifier.replace('"', "\"\""))
+}
+
+fn trigger_references_removed_column(trigger_sql: &str, removed_columns: &[&str]) -> bool {
+    let single_line = trigger_sql.replace(';', " ");
+    let Ok(tokens) = tyrus_core::db::tokenize_sql(&single_line) else {
+        return true;
+    };
+    let matches_removed = |name: &str| {
+        removed_columns
+            .iter()
+            .any(|column| column.eq_ignore_ascii_case(name))
+    };
+    if tokens.windows(3).any(|window| {
+        matches!(window[0].kind, tyrus_core::db::SqlTokenKind::Word)
+            && (window[0].text.eq_ignore_ascii_case("OLD")
+                || window[0].text.eq_ignore_ascii_case("NEW"))
+            && window[1].kind == tyrus_core::db::SqlTokenKind::Dot
+            && window[2].kind == tyrus_core::db::SqlTokenKind::Word
+            && matches_removed(&window[2].text)
+    }) {
+        return true;
+    }
+    for index in 0..tokens.len().saturating_sub(2) {
+        if !tokens[index].text.eq_ignore_ascii_case("UPDATE")
+            || !tokens[index + 1].text.eq_ignore_ascii_case("OF")
+        {
+            continue;
+        }
+        for token in &tokens[index + 2..] {
+            if token.text.eq_ignore_ascii_case("ON") {
+                break;
+            }
+            if token.kind == tyrus_core::db::SqlTokenKind::Word && matches_removed(&token.text) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn sqlite_default(kind: &tyrus_core::ast::ExprKind) -> String {

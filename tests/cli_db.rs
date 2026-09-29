@@ -114,7 +114,12 @@ fn check_reports_drift_and_does_not_modify_the_database() {
         &project.database(),
         "CREATE TABLE users (id INTEGER PRIMARY KEY);",
     ));
-    assert!(project.command(&["db", "introspect"]).status.success());
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
     runtime.block_on(create_database(
         &project.database(),
         "ALTER TABLE users ADD COLUMN display_name TEXT;",
@@ -139,7 +144,12 @@ fn explain_sql_accepts_a_quoted_sql_argument() {
         &project.database(),
         "CREATE TABLE db_examples (id INTEGER PRIMARY KEY);",
     ));
-    assert!(project.command(&["db", "introspect"]).status.success());
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
 
     let output = project.command(&[
         "db",
@@ -843,7 +853,7 @@ const main = (): void => {};
 }
 
 #[test]
-fn migrate_generate_refuses_removing_columns_while_views_exist() {
+fn migrate_generate_refuses_removing_columns_referenced_by_a_view() {
     let project = TestProject::new();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -876,7 +886,95 @@ const main = (): void => {};
     let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
     assert!(!generated.status.success());
     assert!(String::from_utf8_lossy(&generated.stderr)
-        .contains("cannot safely remove columns from table `users` while views exist"));
+        .contains("generated migration breaks view `user_obsolete`"));
+    assert!(!project
+        .path()
+        .join("db/migrations/0001_remove_obsolete.sql")
+        .exists());
+}
+
+#[test]
+fn migrate_generate_allows_removed_columns_when_views_and_triggers_are_unrelated() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, obsolete TEXT); CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL); CREATE TABLE audit (id INTEGER PRIMARY KEY, value TEXT NOT NULL); CREATE VIEW team_names AS SELECT name FROM teams; CREATE TRIGGER teams_name_audit AFTER UPDATE OF name ON teams BEGIN INSERT INTO audit (value) VALUES (NEW.name); END;",
+    ));
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration = fs::read_to_string(
+        project
+            .path()
+            .join("db/migrations/0001_remove_obsolete.sql"),
+    )
+    .unwrap();
+    assert!(migration.contains("DROP VIEW \"team_names\";"));
+    assert!(migration.contains("CREATE VIEW team_names AS SELECT name FROM teams;"));
+}
+
+#[test]
+fn migrate_generate_refuses_removed_columns_used_by_update_of_triggers() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, obsolete TEXT); CREATE TABLE audit (id INTEGER PRIMARY KEY, value TEXT); CREATE TRIGGER obsolete_audit AFTER UPDATE OF obsolete ON users BEGIN INSERT INTO audit (value) VALUES (NEW.obsolete); END;",
+    ));
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
+    assert!(!generated.status.success());
+    assert!(String::from_utf8_lossy(&generated.stderr)
+        .contains("removes a column referenced by a trigger"));
     assert!(!project
         .path()
         .join("db/migrations/0001_remove_obsolete.sql")
