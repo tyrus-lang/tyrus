@@ -1,6 +1,6 @@
 use super::config::{validate_project_relative_path, DatabaseBackend, DatabaseConfig};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -170,26 +170,32 @@ impl DbSchemaSnapshot {
                 "database schema snapshot schemaHash does not match its contents".to_string(),
             );
         }
-        let mut table_names = BTreeSet::new();
+        let mut table_names = Vec::new();
         for table in &self.tables {
-            if table.name.is_empty() || !table_names.insert(table.name.as_str()) {
+            if table.name.is_empty()
+                || table_names
+                    .iter()
+                    .any(|name: &&str| name.eq_ignore_ascii_case(&table.name))
+            {
                 return Err(
                     "database schema snapshot contains an empty or duplicate table name"
                         .to_string(),
                 );
             }
-            let mut columns = BTreeMap::new();
+            table_names.push(table.name.as_str());
+            let mut columns = Vec::new();
             for column in &table.columns {
                 if column.name.is_empty()
                     || columns
-                        .insert(column.name.as_str(), column.ordinal)
-                        .is_some()
+                        .iter()
+                        .any(|name: &&str| name.eq_ignore_ascii_case(&column.name))
                 {
                     return Err(
                         "database schema snapshot contains an empty or duplicate column name"
                             .to_string(),
                     );
                 }
+                columns.push(column.name.as_str());
                 if !is_supported_logical_type(&column.logical_type) {
                     return Err(format!(
                         "database schema snapshot contains unsupported logical type `{}`",
@@ -217,7 +223,7 @@ impl DbSchemaSnapshot {
             if table
                 .primary_key
                 .iter()
-                .any(|column| !columns.contains_key(column.as_str()))
+                .any(|column| !columns.iter().any(|name| name.eq_ignore_ascii_case(column)))
             {
                 return Err(format!(
                     "database schema snapshot primary key on table `{}` references an unknown column",
@@ -228,7 +234,7 @@ impl DbSchemaSnapshot {
                 if key.is_empty()
                     || key
                         .iter()
-                        .any(|column| !columns.contains_key(column.as_str()))
+                        .any(|column| !columns.iter().any(|name| name.eq_ignore_ascii_case(column)))
                 {
                     return Err(format!(
                         "database schema snapshot unique constraint on table `{}` references an unknown column in `{}`",
@@ -243,7 +249,7 @@ impl DbSchemaSnapshot {
                     || foreign_key
                         .columns
                         .iter()
-                        .any(|column| !columns.contains_key(column.as_str()))
+                        .any(|column| !columns.iter().any(|name| name.eq_ignore_ascii_case(column)))
                     || foreign_key.referenced_table.is_empty()
                 {
                     return Err(
@@ -256,7 +262,7 @@ impl DbSchemaSnapshot {
                     || index
                         .columns
                         .iter()
-                        .any(|column| !columns.contains_key(column.as_str()))
+                        .any(|column| !columns.iter().any(|name| name.eq_ignore_ascii_case(column)))
                 {
                     return Err(
                         "database schema snapshot index references an unknown column".to_string(),
@@ -274,22 +280,24 @@ impl DbSchemaSnapshot {
                         .columns
                         .iter()
                         .map(|column| column.name.as_str())
-                        .collect::<BTreeSet<_>>(),
+                        .collect::<Vec<_>>(),
                 )
             })
-            .collect::<BTreeMap<_, _>>();
+            .collect::<Vec<_>>();
         for foreign_key in self.tables.iter().flat_map(|table| &table.foreign_keys) {
-            let Some(referenced_columns) = table_columns.get(foreign_key.referenced_table.as_str())
+            let Some((_, referenced_columns)) = table_columns
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&foreign_key.referenced_table))
             else {
                 return Err(
                     "database schema snapshot foreign key references an unknown table".to_string(),
                 );
             };
-            if foreign_key
-                .referenced_columns
-                .iter()
-                .any(|column| !referenced_columns.contains(column.as_str()))
-            {
+            if foreign_key.referenced_columns.iter().any(|column| {
+                !referenced_columns
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(column))
+            }) {
                 return Err(
                     "database schema snapshot foreign key references an unknown column".to_string(),
                 );
@@ -431,6 +439,47 @@ mod tests {
         snapshot.tables[0].primary_key = vec!["missing".to_string()];
         snapshot.schema_hash = snapshot.computed_hash();
         assert!(snapshot.validate().unwrap_err().contains("unknown column"));
+    }
+
+    #[test]
+    fn validates_sqlite_identifiers_case_insensitively() {
+        let parent = table("Teams", "ID");
+        let mut child = table("Memberships", "team_id");
+        child.primary_key.clear();
+        child.foreign_keys.push(DbForeignKeySchema {
+            columns: vec!["TEAM_ID".to_string()],
+            referenced_table: "teams".to_string(),
+            referenced_columns: vec!["id".to_string()],
+            on_update: "NO ACTION".to_string(),
+            on_delete: "NO ACTION".to_string(),
+        });
+        let snapshot = DbSchemaSnapshot::new("./app.db".to_string(), 1, vec![parent, child]);
+        assert!(snapshot.validate().is_ok());
+
+        let duplicate_table = DbSchemaSnapshot::new(
+            "./app.db".to_string(),
+            1,
+            vec![table("users", "id"), table("USERS", "other")],
+        );
+        assert!(duplicate_table
+            .validate()
+            .unwrap_err()
+            .contains("duplicate table name"));
+
+        let mut duplicate_column = table("users", "id");
+        duplicate_column.columns.push(DbColumnSchema {
+            name: "ID".to_string(),
+            logical_type: "i64".to_string(),
+            nullable: false,
+            ordinal: 1,
+            default: None,
+        });
+        let duplicate_column =
+            DbSchemaSnapshot::new("./app.db".to_string(), 1, vec![duplicate_column]);
+        assert!(duplicate_column
+            .validate()
+            .unwrap_err()
+            .contains("duplicate column name"));
     }
 
     #[test]

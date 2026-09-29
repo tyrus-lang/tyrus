@@ -391,6 +391,37 @@ const main = (): void => {};
 }
 
 #[test]
+fn introspect_accepts_case_insensitive_sqlite_foreign_key_identifiers() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE Teams (ID INTEGER PRIMARY KEY); CREATE TABLE Memberships (team_id INTEGER REFERENCES teams(id));",
+    ));
+
+    let introspected = project.command(&["db", "introspect"]);
+    assert!(
+        introspected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspected.stderr)
+    );
+    let snapshot: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.path().join("tyrus-db-schema.json")).unwrap())
+            .unwrap();
+    let memberships = snapshot["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|table| table["name"] == "Memberships")
+        .unwrap();
+    assert_eq!(memberships["foreignKeys"][0]["referencedTable"], "teams");
+    assert_eq!(memberships["foreignKeys"][0]["referencedColumns"][0], "id");
+}
+
+#[test]
 fn incremental_migrations_validate_foreign_key_targets_in_the_current_schema() {
     let cases = [
         (
