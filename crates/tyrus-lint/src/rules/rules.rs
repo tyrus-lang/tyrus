@@ -12,6 +12,7 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "api-prefer-resource-nouns" => api_prefer_resource_nouns(ctx),
         "controller-no-try-catch" => controller_no_try_catch(ctx),
         "db-explicit-select-columns" => db_explicit_select_columns(ctx),
+        "db-no-extra-select-columns" => db_no_extra_select_columns(ctx),
         "http-no-raw-status-code" => http_no_raw_status_code(ctx),
         "no-layer-skip" => no_layer_skip(ctx),
         "no-unused-vars" => no_unused_vars(ctx),
@@ -39,6 +40,95 @@ pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
         "service-no-reply" => service_no_reply(ctx),
         _ => Vec::new(),
     }
+}
+
+fn db_no_extra_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
+    let mut diagnostics = Vec::new();
+    for index in 0..ctx.tokens.len().saturating_sub(7) {
+        if !matches!(&ctx.tokens[index].token, Token::Ident(name) if name == "db")
+            || !matches!(ctx.tokens[index + 1].token, Token::Dot)
+            || !matches!(&ctx.tokens[index + 2].token, Token::Ident(name) if name == "query")
+            || !matches!(ctx.tokens[index + 3].token, Token::Lt)
+        {
+            continue;
+        }
+        let Token::Ident(interface_name) = &ctx.tokens[index + 4].token else {
+            continue;
+        };
+        if !matches!(ctx.tokens[index + 5].token, Token::Gt)
+            || !matches!(ctx.tokens[index + 6].token, Token::LParen)
+        {
+            continue;
+        }
+        let Some(sql_token) = ctx.tokens.get(index + 7) else {
+            continue;
+        };
+        let Token::StringLit(sql) = &sql_token.token else {
+            continue;
+        };
+        let Ok(select) = tyrus_core::db::parse_select_sql(sql) else {
+            continue;
+        };
+        if select.select_all {
+            continue;
+        }
+        let Some((fields, model)) = ctx.program.items.iter().find_map(|item| match item {
+            Item::InterfaceDecl {
+                name,
+                fields,
+                db_model,
+                ..
+            } if name == interface_name => Some((fields, db_model.as_ref())),
+            _ => None,
+        }) else {
+            continue;
+        };
+        if fields.is_empty() {
+            continue;
+        }
+        let mapped_columns = model
+            .map(|model| {
+                model
+                    .fields
+                    .iter()
+                    .map(|metadata| (metadata.field.as_str(), metadata.column.as_str()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let outputs = fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<HashSet<_>>();
+        for projection in select.projections {
+            let output_name = projection.alias.as_deref().unwrap_or_else(|| {
+                mapped_columns
+                    .iter()
+                    .find(|(_, column)| *column == projection.name)
+                    .map_or(projection.name.as_str(), |(field, _)| *field)
+            });
+            if outputs.contains(output_name) {
+                continue;
+            }
+            let range = projection.alias_span.unwrap_or(projection.span);
+            let start = sql_token.range.start + 1 + range.start;
+            let end = sql_token.range.start + 1 + range.end;
+            diagnostics.push(RuleDiagnostic {
+                range: start..end,
+                message: format!(
+                    "SQL projection `{output_name}` is not declared by `{interface_name}`"
+                ),
+                help: Some(format!(
+                    "remove `{output_name}` from the SELECT list or add it to `{interface_name}`"
+                )),
+                note: Some(
+                    "the row decoder only retains fields declared by the result interface"
+                        .to_string(),
+                ),
+                fix: None,
+            });
+        }
+    }
+    diagnostics
 }
 
 fn db_explicit_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {

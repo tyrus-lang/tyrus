@@ -112,6 +112,14 @@ pub static RULES: &[RuleMeta] = &[
         description: "Encourages explicit SELECT projections and can expand them from the local result interface.",
     },
     RuleMeta {
+        name: "db-no-extra-select-columns",
+        default: Severity::Info,
+        category: Category::Performance,
+        fixable: false,
+        implemented: true,
+        description: "Warns when a SQL SELECT projects columns that the result interface does not use.",
+    },
+    RuleMeta {
         name: "exhaustive-match",
         default: Severity::Error,
         category: Category::Correctness,

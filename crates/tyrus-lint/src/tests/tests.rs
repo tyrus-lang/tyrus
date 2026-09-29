@@ -1096,7 +1096,6 @@ fn db_explicit_select_does_not_offer_ambiguous_join_fix() {
     userId: i64;
     roleId: i64;
 }
-
 const rows = db.query<JoinedUser>("SELECT * FROM users JOIN roles ON users.role_id = roles.id", []);
 "#;
     let diagnostics = lint_source(source, &LintConfig::default());
@@ -1108,4 +1107,52 @@ const rows = db.query<JoinedUser>("SELECT * FROM users JOIN roles ON users.role_
         .as_deref()
         .unwrap()
         .contains("select only the fields"));
+}
+
+#[test]
+fn db_extra_select_column_reports_precise_projection_range() {
+    let source = r#"interface UserRow {
+    id: i64;
+    email: string;
+}
+
+const users = db.query<UserRow>("SELECT id, email, password_hash FROM users", []);
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "db-no-extra-select-columns");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&source[hits[0].range.clone()], "password_hash");
+    assert!(hits[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("remove `password_hash`"));
+}
+
+#[test]
+fn db_extra_select_column_respects_model_mappings_and_aliases() {
+    let source = r#"@model("users")
+interface UserRow {
+    @column("user_id")
+    id: i64;
+    @column("email_address")
+    email: string;
+}
+
+const users = db.query<UserRow>("SELECT user_id, email_address AS email, internal_note FROM users", []);
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "db-no-extra-select-columns");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&source[hits[0].range.clone()], "internal_note");
+}
+
+#[test]
+fn db_extra_select_column_skips_select_star_and_unknown_queries() {
+    let source = r#"interface UserRow { id: i64; }
+const all = db.query<UserRow>("SELECT * FROM users", []);
+const malformed = db.query<UserRow>("SELECT id FROM", []);
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(codes(&diagnostics, "db-no-extra-select-columns").is_empty());
 }
