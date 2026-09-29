@@ -10,3 +10,15 @@ Importa desde `tyrus:db` los tipos usados en anotaciones. En particular, importa
 <SignatureBlock>interface Page&lt;T&gt; { readonly items: T[]; readonly total: u64; readonly pageSize: u64; readonly page?: u64; readonly totalPages?: u64; readonly nextCursor?: string; readonly hasMore?: boolean }</SignatureBlock>
 
 La paginación numerada devuelve `items`, `total`, `pageSize`, `page` y `totalPages`. La paginación por cursor devuelve `items`, `total`, `pageSize` y `hasMore`, además de `nextCursor` cuando hay otra página. Se omiten los campos del modo de paginación inactivo.
+
+## Ejemplo de paginación numerada
+
+Pasa el número de página con `paginate: true`. La primera página es la página 1; usa el `totalPages` devuelto para saber si hay más páginas numeradas.
+
+<!-- @include: ../../../.fragments/modules/db/page/numbered-example.md -->
+
+## Ejemplo de paginación por cursor
+
+Omite `after` para obtener la primera página. Pasa el `nextCursor` devuelto como `after` para obtener la página siguiente; el cursor es opaco y sigue el orden por `@id` del modelo.
+
+<!-- @include: ../../../.fragments/modules/db/page/cursor-example.md -->

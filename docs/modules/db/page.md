@@ -10,3 +10,15 @@ Import the types used in annotations from `tyrus:db`. In particular, import `Pag
 <SignatureBlock>interface Page&lt;T&gt; { readonly items: T[]; readonly total: u64; readonly pageSize: u64; readonly page?: u64; readonly totalPages?: u64; readonly nextCursor?: string; readonly hasMore?: boolean }</SignatureBlock>
 
 Numbered pagination returns `items`, `total`, `pageSize`, `page`, and `totalPages`. Cursor pagination returns `items`, `total`, `pageSize`, and `hasMore`, plus `nextCursor` when another page is available. Fields for the inactive pagination mode are omitted.
+
+## Numbered pagination example
+
+Pass the page number with `paginate: true`. The first page is page 1; use the returned `totalPages` to determine whether more numbered pages are available.
+
+<!-- @include: ../../.fragments/modules/db/page/numbered-example.md -->
+
+## Cursor pagination example
+
+Omit `after` to fetch the first page. Pass its `nextCursor` as `after` to fetch the next page; the cursor is opaque and follows the model's `@id` ordering.
+
+<!-- @include: ../../.fragments/modules/db/page/cursor-example.md -->
