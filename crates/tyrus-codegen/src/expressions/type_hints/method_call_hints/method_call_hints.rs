@@ -16,6 +16,24 @@ impl Codegen<'_> {
                 args,
                 ..
             } => {
+                if method == "findOne" {
+                    if let ExprKind::Ident(model_name) = object.kind() {
+                        let model_name = self
+                            .db_models
+                            .contains_key(model_name)
+                            .then_some(model_name.as_str())
+                            .or_else(|| {
+                                self.db_models
+                                    .keys()
+                                    .find(|name| name.ends_with(&format!("_{model_name}")))
+                                    .map(String::as_str)
+                            });
+                        if let Some(model_name) = model_name {
+                            return self
+                                .db_find_one_result_type(&[Type::Named(model_name.to_string())]);
+                        }
+                    }
+                }
                 if tyrus_core::db::model_method_target(method).is_some()
                     && matches!(object.kind(), ExprKind::Ident(name) if self.db_models.contains_key(name))
                 {

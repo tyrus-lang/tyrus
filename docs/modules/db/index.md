@@ -10,7 +10,8 @@ description: SQLite schema snapshots and the tyrus:db API.
 ## Available API
 
 - [`db.query<T>`](./query.md) executes a validated `SELECT` and returns `Result<T[], DbError>`; SQL mutations use the same function and return `Result<ExecResult, DbError>`.
-- [`Model.findMany(filter)`](./find-many.md) queries model records with typed, parameterized filters.
+- [`Model.findMany(filter)`](./find-many.md)
+- [`Model.findOne(filter)`](./find-one.md) returns one matching record or a typed absent value using a typed, parameterized filter.
 - [Database models](./models.md) declare and validate explicit SQLite table and column mappings.
 - [SQL joins](./joins.md) describe inner and outer joins and the optional result fields they require.
 - [Aggregates](./aggregates.md) describes aggregate projections, result types, and empty-result behavior.

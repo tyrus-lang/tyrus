@@ -19,4 +19,4 @@ Este ejemplo supone que el modelo declara los campos `active`, `age` y `role`.
 
 El compilador comprueba cada campo con el modelo y valida la consulta generada y los tipos de parámetros con el snapshot local del schema SQLite. Los valores se vinculan mediante placeholders; los identificadores de tabla y columna provienen únicamente de la declaración del modelo.
 
-Las mutaciones del modelo están documentadas en la página [Modelos](./models.md). `findOne` y la paginación todavía no están implementados.
+Las mutaciones del modelo están documentadas en la página [Modelos](./models.md). Usa [`findOne`](./find-one.md) para devolver un registro o un valor de ausencia tipado.

@@ -686,18 +686,39 @@ impl TypeChecker {
     }
 
     fn check_db_find_many_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) -> Type {
+        self.check_db_model_find_call(type_args, args, span, false)
+    }
+
+    fn check_db_find_one_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) -> Type {
+        self.check_db_model_find_call(type_args, args, span, true)
+    }
+
+    fn check_db_model_find_call(
+        &mut self,
+        type_args: &[Type],
+        args: &[Expr],
+        span: Span,
+        single: bool,
+    ) -> Type {
         let error_type = Type::Named("DbError".to_string());
         let row_type = type_args.first().cloned().unwrap_or(Type::Unknown);
         let result = Type::Result {
-            success: Box::new(Type::Array(Box::new(row_type.clone()))),
+            success: Box::new(if single {
+                Type::Optional(Box::new(row_type.clone()))
+            } else {
+                Type::Array(Box::new(row_type.clone()))
+            }),
             error: Box::new(error_type.clone()),
         };
+        let method_name = if single { "findOne" } else { "findMany" };
         let Some(Type::Named(model_name)) = type_args.first() else {
             self.error_at_with_help(
                 "E3304",
-                "`Model.findMany` requires an imported model interface".to_string(),
+                format!("`Model.{method_name}` requires an imported model interface"),
                 Span::new(span.start, span.start),
-                vec!["import the model and call `User.findMany(filter)`".to_string()],
+                vec![format!(
+                    "import the model and call `User.{method_name}(filter)`"
+                )],
             );
             return result;
         };
@@ -705,7 +726,7 @@ impl TypeChecker {
             self.error_at_with_help(
                 "E3304",
                 format!(
-                    "`Model.findMany` expects one filter argument, but {} were provided",
+                    "`Model.{method_name}` expects one filter argument, but {} were provided",
                     args.len()
                 ),
                 Span::new(span.start, span.end),
@@ -725,7 +746,11 @@ impl TypeChecker {
         let Some(fields) = self.interfaces.get(model_name).cloned() else {
             return result;
         };
-        let query = match crate::db::find_many_query(&model, &args[0]) {
+        let query = match if single {
+            crate::db::find_one_query(&model, &args[0])
+        } else {
+            crate::db::find_many_query(&model, &args[0])
+        } {
             Ok(query) => query,
             Err(message) => {
                 self.error_at_with_help(
@@ -756,7 +781,7 @@ impl TypeChecker {
                 .unwrap_or("database schema snapshot is unavailable");
             self.error_at_with_help(
                 "E3301",
-                format!("cannot validate `Model.findMany`: {detail}"),
+                format!("cannot validate `Model.{method_name}`: {detail}"),
                 args[0].span,
                 vec![
                     "configure `database` in tyrus.json and run `tyrus db introspect`".to_string(),
@@ -1109,6 +1134,14 @@ impl TypeChecker {
                 if self.db_models.contains_key(model_name) && method == "findMany" {
                     self.mark_used(model_name);
                     return ValueType::Known(self.check_db_find_many_call(
+                        &[Type::Named(model_name.clone())],
+                        args,
+                        method_span.unwrap_or(object.span),
+                    ));
+                }
+                if self.db_models.contains_key(model_name) && method == "findOne" {
+                    self.mark_used(model_name);
+                    return ValueType::Known(self.check_db_find_one_call(
                         &[Type::Named(model_name.clone())],
                         args,
                         method_span.unwrap_or(object.span),

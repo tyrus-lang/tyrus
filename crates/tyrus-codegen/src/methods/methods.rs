@@ -632,6 +632,17 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 return Ok(result);
             }
+            if let Some(model_name) = model_name.filter(|_| method == "findOne") {
+                let Some(result) = self.emit_db_call(
+                    tyrus_core::db::FIND_ONE_TARGET,
+                    &[Type::Named(model_name.to_string())],
+                    args,
+                )?
+                else {
+                    return Err("internal: model `findOne` dispatch was not handled".to_string());
+                };
+                return Ok(result);
+            }
             if let (Some(model_name), Some(target)) =
                 (model_name, tyrus_core::db::model_method_target(method))
             {

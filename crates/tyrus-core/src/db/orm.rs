@@ -234,6 +234,12 @@ pub fn find_many_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSele
     })
 }
 
+pub fn find_one_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSelect, String> {
+    let mut query = find_many_query(model, filter)?;
+    query.sql.push_str(" LIMIT 1");
+    Ok(query)
+}
+
 fn append_filter(
     model: &DbModelMetadata,
     expression: &Expr,

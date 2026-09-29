@@ -16,6 +16,16 @@ impl Codegen<'_> {
         })
     }
 
+    pub(super) fn db_find_one_result_type(&self, type_args: &[Type]) -> Option<Type> {
+        let Type::Named(row_type) = type_args.first()? else {
+            return None;
+        };
+        Some(Type::Result {
+            success: Box::new(Type::Optional(Box::new(Type::Named(row_type.clone())))),
+            error: Box::new(Type::Named("DbError".to_string())),
+        })
+    }
+
     pub(super) fn db_query_result_type(&self, type_args: &[Type], args: &[Expr]) -> Option<Type> {
         let is_select = args
             .first()
@@ -598,6 +608,13 @@ impl Codegen<'_> {
                 ..
             } if callee == tyrus_core::db::FIND_MANY_TARGET => {
                 self.db_find_many_result_type(type_args)
+            }
+            ExprKind::FnCall {
+                callee,
+                type_args,
+                ..
+            } if callee == tyrus_core::db::FIND_ONE_TARGET => {
+                self.db_find_one_result_type(type_args)
             }
             ExprKind::MethodCall { object, method, .. } if method == "toJson" => self
                 .expr_type_hint(object)

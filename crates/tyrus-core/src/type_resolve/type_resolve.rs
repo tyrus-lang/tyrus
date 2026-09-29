@@ -386,6 +386,9 @@ impl GenericDefs {
             "Optional" if args.len() == 1 => {
                 return Type::Optional(Box::new(args.into_iter().next().unwrap()));
             }
+            "Optional" if args.len() == 2 && args[1] == Type::Void => {
+                return Type::Optional(Box::new(args[0].clone()));
+            }
             "Optional" => {
                 diags.push(ResolveDiag {
                     code: "E3200",
@@ -398,13 +401,10 @@ impl GenericDefs {
                 return Type::Unknown;
             }
             "Result" if args.len() == 2 => {
-                if args
-                    .iter()
-                    .any(|argument| matches!(argument, Type::Optional(_)))
-                {
+                if matches!(args[1], Type::Optional(_)) {
                     diags.push(ResolveDiag {
                         code: "E3072",
-                        message: "`Result<T, E>` does not accept optional payload types; use `T?` separately for absence".to_string(),
+                        message: "`Result<T, E>` does not accept an optional error type; place absence in the success type, as in `Result<Optional<T, void>, E>`".to_string(),
                         subject: Some(name.to_string()),
                     });
                     return Type::Unknown;
