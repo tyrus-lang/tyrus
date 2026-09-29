@@ -75,6 +75,20 @@ impl GenericDefs {
         self.interfaces.contains_key(name) || self.aliases.contains_key(name)
     }
 
+    pub fn register_db_page(&mut self) {
+        self.interfaces.insert(
+            "Page".to_string(),
+            InterfaceDef {
+                type_params: vec![TypeParam {
+                    name: "T".to_string(),
+                    constraint: None,
+                }],
+                extends: Vec::new(),
+                fields: crate::builtin_interfaces::db_page_fields(),
+            },
+        );
+    }
+
     pub fn register_stream_alias(&mut self, alias: &str, canonical: &str) {
         let parameters = match canonical {
             "ReadableStream" | "WritableStream" => vec!["T"],

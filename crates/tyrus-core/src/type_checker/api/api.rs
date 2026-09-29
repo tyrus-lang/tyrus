@@ -255,6 +255,9 @@ impl TypeChecker {
         }
         self.validate_native_promise_name_conflicts(program);
         self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
+        if self.interfaces.contains_key("Page") {
+            self.generic_defs.register_db_page();
+        }
         for (alias, ty) in import_type_aliases {
             if let Type::Named(canonical) = ty {
                 self.generic_defs.register_stream_alias(alias, canonical);

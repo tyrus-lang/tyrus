@@ -119,6 +119,19 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "Page".to_string(),
+            ExportInfo {
+                target: "Page".to_string(),
+                ty: Type::Named("Page".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::db_page_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "query".to_string(),
             ExportInfo {
                 target: QUERY_TARGET.to_string(),

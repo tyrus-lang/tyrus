@@ -3561,7 +3561,10 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         validate_async_codegen_support(program)?;
-        let generic_defs = tyrus_core::type_resolve::GenericDefs::collect(program);
+        let mut generic_defs = tyrus_core::type_resolve::GenericDefs::collect(program);
+        if self.interfaces.contains_key("Page") {
+            generic_defs.register_db_page();
+        }
         for item in &program.items {
             if let Item::InterfaceDecl {
                 name,
