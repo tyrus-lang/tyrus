@@ -388,3 +388,60 @@ pub(super) fn sql_hover_at(
         ),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tyrus_core::db::{DbColumnSchema, DbTableSchema};
+
+    fn snapshot() -> DbSchemaSnapshot {
+        DbSchemaSnapshot::new(
+            "test.sqlite".to_string(),
+            1,
+            vec![DbTableSchema {
+                name: "users".to_string(),
+                columns: vec![DbColumnSchema {
+                    name: "id".to_string(),
+                    logical_type: "i64".to_string(),
+                    nullable: false,
+                    ordinal: 0,
+                    default: None,
+                }],
+                primary_key: vec!["id".to_string()],
+                unique: Vec::new(),
+                foreign_keys: Vec::new(),
+                indexes: Vec::new(),
+            }],
+        )
+    }
+
+    #[test]
+    fn sql_literal_detection_requires_a_db_query_call() {
+        let source = r#"const value = "SELECT id FROM users";"#;
+        let offset = source.find("users").unwrap();
+        assert!(sql_literal_at(source, offset).is_none());
+
+        let source = r#"const rows = db.query<User>("SELECT id FROM users", []);"#;
+        let offset = source.find("users").unwrap();
+        let literal = sql_literal_at(source, offset).unwrap();
+        assert_eq!(literal.text, "SELECT id FROM users");
+    }
+
+    #[test]
+    fn completion_offers_snapshot_tables_after_from() {
+        let source = r#"const rows = db.query("SELECT * FROM ", []);"#;
+        let offset = source.find("FROM ").unwrap() + "FROM ".len();
+        let items = sql_completion_items(source, offset, &snapshot()).unwrap();
+        assert!(items.iter().any(|item| item.label == "users"));
+    }
+
+    #[test]
+    fn hover_reports_the_exact_column_range_and_schema_type() {
+        let source = r#"const rows = db.query<User>("SELECT id FROM users", []);"#;
+        let start = source.find("id FROM").unwrap();
+        let (range, markdown) = sql_hover_at(source, start, &snapshot()).unwrap();
+        assert_eq!(&source[range.clone()], "id");
+        assert!(markdown.contains("users.id`"));
+        assert!(markdown.contains("`i64`"));
+    }
+}

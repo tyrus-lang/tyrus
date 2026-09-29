@@ -79,8 +79,13 @@ fn db_explicit_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         ) {
             continue;
         }
-        let Some(fields) = ctx.program.items.iter().find_map(|item| match item {
-            Item::InterfaceDecl { name, fields, .. } if name == interface_name => Some(fields),
+        let Some((fields, db_model)) = ctx.program.items.iter().find_map(|item| match item {
+            Item::InterfaceDecl {
+                name,
+                fields,
+                db_model,
+                ..
+            } if name == interface_name => Some((fields, db_model.as_ref())),
             _ => None,
         }) else {
             continue;
@@ -94,11 +99,20 @@ fn db_explicit_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         }
         let columns = fields
             .iter()
-            .map(|field| format!("\"{}\"", field.name.replace('"', "\"\"")))
+            .map(|field| {
+                let name = db_model
+                    .and_then(|model| model.fields.iter().find(|meta| meta.field == field.name))
+                    .map_or(field.name.as_str(), |meta| meta.column.as_str());
+                format!("\"{}\"", name.replace('"', "\"\""))
+            })
             .collect::<Vec<_>>()
             .join(", ");
         let star_range = sql_range.start + 1 + sql_tokens[1].span.start
             ..sql_range.start + 1 + sql_tokens[1].span.end;
+        let has_join = sql_tokens.iter().any(|token| {
+            token.kind == tyrus_core::db::SqlTokenKind::Word
+                && token.text.eq_ignore_ascii_case("JOIN")
+        });
         diagnostics.push(RuleDiagnostic {
             range: star_range.clone(),
             message: "prefer an explicit projection over `SELECT *`".to_string(),
@@ -106,7 +120,7 @@ fn db_explicit_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             note: Some(format!(
                 "`{interface_name}` declares the exact result fields"
             )),
-            fix: Some(LintFix {
+            fix: (!has_join).then(|| LintFix {
                 message: "Replace `*` with the fields declared by the result interface".to_string(),
                 range: star_range,
                 replacement: columns,

@@ -51,13 +51,15 @@ fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
         if snapshot.schema_version != actual.schema_version || snapshot.tables != actual.tables {
             return Err("database schema drift detected; run `tyrus db diff` and `tyrus db introspect` before generating a model migration".to_string());
         }
-        let (has_dependent_objects, index_sql_by_table) =
+        let (view_sql, has_triggers, index_sql_by_table, trigger_sql_by_table) =
             inspect_sqlite_rebuild_metadata(&database_path)?;
         generate_incremental_schema(
             &program.items,
             &snapshot.tables,
-            has_dependent_objects,
+            &view_sql,
+            has_triggers,
             &index_sql_by_table,
+            &trigger_sql_by_table,
         )?
     } else {
         if snapshot_path.exists() {
@@ -206,8 +208,10 @@ fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, Stri
 fn generate_incremental_schema(
     items: &[tyrus_core::ast::Item],
     existing_tables: &[tyrus_core::db::DbTableSchema],
-    has_dependent_objects: bool,
+    view_sql: &[(String, String)],
+    has_triggers: bool,
     index_sql_by_table: &BTreeMap<String, Vec<String>>,
+    trigger_sql_by_table: &BTreeMap<String, Vec<String>>,
 ) -> Result<String, String> {
     use tyrus_core::ast::{ExprKind, Item, Type};
     let tables = existing_tables
@@ -215,6 +219,7 @@ fn generate_incremental_schema(
         .map(|table| (table.name.as_str(), table))
         .collect::<BTreeMap<_, _>>();
     let mut changes = Vec::new();
+    let mut views_dropped = false;
     let mut seen = BTreeSet::new();
     for item in items {
         let Item::InterfaceDecl {
@@ -337,8 +342,19 @@ fn generate_incremental_schema(
                     return Err(format!("model `{name}` also changes existing column `{}.{}`; split destructive changes into separate reviewed migrations", model.table, metadata.column));
                 }
             }
-            if has_dependent_objects {
-                return Err(format!("model `{name}` changes columns or key constraints in table `{}` while the database contains views or triggers; create a manual migration", model.table));
+            if !view_sql.is_empty() && !removed_columns.is_empty() {
+                return Err(format!("model `{name}` cannot safely remove columns from table `{}` while views exist; create a manual migration", model.table));
+            }
+            if has_triggers && !removed_columns.is_empty() {
+                return Err(format!("model `{name}` cannot safely remove columns from table `{}` while triggers exist; create a manual migration", model.table));
+            }
+            if !view_sql.is_empty() && !views_dropped {
+                changes.extend(
+                    view_sql
+                        .iter()
+                        .map(|(name, _)| format!("DROP VIEW {};", quote_identifier(name))),
+                );
+                views_dropped = true;
             }
             if existing_tables.iter().any(|table| {
                 table.name != model.table
@@ -413,6 +429,16 @@ fn generate_incremental_schema(
                 let sql = sql.trim_end().trim_end_matches(';').trim_end();
                 format!("{sql};")
             }));
+            changes.extend(
+                trigger_sql_by_table
+                    .get(&model.table)
+                    .into_iter()
+                    .flatten()
+                    .map(|sql| {
+                        let sql = sql.trim_end().trim_end_matches(';').trim_end();
+                        format!("{sql};")
+                    }),
+            );
             continue;
         }
         for metadata in &model.fields {
@@ -487,12 +513,26 @@ fn generate_incremental_schema(
     if changes.is_empty() {
         return Err("models match the database schema; no migration is needed".to_string());
     }
+    if views_dropped {
+        changes.extend(view_sql.iter().map(|(_, sql)| {
+            let sql = sql.trim_end().trim_end_matches(';').trim_end();
+            format!("{sql};")
+        }));
+    }
     Ok(changes.join("\n\n") + "\n")
 }
 
 fn inspect_sqlite_rebuild_metadata(
     database_path: &Path,
-) -> Result<(bool, BTreeMap<String, Vec<String>>), String> {
+) -> Result<
+    (
+        Vec<(String, String)>,
+        bool,
+        BTreeMap<String, Vec<String>>,
+        BTreeMap<String, Vec<String>>,
+    ),
+    String,
+> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -504,8 +544,24 @@ fn inspect_sqlite_rebuild_metadata(
         let mut connection = SqliteConnection::connect_with(&options)
             .await
             .map_err(|_| "could not inspect SQLite dependencies".to_string())?;
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM sqlite_schema WHERE type IN ('view', 'trigger')",
+        let views = sqlx::query(
+            "SELECT name, sql FROM sqlite_schema WHERE type = 'view' AND sql IS NOT NULL ORDER BY name",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|_| "could not inspect SQLite view definitions".to_string())?;
+        let mut view_sql = Vec::with_capacity(views.len());
+        for view in views {
+            let name: String = view
+                .try_get("name")
+                .map_err(|_| "could not read SQLite view name".to_string())?;
+            let sql: String = view
+                .try_get("sql")
+                .map_err(|_| "could not read SQLite view definition".to_string())?;
+            view_sql.push((name, sql));
+        }
+        let trigger_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger'",
         )
         .fetch_one(&mut connection)
         .await
@@ -526,11 +582,32 @@ fn inspect_sqlite_rebuild_metadata(
                 .map_err(|_| "could not read SQLite index definition".to_string())?;
             index_sql_by_table.entry(table).or_default().push(sql);
         }
+        let mut trigger_sql_by_table = BTreeMap::<String, Vec<String>>::new();
+        let triggers = sqlx::query(
+            "SELECT tbl_name, sql FROM sqlite_schema WHERE type = 'trigger' AND sql IS NOT NULL ORDER BY tbl_name, name",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .map_err(|_| "could not inspect SQLite trigger definitions".to_string())?;
+        for trigger in triggers {
+            let table: String = trigger
+                .try_get("tbl_name")
+                .map_err(|_| "could not read SQLite trigger table".to_string())?;
+            let sql: String = trigger
+                .try_get("sql")
+                .map_err(|_| "could not read SQLite trigger definition".to_string())?;
+            trigger_sql_by_table.entry(table).or_default().push(sql);
+        }
         connection
             .close()
             .await
             .map_err(|_| "could not close SQLite dependency inspection".to_string())?;
-        Ok((count != 0, index_sql_by_table))
+        Ok((
+            view_sql,
+            trigger_count != 0,
+            index_sql_by_table,
+            trigger_sql_by_table,
+        ))
     })
 }
 

@@ -528,10 +528,12 @@ const main = (): void => {};
     .unwrap();
     assert!(migration.contains("CREATE TABLE \"__tyrus_migrate_users\""));
     assert!(migration.contains("INSERT INTO \"__tyrus_migrate_users\""));
-    assert!(project
-        .command(&["db", "migrate", "apply"])
-        .status
-        .success());
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
 
     let (rows, duplicate_insert_succeeded): (i64, bool) = runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
@@ -560,11 +562,30 @@ fn migrate_generate_rebuilds_a_primary_key_and_preserves_rows() {
         .enable_all()
         .build()
         .unwrap();
-    runtime.block_on(create_database(
-        &project.database(),
-        "CREATE TABLE users (id INTEGER PRIMARY KEY, code INTEGER NOT NULL); INSERT INTO users (id, code) VALUES (1, 40), (2, 50);",
-    ));
-    assert!(project.command(&["db", "introspect"]).status.success());
+    runtime.block_on(async {
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&project.database())
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+        for sql in [
+            "CREATE TABLE audit (id INTEGER PRIMARY KEY, value INTEGER NOT NULL)",
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, code INTEGER NOT NULL)",
+            "CREATE TRIGGER users_code_audit AFTER UPDATE OF code ON users BEGIN INSERT INTO audit (value) VALUES (NEW.code); END",
+            "INSERT INTO users (id, code) VALUES (1, 40), (2, 50)",
+        ] {
+            sqlx::query(sql).execute(&mut connection).await.unwrap();
+        }
+        connection.close().await.unwrap();
+    });
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
@@ -593,12 +614,15 @@ const main = (): void => {};
     )
     .unwrap();
     assert!(migration.contains("PRIMARY KEY (\"code\")"));
-    assert!(project
-        .command(&["db", "migrate", "apply"])
-        .status
-        .success());
+    assert!(migration.contains("CREATE TRIGGER users_code_audit"));
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
 
-    let (rows, primary_column): (i64, String) = runtime.block_on(async {
+    let (rows, primary_column, trigger_value): (i64, String, i64) = runtime.block_on(async {
         let mut connection = SqliteConnection::connect_with(
             &SqliteConnectOptions::new().filename(&project.database()),
         )
@@ -614,10 +638,19 @@ const main = (): void => {};
                 .fetch_one(&mut connection)
                 .await
                 .unwrap();
-        (rows, primary)
+        sqlx::query("UPDATE users SET code = 55 WHERE id = 1")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        let trigger_value: i64 = sqlx::query_scalar("SELECT value FROM audit")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+        (rows, primary, trigger_value)
     });
     assert_eq!(rows, 2);
     assert_eq!(primary_column, "code");
+    assert_eq!(trigger_value, 55);
 }
 
 #[test]
@@ -740,6 +773,113 @@ const main = (): void => {};
     assert!(!project
         .path()
         .join("db/migrations/0001_remove_team_column.sql")
+        .exists());
+}
+
+#[test]
+fn migrate_generate_preserves_views_when_rebuilding_without_column_removal() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, code INTEGER NOT NULL); CREATE VIEW user_codes AS SELECT code FROM users; INSERT INTO users (id, code) VALUES (1, 10);",
+    ));
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    id: i64;
+    @id
+    code: i64;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "change_primary_key"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration = fs::read_to_string(
+        project
+            .path()
+            .join("db/migrations/0001_change_primary_key.sql"),
+    )
+    .unwrap();
+    assert!(migration.contains("DROP VIEW \"user_codes\";"));
+    assert!(migration.contains("CREATE VIEW user_codes AS SELECT code FROM users;"));
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let view_value: i64 = runtime.block_on(async {
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(&project.database()),
+        )
+        .await
+        .unwrap();
+        sqlx::query_scalar("SELECT code FROM user_codes")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap()
+    });
+    assert_eq!(view_value, 10);
+}
+
+#[test]
+fn migrate_generate_refuses_removing_columns_while_views_exist() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, obsolete TEXT); CREATE VIEW user_obsolete AS SELECT obsolete FROM users;",
+    ));
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
+    assert!(!generated.status.success());
+    assert!(String::from_utf8_lossy(&generated.stderr)
+        .contains("cannot safely remove columns from table `users` while views exist"));
+    assert!(!project
+        .path()
+        .join("db/migrations/0001_remove_obsolete.sql")
         .exists());
 }
 

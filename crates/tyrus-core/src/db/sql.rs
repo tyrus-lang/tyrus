@@ -1101,7 +1101,7 @@ pub fn validate_select_against_snapshot_with_mappings(
         decoder_fields.push(SqlDecoderField {
             field_name: field.name.clone(),
             field_type: field.ty.clone(),
-            column_name: field.name.clone(),
+            column_name: column.name.clone(),
             result_ordinal,
         });
     }

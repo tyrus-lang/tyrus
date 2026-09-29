@@ -1068,3 +1068,44 @@ const main = (): void => {
         "x and y are used after the destructure"
     );
 }
+
+#[test]
+fn db_explicit_select_fix_uses_model_column_mappings() {
+    let source = r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    @column("email_address")
+    email: string;
+}
+
+const users = db.query<User>("SELECT * FROM users", []);
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "db-explicit-select-columns");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(&source[hits[0].range.clone()], "*");
+    let fix = hits[0].fix.as_ref().unwrap();
+    assert_eq!(fix.replacement, "\"id\", \"email_address\"");
+    assert_eq!(&source[fix.range.clone()], "*");
+}
+
+#[test]
+fn db_explicit_select_does_not_offer_ambiguous_join_fix() {
+    let source = r#"interface JoinedUser {
+    userId: i64;
+    roleId: i64;
+}
+
+const rows = db.query<JoinedUser>("SELECT * FROM users JOIN roles ON users.role_id = roles.id", []);
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let hits = codes(&diagnostics, "db-explicit-select-columns");
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].fix.is_none());
+    assert!(hits[0]
+        .help
+        .as_deref()
+        .unwrap()
+        .contains("select only the fields"));
+}
