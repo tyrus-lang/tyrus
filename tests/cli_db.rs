@@ -621,6 +621,129 @@ const main = (): void => {};
 }
 
 #[test]
+fn migrate_generate_rebuilds_foreign_keys_and_preserves_rows() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE teams (id INTEGER PRIMARY KEY); CREATE TABLE users (id INTEGER PRIMARY KEY, team_id INTEGER); INSERT INTO teams (id) VALUES (4); INSERT INTO users (id, team_id) VALUES (7, 4);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("teams")
+interface Team {
+    @id
+    id: i64;
+}
+
+@model("users")
+interface User {
+    @id
+    id: i64;
+    @foreignKey("teams", "id")
+    @column("team_id")
+    teamId: i64?;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "add_team_reference"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration = fs::read_to_string(
+        project
+            .path()
+            .join("db/migrations/0001_add_team_reference.sql"),
+    )
+    .unwrap();
+    assert!(migration.contains("FOREIGN KEY (\"team_id\") REFERENCES \"teams\" (\"id\")"));
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+
+    let (row_count, foreign_key_count): (i64, i64) = runtime.block_on(async {
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(&project.database()),
+        )
+        .await
+        .unwrap();
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE id = 7 AND team_id = 4")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+        let foreign_keys: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_foreign_key_list('users') WHERE \"table\" = 'teams' AND \"from\" = 'team_id' AND \"to\" = 'id'",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+        (rows, foreign_keys)
+    });
+    assert_eq!(row_count, 1);
+    assert_eq!(foreign_key_count, 1);
+}
+
+#[test]
+fn migrate_generate_refuses_rebuilding_a_referenced_table() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE teams (id INTEGER PRIMARY KEY, obsolete TEXT); CREATE TABLE users (id INTEGER PRIMARY KEY, team_id INTEGER REFERENCES teams(id));",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("teams")
+interface Team {
+    @id
+    id: i64;
+}
+
+@model("users")
+interface User {
+    @id
+    id: i64;
+    @foreignKey("teams", "id")
+    @column("team_id")
+    teamId: i64?;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "remove_team_column"]);
+    assert!(!generated.status.success());
+    assert!(
+        String::from_utf8_lossy(&generated.stderr).contains("while another table references it")
+    );
+    assert!(!project
+        .path()
+        .join("db/migrations/0001_remove_team_column.sql")
+        .exists());
+}
+
+#[test]
 fn adding_unique_constraint_with_duplicate_data_rolls_back_the_rebuild() {
     let project = TestProject::new();
     let runtime = tokio::runtime::Builder::new_current_thread()

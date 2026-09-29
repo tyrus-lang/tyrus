@@ -278,12 +278,7 @@ fn generate_incremental_schema(
                     })
             })
             .collect::<BTreeSet<_>>();
-        if expected_foreign != actual_foreign {
-            return Err(format!(
-                "model `{name}` changes foreign keys of table `{}`; create a manual migration",
-                model.table
-            ));
-        }
+        let foreign_changed = expected_foreign != actual_foreign;
         let existing_columns = existing
             .columns
             .iter()
@@ -300,7 +295,7 @@ fn generate_incremental_schema(
             .filter(|column| !model_columns.contains(column.name.as_str()))
             .map(|column| column.name.as_str())
             .collect::<Vec<_>>();
-        if !removed_columns.is_empty() || primary_changed || unique_changed {
+        if !removed_columns.is_empty() || primary_changed || unique_changed || foreign_changed {
             if model
                 .fields
                 .iter()
@@ -345,11 +340,14 @@ fn generate_incremental_schema(
             if has_dependent_objects {
                 return Err(format!("model `{name}` changes columns or key constraints in table `{}` while the database contains views or triggers; create a manual migration", model.table));
             }
-            if existing_tables
-                .iter()
-                .any(|table| !table.foreign_keys.is_empty())
-            {
-                return Err(format!("model `{name}` changes columns or key constraints in table `{}` while foreign keys exist; create a manual migration", model.table));
+            if existing_tables.iter().any(|table| {
+                table.name != model.table
+                    && table
+                        .foreign_keys
+                        .iter()
+                        .any(|foreign_key| foreign_key.referenced_table == model.table)
+            }) {
+                return Err(format!("model `{name}` changes table `{}` while another table references it; create a manual migration", model.table));
             }
             let custom_indexes = existing
                 .indexes
