@@ -425,6 +425,199 @@ const main = (): void => {};
 }
 
 #[test]
+fn migrate_generate_rebuilds_unique_constraints_and_preserves_rows() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE); INSERT INTO users (id, email) VALUES (3, 'ada@example.com');",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    email: string;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "drop_email_unique"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration = fs::read_to_string(
+        project
+            .path()
+            .join("db/migrations/0001_drop_email_unique.sql"),
+    )
+    .unwrap();
+    assert!(migration.contains("CREATE TABLE \"__tyrus_migrate_users\""));
+    assert!(migration.contains("INSERT INTO \"__tyrus_migrate_users\""));
+    assert!(project
+        .command(&["db", "migrate", "apply"])
+        .status
+        .success());
+
+    let (rows, duplicate_insert_succeeded): (i64, bool) = runtime.block_on(async {
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(&project.database()),
+        )
+        .await
+        .unwrap();
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+        let duplicate = sqlx::query("INSERT INTO users (id, email) VALUES (4, 'ada@example.com')")
+            .execute(&mut connection)
+            .await
+            .is_ok();
+        (rows, duplicate)
+    });
+    assert_eq!(rows, 1);
+    assert!(duplicate_insert_succeeded);
+}
+
+#[test]
+fn migrate_generate_rebuilds_a_primary_key_and_preserves_rows() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, code INTEGER NOT NULL); INSERT INTO users (id, code) VALUES (1, 40), (2, 50);",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    id: i64;
+    @id
+    code: i64;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "change_primary_key"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration = fs::read_to_string(
+        project
+            .path()
+            .join("db/migrations/0001_change_primary_key.sql"),
+    )
+    .unwrap();
+    assert!(migration.contains("PRIMARY KEY (\"code\")"));
+    assert!(project
+        .command(&["db", "migrate", "apply"])
+        .status
+        .success());
+
+    let (rows, primary_column): (i64, String) = runtime.block_on(async {
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(&project.database()),
+        )
+        .await
+        .unwrap();
+        let rows: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE (id, code) IN ((1, 40), (2, 50))")
+                .fetch_one(&mut connection)
+                .await
+                .unwrap();
+        let primary: String =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info('users') WHERE pk = 1")
+                .fetch_one(&mut connection)
+                .await
+                .unwrap();
+        (rows, primary)
+    });
+    assert_eq!(rows, 2);
+    assert_eq!(primary_column, "code");
+}
+
+#[test]
+fn adding_unique_constraint_with_duplicate_data_rolls_back_the_rebuild() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL); INSERT INTO users (id, email) VALUES (1, 'same@example.com'), (2, 'same@example.com');",
+    ));
+    assert!(project.command(&["db", "introspect"]).status.success());
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+interface User {
+    @id
+    id: i64;
+    @unique
+    email: string;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "add_email_unique"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(!applied.status.success());
+    assert!(String::from_utf8_lossy(&applied.stderr).contains("will be rolled back"));
+
+    let (rows, unique_indexes): (i64, i64) = runtime.block_on(async {
+        let mut connection = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new().filename(&project.database()),
+        )
+        .await
+        .unwrap();
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&mut connection)
+            .await
+            .unwrap();
+        let indexes: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pragma_index_list('users') WHERE \"unique\" = 1",
+        )
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+        (rows, indexes)
+    });
+    assert_eq!(rows, 2);
+    assert_eq!(unique_indexes, 0);
+}
+
+#[test]
 fn migrate_generate_refuses_a_required_column_without_a_default() {
     let project = TestProject::new();
     let runtime = tokio::runtime::Builder::new_current_thread()

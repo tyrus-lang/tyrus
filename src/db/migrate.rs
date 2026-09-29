@@ -233,12 +233,7 @@ fn generate_incremental_schema(
             .map(|field| field.column.clone())
             .collect::<Vec<_>>();
         let actual_primary = existing.primary_key.clone();
-        if expected_primary != actual_primary {
-            return Err(format!(
-                "model `{name}` changes the primary key of table `{}`; create a manual migration",
-                model.table
-            ));
-        }
+        let primary_changed = expected_primary != actual_primary;
         let mut expected_unique = model
             .fields
             .iter()
@@ -248,9 +243,7 @@ fn generate_incremental_schema(
         expected_unique.sort();
         let mut actual_unique = existing.unique.clone();
         actual_unique.sort();
-        if expected_unique != actual_unique {
-            return Err(format!("model `{name}` changes unique constraints of table `{}`; create a manual migration", model.table));
-        }
+        let unique_changed = expected_unique != actual_unique;
         let expected_foreign = model
             .fields
             .iter()
@@ -300,13 +293,13 @@ fn generate_incremental_schema(
             .filter(|column| !model_columns.contains(column.name.as_str()))
             .map(|column| column.name.as_str())
             .collect::<Vec<_>>();
-        if !removed_columns.is_empty() {
+        if !removed_columns.is_empty() || primary_changed || unique_changed {
             if model
                 .fields
                 .iter()
                 .any(|field| !existing_columns.contains_key(field.column.as_str()))
             {
-                return Err(format!("model `{name}` removes and adds columns in table `{}` in the same migration; split this into separate reviewed migrations", model.table));
+                return Err(format!("model `{name}` combines a column change with a primary-key or unique-constraint change in table `{}`; split this into separate reviewed migrations", model.table));
             }
             for metadata in &model.fields {
                 let field = fields
@@ -343,19 +336,21 @@ fn generate_incremental_schema(
                 }
             }
             if has_dependent_objects {
-                return Err(format!("model `{name}` removes columns from table `{}` while the database contains views or triggers; create a manual migration", model.table));
+                return Err(format!("model `{name}` changes columns or key constraints in table `{}` while the database contains views or triggers; create a manual migration", model.table));
             }
-            if existing_tables.iter().any(|table| {
-                !table.foreign_keys.is_empty()
-                    || table
-                        .foreign_keys
-                        .iter()
-                        .any(|foreign_key| foreign_key.referenced_table == model.table)
+            if existing_tables
+                .iter()
+                .any(|table| !table.foreign_keys.is_empty())
+            {
+                return Err(format!("model `{name}` changes columns or key constraints in table `{}` while foreign keys exist; create a manual migration", model.table));
+            }
+            if existing.indexes.iter().any(|index| {
+                !(index.name.starts_with("sqlite_autoindex_")
+                    && index.unique
+                    && !index.partial
+                    && !index.expression)
             }) {
-                return Err(format!("model `{name}` removes columns from table `{}` while foreign keys exist; create a manual migration", model.table));
-            }
-            if !existing.indexes.is_empty() {
-                return Err(format!("model `{name}` removes columns from indexed table `{}`; create a manual migration to preserve index definitions", model.table));
+                return Err(format!("model `{name}` changes columns or key constraints in indexed table `{}`; create a manual migration to preserve custom index definitions", model.table));
             }
             let retained = model_columns
                 .iter()
