@@ -19,6 +19,6 @@ Pass the page number with `paginate: true`. The first page is page 1; use the re
 
 ## Cursor pagination example
 
-Omit `after` to fetch the first page. Pass its `nextCursor` as `after` to fetch the next page; the cursor is opaque and follows the model's `@id` ordering.
+Omit `after` to fetch the first page. Pass its `nextCursor` unchanged as `after` to fetch the next page. The cursor is the serialized value of the last returned row's `@id`, not an item count or page number. For an integer `@id`, `"25"` means continue after the row whose id is 25; `after: "10"` starts after id 10, not at the tenth result. Do not calculate the cursor from `pageSize`.
 
 <!-- @include: ../../.fragments/modules/db/page/cursor-example.md -->

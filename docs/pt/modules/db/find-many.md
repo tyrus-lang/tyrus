@@ -31,7 +31,7 @@ Passe `{ paginate: true, pageSize, page? }` como segundo argumento para retornar
 
 ## Paginação por cursor
 
-Defina `cursor: true` para usar paginação por cursor. Omita `after` na primeira chamada; na próxima, passe o `nextCursor` da página anterior. Os resultados são ordenados pelo `@id` do modelo, e `hasMore` indica se existe outra página. `total` continua contando todos os registros correspondentes, independentemente da posição do cursor.
+Defina `cursor: true` para usar paginação por cursor. Omita `after` na primeira chamada; na próxima, passe o `nextCursor` da página anterior sem alterações. O cursor é o valor serializado do `@id` da última linha retornada, não a quantidade de itens nem o número da página. Para um `@id` inteiro, `after: "10"` continua após o id 10, não no décimo resultado. Os resultados são ordenados pelo `@id` do modelo, e `hasMore` indica se existe outra página. `total` continua contando todos os registros correspondentes, independentemente da posição do cursor.
 
 O compilador verifica cada campo em relação ao modelo e valida a consulta gerada e os tipos dos parâmetros contra o snapshot local do schema SQLite. Os valores são vinculados por placeholders; os identificadores de tabela e coluna vêm apenas da declaração do modelo.
 

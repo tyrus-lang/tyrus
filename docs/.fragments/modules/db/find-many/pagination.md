@@ -10,6 +10,6 @@ async function listUsersPage(): Promise<Result<Page<User>, DbError>> {
 }
 ```
 
-Cursor pagination uses the same `Page<T>` result type. The token is an opaque continuation value based on the model's `@id`; omit `after` for the first page and pass the returned `nextCursor` to continue. `total` still counts every record matching the filter, before the cursor position.
+Cursor pagination uses the same `Page<T>` result type. `nextCursor` contains the serialized `@id` value of the last returned row, not an item count or page number; omit `after` for the first page and pass `nextCursor` back unchanged to continue. `total` still counts every record matching the filter, before the cursor position.
 
 <!-- @include: cursor-pagination.md -->

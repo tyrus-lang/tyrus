@@ -19,6 +19,6 @@ Passe o número da página com `paginate: true`. A primeira página é a página
 
 ## Exemplo de paginação por cursor
 
-Omita `after` para buscar a primeira página. Passe o `nextCursor` retornado como `after` para buscar a próxima página; o cursor é opaco e segue a ordenação por `@id` do modelo.
+Omita `after` para buscar a primeira página. Passe o `nextCursor` retornado sem alterações como `after` para buscar a próxima página. O cursor é o valor serializado do `@id` da última linha retornada, não a quantidade de itens nem o número da página. Para um `@id` inteiro, `"25"` significa continuar após a linha cujo id é 25; `after: "10"` começa após o id 10, não no décimo resultado. Não calcule o cursor usando `pageSize`.
 
 <!-- @include: ../../../.fragments/modules/db/page/cursor-example.md -->

@@ -31,7 +31,7 @@ Pass `{ paginate: true, pageSize, page? }` as the second argument to return a nu
 
 ## Cursor pagination
 
-Set `cursor: true` to use cursor pagination. Omit `after` on the first request; for the next request, pass the previous page's `nextCursor`. Results are ordered by the model's `@id`, and `hasMore` indicates whether another page exists. `total` still counts all matching records, independent of the cursor position.
+Set `cursor: true` to use cursor pagination. Omit `after` on the first request; for the next request, pass the previous page's `nextCursor` unchanged. The cursor is the serialized `@id` value of the last returned row, not an item count or page number. For an integer `@id`, `after: "10"` continues after id 10, not at the tenth result. Results are ordered by the model's `@id`, and `hasMore` indicates whether another page exists. `total` still counts all matching records, independent of the cursor position.
 
 The compiler checks each field against the model and validates the generated query and parameter types against the local SQLite schema snapshot. Values bind through placeholders; table and column identifiers come only from the model declaration.
 
