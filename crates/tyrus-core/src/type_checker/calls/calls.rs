@@ -876,7 +876,7 @@ impl TypeChecker {
                     .unwrap_or(Type::Unknown)
             })
             .collect::<Vec<_>>();
-        let Some(schema) = self.db_schema.as_ref() else {
+        let Some(schema) = self.db_schema.clone() else {
             let detail = self
                 .db_schema_error
                 .as_deref()
@@ -891,8 +891,57 @@ impl TypeChecker {
             );
             return result;
         };
+        if method == "insertOne" || method == "insertMany" {
+            let rows = match args.first().map(Expr::kind) {
+                Some(ExprKind::ObjectLit(fields)) if method == "insertOne" => {
+                    vec![fields.as_slice()]
+                }
+                Some(ExprKind::ArrayLit(rows)) if method == "insertMany" => rows
+                    .iter()
+                    .filter_map(|row| match row.kind() {
+                        ExprKind::ObjectLit(fields) => Some(fields.as_slice()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if let Some(table) = schema.tables.iter().find(|table| table.name == model.table) {
+                for fields in rows {
+                    for metadata in &model.fields {
+                        if fields.iter().any(|(name, _)| name == &metadata.field) {
+                            continue;
+                        }
+                        let Some(column) = table
+                            .columns
+                            .iter()
+                            .find(|column| column.name == metadata.column)
+                        else {
+                            continue;
+                        };
+                        let generated_primary_key = metadata.id
+                            && table.primary_key.len() == 1
+                            && table.primary_key[0] == metadata.column;
+                        if !column.nullable && column.default.is_none() && !generated_primary_key {
+                            self.error_at_with_help(
+                                "E3304",
+                                format!(
+                                    "insert into model `{model_name}` omits required field `{}`",
+                                    metadata.field
+                                ),
+                                args[0].span,
+                                vec![format!(
+                                    "provide `{}` or give database column `{}.{}` a default",
+                                    metadata.field, model.table, metadata.column
+                                )],
+                            );
+                            return result;
+                        }
+                    }
+                }
+            }
+        }
         let validation = crate::db::parse_exec_sql(&query.sql).and_then(|statement| {
-            crate::db::validate_exec_against_snapshot(schema, &statement, &parameter_types)
+            crate::db::validate_exec_against_snapshot(&schema, &statement, &parameter_types)
         });
         if let Err(error) = validation {
             self.error_at_with_help(

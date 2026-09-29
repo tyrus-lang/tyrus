@@ -888,6 +888,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'query', link: withLocale('/modules/db/query') },
             { text: 'findMany', link: withLocale('/modules/db/find-many') },
             { text: 'findOne', link: withLocale('/modules/db/find-one') },
+            { text: 'insertOne', link: withLocale('/modules/db/insert-one') },
+            { text: 'insertMany', link: withLocale('/modules/db/insert-many') },
             { text: t.dbModels, link: withLocale('/modules/db/models') },
             { text: t.dbJoins, link: withLocale('/modules/db/joins') },
             { text: t.dbAggregates, link: withLocale('/modules/db/aggregates') },
