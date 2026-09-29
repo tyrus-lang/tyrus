@@ -144,6 +144,41 @@ fn check_requires_a_snapshot_without_leaking_configuration_values() {
 }
 
 #[test]
+fn migrate_generate_writes_reviewable_sql_from_models_without_applying_it() {
+    let project = TestProject::new();
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users")
+export interface User {
+    @id
+    id: i64;
+    @unique
+    email: string;
+    @default("Anonymous")
+    displayName: string;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "initial_schema"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration =
+        fs::read_to_string(project.path().join("db/migrations/0001_initial_schema.sql")).unwrap();
+    assert!(migration.contains("CREATE TABLE \"users\""));
+    assert!(migration.contains("PRIMARY KEY (\"id\")"));
+    assert!(migration.contains("DEFAULT 'Anonymous'"));
+    assert!(!project.database().exists());
+}
+
+#[test]
 fn query_executes_typed_crud_join_and_count() {
     let project = TestProject::new();
     let runtime = tokio::runtime::Builder::new_current_thread()

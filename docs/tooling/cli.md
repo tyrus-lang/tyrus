@@ -46,6 +46,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus db diff` | Prints added, removed, and changed tables, columns, and constraints without writing either schema. |
 | `tyrus db explain-sql` | Reads one SQL statement from stdin, validates it against the local snapshot, and prints normalized SQL, inferred parameter types, and result fields with values hidden. |
 | `tyrus db migrate create <name>` | Creates the next numbered SQLite migration file in `db/migrations/`. |
+| `tyrus db migrate generate <name>` | Generates a numbered SQLite migration from the project's `@model` declarations. Review the SQL before applying it. |
 | `tyrus db migrate status` | Lists applied and pending migrations without changing the database. |
 | `tyrus db migrate apply` | Applies pending migrations inside one SQLite transaction and records their checksums. |
 | `tyrus db seed create <name>` | Creates a named SQL seed in `db/seeds/`. |
@@ -78,7 +79,7 @@ Pipe one statement into `tyrus db explain-sql` to inspect normalized SQL, inferr
 
 ## SQLite Migrations
 
-Create a migration, edit its SQL, inspect the pending list, and apply it explicitly. Refresh the schema snapshot after applying a schema migration.
+Create a migration, edit its SQL, inspect the pending list, and apply it explicitly. Use `tyrus db migrate generate <name>` to create `CREATE TABLE` statements from project models, including SQLite-compatible field types, primary and unique keys, foreign keys, and literal defaults. Types without a lossless SQLite mapping are rejected rather than silently losing precision. Generation creates a reviewable file and never changes the database. Refresh the schema snapshot after applying a schema migration.
 
 <!-- @include: ../.fragments/tooling/cli/db-migrate.md -->
 

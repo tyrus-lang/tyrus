@@ -9,6 +9,7 @@ impl Parser {
             let name = match self.advance() {
                 Some(Token::Ident(name)) => name.clone(),
                 Some(Token::In) => "in".to_string(),
+                Some(Token::Default) => "default".to_string(),
                 other => {
                     return Err(format!(
                         "Expected validator name after `@`, found {}",

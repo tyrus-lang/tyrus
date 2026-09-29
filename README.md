@@ -613,6 +613,7 @@ tyrus db introspect # write a versioned snapshot of the configured SQLite schema
 tyrus db check      # compare SQLite schema with the snapshot, read-only
 tyrus db diff       # review table, column, and constraint differences
 tyrus db migrate create add_users # create a numbered SQLite migration
+tyrus db migrate generate initial_schema # generate CREATE TABLE statements from @model declarations
 tyrus db migrate status        # list applied and pending migrations
 tyrus db migrate apply         # apply pending migrations atomically
 tyrus db seed create default_roles # create a named SQL seed
@@ -653,7 +654,7 @@ Set a project-relative SQLite path in `tyrus.json`; database configuration conta
 
 `tyrus db diff` prints SQLite schema version, table, column, type, nullability, default expression, key, foreign key, unique constraint, and index differences between the live database and snapshot. It reads the database without writing; use `tyrus db check` when CI should fail on drift.
 
-`tyrus db migrate create <name>` creates a numbered SQL file under `db/migrations/`. After editing it, `tyrus db migrate status` lists pending and applied files, and `tyrus db migrate apply` applies the pending batch in one SQLite transaction with checksum history. Applied files cannot be changed or removed. Run `tyrus db introspect` after a schema migration to refresh the snapshot. Migration generation from typed models is still pending.
+`tyrus db migrate create <name>` creates a numbered SQL file under `db/migrations/`. `tyrus db migrate generate <name>` creates a numbered migration containing `CREATE TABLE` statements derived from project `@model` declarations, lossless SQLite field types, keys, references, and literal defaults. Unsupported field types are rejected instead of silently losing precision. Review generated SQL before applying it. Generation never applies a migration. `tyrus db migrate status` lists pending and applied files, and `tyrus db migrate apply` applies the pending batch in one SQLite transaction with checksum history. Applied files cannot be changed or removed. Run `tyrus db introspect` after a schema migration to refresh the snapshot.
 
 `tyrus db seed create <name>` creates a named SQL file under `db/seeds/`. Apply all migrations first. `tyrus db seed status` lists its state, and `tyrus db seed apply` applies pending seeds once in one transaction and records checksums. Seed SQL should use idempotent statements such as `INSERT ... ON CONFLICT`; add a new seed file for later data changes.
 

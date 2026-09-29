@@ -33,6 +33,7 @@ Usage:
   tyrus db diff             Show table, column, and constraint differences
   tyrus db explain-sql      Normalize SQL from stdin and show parameter types
   tyrus db migrate create <name>  Create a numbered SQLite migration file
+  tyrus db migrate generate <name> Generate a migration from @model declarations
   tyrus db migrate status         Show applied and pending migrations
   tyrus db migrate apply          Apply pending migrations atomically
   tyrus db seed create <name>     Create a named SQLite seed file

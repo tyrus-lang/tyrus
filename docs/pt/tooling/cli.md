@@ -46,6 +46,7 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus db diff` | Exibe tabelas, colunas e constraints adicionadas, removidas ou alteradas sem gravar em nenhum schema. |
 | `tyrus db explain-sql` | Lê uma instrução SQL do stdin, valida-a com o snapshot local e exibe o SQL normalizado, tipos de parâmetros inferidos e campos de resultado com valores ocultos. |
 | `tyrus db migrate create <name>` | Cria o próximo arquivo numerado de migration SQLite em `db/migrations/`. |
+| `tyrus db migrate generate <name>` | Gera uma migration SQLite numerada a partir das declarações `@model` do projeto. Revise o SQL antes de aplicá-la. |
 | `tyrus db migrate status` | Lista migrations aplicadas e pendentes sem alterar o banco. |
 | `tyrus db migrate apply` | Aplica as migrations pendentes em uma transação SQLite e registra seus checksums. |
 | `tyrus db seed create <name>` | Cria uma seed SQL nomeada em `db/seeds/`. |
@@ -78,7 +79,7 @@ Redirecione uma instrução para `tyrus db explain-sql` para inspecionar o SQL n
 
 ## Migrations SQLite
 
-Crie uma migration, edite seu SQL, consulte a lista de pendências e aplique-a explicitamente. Atualize o snapshot do schema depois de aplicar uma migration de schema.
+Crie uma migration, edite seu SQL, consulte a lista de pendências e aplique-a explicitamente. Use `tyrus db migrate generate <name>` para criar instruções `CREATE TABLE` a partir dos Models do projeto, incluindo tipos de campo compatíveis com SQLite, chaves primárias e únicas, chaves estrangeiras e valores padrão literais. Tipos sem mapeamento sem perda para SQLite são recusados em vez de perder precisão silenciosamente. A geração cria um arquivo para revisão e nunca altera o banco. Atualize o snapshot do schema depois de aplicar uma migration de schema.
 
 <!-- @include: ../../.fragments/tooling/cli/db-migrate.md -->
 

@@ -27,9 +27,249 @@ struct Seed {
 pub(super) fn run(project_root: &Path, args: &[String]) -> Result<(), String> {
     match args {
         [command, name] if command == "create" => create(project_root, name),
+        [command, name] if command == "generate" => generate_from_models(project_root, name),
         [command] if command == "status" => run_async(project_root, false),
         [command] if command == "apply" => run_async(project_root, true),
-        _ => Err("usage: tyrus db migrate <create <name>|status|apply>".to_string()),
+        _ => {
+            Err("usage: tyrus db migrate <create <name>|generate <name>|status|apply>".to_string())
+        }
+    }
+}
+
+fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
+    let _ = resolve_config(project_root)?;
+    validate_name(name).map_err(|_| "migration name must start with a lowercase letter and contain only lowercase letters, digits, or underscores".to_string())?;
+    let entry = project_root.join("src/main.tyr");
+    let program = tyrus_core::module_loader::load_program(&entry, None)
+        .map_err(|error| format!("could not load project models: {error}"))?;
+    let sql = generate_model_schema(&program.items)?;
+    if sql.is_empty() {
+        return Err("no `@model` declarations were found in the project".to_string());
+    }
+    create_with_sql(project_root, name, &sql)
+}
+
+fn create_with_sql(project_root: &Path, name: &str, sql: &str) -> Result<(), String> {
+    let dir = migration_dir(project_root)?;
+    fs::create_dir_all(&dir).map_err(|_| "could not create migrations directory".to_string())?;
+    let next = load_migrations(&dir)?.last().map_or(Ok(1), |migration| {
+        migration
+            .version
+            .checked_add(1)
+            .ok_or_else(|| "migration version is out of range".to_string())
+    })?;
+    let path = dir.join(format!("{next:04}_{name}.sql"));
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|_| "could not create migration file".to_string())?;
+    file.write_all(sql.as_bytes())
+        .map_err(|_| "could not write migration file".to_string())?;
+    println!("Created model migration: {}", path.display());
+    Ok(())
+}
+
+fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, String> {
+    use tyrus_core::ast::{ExprKind, Item, Type};
+    let mut models = Vec::new();
+    for item in items {
+        let Item::InterfaceDecl {
+            name,
+            fields,
+            db_model: Some(model),
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if model.fields.is_empty() {
+            return Err(format!("model `{name}` has no fields to generate"));
+        }
+        let mut columns = Vec::new();
+        let mut column_names = std::collections::BTreeSet::new();
+        let mut primary_keys = Vec::new();
+        let mut foreign_keys = Vec::new();
+        for metadata in &model.fields {
+            if !column_names.insert(&metadata.column) {
+                return Err(format!(
+                    "model `{name}` maps multiple fields to column `{}`",
+                    metadata.column
+                ));
+            }
+            let field = fields
+                .iter()
+                .find(|field| field.name == metadata.field)
+                .ok_or_else(|| format!("model `{name}` field metadata is inconsistent"))?;
+            let nullable = matches!(field.ty, Type::Optional(_));
+            let base_type = match &field.ty {
+                Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            let sql_type = sqlite_type(base_type).ok_or_else(|| {
+                format!(
+                    "model `{name}` field `{}` uses a type that cannot be represented in SQLite",
+                    field.name
+                )
+            })?;
+            let mut column = format!("{} {sql_type}", quote_identifier(&metadata.column));
+            if metadata.id {
+                primary_keys.push(quote_identifier(&metadata.column));
+            }
+            if metadata.unique {
+                column.push_str(" UNIQUE");
+            }
+            if let Some(default) = &metadata.default_value {
+                let (ExprKind::StrLit(_)
+                | ExprKind::IntLit(_)
+                | ExprKind::UIntLit(_)
+                | ExprKind::FloatLit(_)
+                | ExprKind::DecimalLit(_)
+                | ExprKind::BoolLit(_)) = default.kind()
+                else {
+                    return Err(format!(
+                        "model `{name}` field `{}` has an unsupported default",
+                        field.name
+                    ));
+                };
+                column.push_str(" DEFAULT ");
+                column.push_str(&sqlite_default(default.kind()));
+            }
+            if !nullable {
+                column.push_str(" NOT NULL");
+            }
+            if let Some((table, target)) = &metadata.foreign_key {
+                foreign_keys.push(format!(
+                    "FOREIGN KEY ({}) REFERENCES {} ({})",
+                    quote_identifier(&metadata.column),
+                    quote_identifier(table),
+                    quote_identifier(target)
+                ));
+            }
+            columns.push(column);
+        }
+        let mut definitions = columns;
+        if !primary_keys.is_empty() {
+            definitions.push(format!("PRIMARY KEY ({})", primary_keys.join(", ")));
+        }
+        definitions.extend(foreign_keys);
+        models.push((
+            model.table.clone(),
+            format!(
+                "CREATE TABLE {} (\n    {}\n);",
+                quote_identifier(&model.table),
+                definitions.join(",\n    ")
+            ),
+        ));
+    }
+    models.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut seen = std::collections::BTreeSet::new();
+    for (table, _) in &models {
+        if !seen.insert(table) {
+            return Err(format!("multiple models map to table `{table}`"));
+        }
+    }
+    Ok(models
+        .into_iter()
+        .map(|(_, sql)| sql)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+        + "\n")
+}
+
+fn sqlite_type(ty: &tyrus_core::ast::Type) -> Option<&'static str> {
+    use tyrus_core::ast::Type;
+    Some(match ty {
+        Type::I8
+        | Type::I16
+        | Type::I32
+        | Type::I64
+        | Type::Isize
+        | Type::U8
+        | Type::U16
+        | Type::U32
+        | Type::Bool => "INTEGER",
+        Type::F32 | Type::F64 | Type::F128 => "REAL",
+        Type::Decimal => "NUMERIC",
+        Type::Str | Type::Char => "TEXT",
+        _ => return None,
+    })
+}
+
+fn quote_identifier(identifier: &str) -> String {
+    format!("\"{}\"", identifier.replace('"', "\"\""))
+}
+
+fn sqlite_default(kind: &tyrus_core::ast::ExprKind) -> String {
+    use tyrus_core::ast::ExprKind;
+    match kind {
+        ExprKind::StrLit(value) => format!("'{}'", value.replace('\'', "''")),
+        ExprKind::IntLit(value) => value.to_string(),
+        ExprKind::UIntLit(value) => value.to_string(),
+        ExprKind::FloatLit(value) => value.text().to_string(),
+        ExprKind::DecimalLit(value) => value.text().to_string(),
+        ExprKind::BoolLit(value) => if *value { "1" } else { "0" }.to_string(),
+        _ => unreachable!("model defaults are validated as literals"),
+    }
+}
+
+#[cfg(test)]
+mod model_migration_tests {
+    use super::generate_model_schema;
+
+    fn parse_items(source: &str) -> Vec<tyrus_core::ast::Item> {
+        tyrus_core::parser::Parser::from_source(source)
+            .expect("source should lex")
+            .parse_program()
+            .expect("source should parse")
+            .items
+    }
+
+    #[test]
+    fn generates_sqlite_tables_from_model_metadata() {
+        let items = parse_items(
+            r#"@model("users")
+export interface User {
+    @id
+    id: i64;
+    @unique
+    email: string;
+    @default("Anonymous")
+    displayName: string;
+    @foreignKey("teams", "id")
+    teamId: i64?;
+}"#,
+        );
+        let sql = generate_model_schema(&items).expect("model schema should generate");
+        assert!(sql.contains("CREATE TABLE \"users\""));
+        assert!(sql.contains("\"id\" INTEGER NOT NULL"));
+        assert!(sql.contains("PRIMARY KEY (\"id\")"));
+        assert!(sql.contains("\"email\" TEXT UNIQUE NOT NULL"));
+        assert!(sql.contains("\"displayName\" TEXT DEFAULT 'Anonymous' NOT NULL"));
+        assert!(sql.contains("FOREIGN KEY (\"teamId\") REFERENCES \"teams\" (\"id\")"));
+    }
+
+    #[test]
+    fn rejects_empty_and_duplicate_model_tables() {
+        let empty = parse_items("@model(\"empty\") export interface Empty {}");
+        assert!(generate_model_schema(&empty)
+            .unwrap_err()
+            .contains("no fields"));
+        let duplicate = parse_items(
+            "@model(\"same\") interface First { id: i64; } @model(\"same\") interface Second { id: i64; }",
+        );
+        assert!(generate_model_schema(&duplicate)
+            .unwrap_err()
+            .contains("multiple models"));
+    }
+
+    #[test]
+    fn rejects_integer_types_that_exceed_sqlite_integer_range() {
+        let items = parse_items("@model(\"counters\") interface Counter { value: u64; }");
+        assert!(generate_model_schema(&items)
+            .unwrap_err()
+            .contains("cannot be represented"));
     }
 }
 
