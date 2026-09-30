@@ -45,9 +45,9 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus db check` | Compares the live SQLite schema with the snapshot without changing the database. |
 | `tyrus db diff` | Shows differences between Models, the schema snapshot, and the current SQLite database without writing either schema. |
 | `tyrus db explain-sql [SQL]` | Validates one SQL statement against the local snapshot and prints normalized SQL, inferred parameter types, and result fields with values hidden. Pass SQL as a quoted argument or through stdin. |
-| `tyrus db migrate create <name>` | Creates the next numbered SQLite migration file in `db/migrations/`. |
-| `tyrus db migrate generate <name>` | Generates a numbered SQLite migration from the project's `@model` declarations. Review the SQL before applying it. |
-| `tyrus db migrate status` | Lists applied and pending migrations without changing the database. |
+| `tyrus db migrate create <name>` | Creates the next numbered SQL migration file with a backend-specific starter comment for SQLite, PostgreSQL, or MySQL. |
+| `tyrus db migrate generate <name>` | Generates SQLite migrations from `@model` declarations, or an initial PostgreSQL/MySQL migration from supported Model fields. Review the SQL before applying it. |
+| `tyrus db migrate status` | Lists applied and pending SQLite migrations without changing the database. |
 | `tyrus db migrate apply` | Applies pending migrations inside one SQLite transaction and records their checksums. |
 | `tyrus db seed create <name>` | Creates a named SQL seed in `db/seeds/`. |
 | `tyrus db seed status` | Lists applied and pending seeds without changing the database. |
@@ -82,6 +82,8 @@ Pass one quoted SQL statement to `tyrus db explain-sql` or pipe it through stdin
 Create a migration, edit its SQL, inspect the pending list, and apply it explicitly. Use `tyrus db migrate generate <name>` to create initial `CREATE TABLE` statements when the configured database does not exist. For an existing database, it can create tables for new Models, safe additive `ALTER TABLE ... ADD COLUMN` statements for nullable fields or fields with literal defaults, and rebuild a table when a Model removes columns or changes its primary key or `@unique` constraints. Rebuilds copy retained columns and restore custom index definitions from SQLite's schema catalog. They are refused if a removed column is used by an index, or if foreign keys, views, triggers, or simultaneous additions prevent safe preservation. Applying a changed key constraint can fail if existing rows violate it; SQLite rolls back the transaction. Incremental generation requires a current schema snapshot. It rejects schema drift and changes to existing column definitions or foreign-key constraints; write those migrations manually. Types without a lossless SQLite mapping are rejected. Generation creates a reviewable file and never changes the database. Refresh the schema snapshot after applying a schema migration.
 
 <!-- @include: ../.fragments/tooling/cli/db-migrate.md -->
+
+For PostgreSQL and MySQL, `tyrus db migrate generate <name>` writes only the initial schema from supported Model fields and does not connect to the server. It refuses `@timestamps`, unsupported field types, and follow-up model generation; create later server migrations as SQL files and apply them with the server's migration tooling. The Tyrus CLI currently provides `status` and `apply` only for SQLite.
 
 Migration files use names such as `0001_add_users.sql`. Each file can contain multiple SQLite statements. The CLI records a SHA-256 checksum in `_tyrus_migrations`, rejects changed or missing applied files and pending versions older than an applied version, and serializes concurrent application with a SQLite write lock. A failed migration rolls back the whole pending batch. `status` opens an existing database read-only; neither `status` nor a build applies migrations. Files must be regular UTF-8 files no larger than 4 MiB. Managed migrations do not accept transaction commands, `PRAGMA`, `ATTACH`, `DETACH`, or `VACUUM`; keep transaction control with the CLI. Migrations require a persistent SQLite path and have no automatic downgrade.
 

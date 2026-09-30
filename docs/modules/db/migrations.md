@@ -1,9 +1,9 @@
 ---
 title: Migrations
-description: Generate, review, and apply SQLite schema migrations and named seeds.
+description: Generate and review database migrations, and apply SQLite migrations and named seeds.
 ---
 
-# SQLite migrations
+# Database migrations
 
 Tyrus migrations are numbered SQL files reviewed by the developer before application. Builds and normal database connections never create or apply migrations automatically. See [Database schema commands](../../tooling/cli.md#database-schema-commands) for the full CLI reference.
 
@@ -26,6 +26,10 @@ Inspect and edit generated SQL before applying it. SQLite type mappings that can
 ## Apply and track migrations
 
 `tyrus db migrate status` lists applied and pending files without changing the database. `tyrus db migrate apply` applies pending migrations in one SQLite transaction and records each file's checksum in `_tyrus_migrations`. Concurrent application is serialized by a database write lock. If one migration fails, the pending batch rolls back. Applied files cannot be edited or removed, and there is no automatic downgrade command.
+
+## PostgreSQL and MySQL initial migrations
+
+For PostgreSQL and MySQL, `tyrus db migrate generate <name>` creates an initial migration from the project's Models without connecting to the database. The generator supports signed integer, floating-point, text and byte-array fields, required and optional fields, literal defaults supported by the backend, primary keys, unique constraints and validated `@foreignKey` relationships. PostgreSQL integer primary keys receive identity generation; MySQL integer primary keys receive `AUTO_INCREMENT`, and generated MySQL tables use InnoDB. The generator refuses unsupported types, MySQL text or binary keys/defaults, models with `@timestamps`, and follow-up model generation once a migration file exists. Use `tyrus db migrate create <name>` to create a backend-labeled SQL file for a manually authored follow-up migration. `status`, `apply`, introspection and drift checks remain SQLite-only; review and apply server migrations with the database tooling appropriate to that server.
 
 ## Seeds
 

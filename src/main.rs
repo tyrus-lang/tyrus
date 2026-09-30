@@ -32,10 +32,10 @@ Usage:
   tyrus db check            Compare the SQLite schema with its snapshot
   tyrus db diff             Show Model, snapshot, and database differences
   tyrus db explain-sql [SQL] Normalize SQL and show inferred parameter types
-  tyrus db migrate create <name>  Create a numbered SQLite migration file
-  tyrus db migrate generate <name> Generate a migration from @model declarations
-  tyrus db migrate status         Show applied and pending migrations
-  tyrus db migrate apply          Apply pending migrations atomically
+  tyrus db migrate create <name>  Create a numbered SQL migration file for the configured backend
+  tyrus db migrate generate <name> Generate a SQLite or initial PostgreSQL/MySQL migration from @model declarations
+  tyrus db migrate status         Show applied and pending SQLite migrations
+  tyrus db migrate apply          Apply pending SQLite migrations atomically
   tyrus db seed create <name>     Create a named SQLite seed file
   tyrus db seed status            Show applied and pending seeds
   tyrus db seed apply             Apply pending seeds atomically

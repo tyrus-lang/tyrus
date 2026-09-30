@@ -1,9 +1,9 @@
 ---
 title: Migraciones
-description: Generar, revisar y aplicar migraciones de schema SQLite y seeds con nombre.
+description: Generar y revisar migraciones de bases de datos y aplicar migraciones SQLite y seeds con nombre.
 ---
 
-# Migraciones SQLite
+# Migraciones de bases de datos
 
 Las migraciones de Tyrus son archivos SQL numerados que el desarrollador revisa antes de aplicarlos. Los builds y las conexiones normales a la base nunca crean ni aplican migraciones automáticamente. Consulta [Comandos de schema de la base](../../../tooling/cli.md#comandos-del-schema-de-la-base) para ver la referencia completa de la CLI.
 
@@ -26,6 +26,10 @@ Inspecciona y edita el SQL generado antes de aplicarlo. Se rechazan los mapeos d
 ## Aplicar y seguir las migraciones
 
 `tyrus db migrate status` lista los archivos aplicados y pendientes sin modificar la base. `tyrus db migrate apply` aplica las migraciones pendientes en una sola transacción SQLite y registra el checksum de cada archivo en `_tyrus_migrations`. La aplicación concurrente se serializa mediante un bloqueo de escritura de la base. Si una migración falla, se revierte el lote pendiente. Los archivos aplicados no se pueden editar ni eliminar, y no existe un comando de downgrade automático.
+
+## Migraciones iniciales de PostgreSQL y MySQL
+
+Para PostgreSQL y MySQL, `tyrus db migrate generate <name>` crea una migración inicial a partir de los Models del proyecto sin conectarse a la base de datos. El generador admite campos de enteros con signo, punto flotante, texto y arrays de bytes, campos obligatorios y opcionales, valores predeterminados literales admitidos por el backend, claves primarias, constraints únicas y relaciones `@foreignKey` validadas. Las claves primarias enteras de PostgreSQL reciben generación de identidad; las de MySQL reciben `AUTO_INCREMENT`, y las tablas MySQL generadas usan InnoDB. El generador rechaza tipos sin soporte, claves o valores predeterminados de texto/binarios en MySQL, Models con `@timestamps` y nuevas generaciones de Model cuando ya existe un archivo de migración. Usa `tyrus db migrate create <name>` para crear un archivo SQL identificado por backend y escribir manualmente las migraciones posteriores. `status`, `apply`, la introspección y la comprobación de diferencias siguen disponibles solo para SQLite; revisa y aplica las migraciones de servidor con las herramientas correspondientes a esa base de datos.
 
 ## Seeds
 

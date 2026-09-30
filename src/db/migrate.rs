@@ -1,4 +1,4 @@
-use super::resolve_config;
+use super::{load_database_config, resolve_config};
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
@@ -39,6 +39,29 @@ pub(super) fn run(project_root: &Path, args: &[String]) -> Result<(), String> {
 }
 
 fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
+    let database_config = load_database_config(project_root)?;
+    if matches!(
+        database_config.backend,
+        tyrus_core::db::DatabaseBackend::Postgresql | tyrus_core::db::DatabaseBackend::Mysql
+    ) {
+        validate_name(name)?;
+        let dir = migration_dir(project_root)?;
+        if !load_migrations(&dir)?.is_empty() {
+            return Err("automatic model migration generation for server databases currently supports only the initial migration; author later SQL migrations with `tyrus db migrate create <name>`".to_string());
+        }
+        let entry = project_root.join("src/main.tyr");
+        let program = tyrus_core::module_loader::load_program_for_db_migrations(&entry)
+            .map_err(|error| format!("could not load project models: {error}"))?;
+        validate_initial_model_foreign_keys(&program.items, false)?;
+        let sql = generate_server_model_schema(&program.items, &database_config.backend)?;
+        if sql.is_empty() {
+            return Err("no `@model` declarations were found in the project".to_string());
+        }
+        return create_with_sql(project_root, name, &sql);
+    }
+    if database_config.backend == tyrus_core::db::DatabaseBackend::Mongodb {
+        return Err("model migration generation is not available for MongoDB".to_string());
+    }
     let (config, database_path, snapshot_path) = resolve_config(project_root)?;
     validate_name(name).map_err(|_| "migration name must start with a lowercase letter and contain only lowercase letters, digits, or underscores".to_string())?;
     let entry = project_root.join("src/main.tyr");
@@ -71,7 +94,7 @@ fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
                     .to_string(),
             );
         }
-        validate_initial_model_foreign_keys(&program.items)?;
+        validate_initial_model_foreign_keys(&program.items, true)?;
         let sql = generate_model_schema(&program.items)?;
         validate_generated_schema_migration(&[], &sql)?;
         sql
@@ -208,7 +231,251 @@ fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, Stri
         + "\n")
 }
 
-fn validate_initial_model_foreign_keys(items: &[tyrus_core::ast::Item]) -> Result<(), String> {
+fn generate_server_model_schema(
+    items: &[tyrus_core::ast::Item],
+    backend: &tyrus_core::db::DatabaseBackend,
+) -> Result<String, String> {
+    use tyrus_core::ast::{ExprKind, Item, Type};
+    use tyrus_core::db::DatabaseBackend;
+
+    let mut models = Vec::new();
+    for item in items {
+        let Item::InterfaceDecl {
+            name,
+            fields,
+            db_model: Some(model),
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if model.timestamps {
+            return Err(format!(
+                "model `{name}` uses `@timestamps`, which is not supported by generated PostgreSQL/MySQL migrations yet"
+            ));
+        }
+        if model.fields.is_empty() {
+            return Err(format!("model `{name}` has no fields to generate"));
+        }
+        validate_model_column_names(name, model)?;
+
+        let quote = |identifier: &str| quote_identifier_for_backend(identifier, backend);
+        let primary_key_count = model.fields.iter().filter(|field| field.id).count();
+        let mut columns = Vec::new();
+        let mut primary_keys = Vec::new();
+        let mut foreign_keys = Vec::new();
+        for metadata in &model.fields {
+            let field = fields
+                .iter()
+                .find(|field| field.name == metadata.field)
+                .ok_or_else(|| format!("model `{name}` field metadata is inconsistent"))?;
+            let nullable = matches!(field.ty, Type::Optional(_));
+            let base_type = match &field.ty {
+                Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            let sql_type = server_sql_type(base_type, backend).ok_or_else(|| {
+                format!(
+                    "model `{name}` field `{}` uses a type without a lossless mapping for this server backend",
+                    field.name
+                )
+            })?;
+            if *backend == DatabaseBackend::Mysql
+                && (metadata.id || metadata.unique)
+                && matches!(base_type, Type::Str | Type::Char | Type::Array(_))
+            {
+                return Err(format!(
+                    "model `{name}` field `{}` cannot use a MySQL text or binary column as a key without a declared bounded type",
+                    field.name
+                ));
+            }
+            if *backend == DatabaseBackend::Mysql
+                && metadata.default_value.is_some()
+                && matches!(base_type, Type::Str | Type::Char | Type::Array(_))
+            {
+                return Err(format!(
+                    "model `{name}` field `{}` uses a text or binary default that cannot be generated portably for MySQL",
+                    field.name
+                ));
+            }
+            if metadata.id && nullable {
+                return Err(format!(
+                    "model `{name}` primary-key field `{}` cannot be optional",
+                    field.name
+                ));
+            }
+            let identity = metadata.id
+                && primary_key_count == 1
+                && metadata.default_value.is_none()
+                && is_server_integer_type(base_type);
+            let mut column = format!("{} {sql_type}", quote(&metadata.column));
+            if identity {
+                column.push_str(match backend {
+                    DatabaseBackend::Postgresql => " GENERATED BY DEFAULT AS IDENTITY",
+                    DatabaseBackend::Mysql => " AUTO_INCREMENT",
+                    _ => unreachable!("server model generation only accepts server backends"),
+                });
+            }
+            if metadata.id {
+                primary_keys.push(quote(&metadata.column));
+            }
+            if metadata.unique {
+                column.push_str(" UNIQUE");
+            }
+            if let Some(default) = &metadata.default_value {
+                let (ExprKind::StrLit(_)
+                | ExprKind::IntLit(_)
+                | ExprKind::UIntLit(_)
+                | ExprKind::FloatLit(_)
+                | ExprKind::DecimalLit(_)
+                | ExprKind::BoolLit(_)) = default.kind()
+                else {
+                    return Err(format!(
+                        "model `{name}` field `{}` has an unsupported default",
+                        field.name
+                    ));
+                };
+                column.push_str(" DEFAULT ");
+                column.push_str(&server_default(default.kind(), backend));
+            }
+            if !nullable {
+                column.push_str(" NOT NULL");
+            }
+            if let Some((table, target)) = &metadata.foreign_key {
+                foreign_keys.push(format!(
+                    "FOREIGN KEY ({}) REFERENCES {} ({})",
+                    quote(&metadata.column),
+                    quote(table),
+                    quote(target)
+                ));
+            }
+            columns.push(column);
+        }
+        if primary_keys.is_empty() {
+            return Err(format!(
+                "model `{name}` must declare at least one `@id` field"
+            ));
+        }
+        let mut definitions = columns;
+        definitions.push(format!("PRIMARY KEY ({})", primary_keys.join(", ")));
+        definitions.extend(foreign_keys);
+        models.push((
+            model.table.clone(),
+            format!(
+                "CREATE TABLE {} (\n    {}\n){};",
+                quote(&model.table),
+                definitions.join(",\n    "),
+                if *backend == DatabaseBackend::Mysql {
+                    " ENGINE=InnoDB"
+                } else {
+                    ""
+                }
+            ),
+        ));
+    }
+    models.sort_by(|left, right| left.0.cmp(&right.0));
+    for index in 0..models.len() {
+        if models[..index]
+            .iter()
+            .any(|(existing, _)| identifier_matches(existing, &models[index].0, true))
+        {
+            return Err(format!(
+                "multiple models map to table `{}`",
+                models[index].0
+            ));
+        }
+    }
+    if models.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(models
+        .into_iter()
+        .map(|(_, sql)| sql)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+        + "\n")
+}
+
+fn server_sql_type(
+    ty: &tyrus_core::ast::Type,
+    backend: &tyrus_core::db::DatabaseBackend,
+) -> Option<&'static str> {
+    use tyrus_core::ast::Type;
+    use tyrus_core::db::DatabaseBackend;
+    Some(match ty {
+        Type::I8 | Type::I16 => "SMALLINT",
+        Type::I32 => "INTEGER",
+        Type::I64 => "BIGINT",
+        Type::Bool if *backend == DatabaseBackend::Postgresql => "BOOLEAN",
+        Type::F32 => "REAL",
+        Type::F64 => match backend {
+            DatabaseBackend::Postgresql => "DOUBLE PRECISION",
+            DatabaseBackend::Mysql => "DOUBLE",
+            _ => return None,
+        },
+        Type::Str | Type::Char => match backend {
+            DatabaseBackend::Postgresql => "TEXT",
+            DatabaseBackend::Mysql => "LONGTEXT",
+            _ => return None,
+        },
+        Type::Array(element) if **element == Type::U8 => match backend {
+            DatabaseBackend::Postgresql => "BYTEA",
+            DatabaseBackend::Mysql => "BLOB",
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+fn is_server_integer_type(ty: &tyrus_core::ast::Type) -> bool {
+    use tyrus_core::ast::Type;
+    matches!(ty, Type::I8 | Type::I16 | Type::I32 | Type::I64)
+}
+
+fn server_default(
+    kind: &tyrus_core::ast::ExprKind,
+    backend: &tyrus_core::db::DatabaseBackend,
+) -> String {
+    use tyrus_core::ast::ExprKind;
+    match kind {
+        ExprKind::StrLit(value) => format!("'{}'", value.replace('\'', "''")),
+        ExprKind::IntLit(value) => value.to_string(),
+        ExprKind::UIntLit(value) => value.to_string(),
+        ExprKind::FloatLit(value) => value.text().to_string(),
+        ExprKind::DecimalLit(value) => value.text().to_string(),
+        ExprKind::BoolLit(value) => match backend {
+            tyrus_core::db::DatabaseBackend::Postgresql => value.to_string().to_uppercase(),
+            tyrus_core::db::DatabaseBackend::Mysql => if *value { "1" } else { "0" }.to_string(),
+            _ => unreachable!("server model generation only accepts server backends"),
+        },
+        _ => unreachable!("model defaults are validated as literals"),
+    }
+}
+
+fn quote_identifier_for_backend(
+    identifier: &str,
+    backend: &tyrus_core::db::DatabaseBackend,
+) -> String {
+    match backend {
+        tyrus_core::db::DatabaseBackend::Mysql => {
+            format!("`{}`", identifier.replace('`', "``"))
+        }
+        _ => quote_identifier(identifier),
+    }
+}
+
+fn identifier_matches(left: &str, right: &str, case_insensitive: bool) -> bool {
+    if case_insensitive {
+        left.eq_ignore_ascii_case(right)
+    } else {
+        left == right
+    }
+}
+
+fn validate_initial_model_foreign_keys(
+    items: &[tyrus_core::ast::Item],
+    case_insensitive_identifiers: bool,
+) -> Result<(), String> {
     use tyrus_core::ast::{Field, Item, Type};
 
     type Model<'a> = (&'a str, &'a [Field], &'a tyrus_core::ast::DbModelMetadata);
@@ -221,10 +488,9 @@ fn validate_initial_model_foreign_keys(items: &[tyrus_core::ast::Item]) -> Resul
             ..
         } = item
         {
-            if models
-                .iter()
-                .any(|(_, _, existing)| sqlite_identifier_eq(&existing.table, &model.table))
-            {
+            if models.iter().any(|(_, _, existing)| {
+                identifier_matches(&existing.table, &model.table, case_insensitive_identifiers)
+            }) {
                 return Err(format!("multiple models map to table `{}`", model.table));
             }
             models.push((name.as_str(), fields.as_slice(), model));
@@ -247,7 +513,13 @@ fn validate_initial_model_foreign_keys(items: &[tyrus_core::ast::Item]) -> Resul
                 })?;
             let (target_name, target_fields, target_model) = models
                 .iter()
-                .find(|(_, _, model)| sqlite_identifier_eq(&model.table, target_table))
+                .find(|(_, _, model)| {
+                    identifier_matches(
+                        &model.table,
+                        target_table,
+                        case_insensitive_identifiers,
+                    )
+                })
                 .copied()
                 .ok_or_else(|| {
                     format!(
@@ -258,7 +530,13 @@ fn validate_initial_model_foreign_keys(items: &[tyrus_core::ast::Item]) -> Resul
             let target_metadata = target_model
                 .fields
                 .iter()
-                .find(|field| field.column.eq_ignore_ascii_case(target_column))
+                .find(|field| {
+                    identifier_matches(
+                        &field.column,
+                        target_column,
+                        case_insensitive_identifiers,
+                    )
+                })
                 .ok_or_else(|| {
                     format!(
                         "model field `{}.{}` references missing Model column `{target_table}.{target_column}`",
@@ -1529,7 +1807,12 @@ fn seed_dir(project_root: &Path) -> Result<PathBuf, String> {
 }
 
 fn create(project_root: &Path, name: &str) -> Result<(), String> {
-    let (_, _, _) = resolve_config(project_root)?;
+    let config = load_database_config(project_root)?;
+    if config.backend == tyrus_core::db::DatabaseBackend::Mongodb {
+        return Err(
+            "SQL migration files are available only for SQLite, PostgreSQL, and MySQL".to_string(),
+        );
+    }
     if name.is_empty()
         || !name
             .bytes()
@@ -1550,11 +1833,13 @@ fn create(project_root: &Path, name: &str) -> Result<(), String> {
             .ok_or_else(|| "migration version is out of range".to_string())
     })?;
     let path = dir.join(format!("{next:04}_{name}.sql"));
-    write_new_file_atomically(
-        &path,
-        b"-- Write SQLite schema changes here.\n",
-        "migration",
-    )?;
+    let header = match config.backend {
+        tyrus_core::db::DatabaseBackend::Sqlite => "-- Write SQLite schema changes here.\n",
+        tyrus_core::db::DatabaseBackend::Postgresql => "-- Write PostgreSQL schema changes here.\n",
+        tyrus_core::db::DatabaseBackend::Mysql => "-- Write MySQL schema changes here.\n",
+        tyrus_core::db::DatabaseBackend::Mongodb => unreachable!(),
+    };
+    write_new_file_atomically(&path, header.as_bytes(), "migration")?;
     println!("Created migration: {}", path.display());
     Ok(())
 }

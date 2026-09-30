@@ -45,9 +45,9 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus db check` | Compara o schema SQLite atual com o snapshot sem alterar o banco. |
 | `tyrus db diff` | Mostra diferenças entre Models, o snapshot do schema e o banco SQLite atual sem gravar em nenhum schema. |
 | `tyrus db explain-sql [SQL]` | Valida uma instrução SQL com o snapshot local e exibe o SQL normalizado, os tipos de parâmetros inferidos e os campos de resultado com valores ocultos. Passe SQL entre aspas como argumento ou pelo stdin. |
-| `tyrus db migrate create <name>` | Cria o próximo arquivo numerado de migration SQLite em `db/migrations/`. |
-| `tyrus db migrate generate <name>` | Gera uma migration SQLite numerada a partir das declarações `@model` do projeto. Revise o SQL antes de aplicá-la. |
-| `tyrus db migrate status` | Lista migrations aplicadas e pendentes sem alterar o banco. |
+| `tyrus db migrate create <name>` | Cria o próximo arquivo SQL numerado com um comentário inicial específico para SQLite, PostgreSQL ou MySQL. |
+| `tyrus db migrate generate <name>` | Gera migrations SQLite a partir de declarações `@model` ou a migration inicial PostgreSQL/MySQL a partir de campos Model aceitos. Revise o SQL antes de aplicá-la. |
+| `tyrus db migrate status` | Lista migrations SQLite aplicadas e pendentes sem alterar o banco. |
 | `tyrus db migrate apply` | Aplica as migrations pendentes em uma transação SQLite e registra seus checksums. |
 | `tyrus db seed create <name>` | Cria uma seed SQL nomeada em `db/seeds/`. |
 | `tyrus db seed status` | Lista seeds aplicadas e pendentes sem alterar o banco. |
@@ -82,6 +82,8 @@ Passe uma instrução SQL entre aspas para `tyrus db explain-sql` ou redirecione
 Crie uma migration, edite seu SQL, consulte a lista de pendências e aplique-a explicitamente. Use `tyrus db migrate generate <name>` para criar instruções iniciais `CREATE TABLE` quando o banco configurado ainda não existir. Para um banco existente, ele pode criar tabelas para Models novos, instruções aditivas seguras `ALTER TABLE ... ADD COLUMN` para campos opcionais ou com valores padrão literais e reconstruir uma tabela quando um Model remove colunas ou altera a chave primária ou constraints `@unique`. A reconstrução copia as colunas mantidas e restaura as definições de índices personalizados a partir do catálogo SQLite. Ela é recusada se uma coluna removida for usada por um índice ou se chaves estrangeiras, views, triggers ou adições simultâneas impedirem a preservação segura. A aplicação pode falhar se os registros existentes violarem uma nova constraint de chave; a transação SQLite será revertida. A geração incremental exige um snapshot atual do schema. Ela recusa divergências no schema e alterações em definições de colunas existentes ou constraints de chaves estrangeiras; escreva essas migrations manualmente. Tipos sem mapeamento sem perda para SQLite são recusados. A geração cria um arquivo para revisão e nunca altera o banco. Atualize o snapshot do schema depois de aplicar uma migration de schema.
 
 <!-- @include: ../../.fragments/tooling/cli/db-migrate.md -->
+
+Para PostgreSQL e MySQL, `tyrus db migrate generate <name>` grava somente o schema inicial a partir de campos Model aceitos e não se conecta ao servidor. Ele recusa `@timestamps`, tipos de campo sem suporte e novas gerações de Model; crie migrations SQL posteriores e aplique-as com a ferramenta de migrations do servidor. A CLI do Tyrus oferece `status` e `apply` somente para SQLite.
 
 Os arquivos usam nomes como `0001_add_users.sql`. Cada arquivo pode conter várias instruções SQLite. A CLI registra um checksum SHA-256 em `_tyrus_migrations`, recusa arquivos aplicados alterados ou ausentes e versões pendentes anteriores a uma versão aplicada, além de serializar aplicações concorrentes com um lock de escrita do SQLite. Uma falha reverte todo o lote pendente. `status` abre um banco existente em modo somente leitura; nem `status` nem um build aplica migrations. Os arquivos devem ser arquivos regulares UTF-8 de até 4 MiB. Migrations gerenciadas não aceitam comandos de transação, `PRAGMA`, `ATTACH`, `DETACH` ou `VACUUM`; o controle de transação pertence à CLI. Migrations exigem um caminho SQLite persistente e não têm downgrade automático.
 

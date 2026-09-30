@@ -250,17 +250,20 @@ fn resolve_config(
     ),
     String,
 > {
-    let project = project::load_project(project_root)
-        .map_err(|_| "could not load tyrus.json database configuration".to_string())?;
-    let config = project
-        .database
-        .ok_or_else(|| "tyrus.json has no `database` configuration".to_string())?;
+    let config = load_database_config(project_root)?;
     if config.backend != DatabaseBackend::Sqlite {
-        return Err("unsupported database backend".to_string());
+        return Err("schema introspection and diff currently require SQLite".to_string());
     }
     let database = config.resolve_database_path(project_root)?;
     let snapshot = config.resolve_schema_path(project_root)?;
     Ok((config, database, snapshot))
+}
+
+fn load_database_config(project_root: &Path) -> Result<tyrus_core::db::DatabaseConfig, String> {
+    project::load_project(project_root)
+        .map_err(|_| "could not load tyrus.json database configuration".to_string())?
+        .database
+        .ok_or_else(|| "tyrus.json has no `database` configuration".to_string())
 }
 
 fn inspect_sqlite(database_path: &Path, source: String) -> Result<DbSchemaSnapshot, String> {

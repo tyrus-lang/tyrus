@@ -5,7 +5,7 @@ description: SQL e ORM/ODM para SQLite, PostgreSQL e MySQL com snapshots offline
 
 # tyrus:db
 
-`tyrus:db` fornece operações SQL relacionais para SQLite, PostgreSQL e MySQL com validação offline do schema. Toda operação SQL e ORM/ODM é assíncrona: use `await` e trate o `Promise<Result<..., DbError>>`. Configure `database` em `tyrus.json` e forneça um snapshot local do schema antes de compilar. A introspecção SQLite e os comandos de migration estão em [Comandos de schema do banco](/pt/tooling/cli#comandos-de-schema-do-banco).
+`tyrus:db` fornece operações SQL relacionais para SQLite, PostgreSQL e MySQL com validação offline do schema. Toda operação SQL e ORM/ODM é assíncrona: use `await` e trate o `Promise<Result<..., DbError>>`. Configure `database` em `tyrus.json` e forneça um snapshot local do schema antes de compilar. Os comandos de schema SQLite e a geração inicial disponível de migrations Model PostgreSQL/MySQL estão em [Comandos de schema do banco](/pt/tooling/cli#comandos-de-schema-do-banco).
 
 ## API disponível
 
@@ -48,7 +48,7 @@ Os servidores PostgreSQL e MySQL permanecem externos à aplicação. Configure `
 }
 ```
 
-PostgreSQL oferece atualmente suporte a booleanos, inteiros com sinal, números de ponto flutuante, texto e bytes. MySQL oferece suporte a `SMALLINT`, `INT`, `BIGINT`, números de ponto flutuante, texto e bytes; colunas de resultado MySQL `TINYINT` e `BOOLEAN` ainda não são suportadas. Includes de relações são exclusivos do SQLite; PostgreSQL e MySQL retornam `ERR_DB_FEATURE_UNSUPPORTED` para eles. Valores sem sinal acima do intervalo de 64 bits com sinal e tipos nativos fora desses mapeamentos retornam um `DbError` recuperável. Introspecção de schema, verificação de divergências e comandos de migration continuam exclusivos do SQLite. O build e o Language Server permanecem offline e usam o snapshot local configurado. Falhas recuperáveis usam `Result`, nunca `throws`.
+PostgreSQL oferece atualmente suporte a booleanos, inteiros com sinal, números de ponto flutuante, texto e bytes. MySQL oferece suporte a `SMALLINT`, `INT`, `BIGINT`, números de ponto flutuante, texto e bytes; colunas de resultado MySQL `TINYINT` e `BOOLEAN` ainda não são suportadas. Includes de relações são exclusivos do SQLite; PostgreSQL e MySQL retornam `ERR_DB_FEATURE_UNSUPPORTED` para eles. Valores sem sinal acima do intervalo de 64 bits com sinal e tipos nativos fora desses mapeamentos retornam um `DbError` recuperável. A geração inicial de migrations para PostgreSQL/MySQL e a criação de arquivos SQL manuais identificados pelo backend são aceitas, mas introspecção, verificação de divergências, status e aplicação de migrations continuam exclusivos do SQLite. O build e o Language Server permanecem offline e usam o snapshot local configurado. Falhas recuperáveis usam `Result`, nunca `throws`.
 
 ## Matriz de capacidades dos backends
 
@@ -65,6 +65,6 @@ O runtime mapeia valores do banco para escalares do Tyrus, sem expor tipos do dr
 | Paginação numerada e por cursor | Disponível; a ordenação usa `@id`, e `total` é lido com a página em uma transação | Disponível; a ordenação usa `@id`, e `total` é lido com a página em uma transação `REPEATABLE READ` | Disponível; a ordenação usa `@id`, e `total` é lido com a página em uma transação `REPEATABLE READ` |
 | API pública de transação | Indisponível; o Tyrus usa transações internas para leituras de página | Indisponível; o Tyrus usa transações internas para leituras de página | Indisponível; o Tyrus usa transações internas para leituras de página |
 | Includes de relações | Aceitos, com limites explícitos para coleções | `E3307` durante a compilação; a proteção do runtime retorna `ERR_DB_FEATURE_UNSUPPORTED` | `E3307` durante a compilação; a proteção do runtime retorna `ERR_DB_FEATURE_UNSUPPORTED` |
-| Introspecção de schema e migrations | Aceitas | Ainda não aceitas | Ainda não aceitas |
+| Introspecção de schema e comandos de migration | Introspecção, geração, status e aplicação | Apenas geração inicial do Model e criação de arquivo SQL manual | Apenas geração inicial do Model e criação de arquivo SQL manual |
 
 Os drivers retornam `DbError` para tipos nativos de resultado fora dos mapeamentos aceitos de booleano, inteiro, ponto flutuante, texto e binário. `db.query` usa placeholders `?` no código-fonte em todos os backends; o runtime só reescreve a forma usada pelo PostgreSQL. Todos os backends aplicam o mesmo limite conservador de 999 parâmetros por instrução e o teto de 500 linhas por lote.

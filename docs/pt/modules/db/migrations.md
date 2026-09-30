@@ -1,9 +1,9 @@
 ---
 title: Migrations
-description: Gerar, revisar e aplicar migrations de schema SQLite e seeds nomeados.
+description: Gerar e revisar migrations de banco de dados e aplicar migrations SQLite e seeds nomeados.
 ---
 
-# Migrations SQLite
+# Migrations de banco de dados
 
 As migrations do Tyrus são arquivos SQL numerados que o desenvolvedor revisa antes de aplicar. Builds e conexões normais com o banco nunca criam nem aplicam migrations automaticamente. Consulte [Comandos de schema do banco](../../../tooling/cli.md#comandos-de-schema-do-banco) para ver a referência completa da CLI.
 
@@ -26,6 +26,10 @@ Inspecione e edite o SQL gerado antes de aplicá-lo. Mapeamentos de tipos SQLite
 ## Aplicar e acompanhar migrations
 
 `tyrus db migrate status` lista arquivos aplicados e pendentes sem alterar o banco. `tyrus db migrate apply` aplica as migrations pendentes em uma única transação SQLite e registra o checksum de cada arquivo em `_tyrus_migrations`. A aplicação concorrente é serializada por um lock de escrita do banco. Se uma migration falhar, o lote pendente é revertido. Arquivos aplicados não podem ser editados nem removidos, e não existe comando automático de downgrade.
+
+## Migrations iniciais de PostgreSQL e MySQL
+
+Para PostgreSQL e MySQL, `tyrus db migrate generate <name>` cria uma migration inicial a partir dos Models do projeto sem se conectar ao banco. O gerador aceita campos de inteiros com sinal, ponto flutuante, texto e arrays de bytes, campos obrigatórios e opcionais, defaults literais aceitos pelo backend, chaves primárias, constraints únicas e relações `@foreignKey` validadas. Chaves primárias inteiras do PostgreSQL recebem geração de identidade; as do MySQL recebem `AUTO_INCREMENT`, e as tabelas MySQL geradas usam InnoDB. O gerador recusa tipos sem suporte, chaves/defaults de texto ou binários no MySQL, Models com `@timestamps` e novas gerações de Model quando já existe um arquivo de migration. Use `tyrus db migrate create <name>` para criar um arquivo SQL identificado pelo backend e escrever migrations posteriores manualmente. `status`, `apply`, introspecção e verificação de divergências continuam disponíveis somente para SQLite; revise e aplique migrations de servidor com as ferramentas correspondentes ao banco.
 
 ## Seeds
 
