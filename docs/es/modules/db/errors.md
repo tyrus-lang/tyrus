@@ -25,7 +25,8 @@ Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada lla
 | `ERR_DB_CONNECTION_FAILED` | No se pudo conectar al backend de base de datos configurado. |
 | `ERR_DB_CONNECTION_CONFIGURATION` | Falta la variable de entorno indicada por `database.connectionEnv`. |
 | `ERR_DB_INVALID_CONFIGURATION` | El destino de base de datos en runtime está mal formado o no coincide con una configuración compatible. |
-| `ERR_DB_INVALID_CONNECTION` | La variable de conexión no contiene una URL válida para el backend configurado. La URL nunca se incluye en el mensaje de error. |
+| `ERR_DB_INVALID_CONNECTION` | La variable de conexión no contiene una URL o URI válida para el backend configurado. El valor de conexión nunca se incluye en el mensaje de error. |
+| `ERR_DB_TLS_CONFIGURATION` | La URL de conexión de PostgreSQL o MySQL debilita o desactiva explícitamente la verificación del certificado o del hostname. |
 | `ERR_DB_BACKEND_UNAVAILABLE` | El backend configurado todavía no tiene un controlador de runtime en esta compilación. |
 | `ERR_DB_INVALID_SQL` | No se pudo preparar el SQL para el backend configurado. |
 | `ERR_DB_FEATURE_UNSUPPORTED` | El backend configurado no admite la funcionalidad de base de datos solicitada. |
@@ -33,4 +34,6 @@ Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada lla
 | `ERR_DB_SQLITE_CONSTRAINT` | Una restricción de la base rechazó el cambio. |
 | `ERR_DB_EXECUTE_FAILED` | El backend de base de datos configurado rechazó o no pudo ejecutar el comando. |
 | `ERR_DB_INVALID_PARAMETERS` | Los parámetros no se pudieron codificar como valores admitidos. |
+| `ERR_DB_PARAMETER_LIMIT` | Una instrucción intentó vincular más de 999 parámetros. |
+| `ERR_DB_DECODE_FAILED` | La base de datos devolvió un valor que no se pudo decodificar en un tipo admitido. |
 | `ERR_DB_VALUE_OUT_OF_RANGE` | Un valor no se pudo representar con el tipo de base de datos de destino. |

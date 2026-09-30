@@ -15,15 +15,14 @@ mod schema;
 #[path = "sql.rs"]
 mod sql;
 pub use call::{CapturedSqlCall, SqlCallCaptureError};
-pub use config::{DatabaseBackend, DatabaseConfig};
+pub use config::{DatabaseBackend, DatabaseConfig, DatabasePoolConfig};
 pub use exec_sql::{
     SqlExec, SqlExecBinding, SqlExecKind, parse_exec_sql, validate_exec_against_snapshot,
 };
 pub use orm::{
     DbRelationInclude, JSON_RELATION_ALIAS_PREFIX, MAX_BATCH_ROWS, MAX_RELATION_ROWS, OrmSelect,
-    SQLITE_SAFE_PARAMETER_LIMIT, count_query, find_many_cursor_query, find_many_page_query,
-    find_many_query, find_many_with_relations_query, find_one_query, mutation_query,
-    project_model_result_type,
+    count_query, find_many_cursor_query, find_many_page_query, find_many_query,
+    find_many_with_relations_query, find_one_query, mutation_query, project_model_result_type,
 };
 pub use schema::{
     DB_SCHEMA_FORMAT_VERSION, DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache,
@@ -50,6 +49,8 @@ pub const UPDATE_ONE_TARGET: &str = "__tyrus_db_update_one";
 pub const UPDATE_MANY_TARGET: &str = "__tyrus_db_update_many";
 pub const DELETE_ONE_TARGET: &str = "__tyrus_db_delete_one";
 pub const DELETE_MANY_TARGET: &str = "__tyrus_db_delete_many";
+pub const MAX_BOUND_PARAMETERS: usize = 999;
+pub const SQLITE_SAFE_PARAMETER_LIMIT: usize = MAX_BOUND_PARAMETERS;
 
 pub fn model_method_target(method: &str) -> Option<&'static str> {
     match method {

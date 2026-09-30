@@ -127,6 +127,20 @@
     "decorators": {
       "patterns": [
         {
+          "match": "(@)(model|id|default|column|foreignKey)\\b",
+          "captures": {
+            "1": { "name": "punctuation.definition.decorator.tyr" },
+            "2": { "name": "keyword.control.import.tyr" }
+          }
+        },
+        {
+          "match": "(@)(unique)\\b(?!\\s*\\()",
+          "captures": {
+            "1": { "name": "punctuation.definition.decorator.tyr" },
+            "2": { "name": "keyword.control.import.tyr" }
+          }
+        },
+        {
           "match": "(@)([A-Za-z_][A-Za-z0-9_]*)(?=\\s*\\()",
           "captures": {
             "1": { "name": "punctuation.definition.decorator.tyr" },

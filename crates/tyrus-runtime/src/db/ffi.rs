@@ -9,9 +9,14 @@ const INVALID_PARAMETERS: DbRuntimeError = DbRuntimeError {
     code: "ERR_DB_INVALID_PARAMETERS",
     message: "database parameters must be a JSON array of supported scalar values",
 };
+const TOO_MANY_PARAMETERS: DbRuntimeError = DbRuntimeError {
+    code: "ERR_DB_PARAMETER_LIMIT",
+    message: "database statements cannot bind more than 999 parameters",
+};
+const MAX_BOUND_PARAMETERS: usize = 999;
 const INVALID_RESULT: DbRuntimeError = DbRuntimeError {
     code: "ERR_DB_DECODE_FAILED",
-    message: "SQLite returned a value that could not be decoded",
+    message: "database returned a value that could not be decoded",
 };
 
 /// Executes a statement with an owned, JSON-encoded parameter list.
@@ -219,6 +224,9 @@ pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, DbRuntimeE
     else {
         return Err(INVALID_PARAMETERS);
     };
+    if values.len() > MAX_BOUND_PARAMETERS {
+        return Err(TOO_MANY_PARAMETERS);
+    }
     values
         .into_iter()
         .map(|value| match value {

@@ -21,4 +21,4 @@ Inner and outer joins require result fields to reflect which side may be absent.
 
 <!-- @include: ../../.fragments/modules/db/query/example.md -->
 
-The compiler validates the statement kind, selected columns, aliases, parameter count, and parameter types against the local schema snapshot. SQL must be a string literal and values must be supplied in a separate array literal. See [SQL safety](./security.md) for the supported statement subset and binding rules.
+The compiler validates the statement kind, selected columns, aliases, parameter count, and parameter types against the local schema snapshot. It rejects a parameter array with more than 999 entries using `E3305`; the runtime enforces the same limit and returns `ERR_DB_PARAMETER_LIMIT` as a final guard. SQL must be a string literal and values must be supplied in a separate array literal. See [SQL safety](./security.md) for the supported statement subset and binding rules.

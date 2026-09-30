@@ -11,6 +11,8 @@ Importa desde `tyrus:db` los tipos usados en anotaciones. En particular, importa
 
 La paginación numerada devuelve `items`, `total`, `pageSize`, `page` y `totalPages`. La paginación por cursor devuelve `items`, `total`, `pageSize` y `hasMore`, además de `nextCursor` cuando hay otra página. Se omiten los campos del modo de paginación inactivo.
 
+Los elementos y el `total` de la página se leen desde la misma instantánea de transacción en todos los backends relacionales, así que las escrituras concurrentes no hacen que el recuento y los elementos describan estados distintos de la base de datos.
+
 ## Ejemplo de paginación numerada
 
 Pasa el número de página con `paginate: true`. La primera página es la página 1; usa el `totalPages` devuelto para saber si hay más páginas numeradas.

@@ -1,4 +1,4 @@
-use super::server::{ServerBackend, ServerDatabase};
+use super::server::{ServerBackend, ServerDatabase, ServerPoolOptions};
 use super::sqlite::{DbExecResult, DbRuntimeError, SqliteDatabase};
 use super::{DbRow, DbStatement, DbValue};
 use std::collections::HashMap;
@@ -192,11 +192,12 @@ fn worker(receiver: mpsc::Receiver<Request>) {
                             .expect("database was inserted before use");
                         run_sqlite_request(database, &request).await
                     }
-                    RuntimeTarget::Server(backend, env_name) => {
+                    RuntimeTarget::Server(backend, env_name, pool) => {
                         if !server_databases.contains_key(&request.target) {
                             let mut connection_string = crate::env::lookup(&env_name)
                                 .ok_or_else(missing_connection_variable)?;
-                            let opened = ServerDatabase::open(backend, &connection_string).await;
+                            let opened =
+                                ServerDatabase::open(backend, &connection_string, pool).await;
                             use zeroize::Zeroize;
                             connection_string.zeroize();
                             let database = opened?;
@@ -207,7 +208,15 @@ fn worker(receiver: mpsc::Receiver<Request>) {
                             .expect("server database was inserted before use");
                         run_server_request(database, &request).await
                     }
-                    RuntimeTarget::Unsupported => Err(backend_unavailable()),
+                    RuntimeTarget::Mongodb(connection_env) => {
+                        let mut connection = crate::env::lookup(&connection_env)
+                            .ok_or_else(missing_connection_variable)?;
+                        let validation = validate_mongodb_connection(&connection);
+                        use zeroize::Zeroize;
+                        connection.zeroize();
+                        validation?;
+                        Err(backend_unavailable())
+                    }
                 }
             }),
             Err(_) => Err(unavailable()),
@@ -285,8 +294,8 @@ async fn run_server_request(
 
 enum RuntimeTarget {
     Sqlite(String),
-    Server(ServerBackend, String),
-    Unsupported,
+    Server(ServerBackend, String, ServerPoolOptions),
+    Mongodb(String),
 }
 
 fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
@@ -315,10 +324,116 @@ fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
             } else {
                 ServerBackend::Mysql
             };
-            Ok(RuntimeTarget::Server(backend, connection_env))
+            let pool = match value.get("pool") {
+                Some(pool) => ServerPoolOptions::from_json(pool).ok_or_else(invalid_target)?,
+                None => ServerPoolOptions::default(),
+            };
+            if !pool.validate() {
+                return Err(invalid_target());
+            }
+            Ok(RuntimeTarget::Server(backend, connection_env, pool))
         }
-        "mongodb" => Ok(RuntimeTarget::Unsupported),
+        "mongodb" => value
+            .get("connectionEnv")
+            .and_then(serde_json::Value::as_str)
+            .map(|name| RuntimeTarget::Mongodb(name.to_string()))
+            .ok_or_else(invalid_target),
         _ => Err(invalid_target()),
+    }
+}
+
+fn validate_mongodb_connection(connection: &str) -> Result<(), DbRuntimeError> {
+    let (remainder, srv) = if let Some(rest) = connection.strip_prefix("mongodb://") {
+        (rest, false)
+    } else if let Some(rest) = connection.strip_prefix("mongodb+srv://") {
+        (rest, true)
+    } else {
+        return Err(invalid_connection());
+    };
+    let authority = remainder
+        .split(['/', '?', '#'])
+        .next()
+        .filter(|authority| !authority.is_empty())
+        .ok_or_else(invalid_connection)?;
+    if authority
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control())
+    {
+        return Err(invalid_connection());
+    }
+    let hosts = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, hosts)| hosts);
+    if srv && hosts.contains(',') {
+        return Err(invalid_connection());
+    }
+    let hosts = hosts.split(',').collect::<Vec<_>>();
+    if hosts.is_empty() || hosts.iter().any(|host| !valid_mongodb_host(host, srv)) {
+        return Err(invalid_connection());
+    }
+    Ok(())
+}
+
+fn valid_mongodb_host(host: &str, srv: bool) -> bool {
+    if host.is_empty() {
+        return false;
+    }
+    if let Some(address) = host.strip_prefix('[') {
+        if srv {
+            return false;
+        }
+        let Some((address, suffix)) = address.split_once(']') else {
+            return false;
+        };
+        return address.parse::<std::net::Ipv6Addr>().is_ok() && valid_mongodb_port_suffix(suffix);
+    }
+    let mut parts = host.split(':');
+    let name = parts.next().unwrap_or_default();
+    let port = parts.next();
+    if parts.next().is_some() || !valid_mongodb_hostname(name) {
+        return false;
+    }
+    if srv && port.is_some() {
+        return false;
+    }
+    port.is_none_or(valid_mongodb_port)
+}
+
+fn valid_mongodb_port_suffix(suffix: &str) -> bool {
+    suffix
+        .strip_prefix(':')
+        .map_or(suffix.is_empty(), valid_mongodb_port)
+}
+
+fn valid_mongodb_port(port: &str) -> bool {
+    port.parse::<u16>().is_ok_and(|port| port > 0)
+}
+
+fn valid_mongodb_hostname(name: &str) -> bool {
+    let name = name.strip_suffix('.').unwrap_or(name);
+    !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                && label
+                    .bytes()
+                    .next()
+                    .is_some_and(|byte| byte.is_ascii_alphanumeric())
+                && label
+                    .bytes()
+                    .last()
+                    .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        })
+}
+
+fn invalid_connection() -> DbRuntimeError {
+    DbRuntimeError {
+        code: "ERR_DB_INVALID_CONNECTION",
+        message: "connection variable does not contain a valid URL for the configured backend",
     }
 }
 

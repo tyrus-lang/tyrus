@@ -220,3 +220,4 @@
 | `E3302` | Invalid SQL statement | Validation |
 | `E3303` | Invalid database result type | Type checking |
 | `E3304` | Invalid ORM model mapping | Validation |
+| `E3305` | Database parameter limit exceeded | Validation |

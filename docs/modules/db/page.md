@@ -11,6 +11,8 @@ Import the types used in annotations from `tyrus:db`. In particular, import `Pag
 
 Numbered pagination returns `items`, `total`, `pageSize`, `page`, and `totalPages`. Cursor pagination returns `items`, `total`, `pageSize`, and `hasMore`, plus `nextCursor` when another page is available. Fields for the inactive pagination mode are omitted.
 
+The page rows and `total` are read from the same transaction snapshot across relational backends, so concurrent writes cannot make the count and items describe different database states.
+
 ## Numbered pagination example
 
 Pass the page number with `paginate: true`. The first page is page 1; use the returned `totalPages` to determine whether more numbered pages are available.

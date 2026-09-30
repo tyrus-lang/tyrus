@@ -6,10 +6,70 @@ use std::path::{Component, Path, PathBuf};
 #[serde(rename_all = "lowercase")]
 pub enum DatabaseBackend {
     Sqlite,
-    #[serde(alias = "postgres")]
     Postgresql,
     Mysql,
     Mongodb,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct DatabasePoolConfig {
+    pub max_connections: Option<u32>,
+    pub connect_timeout_ms: Option<u64>,
+    pub acquire_timeout_ms: Option<u64>,
+    pub idle_timeout_ms: Option<u64>,
+    pub max_lifetime_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResolvedDatabasePoolConfig {
+    max_connections: u32,
+    connect_timeout_ms: u64,
+    acquire_timeout_ms: u64,
+    idle_timeout_ms: u64,
+    max_lifetime_ms: u64,
+}
+
+impl Default for ResolvedDatabasePoolConfig {
+    fn default() -> Self {
+        DatabasePoolConfig::default().resolve()
+    }
+}
+
+impl DatabasePoolConfig {
+    fn validate(&self) -> Result<(), String> {
+        validate_pool_value("maxConnections", self.max_connections, 1, 100)?;
+        validate_pool_value("connectTimeoutMs", self.connect_timeout_ms, 1, 120_000)?;
+        validate_pool_value("acquireTimeoutMs", self.acquire_timeout_ms, 1, 120_000)?;
+        validate_pool_value("idleTimeoutMs", self.idle_timeout_ms, 1, 86_400_000)?;
+        validate_pool_value("maxLifetimeMs", self.max_lifetime_ms, 1, 86_400_000)?;
+        Ok(())
+    }
+
+    fn resolve(&self) -> ResolvedDatabasePoolConfig {
+        ResolvedDatabasePoolConfig {
+            max_connections: self.max_connections.unwrap_or(10),
+            connect_timeout_ms: self.connect_timeout_ms.unwrap_or(10_000),
+            acquire_timeout_ms: self.acquire_timeout_ms.unwrap_or(5_000),
+            idle_timeout_ms: self.idle_timeout_ms.unwrap_or(30_000),
+            max_lifetime_ms: self.max_lifetime_ms.unwrap_or(1_800_000),
+        }
+    }
+}
+
+fn validate_pool_value<T: Copy + PartialOrd + std::fmt::Display>(
+    name: &str,
+    value: Option<T>,
+    minimum: T,
+    maximum: T,
+) -> Result<(), String> {
+    if value.is_some_and(|value| value < minimum || value > maximum) {
+        return Err(format!(
+            "invalid tyrus.json: `database.pool.{name}` must be between {minimum} and {maximum}"
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -20,6 +80,8 @@ pub struct DatabaseConfig {
     pub path: String,
     #[serde(default, rename = "connectionEnv")]
     pub connection_env: Option<String>,
+    #[serde(default)]
+    pub pool: Option<DatabasePoolConfig>,
     #[serde(default = "default_schema_path")]
     pub schema: String,
 }
@@ -28,6 +90,12 @@ impl DatabaseConfig {
     pub fn validate(&self) -> Result<(), String> {
         match self.backend {
             DatabaseBackend::Sqlite => {
+                if self.pool.is_some() {
+                    return Err(
+                        "invalid tyrus.json: `database.pool` is only valid for server databases"
+                            .to_string(),
+                    );
+                }
                 if self.connection_env.is_some() {
                     return Err(
                         "invalid tyrus.json: `database.connectionEnv` is only valid for server databases"
@@ -48,6 +116,15 @@ impl DatabaseConfig {
                 if !is_environment_variable_name(name) {
                     return Err("invalid tyrus.json: `database.connectionEnv` must be a valid environment variable name".to_string());
                 }
+                if let Some(pool) = &self.pool {
+                    if self.backend == DatabaseBackend::Mongodb {
+                        return Err(
+                            "invalid tyrus.json: `database.pool` is not supported for MongoDB yet"
+                                .to_string(),
+                        );
+                    }
+                    pool.validate()?;
+                }
             }
         }
         validate_project_relative_path(&self.schema, false, "database.schema")?;
@@ -67,6 +144,11 @@ impl DatabaseConfig {
 
     pub fn runtime_target(&self, project_root: &Path) -> Result<String, String> {
         self.validate()?;
+        let pool = self
+            .pool
+            .as_ref()
+            .map(DatabasePoolConfig::resolve)
+            .unwrap_or_default();
         let target = match self.backend {
             DatabaseBackend::Sqlite => serde_json::json!({
                 "backend": "sqlite",
@@ -75,10 +157,12 @@ impl DatabaseConfig {
             DatabaseBackend::Postgresql => serde_json::json!({
                 "backend": "postgresql",
                 "connectionEnv": self.connection_env.as_deref(),
+                "pool": pool,
             }),
             DatabaseBackend::Mysql => serde_json::json!({
                 "backend": "mysql",
                 "connectionEnv": self.connection_env.as_deref(),
+                "pool": pool,
             }),
             DatabaseBackend::Mongodb => serde_json::json!({
                 "backend": "mongodb",
@@ -210,6 +294,7 @@ mod tests {
                 backend: DatabaseBackend::Sqlite,
                 path: path.to_string(),
                 connection_env: None,
+                pool: None,
                 schema: "tyrus-db-schema.json".to_string(),
             }
             .validate()
@@ -228,6 +313,7 @@ mod tests {
             backend: DatabaseBackend::Sqlite,
             path: "data/app.db".to_string(),
             connection_env: None,
+            pool: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         assert_eq!(
@@ -257,6 +343,7 @@ mod tests {
             backend: DatabaseBackend::Sqlite,
             path: ":memory:".to_string(),
             connection_env: None,
+            pool: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         assert_eq!(

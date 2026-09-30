@@ -1,3 +1,4 @@
+use super::MAX_BOUND_PARAMETERS as SQLITE_SAFE_PARAMETER_LIMIT;
 use crate::ast::{DbModelMetadata, DbModelRelationKind, Expr, ExprKind, Field, Type};
 use crate::collections::HashMap;
 
@@ -9,7 +10,6 @@ pub struct OrmSelect {
 
 pub const MAX_BATCH_ROWS: usize = 500;
 pub const MAX_RELATION_ROWS: u64 = 500;
-pub const SQLITE_SAFE_PARAMETER_LIMIT: usize = 999;
 
 pub const JSON_RELATION_ALIAS_PREFIX: &str = "__tyrus_json__";
 

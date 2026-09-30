@@ -21,4 +21,4 @@ Los joins internos y externos requieren que los campos de resultado reflejen el 
 
 <!-- @include: ../../../.fragments/modules/db/query/example.md -->
 
-El compilador valida el tipo de instrucción, las columnas seleccionadas, los alias, la cantidad y los tipos de los parámetros con el snapshot local del schema. El SQL debe ser un literal de cadena y los valores deben proporcionarse en un literal de array separado. Consulta [Seguridad SQL](./security.md) para el subconjunto de instrucciones admitido y las reglas de vinculación.
+El compilador valida el tipo de instrucción, las columnas seleccionadas, los alias, la cantidad y los tipos de los parámetros con el snapshot local del schema. Rechaza arrays con más de 999 parámetros mediante `E3305`; el runtime aplica el mismo límite y devuelve `ERR_DB_PARAMETER_LIMIT` como protección final. El SQL debe ser un literal de cadena y los valores deben proporcionarse en un literal de array separado. Consulta [Seguridad SQL](./security.md) para el subconjunto de instrucciones admitido y las reglas de vinculación.

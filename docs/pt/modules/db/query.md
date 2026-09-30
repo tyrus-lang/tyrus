@@ -21,4 +21,4 @@ Joins internos e externos exigem que os campos de resultado reflitam o lado que 
 
 <!-- @include: ../../../.fragments/modules/db/query/example.md -->
 
-O compilador valida o tipo da instrução, as colunas selecionadas, os aliases, a quantidade e os tipos dos parâmetros com o snapshot local do schema. O SQL deve ser um literal de string e os valores devem ser enviados em um literal de array separado. Consulte [Segurança SQL](./security.md) para o subconjunto de instruções aceito e as regras de vinculação.
+O compilador valida o tipo da instrução, as colunas selecionadas, os aliases, a quantidade e os tipos dos parâmetros com o snapshot local do schema. Ele rejeita arrays com mais de 999 parâmetros usando `E3305`; o runtime aplica o mesmo limite e retorna `ERR_DB_PARAMETER_LIMIT` como proteção final. O SQL deve ser um literal de string e os valores devem ser enviados em um literal de array separado. Consulte [Segurança SQL](./security.md) para o subconjunto de instruções aceito e as regras de vinculação.

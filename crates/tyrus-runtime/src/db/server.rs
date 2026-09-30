@@ -1,18 +1,77 @@
 use super::sqlite::{DbExecResult, DbRuntimeError};
 use super::{DbRow, DbStatement, DbValue};
 use sqlx::any::{AnyPoolOptions, AnyTypeInfoKind};
-use sqlx::{Any, AssertSqlSafe, Column, Row, ValueRef};
+use sqlx::{Any, AssertSqlSafe, Column, Connection, Row, ValueRef};
 use std::time::Duration;
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
-const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_CONNECTION_LIFETIME: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ServerBackend {
     Postgresql,
     Mysql,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ServerPoolOptions {
+    max_connections: u32,
+    connect_timeout_ms: u64,
+    acquire_timeout_ms: u64,
+    idle_timeout_ms: u64,
+    max_lifetime_ms: u64,
+}
+
+impl Default for ServerPoolOptions {
+    fn default() -> Self {
+        Self {
+            max_connections: 10,
+            connect_timeout_ms: 10_000,
+            acquire_timeout_ms: 5_000,
+            idle_timeout_ms: 30_000,
+            max_lifetime_ms: 1_800_000,
+        }
+    }
+}
+
+impl ServerPoolOptions {
+    pub(crate) fn from_json(value: &serde_json::Value) -> Option<Self> {
+        let object = value.as_object()?;
+        if object.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "maxConnections"
+                    | "connectTimeoutMs"
+                    | "acquireTimeoutMs"
+                    | "idleTimeoutMs"
+                    | "maxLifetimeMs"
+            )
+        }) {
+            return None;
+        }
+        let mut options = Self::default();
+        if let Some(value) = json_u64(object.get("maxConnections"))? {
+            options.max_connections = u32::try_from(value).ok()?;
+        }
+        options.connect_timeout_ms =
+            json_u64(object.get("connectTimeoutMs"))?.unwrap_or(options.connect_timeout_ms);
+        options.acquire_timeout_ms =
+            json_u64(object.get("acquireTimeoutMs"))?.unwrap_or(options.acquire_timeout_ms);
+        options.idle_timeout_ms =
+            json_u64(object.get("idleTimeoutMs"))?.unwrap_or(options.idle_timeout_ms);
+        options.max_lifetime_ms =
+            json_u64(object.get("maxLifetimeMs"))?.unwrap_or(options.max_lifetime_ms);
+        Some(options)
+    }
+
+    pub(crate) fn validate(self) -> bool {
+        (1..=100).contains(&self.max_connections)
+            && (1..=120_000).contains(&self.connect_timeout_ms)
+            && (1..=120_000).contains(&self.acquire_timeout_ms)
+            && (1..=86_400_000).contains(&self.idle_timeout_ms)
+            && (1..=86_400_000).contains(&self.max_lifetime_ms)
+    }
+}
+
+fn json_u64(value: Option<&serde_json::Value>) -> Option<Option<u64>> {
+    value.map_or(Some(None), |value| value.as_u64().map(Some))
 }
 
 pub(crate) struct ServerDatabase {
@@ -24,22 +83,26 @@ impl ServerDatabase {
     pub(crate) async fn open(
         backend: ServerBackend,
         connection_string: &str,
+        options: ServerPoolOptions,
     ) -> Result<Self, DbRuntimeError> {
-        validate_connection_string(backend, connection_string)?;
+        let mut connection_string = secure_connection_string(backend, connection_string)?;
         sqlx::any::install_default_drivers();
-        let pool = tokio::time::timeout(
-            CONNECT_TIMEOUT,
+        let opened = tokio::time::timeout(
+            Duration::from_millis(options.connect_timeout_ms),
             AnyPoolOptions::new()
                 .min_connections(0)
-                .max_connections(10)
-                .idle_timeout(Some(IDLE_TIMEOUT))
-                .max_lifetime(Some(MAX_CONNECTION_LIFETIME))
-                .acquire_timeout(ACQUIRE_TIMEOUT)
-                .connect(connection_string),
+                .max_connections(options.max_connections)
+                .idle_timeout(Some(Duration::from_millis(options.idle_timeout_ms)))
+                .max_lifetime(Some(Duration::from_millis(options.max_lifetime_ms)))
+                .acquire_timeout(Duration::from_millis(options.acquire_timeout_ms))
+                .connect(&connection_string),
         )
-        .await
-        .map_err(|_| connection_error())?
-        .map_err(|_| connection_error())?;
+        .await;
+        use zeroize::Zeroize;
+        connection_string.zeroize();
+        let pool = opened
+            .map_err(|_| connection_error())?
+            .map_err(|_| connection_error())?;
         Ok(Self { pool, backend })
     }
 
@@ -94,7 +157,14 @@ impl ServerDatabase {
         let (count_sql, count_params) = count_statement.parts();
         let rows_sql = prepare_sql(rows_sql, self.backend)?;
         let count_sql = prepare_sql(count_sql, self.backend)?;
-        let mut transaction = self.pool.begin().await.map_err(|_| transaction_error())?;
+        let mut connection = self.pool.acquire().await.map_err(|_| transaction_error())?;
+        if self.backend == ServerBackend::Mysql {
+            sqlx::query::<Any>("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .execute(&mut *connection)
+                .await
+                .map_err(|_| transaction_error())?;
+        }
+        let mut transaction = connection.begin().await.map_err(|_| transaction_error())?;
         let result = async {
             if self.backend == ServerBackend::Postgresql {
                 sqlx::query::<Any>("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -133,30 +203,52 @@ impl ServerDatabase {
     }
 }
 
-fn validate_connection_string(
+fn secure_connection_string(
     backend: ServerBackend,
     connection_string: &str,
-) -> Result<(), DbRuntimeError> {
+) -> Result<String, DbRuntimeError> {
     let Ok(options) = connection_string.parse::<sqlx::any::AnyConnectOptions>() else {
         return Err(invalid_connection_error());
     };
-    let url = options.database_url;
+    let mut url = options.database_url;
     let valid_scheme = match backend {
         ServerBackend::Postgresql => matches!(url.scheme(), "postgres" | "postgresql"),
         ServerBackend::Mysql => url.scheme() == "mysql",
     };
-    let valid = valid_scheme && url.host_str().is_some_and(|host| !host.is_empty());
-    if valid {
-        Ok(())
-    } else {
-        Err(invalid_connection_error())
+    if !valid_scheme || !url.host_str().is_some_and(|host| !host.is_empty()) {
+        return Err(invalid_connection_error());
     }
+
+    let (parameter, required_mode) = match backend {
+        ServerBackend::Postgresql => ("sslmode", "verify-full"),
+        ServerBackend::Mysql => ("ssl-mode", "VERIFY_IDENTITY"),
+    };
+    let modes = url
+        .query_pairs()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(parameter))
+        .map(|(_, value)| value.into_owned())
+        .collect::<Vec<_>>();
+    match modes.as_slice() {
+        [] => {
+            url.query_pairs_mut().append_pair(parameter, required_mode);
+        }
+        [mode] if mode.eq_ignore_ascii_case(required_mode) => {}
+        _ => return Err(invalid_tls_configuration()),
+    }
+    Ok(url.into())
 }
 
 fn invalid_connection_error() -> DbRuntimeError {
     DbRuntimeError {
         code: "ERR_DB_INVALID_CONNECTION",
         message: "connection variable does not contain a valid URL for the configured backend",
+    }
+}
+
+fn invalid_tls_configuration() -> DbRuntimeError {
+    DbRuntimeError {
+        code: "ERR_DB_TLS_CONFIGURATION",
+        message: "server database connections require certificate and hostname verification",
     }
 }
 

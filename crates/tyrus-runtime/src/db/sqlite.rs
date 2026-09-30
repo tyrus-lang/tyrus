@@ -303,7 +303,7 @@ impl DbRuntimeError {
     pub(super) fn decode() -> Self {
         Self {
             code: "ERR_DB_DECODE_FAILED",
-            message: "SQLite returned an unsupported value",
+            message: "database returned an unsupported value",
         }
     }
 }

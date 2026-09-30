@@ -335,6 +335,7 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3302", "Invalid SQL statement", Validation),
     diagnostic!("E3303", "Invalid database result type", Type),
     diagnostic!("E3304", "Invalid ORM model mapping", Validation),
+    diagnostic!("E3305", "Database parameter limit exceeded", Validation),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

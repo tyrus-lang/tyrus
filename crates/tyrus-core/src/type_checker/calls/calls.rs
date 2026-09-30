@@ -621,6 +621,24 @@ impl TypeChecker {
                     });
                 }
             };
+        if captured.parameters.len() > crate::db::MAX_BOUND_PARAMETERS {
+            let parameter_span = captured
+                .parameter_spans
+                .get(crate::db::MAX_BOUND_PARAMETERS)
+                .cloned()
+                .unwrap_or_else(|| span.to_range());
+            self.error_at_with_help(
+                "E3305",
+                format!(
+                    "`db.query` accepts at most {} bound parameters",
+                    crate::db::MAX_BOUND_PARAMETERS
+                ),
+                Span::new(parameter_span.start, parameter_span.end),
+                vec![
+                    "reduce the parameter array to at most 999 values or split the database work into separate calls".to_string(),
+                ],
+            );
+        }
         let parameter_types = captured
             .parameters
             .iter()
