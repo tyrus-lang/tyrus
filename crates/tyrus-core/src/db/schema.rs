@@ -579,6 +579,7 @@ mod tests {
             connection_env: None,
             pool: None,
             tls: None,
+            sqlite: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         let mut cache = DbSchemaCache::default();

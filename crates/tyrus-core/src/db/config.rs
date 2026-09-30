@@ -31,6 +31,65 @@ pub struct DatabaseTlsConfig {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SqliteJournalMode {
+    Wal,
+    Delete,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SqliteSynchronous {
+    Full,
+    Normal,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct DatabaseSqliteConfig {
+    pub journal_mode: Option<SqliteJournalMode>,
+    pub synchronous: Option<SqliteSynchronous>,
+    pub busy_timeout_ms: Option<u64>,
+}
+
+impl DatabaseSqliteConfig {
+    fn validate(&self) -> Result<(), String> {
+        if self
+            .busy_timeout_ms
+            .is_some_and(|timeout| !(1..=120_000).contains(&timeout))
+        {
+            return Err(
+                "invalid tyrus.json: `database.sqlite.busyTimeoutMs` must be between 1 and 120000"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+
+    fn resolve(&self) -> ResolvedDatabaseSqliteConfig {
+        ResolvedDatabaseSqliteConfig {
+            journal_mode: self.journal_mode.unwrap_or(SqliteJournalMode::Wal),
+            synchronous: self.synchronous.unwrap_or(SqliteSynchronous::Full),
+            busy_timeout_ms: self.busy_timeout_ms.unwrap_or(5_000),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResolvedDatabaseSqliteConfig {
+    journal_mode: SqliteJournalMode,
+    synchronous: SqliteSynchronous,
+    busy_timeout_ms: u64,
+}
+
+impl Default for ResolvedDatabaseSqliteConfig {
+    fn default() -> Self {
+        DatabaseSqliteConfig::default().resolve()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResolvedDatabasePoolConfig {
     max_connections: u32,
@@ -96,6 +155,8 @@ pub struct DatabaseConfig {
     pub pool: Option<DatabasePoolConfig>,
     #[serde(default)]
     pub tls: Option<DatabaseTlsConfig>,
+    #[serde(default)]
+    pub sqlite: Option<DatabaseSqliteConfig>,
     #[serde(default = "default_schema_path")]
     pub schema: String,
 }
@@ -122,9 +183,18 @@ impl DatabaseConfig {
                             .to_string(),
                     );
                 }
+                if let Some(sqlite) = &self.sqlite {
+                    sqlite.validate()?;
+                }
                 validate_project_relative_path(&self.path, true, "database.path")?;
             }
             DatabaseBackend::Postgresql | DatabaseBackend::Mysql | DatabaseBackend::Mongodb => {
+                if self.sqlite.is_some() {
+                    return Err(
+                        "invalid tyrus.json: `database.sqlite` is only valid for SQLite"
+                            .to_string(),
+                    );
+                }
                 if !self.path.is_empty() {
                     return Err(
                         "invalid tyrus.json: `database.path` is only valid for SQLite".to_string(),
@@ -197,6 +267,7 @@ impl DatabaseConfig {
             DatabaseBackend::Sqlite => serde_json::json!({
                 "backend": "sqlite",
                 "path": self.resolve_database_path(project_root)?.to_string_lossy(),
+                "sqlite": self.sqlite.as_ref().map(DatabaseSqliteConfig::resolve).unwrap_or_default(),
             }),
             DatabaseBackend::Postgresql => serde_json::json!({
                 "backend": "postgresql",
@@ -384,6 +455,7 @@ mod tests {
                 connection_env: None,
                 pool: None,
                 tls: None,
+                sqlite: None,
                 schema: "tyrus-db-schema.json".to_string(),
             }
             .validate()
@@ -404,6 +476,7 @@ mod tests {
             connection_env: None,
             pool: None,
             tls: None,
+            sqlite: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         assert_eq!(
@@ -435,6 +508,7 @@ mod tests {
             connection_env: None,
             pool: None,
             tls: None,
+            sqlite: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         assert_eq!(

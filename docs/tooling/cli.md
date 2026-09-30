@@ -15,12 +15,12 @@ Use `--target` when you already know the project shape.
 
 <!-- @include: ../.fragments/tooling/cli-target-flags.md -->
 
-Run `tyrus new` without enough information to use the interactive flow. The CLI asks for the project name and target, then writes the project structure.
+`tyrus new` asks for the project name and target when they are omitted. For an API target, it also asks whether to configure no database, SQLite, PostgreSQL, MySQL or MongoDB. Pass `--database none|sqlite|postgresql|mysql|mongodb` to choose without the prompt. Choosing SQLite writes the recommended `database.sqlite` settings and creates the `data/` directory. Server backends use `DATABASE_URL` as `connectionEnv`; the existing `.env` and `.env.example` scaffolding includes that variable.
 
 `tyrus new` also writes `__tests__/` with one passing test, so `tyrus test` reports a result from the first run.
 
 ::: tip API projects
-`tyrus new --target api` creates API-oriented structure and lint defaults for route, controller, service, and repository layers.
+`tyrus new --target api` creates API-oriented structure and lint defaults for route, controller, service, and repository layers. In an interactive terminal it also asks which database backend to configure; `none` leaves database setup out of `tyrus.json`.
 :::
 
 ## Common Commands
@@ -31,7 +31,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 
 | Command | Purpose |
 |---------|---------|
-| `tyrus new [name] [--target script\|cli\|api]` | Creates a new project, interactively when required information is missing. |
+| `tyrus new [name] [--target script\|cli\|api] [--database none\|sqlite\|postgresql\|mysql\|mongodb]` | Creates a new project, interactively when required information is missing. |
 | `tyrus --init` | Adds missing default keys to `tyrus.json` while keeping existing values. |
 | `tyrus info` | Prints project metadata. |
 | `tyrus check` | Parses, type-checks, and borrow-checks without generating a native binary. |
@@ -68,6 +68,8 @@ Without a path, `tyrus run` continues to compile and execute `src/main.tyr`.
 Configure a project-relative SQLite path in `tyrus.json`. The configuration has no credential fields, and database and snapshot paths must resolve inside the project directory.
 
 <!-- @include: ../.fragments/tooling/cli/db-config.md -->
+
+For SQLite, `database.sqlite.journalMode` accepts `wal` or `delete`, `synchronous` accepts `full` or `normal`, and `busyTimeoutMs` accepts values from 1 through 120000. Defaults are WAL, FULL and 5000 ms; `:memory:` always uses SQLite's memory journal. `database.sqlite` is rejected for other backends.
 
 Run `tyrus db introspect` when the database schema changes to create or refresh the versioned snapshot. The command supports SQLite, PostgreSQL, and MySQL and opens the configured database in read-only mode. Builds and the Language Server remain offline; they do not connect to the database. Run `tyrus db check` in CI or before a build to detect a missing or stale snapshot. `tyrus db diff` compares the live database with the snapshot and compares project Models with the snapshot for SQLite, PostgreSQL, and MySQL.
 

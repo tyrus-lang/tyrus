@@ -24,7 +24,7 @@ fn usage() -> ! {
         r#"tyrus, TypeScript syntax, Rust semantics
 
 Usage:
-  tyrus new [name] [--target script|cli|api]
+  tyrus new [name] [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]
                            Create a new tyrus project (prompts for name/target when omitted)
   tyrus --init              Add missing default keys to tyrus.json (keeps existing values)
   tyrus info                Show project metadata
@@ -86,8 +86,24 @@ fn main() {
                 .windows(2)
                 .find(|w| w[0] == "--target")
                 .map(|w| w[1].clone());
-            let name_arg = args.get(2).filter(|arg| !arg.starts_with('-')).cloned();
-            cmd_new(name_arg.as_deref(), target_arg.as_deref());
+            let database_arg = args
+                .windows(2)
+                .find(|w| w[0] == "--database")
+                .map(|w| w[1].clone());
+            let name_arg = args.iter().enumerate().skip(2).find_map(|(index, arg)| {
+                if arg.starts_with('-')
+                    || index > 2 && matches!(args[index - 1].as_str(), "--target" | "--database")
+                {
+                    None
+                } else {
+                    Some(arg.clone())
+                }
+            });
+            cmd_new(
+                name_arg.as_deref(),
+                target_arg.as_deref(),
+                database_arg.as_deref(),
+            );
         }
         Some("build") => {
             let dir = env::current_dir().unwrap();
@@ -305,6 +321,56 @@ enum Target {
     Api,
 }
 
+#[derive(Clone, Copy)]
+enum NewDatabase {
+    None,
+    Sqlite,
+    Postgresql,
+    Mysql,
+    Mongodb,
+}
+
+impl NewDatabase {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "none" => Some(Self::None),
+            "sqlite" => Some(Self::Sqlite),
+            "postgresql" => Some(Self::Postgresql),
+            "mysql" => Some(Self::Mysql),
+            "mongodb" => Some(Self::Mongodb),
+            _ => None,
+        }
+    }
+
+    fn connection_backend(self) -> Option<&'static str> {
+        match self {
+            Self::Postgresql => Some("postgresql"),
+            Self::Mysql => Some("mysql"),
+            Self::Mongodb => Some("mongodb"),
+            Self::None | Self::Sqlite => None,
+        }
+    }
+
+    fn project_config(self) -> Option<serde_json::Value> {
+        match self {
+            Self::None => None,
+            Self::Sqlite => Some(serde_json::json!({
+                "backend": "sqlite",
+                "path": "./data/app.db",
+                "sqlite": {
+                    "journalMode": "wal",
+                    "synchronous": "full",
+                    "busyTimeoutMs": 5000
+                }
+            })),
+            Self::Postgresql | Self::Mysql | Self::Mongodb => Some(serde_json::json!({
+                "backend": self.connection_backend().unwrap(),
+                "connectionEnv": "DATABASE_URL"
+            })),
+        }
+    }
+}
+
 impl Target {
     fn as_str(self) -> &'static str {
         match self {
@@ -350,7 +416,9 @@ fn resolve_project_name(name_arg: Option<&str>) -> String {
         return name.to_string();
     }
     if !std::io::stdin().is_terminal() {
-        eprintln!("error: missing project name\nUsage: tyrus new <name> [--target script|cli|api]");
+        eprintln!(
+            "error: missing project name\nUsage: tyrus new <name> [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]"
+        );
         process::exit(1);
     }
     inquire::Text::new("Project name?")
@@ -388,10 +456,37 @@ fn resolve_target(target_arg: Option<&str>) -> Target {
     Target::parse(choice).unwrap_or(Target::Script)
 }
 
-fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
+fn resolve_new_database(target: Target, database_arg: Option<&str>) -> NewDatabase {
+    if let Some(value) = database_arg {
+        return NewDatabase::parse(value).unwrap_or_else(|| {
+            eprintln!("error: unknown database `{value}` (expected none, sqlite, postgresql, mysql or mongodb)");
+            process::exit(1);
+        });
+    }
+    if !matches!(target, Target::Api) || !std::io::stdin().is_terminal() {
+        return NewDatabase::None;
+    }
+    match inquire::Select::new(
+        "Database?",
+        vec!["none", "sqlite", "postgresql", "mysql", "mongodb"],
+    )
+    .with_starting_cursor(0)
+    .with_help_message("Choose a backend now, or add database configuration later.")
+    .prompt()
+    {
+        Ok(value) => NewDatabase::parse(value).unwrap_or(NewDatabase::None),
+        Err(_) => {
+            eprintln!("error: project creation cancelled");
+            process::exit(1);
+        }
+    }
+}
+
+fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>, database_arg: Option<&str>) {
     let name = resolve_project_name(name_arg);
     let name = name.trim();
     let target = resolve_target(target_arg);
+    let database = resolve_new_database(target, database_arg);
     let root = Path::new(name);
 
     if root.exists() {
@@ -402,24 +497,32 @@ fn cmd_new(name_arg: Option<&str>, target_arg: Option<&str>) {
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(root.join("target")).unwrap();
 
-    fs::write(
-        root.join("tyrus.json"),
-        project::project_config_json(name, Some(target.as_str())),
-    )
-    .unwrap();
+    let project_config = project::project_config_json_with_database(
+        name,
+        Some(target.as_str()),
+        database.project_config(),
+    );
+    fs::write(root.join("tyrus.json"), project_config).unwrap();
+    if matches!(database, NewDatabase::Sqlite) {
+        fs::create_dir_all(root.join("data")).unwrap();
+    }
 
-    let env = concat!(
+    let mut env = concat!(
         "# Every variable needs a `@type` and a value. Decorators may be raw\n",
         "# (`@type(u32)`) or commented (`# @type(u32)`); use the commented form\n",
         "# when the .env is also consumed by another loader, e.g. Docker.\n",
         "@type(string)\n",
         "@in([\"development\", \"production\", \"test\", \"staging\"])\n",
         "TYRUS_ENV=development\n",
-    );
-    fs::write(root.join(".env"), env).unwrap();
+    )
+    .to_string();
+    if database.connection_backend().is_some() {
+        env.push_str("\n@type(string)\nDATABASE_URL=\n");
+    }
+    fs::write(root.join(".env"), &env).unwrap();
     fs::write(
         root.join(".env.example"),
-        tyrus_env::render_env_example(env),
+        tyrus_env::render_env_example(&env),
     )
     .unwrap();
 

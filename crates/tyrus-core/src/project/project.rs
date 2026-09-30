@@ -381,6 +381,24 @@ pub fn project_config_json(project_name: &str, target: Option<&str>) -> String {
     )
 }
 
+pub fn project_config_json_with_database(
+    project_name: &str,
+    target: Option<&str>,
+    database: Option<serde_json::Value>,
+) -> String {
+    let Some(database) = database else {
+        return project_config_json(project_name, target);
+    };
+    let mut value: serde_json::Value =
+        serde_json::from_str(&project_config_json(project_name, target))
+            .expect("the built-in project configuration is valid JSON");
+    value
+        .as_object_mut()
+        .expect("the built-in project configuration is an object")
+        .insert("database".to_string(), database);
+    render_project_config_json(&value)
+}
+
 pub fn merge_project_config_json(existing: &str, project_name: &str) -> Result<String, String> {
     let mut value: serde_json::Value =
         serde_json::from_str(existing).map_err(|error| format!("invalid tyrus.json: {error}"))?;

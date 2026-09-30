@@ -591,7 +591,7 @@ Private seal keys are stored outside the project in the operating system's confi
 
 ### The `.env.example` mirror
 
-On build (and in the editor) tyrus keeps a `<envFile>.example` next to the env file: the same lines, order, and decorators, with values cleared after `=`. It is safe to commit. The `tyrus new` boilerplate scaffolds `.env`, `.env.example`, the `security.envFile` setting, and a `.gitignore` that ignores every env file while keeping the `.env*.example` mirrors versioned:
+On build (and in the editor) tyrus keeps a `<envFile>.example` next to the env file: the same lines, order, and decorators, with values cleared after `=`. It is safe to commit. The `tyrus new` boilerplate scaffolds `.env`, `.env.example`, the `security.envFile` setting, and a `.gitignore` that ignores every env file while keeping the `.env*.example` mirrors versioned. API projects can select no database, SQLite, PostgreSQL, MySQL, or MongoDB; server selections add `DATABASE_URL` to the existing env files, and SQLite scaffolds WAL, FULL synchronous mode, a 5-second busy timeout, and the `data/` directory:
 
 ```gitignore
 .env
@@ -606,8 +606,8 @@ So switching `security.envFile` to another name (e.g. `.env.test`) needs no `.gi
 ## CLI Commands
 
 ```bash
-tyrus new <name> [--target script|cli|api]
-                   # scaffold a new project for a script, CLI app, or HTTP API
+tyrus new <name> [--target script|cli|api] [--database none|sqlite|postgresql|mysql|mongodb]
+                   # scaffold a project; API projects prompt for a database in interactive mode
 tyrus info          # show name, version, description, and authors
 tyrus db introspect # write a versioned snapshot of the configured SQL database schema
 tyrus db check      # compare the live SQL schema with the snapshot, read-only

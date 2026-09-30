@@ -5,13 +5,90 @@
 
 use super::{DbRow, DbStatement, DbValue};
 use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+    SqliteConnectOptions, SqliteJournalMode as SqlxJournalMode, SqlitePool, SqlitePoolOptions,
+    SqliteSynchronous as SqlxSynchronous,
 };
 use sqlx::{AssertSqlSafe, Column, Row, Sqlite, Transaction, TypeInfo, ValueRef};
 use std::str::FromStr;
 use std::time::Duration;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy)]
+pub(crate) enum SqliteJournal {
+    Wal,
+    Delete,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SqliteSync {
+    Full,
+    Normal,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SqliteOptions {
+    pub(crate) journal: SqliteJournal,
+    pub(crate) synchronous: SqliteSync,
+    pub(crate) busy_timeout: Duration,
+}
+
+impl Default for SqliteOptions {
+    fn default() -> Self {
+        Self {
+            journal: SqliteJournal::Wal,
+            synchronous: SqliteSync::Full,
+            busy_timeout: BUSY_TIMEOUT,
+        }
+    }
+}
+
+impl SqliteOptions {
+    pub(crate) fn from_json(value: Option<&serde_json::Value>) -> Option<Self> {
+        let Some(value) = value else {
+            return Some(Self::default());
+        };
+        let object = value.as_object()?;
+        if object.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "journalMode" | "synchronous" | "busyTimeoutMs"
+            )
+        }) {
+            return None;
+        }
+        let journal_mode = object
+            .get("journalMode")
+            .map(serde_json::Value::as_str)
+            .unwrap_or(Some("wal"))?;
+        let journal = match journal_mode {
+            "wal" => SqliteJournal::Wal,
+            "delete" => SqliteJournal::Delete,
+            _ => return None,
+        };
+        let synchronous_name = object
+            .get("synchronous")
+            .map(serde_json::Value::as_str)
+            .unwrap_or(Some("full"))?;
+        let synchronous = match synchronous_name {
+            "full" => SqliteSync::Full,
+            "normal" => SqliteSync::Normal,
+            _ => return None,
+        };
+        let busy_timeout_ms = object
+            .get("busyTimeoutMs")
+            .map(serde_json::Value::as_u64)
+            .unwrap_or(Some(5_000))?;
+        if !(1..=120_000).contains(&busy_timeout_ms) {
+            return None;
+        }
+        Some(Self {
+            journal,
+            synchronous,
+            busy_timeout: Duration::from_millis(busy_timeout_ms),
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct DbRuntimeError {
@@ -32,12 +109,27 @@ pub(crate) struct SqliteDatabase {
 
 impl SqliteDatabase {
     pub(crate) async fn open(path: &str) -> Result<Self, DbRuntimeError> {
-        Self::open_with_busy_timeout(path, BUSY_TIMEOUT).await
+        Self::open_with_options(path, SqliteOptions::default()).await
     }
 
+    #[cfg(test)]
     async fn open_with_busy_timeout(
         path: &str,
         busy_timeout: Duration,
+    ) -> Result<Self, DbRuntimeError> {
+        Self::open_with_options(
+            path,
+            SqliteOptions {
+                busy_timeout,
+                ..SqliteOptions::default()
+            },
+        )
+        .await
+    }
+
+    pub(crate) async fn open_with_options(
+        path: &str,
+        settings: SqliteOptions,
     ) -> Result<Self, DbRuntimeError> {
         let in_memory = path == ":memory:";
         let options = if in_memory {
@@ -49,12 +141,18 @@ impl SqliteDatabase {
                 .create_if_missing(true)
         }
         .foreign_keys(true)
-        .busy_timeout(busy_timeout)
-        .synchronous(SqliteSynchronous::Full)
+        .busy_timeout(settings.busy_timeout)
+        .synchronous(match settings.synchronous {
+            SqliteSync::Full => SqlxSynchronous::Full,
+            SqliteSync::Normal => SqlxSynchronous::Normal,
+        })
         .journal_mode(if in_memory {
-            SqliteJournalMode::Memory
+            SqlxJournalMode::Memory
         } else {
-            SqliteJournalMode::Wal
+            match settings.journal {
+                SqliteJournal::Wal => SqlxJournalMode::Wal,
+                SqliteJournal::Delete => SqlxJournalMode::Delete,
+            }
         })
         .statement_cache_capacity(100);
 

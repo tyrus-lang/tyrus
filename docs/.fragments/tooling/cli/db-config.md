@@ -3,7 +3,11 @@
   "database": {
     "backend": "sqlite",
     "path": "./data/app.db",
-    "schema": "tyrus-db-schema.json"
+    "sqlite": {
+      "journalMode": "wal",
+      "synchronous": "full",
+      "busyTimeoutMs": 5000
+    }
   }
 }
 ```

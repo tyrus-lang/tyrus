@@ -1,6 +1,6 @@
 use super::mongodb::{MongoDatabase, MongoPoolOptions, MongoReadOperation, MongoRuntimeError};
 use super::server::{ServerBackend, ServerDatabase, ServerPoolOptions};
-use super::sqlite::{DbExecResult, DbRuntimeError, SqliteDatabase};
+use super::sqlite::{DbExecResult, DbRuntimeError, SqliteDatabase, SqliteOptions};
 use super::{DbRow, DbStatement, DbValue};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -271,9 +271,9 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
             }
         };
         match target {
-            RuntimeTarget::Sqlite(path) => {
+            RuntimeTarget::Sqlite(path, options) => {
                 if !databases.contains_key(&request.target) {
-                    match runtime.block_on(SqliteDatabase::open(&path)) {
+                    match runtime.block_on(SqliteDatabase::open_with_options(&path, options)) {
                         Ok(database) => {
                             databases.insert(request.target.clone(), database);
                         }
@@ -482,7 +482,7 @@ async fn run_server_request(
 }
 
 enum RuntimeTarget {
-    Sqlite(String),
+    Sqlite(String, SqliteOptions),
     Server(
         ServerBackend,
         String,
@@ -502,7 +502,10 @@ enum RuntimeTarget {
 
 fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
     if !target.starts_with('{') {
-        return Ok(RuntimeTarget::Sqlite(target.to_string()));
+        return Ok(RuntimeTarget::Sqlite(
+            target.to_string(),
+            SqliteOptions::default(),
+        ));
     }
     let value: serde_json::Value = serde_json::from_str(target).map_err(|_| invalid_target())?;
     let backend = value
@@ -510,11 +513,15 @@ fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
         .and_then(serde_json::Value::as_str)
         .ok_or_else(invalid_target)?;
     match backend {
-        "sqlite" => value
-            .get("path")
-            .and_then(serde_json::Value::as_str)
-            .map(|path| RuntimeTarget::Sqlite(path.to_string()))
-            .ok_or_else(invalid_target),
+        "sqlite" => {
+            let path = value
+                .get("path")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(invalid_target)?;
+            let options =
+                SqliteOptions::from_json(value.get("sqlite")).ok_or_else(invalid_target)?;
+            Ok(RuntimeTarget::Sqlite(path.to_string(), options))
+        }
         "postgresql" | "mysql" => {
             let connection_env = value
                 .get("connectionEnv")
