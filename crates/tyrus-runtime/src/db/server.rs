@@ -88,6 +88,10 @@ pub(crate) struct ServerDatabase {
 }
 
 impl ServerDatabase {
+    pub(crate) async fn close(self) {
+        self.pool.close().await;
+    }
+
     pub(crate) async fn open(
         backend: ServerBackend,
         connection_string: &str,

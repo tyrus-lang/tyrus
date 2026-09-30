@@ -163,6 +163,7 @@ pub extern "C" fn tyrus_runtime_shutdown() {
     while ACTIVE_POLLS.load(Ordering::Acquire) > 0 && std::time::Instant::now() < poll_deadline {
         std::thread::yield_now();
     }
+    crate::db::shutdown();
 }
 
 fn reports_pending_tasks() -> bool {

@@ -13,6 +13,10 @@ mod service;
 #[path = "sqlite.rs"]
 mod sqlite;
 
+pub(crate) fn shutdown() {
+    service::shutdown();
+}
+
 /// Writes a recoverable database error into the current call's ABI output.
 /// The code and message must be static UTF-8 C string literals.
 ///

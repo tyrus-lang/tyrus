@@ -2,7 +2,9 @@ use super::server::{ServerBackend, ServerDatabase, ServerPoolOptions};
 use super::sqlite::{DbExecResult, DbRuntimeError, SqliteDatabase};
 use super::{DbRow, DbStatement, DbValue};
 use std::collections::HashMap;
-use std::sync::{OnceLock, mpsc};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+use std::time::Duration;
 use tokio::runtime::Builder;
 
 const DB_REQUEST_QUEUE_CAPACITY: usize = 128;
@@ -30,10 +32,12 @@ struct Request {
 }
 
 struct Service {
-    sender: mpsc::SyncSender<Request>,
+    sender: mpsc::SyncSender<Option<Request>>,
+    shutdown: Arc<(Mutex<bool>, Condvar)>,
 }
 
 static SERVICE: OnceLock<Result<Service, DbRuntimeError>> = OnceLock::new();
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn execute(
     path: String,
@@ -146,14 +150,19 @@ fn request(
     parameters: Vec<DbValue>,
     operation: Operation,
 ) -> Result<DbResponse, DbRuntimeError> {
+    if SHUTTING_DOWN.load(Ordering::Acquire) {
+        return Err(unavailable());
+    }
     let service = SERVICE
         .get_or_init(|| {
             let (sender, receiver) = mpsc::sync_channel(DB_REQUEST_QUEUE_CAPACITY);
+            let shutdown = Arc::new((Mutex::new(false), Condvar::new()));
+            let worker_shutdown = shutdown.clone();
             std::thread::Builder::new()
                 .name("tyrus-db".to_string())
-                .spawn(move || worker(receiver))
+                .spawn(move || worker(receiver, worker_shutdown))
                 .map_err(|_| unavailable())?;
-            Ok(Service { sender })
+            Ok(Service { sender, shutdown })
         })
         .as_ref()
         .map_err(|error| *error)?;
@@ -164,12 +173,29 @@ fn request(
         operation,
         reply,
     };
-    match service.sender.try_send(request) {
+    match service.sender.try_send(Some(request)) {
         Ok(()) => {}
         Err(mpsc::TrySendError::Full(_)) => return Err(database_busy()),
         Err(mpsc::TrySendError::Disconnected(_)) => return Err(unavailable()),
     }
     answer.recv().map_err(|_| unavailable())?
+}
+
+pub(super) fn shutdown() {
+    SHUTTING_DOWN.store(true, Ordering::Release);
+    let Some(Ok(service)) = SERVICE.get() else {
+        return;
+    };
+    match service.sender.try_send(None) {
+        Ok(()) | Err(mpsc::TrySendError::Full(_)) | Err(mpsc::TrySendError::Disconnected(_)) => {}
+    }
+    let (stopped, ready) = &*service.shutdown;
+    let Ok(stopped) = stopped.lock() else {
+        return;
+    };
+    if !*stopped {
+        let _ = ready.wait_timeout(stopped, Duration::from_millis(100));
+    }
 }
 
 fn database_busy() -> DbRuntimeError {
@@ -179,7 +205,7 @@ fn database_busy() -> DbRuntimeError {
     }
 }
 
-fn worker(receiver: mpsc::Receiver<Request>) {
+fn worker(receiver: mpsc::Receiver<Option<Request>>, shutdown: Arc<(Mutex<bool>, Condvar)>) {
     let runtime = Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -187,7 +213,11 @@ fn worker(receiver: mpsc::Receiver<Request>) {
     let mut databases = HashMap::<String, SqliteDatabase>::new();
     let mut server_databases = HashMap::<String, ServerDatabase>::new();
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(DB_CONCURRENT_REQUEST_LIMIT));
-    for request in receiver {
+    while let Ok(Some(request)) = receiver.recv() {
+        if SHUTTING_DOWN.load(Ordering::Acquire) {
+            let _ = request.reply.send(Err(unavailable()));
+            break;
+        }
         let target = match parse_target(&request.target) {
             Ok(target) => target,
             Err(error) => {
@@ -284,6 +314,23 @@ fn worker(receiver: mpsc::Receiver<Request>) {
                 drop(permit);
             }
         }
+    }
+    if let Ok(runtime) = runtime {
+        let close = async {
+            for database in databases.into_values() {
+                database.close().await;
+            }
+            for database in server_databases.into_values() {
+                database.close().await;
+            }
+        };
+        let _ = runtime.block_on(tokio::time::timeout(Duration::from_millis(100), close));
+        runtime.shutdown_timeout(Duration::from_millis(100));
+    }
+    let (stopped, ready) = &*shutdown;
+    if let Ok(mut stopped) = stopped.lock() {
+        *stopped = true;
+        ready.notify_all();
     }
 }
 
