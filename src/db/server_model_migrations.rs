@@ -1,7 +1,256 @@
 use super::migrate;
 use std::path::Path;
-use tyrus_core::ast::{Item, Type};
-use tyrus_core::db::{DatabaseBackend, DatabaseConfig, DbSchemaSnapshot, DbTableSchema};
+use tyrus_core::ast::{ExprKind, Item, Type};
+use tyrus_core::db::{
+    DatabaseBackend, DatabaseConfig, DbColumnSchema, DbForeignKeySchema, DbSchemaSnapshot,
+    DbTableSchema,
+};
+
+pub(super) fn diff_models(project_root: &Path, snapshot: &DbSchemaSnapshot) -> Result<(), String> {
+    let entry = project_root.join("src/main.tyr");
+    if !entry.is_file() {
+        println!("Model schema comparison skipped: `src/main.tyr` was not found.");
+        return Ok(());
+    }
+    let program = tyrus_core::module_loader::load_program_for_db_migrations(&entry)
+        .map_err(|error| format!("could not load project models: {error}"))?;
+    if !program.items.iter().any(|item| {
+        matches!(
+            item,
+            Item::InterfaceDecl {
+                db_model: Some(_),
+                ..
+            }
+        )
+    }) {
+        println!("No `@model` declarations were found in the project.");
+        return Ok(());
+    }
+    let model_snapshot = model_snapshot(&program.items, snapshot)?;
+    let mut comparable_snapshot = snapshot.clone();
+    let mut comparable_models = model_snapshot;
+    if snapshot.backend == DatabaseBackend::Mysql {
+        normalize_mysql_identifiers(&mut comparable_snapshot);
+        normalize_mysql_identifiers(&mut comparable_models);
+    }
+    normalize_comparison_order(&mut comparable_snapshot);
+    normalize_comparison_order(&mut comparable_models);
+    for table in comparable_snapshot
+        .tables
+        .iter_mut()
+        .chain(&mut comparable_models.tables)
+    {
+        for foreign_key in &mut table.foreign_keys {
+            foreign_key.on_update.clear();
+            foreign_key.on_delete.clear();
+        }
+    }
+    let changes = super::schema_diff(&comparable_snapshot, &comparable_models);
+    if changes.is_empty() {
+        println!("Model schema matches the database schema snapshot.");
+    } else {
+        println!("Differences between Models and the database schema snapshot:");
+        for change in changes {
+            println!("{change}");
+        }
+        println!("Review the Model or create a migration for the intended schema change.");
+    }
+    Ok(())
+}
+
+fn model_snapshot(items: &[Item], current: &DbSchemaSnapshot) -> Result<DbSchemaSnapshot, String> {
+    let backend = &current.backend;
+    if !matches!(
+        backend,
+        DatabaseBackend::Postgresql | DatabaseBackend::Mysql
+    ) {
+        return Err("server Model comparison requires PostgreSQL or MySQL".to_string());
+    }
+    migrate::validate_initial_model_foreign_keys(items, false)?;
+    migrate::generate_server_model_schema(items, backend)?;
+    let mut tables = Vec::new();
+    for item in items {
+        let Item::InterfaceDecl {
+            name,
+            fields,
+            db_model: Some(model),
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if model.timestamps {
+            return Err(format!(
+                "Model comparison for server backend does not support `@timestamps` on model `{name}` yet"
+            ));
+        }
+        let mut columns = Vec::new();
+        let mut primary_key = Vec::new();
+        let mut unique = Vec::new();
+        let mut foreign_keys = Vec::new();
+        for (ordinal, metadata) in model.fields.iter().enumerate() {
+            let field = fields
+                .iter()
+                .find(|field| field.name == metadata.field)
+                .ok_or_else(|| format!("model `{name}` field metadata is inconsistent"))?;
+            let (base_type, nullable) = match &field.ty {
+                Type::Optional(inner) => (inner.as_ref(), true),
+                ty => (ty, false),
+            };
+            let sql_type = migrate::server_sql_type(base_type, backend).ok_or_else(|| {
+                format!(
+                    "model `{name}` field `{}` has no supported server type mapping",
+                    field.name
+                )
+            })?;
+            let logical_type = match sql_type {
+                "SMALLINT" | "INTEGER" | "BIGINT" => "i64",
+                "BOOLEAN" => "boolean",
+                "REAL" | "DOUBLE PRECISION" | "DOUBLE" => "f64",
+                "TEXT" | "LONGTEXT" => "string",
+                "BYTEA" | "BLOB" => "bytes",
+                _ => return Err(format!("model `{name}` uses an unsupported server type")),
+            };
+            let default = metadata.default_value.as_ref().map(|value| {
+                let literal = migrate::server_default(value.kind(), backend);
+                if *backend == DatabaseBackend::Postgresql
+                    && matches!(base_type, Type::Str | Type::Char)
+                    && matches!(value.kind(), ExprKind::StrLit(_))
+                {
+                    format!("{literal}::text")
+                } else if matches!(base_type, Type::Bool) {
+                    literal.to_ascii_lowercase()
+                } else {
+                    literal
+                }
+            });
+            columns.push(DbColumnSchema {
+                name: metadata.column.clone(),
+                logical_type: logical_type.to_string(),
+                nullable,
+                ordinal: u32::try_from(ordinal)
+                    .map_err(|_| "model field ordinal is out of range".to_string())?,
+                default,
+            });
+            if metadata.id {
+                primary_key.push(metadata.column.clone());
+            }
+            if metadata.unique {
+                unique.push(vec![metadata.column.clone()]);
+            }
+            if let Some((referenced_table, referenced_column)) = &metadata.foreign_key {
+                foreign_keys.push(DbForeignKeySchema {
+                    columns: vec![metadata.column.clone()],
+                    referenced_table: referenced_table.clone(),
+                    referenced_columns: vec![referenced_column.clone()],
+                    on_update: if *backend == DatabaseBackend::Mysql {
+                        "RESTRICT".to_string()
+                    } else {
+                        "NO ACTION".to_string()
+                    },
+                    on_delete: if *backend == DatabaseBackend::Mysql {
+                        "RESTRICT".to_string()
+                    } else {
+                        "NO ACTION".to_string()
+                    },
+                });
+            }
+        }
+        let existing = current.tables.iter().find(|table| {
+            identifier_eq(
+                &table.name,
+                &model.table,
+                *backend == DatabaseBackend::Mysql,
+            )
+        });
+        let mut indexes = existing.map_or_else(Vec::new, |table| table.indexes.clone());
+        let mut triggers = existing.map_or_else(Vec::new, |table| table.triggers.clone());
+        indexes.sort_by(|left, right| left.name.cmp(&right.name));
+        triggers.sort_by(|left, right| left.name.cmp(&right.name));
+        unique.sort();
+        foreign_keys.sort_by(|left, right| {
+            (
+                &left.columns,
+                &left.referenced_table,
+                &left.referenced_columns,
+            )
+                .cmp(&(
+                    &right.columns,
+                    &right.referenced_table,
+                    &right.referenced_columns,
+                ))
+        });
+        tables.push(DbTableSchema {
+            name: model.table.clone(),
+            columns,
+            primary_key,
+            unique,
+            foreign_keys,
+            indexes,
+            triggers,
+        });
+    }
+    tables.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(DbSchemaSnapshot::new_for_backend(
+        backend.clone(),
+        current.source.clone(),
+        current.schema_version,
+        tables,
+    ))
+}
+
+fn normalize_mysql_identifiers(snapshot: &mut DbSchemaSnapshot) {
+    for table in &mut snapshot.tables {
+        table.name.make_ascii_lowercase();
+        for column in &mut table.columns {
+            column.name.make_ascii_lowercase();
+        }
+        for key in &mut table.primary_key {
+            key.make_ascii_lowercase();
+        }
+        for key in &mut table.unique {
+            for column in key {
+                column.make_ascii_lowercase();
+            }
+        }
+        for foreign_key in &mut table.foreign_keys {
+            for column in &mut foreign_key.columns {
+                column.make_ascii_lowercase();
+            }
+            foreign_key.referenced_table.make_ascii_lowercase();
+            for column in &mut foreign_key.referenced_columns {
+                column.make_ascii_lowercase();
+            }
+        }
+        for index in &mut table.indexes {
+            index.name.make_ascii_lowercase();
+            for column in &mut index.columns {
+                column.make_ascii_lowercase();
+            }
+        }
+        for trigger in &mut table.triggers {
+            trigger.name.make_ascii_lowercase();
+        }
+    }
+}
+
+fn normalize_comparison_order(snapshot: &mut DbSchemaSnapshot) {
+    for table in &mut snapshot.tables {
+        table.unique.sort();
+        table.foreign_keys.sort_by(|left, right| {
+            (
+                &left.columns,
+                &left.referenced_table,
+                &left.referenced_columns,
+            )
+                .cmp(&(
+                    &right.columns,
+                    &right.referenced_table,
+                    &right.referenced_columns,
+                ))
+        });
+    }
+}
 
 pub(super) fn generate(
     project_root: &Path,

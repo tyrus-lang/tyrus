@@ -43,7 +43,7 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus dev [--debounce <ms>] [--clear]` | Compila de novo e reinicia o projeto depois de cada mudança de fonte usando o mesmo watcher e a mesma substituição graciosa de processo de `tyrus watch --run`. |
 | `tyrus db introspect` | Lê o banco SQLite, PostgreSQL ou MySQL configurado em modo somente leitura e grava atomicamente `tyrus-db-schema.json`. |
 | `tyrus db check` | Compara o schema SQLite, PostgreSQL ou MySQL atual com o snapshot sem alterar o banco. |
-| `tyrus db diff` | Mostra diferenças entre o snapshot do schema e o banco SQL ativo sem gravar em nenhum schema; no SQLite também compara Models. |
+| `tyrus db diff` | Mostra diferenças entre o snapshot do schema e o banco SQL ativo sem gravar em nenhum schema; também compara os Models do projeto com o snapshot nos três backends SQL. |
 | `tyrus db explain-sql [SQL]` | Valida uma instrução SQL com o snapshot local e exibe o SQL normalizado, os tipos de parâmetros inferidos e os campos de resultado com valores ocultos. Passe SQL entre aspas como argumento ou pelo stdin. |
 | `tyrus db migrate create <name>` | Cria o próximo arquivo SQL numerado com um comentário inicial específico para SQLite, PostgreSQL ou MySQL. |
 | `tyrus db migrate generate <name>` | Gera migrations SQLite a partir de declarações `@model` ou a migration inicial PostgreSQL/MySQL a partir de campos Model aceitos. Revise o SQL antes de aplicá-la. |
@@ -69,9 +69,9 @@ Configure um caminho SQLite relativo ao projeto em `tyrus.json`. A configuraçã
 
 <!-- @include: ../../.fragments/tooling/cli/db-config.md -->
 
-Execute `tyrus db introspect` quando o schema mudar para criar ou atualizar o snapshot versionado. O comando aceita SQLite, PostgreSQL e MySQL e abre o banco configurado em modo somente leitura. Builds e o Language Server permanecem offline e não se conectam ao banco. Execute `tyrus db check` na CI ou antes de um build para detectar snapshot ausente ou desatualizado. `tyrus db diff` compara o banco ativo com o snapshot; a comparação com Models está disponível atualmente para SQLite.
+Execute `tyrus db introspect` quando o schema mudar para criar ou atualizar o snapshot versionado. O comando aceita SQLite, PostgreSQL e MySQL e abre o banco configurado em modo somente leitura. Builds e o Language Server permanecem offline e não se conectam ao banco. Execute `tyrus db check` na CI ou antes de um build para detectar snapshot ausente ou desatualizado. `tyrus db diff` compara o banco ativo com o snapshot e compara os Models do projeto com o snapshot para SQLite, PostgreSQL e MySQL.
 
-Use `tyrus db diff` para revisar diferenças entre os Models do projeto, o snapshot local e o banco atual antes de alterar qualquer um deles. O comando lista mudanças nas tabelas e colunas dos Models, na versão do schema SQLite, no tipo, na nulabilidade e na expressão default, além de alterações em chaves primárias, constraints unique, foreign keys e índices. Ele é somente leitura; `tyrus db check` continua sendo o comando de CI que falha quando há drift no banco.
+Use `tyrus db diff` para revisar diferenças entre os Models do projeto, o snapshot local e o banco atual antes de alterar qualquer um deles. O comando lista mudanças nas tabelas e colunas dos Models, na versão do schema SQLite, no tipo, na nulabilidade e na expressão default, além de alterações em chaves primárias, constraints unique, foreign keys e índices. A comparação com Models é somente leitura; a geração de migrations destrutivas ou in-place continua exclusiva do SQLite. `tyrus db check` continua sendo o comando de CI que falha quando há drift no banco.
 
 Passe uma instrução SQL entre aspas para `tyrus db explain-sql` ou redirecione-a pelo stdin para inspecionar o SQL normalizado, os tipos de parâmetros inferidos e os campos de resultado sem abrir uma conexão com o banco. Para `SELECT`, cada campo de resultado inclui tipo e opcionalidade; mutações mostram `ExecResult`. Literais string e numéricos são ocultados no SQL exibido, e os valores vinculados nunca são exibidos.
 

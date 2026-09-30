@@ -479,7 +479,7 @@ fn identifier_matches(left: &str, right: &str, case_insensitive: bool) -> bool {
     }
 }
 
-fn validate_initial_model_foreign_keys(
+pub(super) fn validate_initial_model_foreign_keys(
     items: &[tyrus_core::ast::Item],
     case_insensitive_identifiers: bool,
 ) -> Result<(), String> {

@@ -104,8 +104,12 @@ fn diff(project_root: &Path) -> Result<(), String> {
         }
         println!("Review the changes, then run `tyrus db introspect` to update the snapshot.");
     }
-    if config.backend == DatabaseBackend::Sqlite {
-        migrate::diff_models(project_root, &expected)?;
+    match config.backend {
+        DatabaseBackend::Sqlite => migrate::diff_models(project_root, &expected)?,
+        DatabaseBackend::Postgresql | DatabaseBackend::Mysql => {
+            server_model_migrations::diff_models(project_root, &expected)?
+        }
+        DatabaseBackend::Mongodb => {}
     }
     Ok(())
 }
