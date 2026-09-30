@@ -603,7 +603,7 @@ impl TypeChecker {
                 args.first().map_or(span, |argument| argument.span),
                 vec![
                     "use a relational backend such as `sqlite`, `postgresql`, or `mysql` for `db.query`".to_string(),
-                    "MongoDB document operations will be available through the Model API when its driver is implemented".to_string(),
+                    "use supported MongoDB Model methods such as `findMany`, `insertOne`, or `updateMany`".to_string(),
                 ],
             );
             return db_promise(Type::Result {
@@ -813,6 +813,9 @@ impl TypeChecker {
             );
             return result;
         };
+        if !self.check_mongo_model_capabilities(model_name, &model) {
+            return result;
+        }
         let Some(fields) = self.interfaces.get(model_name).cloned() else {
             return result;
         };
@@ -1392,6 +1395,9 @@ impl TypeChecker {
             return result;
         };
         let mongo_backend = self.db_backend == Some(crate::db::DatabaseBackend::Mongodb);
+        if !self.check_mongo_model_capabilities(model_name, &model) {
+            return result;
+        }
         let mut mongo_parameter_fields = Vec::new();
         let query = match if mongo_backend {
             crate::db::mongo_model_mutation(method, &model, args).map(|query| {
@@ -1548,6 +1554,94 @@ impl TypeChecker {
             );
         }
         result
+    }
+
+    fn check_mongo_model_capabilities(
+        &mut self,
+        model_name: &str,
+        model: &crate::ast::DbModelMetadata,
+    ) -> bool {
+        if self.db_backend != Some(crate::db::DatabaseBackend::Mongodb) {
+            return true;
+        }
+        let mut supported = true;
+        for field in &model.fields {
+            if field.id || field.field == "_id" || field.column == "_id" {
+                if let Some(declared) = self
+                    .interfaces
+                    .get(model_name)
+                    .and_then(|fields| fields.iter().find(|item| item.name == field.field))
+                {
+                    if !self.is_assignable(&Type::Str, &ValueType::Known(declared.ty.clone())) {
+                        self.error_at_with_help(
+                            "E3304",
+                            format!(
+                                "MongoDB identifier `{}.{}` must use the `ObjectId` type",
+                                model_name, field.field
+                            ),
+                            declared.span,
+                            vec![format!(
+                                "change `{}.{}` to `ObjectId`",
+                                model_name, field.field
+                            )],
+                        );
+                        supported = false;
+                    }
+                }
+            }
+            let unsupported = if field.unique {
+                Some((
+                    "`@unique`",
+                    "MongoDB unique indexes must be created and managed explicitly",
+                ))
+            } else if field.default_value.is_some() {
+                Some((
+                    "`@default`",
+                    "MongoDB Model defaults are not applied by Tyrus yet",
+                ))
+            } else if field.foreign_key.is_some() {
+                Some((
+                    "`@foreignKey`",
+                    "MongoDB does not enforce relational foreign keys",
+                ))
+            } else {
+                None
+            };
+            if let Some((metadata, reason)) = unsupported {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("Model `{model_name}` uses unsupported MongoDB metadata {metadata}: {reason}"),
+                    field.span,
+                    vec![format!("remove {metadata} from Model `{model_name}` or select a relational backend")],
+                );
+                supported = false;
+            }
+        }
+        for relation in &model.relations {
+            self.error_at_with_help(
+                "E3304",
+                format!(
+                    "Model `{model_name}` relationship `{}` is not supported by MongoDB",
+                    relation.field
+                ),
+                relation.span,
+                vec![format!(
+                    "remove relationship `{}` from Model `{model_name}` or select SQLite",
+                    relation.field
+                )],
+            );
+            supported = false;
+        }
+        if model.timestamps {
+            self.error_at_with_help(
+                "E3304",
+                format!("Model `{model_name}` uses `@timestamps`, which MongoDB does not manage yet"),
+                model.span,
+                vec![format!("remove `@timestamps` from Model `{model_name}` or select a backend with timestamp support")],
+            );
+            supported = false;
+        }
+        supported
     }
 
     fn check_db_select_call(
