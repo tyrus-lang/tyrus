@@ -1501,7 +1501,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_time_from(
                 nanosecond: 0,
             },
         };
-        let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
+        let Some(text) = (!input.is_null()).then(|| input.as_str()) else {
             set_temporal_error(
                 c"ERR_TEMPORAL_INVALID_DATE_TIME",
                 c"date-time must be valid UTF-8",
@@ -1930,7 +1930,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_year_month_from(
 ) {
     unsafe {
         let invalid = PlainYearMonth { year: 0, month: 1 };
-        let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
+        let Some(text) = (!input.is_null()).then(|| input.as_str()) else {
             set_temporal_error(
                 c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
                 c"year-month must be valid UTF-8",
@@ -2088,7 +2088,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_month_day_from(
 ) {
     unsafe {
         let invalid = PlainMonthDay { month: 1, day: 1 };
-        let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
+        let Some(text) = (!input.is_null()).then(|| input.as_str()) else {
             set_temporal_error(
                 c"ERR_TEMPORAL_INVALID_MONTH_DAY",
                 c"month-day must be valid UTF-8",
@@ -2294,7 +2294,7 @@ pub unsafe extern "C" fn tyrus_temporal_duration_total(
         ) else {
             return 0;
         };
-        let Some(unit) = (!unit.is_null()).then(|| unsafe { unit.as_str() }) else {
+        let Some(unit) = (!unit.is_null()).then(|| unit.as_str()) else {
             set_temporal_error(
                 c"ERR_TEMPORAL_INVALID_DURATION_UNIT",
                 c"duration unit must not be null",

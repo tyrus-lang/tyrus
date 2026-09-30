@@ -529,10 +529,8 @@ pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32
             let code = crate::tyrus_promise_error_code(promise);
             match (message.is_null(), code.is_null()) {
                 (true, _) => eprintln!("tyrus asynchronous operation failed with state {state}"),
-                (false, true) => eprintln!("{}", unsafe { message.as_str() }),
-                (false, false) => eprintln!("{}: {}", unsafe { code.as_str() }, unsafe {
-                    message.as_str()
-                }),
+                (false, true) => eprintln!("{}", { message.as_str() }),
+                (false, false) => eprintln!("{}: {}", { code.as_str() }, { message.as_str() }),
             }
             state
         }

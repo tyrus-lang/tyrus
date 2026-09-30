@@ -377,7 +377,7 @@ unsafe extern "C" fn streamed_request_handler(
                 .unwrap();
             let response = response as *mut HttpResponse;
             let promise = promise_address as *mut TyrusPromise;
-            unsafe {
+            {
                 (*response).status = 200;
                 assert_eq!(
                     tyrus_http_reply_bytes(response, bytes.as_ptr(), bytes.len()),
@@ -417,9 +417,11 @@ unsafe extern "C" fn delayed_writable_reply_handler(
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(60));
             let bytes = [0u8, 255, 10, 0, 66];
-            let data = unsafe { libc::malloc(bytes.len()) }.cast::<u8>();
+            let data = { libc::malloc(bytes.len()) }.cast::<u8>();
             assert!(!data.is_null());
-            unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
+            {
+                ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len())
+            };
             let payload = Box::into_raw(Box::new(TyrusArray {
                 data,
                 length: bytes.len(),
@@ -427,7 +429,7 @@ unsafe extern "C" fn delayed_writable_reply_handler(
             }))
             .cast();
             let writer = writer_address as *const crate::stream::TyrusWritableStream;
-            let write = unsafe {
+            let write = {
                 crate::stream::tyrus_writable_stream_write(
                     writer,
                     payload,
@@ -435,10 +437,14 @@ unsafe extern "C" fn delayed_writable_reply_handler(
                     Some(crate::async_payload::tyrus_drop_async_copy_array),
                 )
             };
-            unsafe { crate::wait_until_settled(write) };
-            unsafe { crate::tyrus_promise_free(write) };
-            let close = unsafe { crate::stream::tyrus_writable_stream_close(writer) };
-            unsafe {
+            {
+                crate::wait_until_settled(write)
+            };
+            {
+                crate::tyrus_promise_free(write)
+            };
+            let close = { crate::stream::tyrus_writable_stream_close(writer) };
+            {
                 crate::tyrus_promise_free(close);
                 crate::stream::tyrus_writable_stream_free(writer);
                 tyrus_promise_fulfill(promise_address as *mut TyrusPromise, ptr::null_mut(), None);
@@ -739,7 +745,7 @@ unsafe extern "C" fn delayed_health_handler(
             std::thread::sleep(std::time::Duration::from_millis(10));
             let response = response_address as *mut HttpResponse;
             let promise = promise_address as *mut TyrusPromise;
-            unsafe {
+            {
                 (*response).status = 200;
                 (*response).body = HttpBody::from_text(TyrusString::literal(HEALTH_BODY_TEXT));
                 tyrus_promise_fulfill(promise, ptr::null_mut(), None);
@@ -2368,7 +2374,7 @@ unsafe extern "C" fn slow_labelled_handler(
             std::thread::sleep(std::time::Duration::from_millis(60));
             let response = response_address as *mut HttpResponse;
             let promise = promise_address as *mut TyrusPromise;
-            unsafe {
+            {
                 (*response).status = 200;
                 (*response).body =
                     HttpBody::from_text(crate::strings::alloc_string(HEALTH_BODY_TEXT));

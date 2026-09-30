@@ -976,7 +976,7 @@ pub(crate) unsafe fn apply_server_options(
             _ => None,
         };
         let keep_alive = options.keep_alive != 0;
-        let tls = match unsafe { server_tls(options) } {
+        let tls = match { server_tls(options) } {
             Ok(Some(tls)) => Some(tls),
             Ok(None) => match crate::http_dev_tls::development_acceptor() {
                 Ok(tls) => tls,
@@ -3230,7 +3230,7 @@ pub unsafe extern "C" fn tyrus_http_set_response_error(
         let body = http_error_json(status, "internal_server_error", "Internal server error");
         response.status = status;
         response.body = HttpBody::empty_text();
-        unsafe {
+        {
             *response.body.payload.as_mut_ptr().cast::<TyrusString>() =
                 crate::strings::alloc_string(&body);
         }
@@ -3268,7 +3268,7 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
         .to_string();
         response.status = status;
         response.body = HttpBody::empty_text();
-        unsafe {
+        {
             *response.body.payload.as_mut_ptr().cast::<TyrusString>() =
                 crate::strings::alloc_string(&body);
         }

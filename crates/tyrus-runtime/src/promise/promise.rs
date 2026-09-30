@@ -801,7 +801,7 @@ pub unsafe extern "C" fn tyrus_promise_error_message(promise: *const TyrusPromis
         promise_data(promise_ref(promise))
             .error
             .as_ref()
-            .and_then(|error| unsafe { TyrusString::lend(error.message.to_str().ok()?) })
+            .and_then(|error| TyrusString::lend(error.message.to_str().ok()?))
             .unwrap_or_else(TyrusString::null)
     }
 }
@@ -812,7 +812,7 @@ pub unsafe extern "C" fn tyrus_promise_error_code(promise: *const TyrusPromise) 
         promise_data(promise_ref(promise))
             .error
             .as_ref()
-            .and_then(|error| unsafe { TyrusString::lend(error.code.as_ref()?.to_str().ok()?) })
+            .and_then(|error| TyrusString::lend(error.code.as_ref()?.to_str().ok()?))
             .unwrap_or_else(TyrusString::null)
     }
 }
@@ -839,7 +839,7 @@ pub unsafe extern "C" fn tyrus_promise_aggregate_error_at(
             .error
             .as_ref()
             .and_then(|error| error.errors.get(index))
-            .and_then(|message| unsafe { TyrusString::lend(message.to_str().ok()?) })
+            .and_then(|message| TyrusString::lend(message.to_str().ok()?))
             .unwrap_or_else(TyrusString::null)
     }
 }
@@ -903,7 +903,7 @@ pub unsafe extern "C" fn tyrus_promise_await(promise: *mut TyrusPromise) -> *mut
                 let message = data
                     .error
                     .as_ref()
-                    .and_then(|error| unsafe { TyrusString::lend(error.message.to_str().ok()?) })
+                    .and_then(|error| TyrusString::lend(error.message.to_str().ok()?))
                     .unwrap_or_else(TyrusString::null);
                 crate::panic::abort_with(message, "tyrus promise rejected")
             }
@@ -911,7 +911,7 @@ pub unsafe extern "C" fn tyrus_promise_await(promise: *mut TyrusPromise) -> *mut
                 let message = data
                     .error
                     .as_ref()
-                    .and_then(|error| unsafe { TyrusString::lend(error.message.to_str().ok()?) })
+                    .and_then(|error| TyrusString::lend(error.message.to_str().ok()?))
                     .unwrap_or_else(TyrusString::null);
                 crate::panic::abort_with(message, "tyrus promise cancelled")
             }

@@ -256,7 +256,7 @@ pub unsafe extern "C" fn tyrus_net_reverse_lookup(
             };
             let promise = promise_address as *mut TyrusPromise;
             match result {
-                Ok(Ok(name)) => unsafe {
+                Ok(Ok(name)) => {
                     let value = alloc_string(&name);
                     let slot = Box::into_raw(Box::new(value));
                     crate::tyrus_promise_fulfill_owned(
@@ -264,7 +264,7 @@ pub unsafe extern "C" fn tyrus_net_reverse_lookup(
                         slot.cast(),
                         Some(crate::async_payload::tyrus_drop_async_string),
                     );
-                },
+                }
                 Ok(Err(code)) => promise_rejection(promise, code),
                 Err(_) => promise_rejection(promise, "ERR_NET_REVERSE_LOOKUP"),
             }

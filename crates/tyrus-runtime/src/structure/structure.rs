@@ -1108,12 +1108,11 @@ unsafe fn fill_fleury_eulerian_info(adj: &[Vec<usize>], output: *mut TyrusFleury
             avoided_bridge_choice_count,
         ) = fleury_with_metrics(adj);
         let path = optional_usize(result);
-        let is_circuit = !path.is_null()
-            && unsafe {
-                (*path).length > 1
-                    && *(*path).data.cast::<usize>()
-                        == *(*path).data.cast::<usize>().add((*path).length - 1)
-            };
+        let is_circuit = !path.is_null() && {
+            (*path).length > 1
+                && *(*path).data.cast::<usize>()
+                    == *(*path).data.cast::<usize>().add((*path).length - 1)
+        };
         *output = TyrusFleuryEulerianInfo {
             path,
             used_edge_count,
@@ -1142,12 +1141,11 @@ unsafe fn fill_hierholzer_eulerian_info(
     unsafe {
         let edges: usize = adj.iter().map(Vec::len).sum::<usize>() / 2;
         let path = optional_usize(euler(adj));
-        let is_circuit = !path.is_null()
-            && unsafe {
-                (*path).length > 1
-                    && *(*path).data.cast::<usize>()
-                        == *(*path).data.cast::<usize>().add((*path).length - 1)
-            };
+        let is_circuit = !path.is_null() && {
+            (*path).length > 1
+                && *(*path).data.cast::<usize>()
+                    == *(*path).data.cast::<usize>().add((*path).length - 1)
+        };
         *output = TyrusHierholzerEulerianInfo {
             path,
             used_edge_count: if path.is_null() { 0 } else { edges },
@@ -1416,7 +1414,7 @@ pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian_info_graph(
     output: *mut TyrusFleuryEulerianInfo,
 ) {
     unsafe {
-        let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+        let graph = { graph.as_ref() }.unwrap_or_else(|| invalid());
         fill_fleury_eulerian_info(&graph_adj(graph), output);
     }
 }
@@ -1427,7 +1425,7 @@ pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian_info_graph(
     output: *mut TyrusHierholzerEulerianInfo,
 ) {
     unsafe {
-        let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+        let graph = { graph.as_ref() }.unwrap_or_else(|| invalid());
         fill_hierholzer_eulerian_info(&graph_adj(graph), output);
     }
 }

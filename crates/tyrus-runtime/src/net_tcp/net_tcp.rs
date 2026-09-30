@@ -287,7 +287,9 @@ pub unsafe extern "C" fn tyrus_net_tcp_connect(
                     reject(promise, code);
                 }
             }
-            unsafe { crate::tyrus_promise_free(promise) };
+            {
+                crate::tyrus_promise_free(promise)
+            };
         });
         promise
     }
@@ -346,7 +348,9 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_read(
             match result {
                 Ok(length) => {
                     buffer.truncate(length);
-                    unsafe { fulfill_u8_array(promise, buffer) };
+                    {
+                        fulfill_u8_array(promise, buffer)
+                    };
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
                     reject(promise, "ERR_NET_TIMEOUT");
@@ -356,7 +360,9 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_read(
                 }
                 Err(_) => reject(promise, "ERR_NET_READ"),
             }
-            unsafe { crate::tyrus_promise_free(promise) };
+            {
+                crate::tyrus_promise_free(promise)
+            };
         });
         promise
     }

@@ -117,7 +117,7 @@ unsafe fn text_or_abort(value: TyrusString, what: &str) -> String {
                 &format!("tyrus runtime error: null {what}"),
             );
         }
-        unsafe { value.as_str() }.to_owned()
+        { value.as_str() }.to_owned()
     }
 }
 

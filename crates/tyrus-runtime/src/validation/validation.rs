@@ -39,7 +39,7 @@ pub unsafe extern "C" fn tyrus_validation_error_describe(
     unsafe {
         let fallback = || crate::strings::alloc_string("ValidationError");
         let read = |text: &TyrusString| -> Option<String> {
-            (!text.is_null()).then(|| unsafe { text.as_str() }.to_owned())
+            (!text.is_null()).then(|| { text.as_str() }.to_owned())
         };
         let issues = if issues.is_null() {
             &[][..]
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn tyrus_validation_issues_free(
         }
         let mut values = Box::from_raw(ptr::slice_from_raw_parts_mut(issues, count));
         for issue in values.iter_mut() {
-            unsafe {
+            {
                 std::mem::replace(&mut issue.target, TyrusString::null()).release();
                 std::mem::replace(&mut issue.validator, TyrusString::null()).release();
                 std::mem::replace(&mut issue.message, TyrusString::null()).release();

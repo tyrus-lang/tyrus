@@ -70,18 +70,18 @@ pub unsafe extern "C" fn tyrus_db_async_query(
         };
         let input = AsyncDbInput {
             operation,
-            path: unsafe { &*path }.as_str().to_owned(),
-            sql: unsafe { &*sql }.as_str().to_owned(),
-            parameters: unsafe { &*parameters }.as_str().to_owned(),
-            count_sql: unsafe { &*count_sql }.as_str().to_owned(),
-            count_parameters: unsafe { &*count_parameters }.as_str().to_owned(),
-            after: unsafe { &*after }.as_str().to_owned(),
-            cursor_field: unsafe { &*cursor_field }.as_str().to_owned(),
+            path: { &*path }.as_str().to_owned(),
+            sql: { &*sql }.as_str().to_owned(),
+            parameters: { &*parameters }.as_str().to_owned(),
+            count_sql: { &*count_sql }.as_str().to_owned(),
+            count_parameters: { &*count_parameters }.as_str().to_owned(),
+            after: { &*after }.as_str().to_owned(),
+            cursor_field: { &*cursor_field }.as_str().to_owned(),
             page_size,
             page_number,
         };
         let context = Box::into_raw(Box::new(Some(input))).cast::<c_void>();
-        unsafe {
+        {
             crate::executor::tyrus_spawn_blocking(
                 Some(run_async_db_task),
                 context,

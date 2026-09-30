@@ -536,21 +536,17 @@ pub unsafe extern "C" fn tyrus_fs_cp(
         let recursive = if options.is_null() {
             false
         } else {
-            let rec_ptr = unsafe { (*options).recursive };
-            if rec_ptr.is_null() {
-                false
-            } else {
-                unsafe { *rec_ptr }
-            }
+            let rec_ptr = (*options).recursive;
+            if rec_ptr.is_null() { false } else { *rec_ptr }
         };
         let force = if options.is_null() {
             false
         } else {
-            let force_ptr = unsafe { (*options).force };
+            let force_ptr = (*options).force;
             if force_ptr.is_null() {
                 false
             } else {
-                unsafe { *force_ptr }
+                *force_ptr
             }
         };
         let Ok(src_text) = path_text(&src) else {
@@ -589,7 +585,7 @@ pub unsafe extern "C" fn tyrus_fs_cp(
                         let dest_text = child_dest.to_string_lossy();
                         // SAFETY: both outlive the call they are lent to.
                         if let (Some(src), Some(dest)) =
-                            unsafe { (TyrusString::lend(&src_text), TyrusString::lend(&dest_text)) }
+                            { (TyrusString::lend(&src_text), TyrusString::lend(&dest_text)) }
                         {
                             tyrus_fs_cp(src, dest, options);
                         }
@@ -799,7 +795,7 @@ pub unsafe extern "C" fn tyrus_fs_disk_usage(path: TyrusString, out: *mut FsDisk
             let c_path = CString::new(canonical.to_string_lossy().as_ref()).unwrap();
             let mut stat_buf: libc::statfs = std::mem::zeroed();
             if libc::statfs(c_path.as_ptr(), &mut stat_buf) == 0 {
-                unsafe {
+                {
                     (*out).total = (stat_buf.f_blocks as u64) * (stat_buf.f_bsize as u64);
                     (*out).free = (stat_buf.f_bfree as u64) * (stat_buf.f_bsize as u64);
                     (*out).used = (*out).total - (*out).free;

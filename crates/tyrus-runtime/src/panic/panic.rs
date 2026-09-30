@@ -37,10 +37,10 @@ pub unsafe extern "C" fn tyrus_panic(message: *const c_char) -> ! {
         let lent = if message.is_null() {
             TyrusString::null()
         } else {
-            unsafe { CStr::from_ptr(message) }
+            { CStr::from_ptr(message) }
                 .to_str()
                 .ok()
-                .and_then(|text| unsafe { TyrusString::lend(text) })
+                .and_then(|text| TyrusString::lend(text))
                 .unwrap_or_else(TyrusString::null)
         };
         abort_with(lent, "tyrus runtime error")

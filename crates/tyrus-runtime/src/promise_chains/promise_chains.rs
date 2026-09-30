@@ -155,7 +155,7 @@ unsafe extern "C" fn run_chain(context: *mut c_void) {
                 let message = promise_error_string(chain.source);
                 // SAFETY: `message` outlives the callback it is lent to. The
                 // callback only reads it, per the ownership rule.
-                let lent = unsafe { TyrusString::lend(&message) }.unwrap_or_else(TyrusString::null);
+                let lent = { TyrusString::lend(&message) }.unwrap_or_else(TyrusString::null);
                 adopt(chain.clone(), callback(lent, chain.context), false);
             }
             ChainCallback::Finally(callback) => {
