@@ -2346,7 +2346,7 @@ async fn apply_seeds_locked(
         if applied.contains_key(&seed.name) {
             continue;
         }
-        let has_statement = validate_migration_sql(&seed.sql)
+        let has_statement = validate_migration_sql(&seed.sql, None)
             .map_err(|detail| format!("seed `{}`: {detail}", seed.name))?;
         if !has_statement {
             return Err(format!("seed `{}` contains no SQL statement", seed.name));
@@ -2588,7 +2588,7 @@ async fn apply_server_seeds_locked(
         if applied.contains_key(&seed.name) {
             continue;
         }
-        let has_statement = validate_migration_sql(&seed.sql)
+        let has_statement = validate_migration_sql(&seed.sql, Some(backend))
             .map_err(|detail| format!("seed `{}`: {detail}", seed.name))?;
         if !has_statement {
             return Err(format!("seed `{}` contains no SQL statement", seed.name));
@@ -2661,7 +2661,10 @@ async fn verify_server_migrations_applied(
     Ok(())
 }
 
-fn validate_migration_sql(sql: &str) -> Result<bool, String> {
+fn validate_migration_sql(
+    sql: &str,
+    backend: Option<ServerMigrationBackend>,
+) -> Result<bool, String> {
     let bytes = sql.as_bytes();
     let mut index = 0;
     let mut has_statement = false;
@@ -2670,12 +2673,43 @@ fn validate_migration_sql(sql: &str) -> Result<bool, String> {
     let mut in_trigger = false;
     while index < bytes.len() {
         match bytes[index] {
+            b'$' if backend == Some(ServerMigrationBackend::Postgresql) => {
+                if let Some(delimiter_end) = postgres_dollar_delimiter_end(bytes, index) {
+                    let delimiter = &bytes[index..delimiter_end];
+                    let body_start = delimiter_end;
+                    let body_end = bytes[body_start..]
+                        .windows(delimiter.len())
+                        .position(|window| window == delimiter)
+                        .map(|offset| body_start + offset)
+                        .ok_or_else(|| {
+                            "unterminated PostgreSQL dollar-quoted SQL text".to_string()
+                        })?;
+                    index = body_end + delimiter.len();
+                    has_statement = true;
+                    statement_start = false;
+                    create_prefix = 0;
+                } else {
+                    has_statement = true;
+                    statement_start = false;
+                    create_prefix = 0;
+                    index += 1;
+                }
+            }
             b'\'' | b'"' | b'`' => {
                 let quote = bytes[index];
+                let escaped_string = backend == Some(ServerMigrationBackend::Postgresql)
+                    && quote == b'\''
+                    && index > 0
+                    && matches!(bytes[index - 1], b'e' | b'E')
+                    && (index < 2
+                        || !(bytes[index - 2].is_ascii_alphanumeric()
+                            || matches!(bytes[index - 2], b'_' | b'$')));
                 index += 1;
                 let mut closed = false;
                 while index < bytes.len() {
-                    if bytes[index] == quote {
+                    if escaped_string && bytes[index] == b'\\' {
+                        index = (index + 2).min(bytes.len());
+                    } else if bytes[index] == quote {
                         index += 1;
                         if bytes.get(index) == Some(&quote) {
                             index += 1;
@@ -2713,16 +2747,41 @@ fn validate_migration_sql(sql: &str) -> Result<bool, String> {
                     index += 1;
                 }
             }
-            b'/' if bytes.get(index + 1) == Some(&b'*') => {
-                index += 2;
-                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
-                {
+            b'#' if backend == Some(ServerMigrationBackend::Mysql) => {
+                index += 1;
+                while index < bytes.len() && bytes[index] != b'\n' {
                     index += 1;
                 }
-                if index + 1 >= bytes.len() {
-                    return Err("unterminated SQL comment".to_string());
-                }
+            }
+            b'/' if bytes.get(index + 1) == Some(&b'*') => {
                 index += 2;
+                if backend == Some(ServerMigrationBackend::Postgresql) {
+                    let mut depth = 1usize;
+                    while index + 1 < bytes.len() && depth > 0 {
+                        if bytes[index] == b'/' && bytes[index + 1] == b'*' {
+                            depth += 1;
+                            index += 2;
+                        } else if bytes[index] == b'*' && bytes[index + 1] == b'/' {
+                            depth -= 1;
+                            index += 2;
+                        } else {
+                            index += 1;
+                        }
+                    }
+                    if depth != 0 {
+                        return Err("unterminated SQL comment".to_string());
+                    }
+                } else {
+                    while index + 1 < bytes.len()
+                        && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+                    {
+                        index += 1;
+                    }
+                    if index + 1 >= bytes.len() {
+                        return Err("unterminated SQL comment".to_string());
+                    }
+                    index += 2;
+                }
             }
             byte if byte.is_ascii_alphabetic() || byte == b'_' => {
                 let start = index;
@@ -2788,6 +2847,29 @@ fn validate_migration_sql(sql: &str) -> Result<bool, String> {
         }
     }
     Ok(has_statement)
+}
+
+fn postgres_dollar_delimiter_end(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'$') {
+        return None;
+    }
+    let mut index = start + 1;
+    if bytes.get(index) != Some(&b'$') {
+        if !bytes
+            .get(index)
+            .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'_')
+        {
+            return None;
+        }
+        index += 1;
+        while bytes
+            .get(index)
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        {
+            index += 1;
+        }
+    }
+    (bytes.get(index) == Some(&b'$')).then_some(index + 1)
 }
 
 fn run_async(project_root: &Path, apply: bool) -> Result<(), String> {
@@ -3198,7 +3280,7 @@ async fn apply_server_locked(
         if applied.contains_key(&migration.version) {
             continue;
         }
-        if !validate_migration_sql(&migration.sql)
+        if !validate_migration_sql(&migration.sql, Some(backend))
             .map_err(|detail| format!("migration `{}`: {detail}", migration.name))?
         {
             return Err(format!(
@@ -3425,7 +3507,7 @@ async fn apply_locked(
         if applied.contains_key(&migration.version) {
             continue;
         }
-        let has_statement = validate_migration_sql(&migration.sql)
+        let has_statement = validate_migration_sql(&migration.sql, None)
             .map_err(|detail| format!("migration `{}`: {detail}", migration.name))?;
         if !has_statement {
             return Err(format!(
