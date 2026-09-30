@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process;
+use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
 use tyrus_core::db::{
@@ -14,6 +16,10 @@ use tyrus_core::project;
 mod explain_sql;
 #[path = "db/migrate.rs"]
 mod migrate;
+#[path = "db/server_model_migrations.rs"]
+mod server_model_migrations;
+#[path = "db/server_schema.rs"]
+mod server_schema;
 
 pub fn run(project_root: &Path, args: &[String]) {
     let Some(command) = args.first().map(String::as_str) else {
@@ -43,8 +49,9 @@ fn usage() -> ! {
 }
 
 fn introspect(project_root: &Path) -> Result<(), String> {
-    let (config, database_path, snapshot_path) = resolve_config(project_root)?;
-    let snapshot = inspect_sqlite(&database_path, config.path.clone())?;
+    let config = load_database_config(project_root)?;
+    let snapshot_path = config.resolve_schema_path(project_root)?;
+    let snapshot = inspect_configured(project_root, &config)?;
     snapshot.write_atomic(&snapshot_path)?;
     println!(
         "Updated database schema snapshot: {}",
@@ -54,7 +61,8 @@ fn introspect(project_root: &Path) -> Result<(), String> {
 }
 
 fn check(project_root: &Path) -> Result<(), String> {
-    let (config, database_path, snapshot_path) = resolve_config(project_root)?;
+    let config = load_database_config(project_root)?;
+    let snapshot_path = config.resolve_schema_path(project_root)?;
     let mut cache = DbSchemaCache::default();
     let expected = cache
         .load_configured(project_root, &config)
@@ -65,7 +73,7 @@ fn check(project_root: &Path) -> Result<(), String> {
                 error
             }
         })?;
-    let actual = inspect_sqlite(&database_path, config.path)?;
+    let actual = inspect_configured(project_root, &config)?;
     if *expected != actual {
         return Err("database schema drift detected; run `tyrus db introspect` to review and update the snapshot".to_string());
     }
@@ -74,7 +82,8 @@ fn check(project_root: &Path) -> Result<(), String> {
 }
 
 fn diff(project_root: &Path) -> Result<(), String> {
-    let (config, _, snapshot_path) = resolve_config(project_root)?;
+    let config = load_database_config(project_root)?;
+    let snapshot_path = config.resolve_schema_path(project_root)?;
     let mut cache = DbSchemaCache::default();
     let expected = cache
         .load_configured(project_root, &config)
@@ -85,8 +94,7 @@ fn diff(project_root: &Path) -> Result<(), String> {
                 error
             }
         })?;
-    let database_path = config.resolve_database_path(project_root)?;
-    let actual = inspect_sqlite(&database_path, config.path)?;
+    let actual = inspect_configured(project_root, &config)?;
     let changes = schema_diff(&expected, &actual);
     if changes.is_empty() {
         println!("Database schema matches the snapshot.");
@@ -96,7 +104,9 @@ fn diff(project_root: &Path) -> Result<(), String> {
         }
         println!("Review the changes, then run `tyrus db introspect` to update the snapshot.");
     }
-    migrate::diff_models(project_root, &expected)?;
+    if config.backend == DatabaseBackend::Sqlite {
+        migrate::diff_models(project_root, &expected)?;
+    }
     Ok(())
 }
 
@@ -112,9 +122,18 @@ fn schema_diff(expected: &DbSchemaSnapshot, actual: &DbSchemaSnapshot) -> Vec<St
         .map(|table| (table.name.as_str(), table))
         .collect::<BTreeMap<_, _>>();
     let mut changes = Vec::new();
+    if expected.backend != actual.backend {
+        changes.push(format!(
+            "~ backend: {:?} -> {:?}",
+            expected.backend, actual.backend
+        ));
+    }
+    if expected.source != actual.source {
+        changes.push("~ configured database target changed".to_string());
+    }
     if expected.schema_version != actual.schema_version {
         changes.push(format!(
-            "~ SQLite schema version: {} -> {}",
+            "~ database schema version: {} -> {}",
             expected.schema_version, actual.schema_version
         ));
     }
@@ -252,11 +271,107 @@ fn resolve_config(
 > {
     let config = load_database_config(project_root)?;
     if config.backend != DatabaseBackend::Sqlite {
-        return Err("schema introspection and diff currently require SQLite".to_string());
+        return Err("this database operation currently requires SQLite".to_string());
     }
     let database = config.resolve_database_path(project_root)?;
     let snapshot = config.resolve_schema_path(project_root)?;
     Ok((config, database, snapshot))
+}
+
+pub(super) fn inspect_configured(
+    project_root: &Path,
+    config: &tyrus_core::db::DatabaseConfig,
+) -> Result<DbSchemaSnapshot, String> {
+    match config.backend {
+        DatabaseBackend::Sqlite => {
+            let database_path = config.resolve_database_path(project_root)?;
+            inspect_sqlite(&database_path, config.path.clone())
+        }
+        DatabaseBackend::Postgresql | DatabaseBackend::Mysql => {
+            inspect_server(project_root, config)
+        }
+        DatabaseBackend::Mongodb => {
+            Err("schema introspection is not available for MongoDB".to_string())
+        }
+    }
+}
+
+fn inspect_server(
+    project_root: &Path,
+    config: &tyrus_core::db::DatabaseConfig,
+) -> Result<DbSchemaSnapshot, String> {
+    let backend = match config.backend {
+        DatabaseBackend::Postgresql => migrate::ServerMigrationBackend::Postgresql,
+        DatabaseBackend::Mysql => migrate::ServerMigrationBackend::Mysql,
+        _ => return Err("server schema introspection requires PostgreSQL or MySQL".to_string()),
+    };
+    let connection_string =
+        zeroize::Zeroizing::new(migrate::server_connection_string(project_root, config)?);
+    let runtime_target: serde_json::Value =
+        serde_json::from_str(&config.runtime_target(project_root)?)
+            .map_err(|_| "could not resolve server database settings".to_string())?;
+    let ca_file = runtime_target
+        .get("tls")
+        .and_then(|tls| tls.get("caFile"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let source = server_snapshot_source(backend, &connection_string)?;
+    let query_timeout_ms = config
+        .pool
+        .as_ref()
+        .and_then(|pool| pool.query_timeout_ms)
+        .unwrap_or(30_000);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "could not initialize server schema inspection".to_string())?;
+    runtime.block_on(async move {
+        let pool = migrate::open_server_migration_pool(
+            backend,
+            &connection_string,
+            config.pool.as_ref(),
+            ca_file.as_deref(),
+        )
+        .await?;
+        tokio::time::timeout(
+            Duration::from_millis(query_timeout_ms),
+            server_schema::inspect(&pool, backend, source),
+        )
+        .await
+        .map_err(|_| "server schema inspection timed out".to_string())?
+    })
+}
+
+fn server_snapshot_source(
+    backend: migrate::ServerMigrationBackend,
+    connection_string: &str,
+) -> Result<String, String> {
+    let options = connection_string
+        .parse::<sqlx::any::AnyConnectOptions>()
+        .map_err(|_| "database connection variable is not a valid server URL".to_string())?;
+    let url = options.database_url;
+    let host = url
+        .host_str()
+        .ok_or_else(|| "database connection variable has no server host".to_string())?;
+    let database = url.path();
+    let backend_name = match backend {
+        migrate::ServerMigrationBackend::Postgresql => "postgresql",
+        migrate::ServerMigrationBackend::Mysql => "mysql",
+    };
+    let mut digest = Sha256::new();
+    digest.update(backend_name.as_bytes());
+    digest.update([0]);
+    digest.update(host.as_bytes());
+    digest.update([0]);
+    digest.update(database.as_bytes());
+    digest.update(url.port().unwrap_or_default().to_be_bytes());
+    let hash = digest.finalize();
+    let mut source = format!("{backend_name}-");
+    for byte in hash {
+        use std::fmt::Write as _;
+        let _ = write!(source, "{byte:02x}");
+    }
+    Ok(source)
 }
 
 fn load_database_config(project_root: &Path) -> Result<tyrus_core::db::DatabaseConfig, String> {

@@ -41,9 +41,9 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus test [<path>]` | Executa todos os arquivos `*.test.tyr` e reporta os resultados. |
 | `tyrus watch [--run\|--test\|--command <cmd>] [--debounce <ms>] [--clear]` | Compila de novo sempre que um arquivo `.tyr` ou o `tyrus.json` muda; `--run` inicia o programa depois de cada build bem-sucedido, `--test` executa os testes e `--command` executa um comando de shell no lugar. |
 | `tyrus dev [--debounce <ms>] [--clear]` | Compila de novo e reinicia o projeto depois de cada mudança de fonte usando o mesmo watcher e a mesma substituição graciosa de processo de `tyrus watch --run`. |
-| `tyrus db introspect` | Lê o banco SQLite configurado em modo somente leitura e grava atomicamente `tyrus-db-schema.json`. |
-| `tyrus db check` | Compara o schema SQLite atual com o snapshot sem alterar o banco. |
-| `tyrus db diff` | Mostra diferenças entre Models, o snapshot do schema e o banco SQLite atual sem gravar em nenhum schema. |
+| `tyrus db introspect` | Lê o banco SQLite, PostgreSQL ou MySQL configurado em modo somente leitura e grava atomicamente `tyrus-db-schema.json`. |
+| `tyrus db check` | Compara o schema SQLite, PostgreSQL ou MySQL atual com o snapshot sem alterar o banco. |
+| `tyrus db diff` | Mostra diferenças entre o snapshot do schema e o banco SQL ativo sem gravar em nenhum schema; no SQLite também compara Models. |
 | `tyrus db explain-sql [SQL]` | Valida uma instrução SQL com o snapshot local e exibe o SQL normalizado, os tipos de parâmetros inferidos e os campos de resultado com valores ocultos. Passe SQL entre aspas como argumento ou pelo stdin. |
 | `tyrus db migrate create <name>` | Cria o próximo arquivo SQL numerado com um comentário inicial específico para SQLite, PostgreSQL ou MySQL. |
 | `tyrus db migrate generate <name>` | Gera migrations SQLite a partir de declarações `@model` ou a migration inicial PostgreSQL/MySQL a partir de campos Model aceitos. Revise o SQL antes de aplicá-la. |
@@ -69,7 +69,7 @@ Configure um caminho SQLite relativo ao projeto em `tyrus.json`. A configuraçã
 
 <!-- @include: ../../.fragments/tooling/cli/db-config.md -->
 
-Execute `tyrus db introspect` quando o schema do banco mudar para criar ou atualizar o snapshot versionado, incluindo expressões default das colunas SQLite. Builds e o Language Server permanecem offline e não se conectam ao banco. Execute `tyrus db check` na CI ou antes de um build para detectar snapshot ausente ou desatualizado. O comando abre o banco em modo somente leitura e nunca aplica migrations nem grava alterações no schema.
+Execute `tyrus db introspect` quando o schema mudar para criar ou atualizar o snapshot versionado. O comando aceita SQLite, PostgreSQL e MySQL e abre o banco configurado em modo somente leitura. Builds e o Language Server permanecem offline e não se conectam ao banco. Execute `tyrus db check` na CI ou antes de um build para detectar snapshot ausente ou desatualizado. `tyrus db diff` compara o banco ativo com o snapshot; a comparação com Models está disponível atualmente para SQLite.
 
 Use `tyrus db diff` para revisar diferenças entre os Models do projeto, o snapshot local e o banco atual antes de alterar qualquer um deles. O comando lista mudanças nas tabelas e colunas dos Models, na versão do schema SQLite, no tipo, na nulabilidade e na expressão default, além de alterações em chaves primárias, constraints unique, foreign keys e índices. Ele é somente leitura; `tyrus db check` continua sendo o comando de CI que falha quando há drift no banco.
 
@@ -83,7 +83,7 @@ Crie uma migration, edite seu SQL, consulte a lista de pendências e aplique-a e
 
 <!-- @include: ../../.fragments/tooling/cli/db-migrate.md -->
 
-Para PostgreSQL e MySQL, `tyrus db migrate generate <name>` grava somente o schema inicial a partir de campos Model aceitos e não se conecta ao servidor. Ele recusa `@timestamps`, tipos de campo sem suporte e novas gerações de Model; crie migrations SQL posteriores e aplique-as com a ferramenta de migrations do servidor. A CLI do Tyrus oferece `status` e `apply` somente para SQLite.
+Para PostgreSQL e MySQL, `tyrus db migrate generate <name>` grava schemas iniciais sem se conectar ao servidor. Depois disso, conecta-se ao servidor configurado, verifica o schema ativo contra o snapshot e gera novas tabelas de Model ou colunas aditivas seguras; mudanças em definições existentes, chaves ou chaves estrangeiras exigem SQL escrito manualmente. Colunas adicionadas devem ser opcionais ou ter um default literal, e Models com defaults existentes ou metadados de chave estrangeira são recusados preventivamente na geração incremental. O comando recusa `@timestamps` em Models existentes e tipos de campo sem suporte. `status` e `apply` também aceitam os dois backends de servidor; PostgreSQL usa uma transação e lock advisory, enquanto MySQL registra um marcador de recuperação porque DDL pode confirmar implicitamente.
 
 Os arquivos usam nomes como `0001_add_users.sql`. Cada arquivo pode conter várias instruções SQLite. A CLI registra um checksum SHA-256 em `_tyrus_migrations`, recusa arquivos aplicados alterados ou ausentes e versões pendentes anteriores a uma versão aplicada, além de serializar aplicações concorrentes com um lock de escrita do SQLite. Uma falha reverte todo o lote pendente. `status` abre um banco existente em modo somente leitura; nem `status` nem um build aplica migrations. Os arquivos devem ser arquivos regulares UTF-8 de até 4 MiB. Migrations gerenciadas não aceitam comandos de transação, `PRAGMA`, `ATTACH`, `DETACH` ou `VACUUM`; o controle de transação pertence à CLI. Migrations exigem um caminho SQLite persistente e não têm downgrade automático.
 

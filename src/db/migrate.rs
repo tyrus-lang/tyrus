@@ -47,13 +47,19 @@ fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
     ) {
         validate_name(name)?;
         let dir = migration_dir(project_root)?;
-        if !load_migrations(&dir)?.is_empty() {
-            return Err("automatic model migration generation for server databases currently supports only the initial migration; author later SQL migrations with `tyrus db migrate create <name>`".to_string());
-        }
+        let migrations = load_migrations(&dir)?;
         let entry = project_root.join("src/main.tyr");
         let program = tyrus_core::module_loader::load_program_for_db_migrations(&entry)
             .map_err(|error| format!("could not load project models: {error}"))?;
         validate_initial_model_foreign_keys(&program.items, false)?;
+        if !migrations.is_empty() {
+            return super::server_model_migrations::generate(
+                project_root,
+                name,
+                &database_config,
+                &program.items,
+            );
+        }
         let sql = generate_server_model_schema(&program.items, &database_config.backend)?;
         if sql.is_empty() {
             return Err("no `@model` declarations were found in the project".to_string());
@@ -106,7 +112,7 @@ fn generate_from_models(project_root: &Path, name: &str) -> Result<(), String> {
     create_with_sql(project_root, name, &sql)
 }
 
-fn create_with_sql(project_root: &Path, name: &str, sql: &str) -> Result<(), String> {
+pub(super) fn create_with_sql(project_root: &Path, name: &str, sql: &str) -> Result<(), String> {
     let dir = migration_dir(project_root)?;
     fs::create_dir_all(&dir).map_err(|_| "could not create migrations directory".to_string())?;
     let next = load_migrations(&dir)?.last().map_or(Ok(1), |migration| {
@@ -232,7 +238,7 @@ fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, Stri
         + "\n")
 }
 
-fn generate_server_model_schema(
+pub(super) fn generate_server_model_schema(
     items: &[tyrus_core::ast::Item],
     backend: &tyrus_core::db::DatabaseBackend,
 ) -> Result<String, String> {
@@ -397,7 +403,7 @@ fn generate_server_model_schema(
         + "\n")
 }
 
-fn server_sql_type(
+pub(super) fn server_sql_type(
     ty: &tyrus_core::ast::Type,
     backend: &tyrus_core::db::DatabaseBackend,
 ) -> Option<&'static str> {
@@ -433,7 +439,7 @@ fn is_server_integer_type(ty: &tyrus_core::ast::Type) -> bool {
     matches!(ty, Type::I8 | Type::I16 | Type::I32 | Type::I64)
 }
 
-fn server_default(
+pub(super) fn server_default(
     kind: &tyrus_core::ast::ExprKind,
     backend: &tyrus_core::db::DatabaseBackend,
 ) -> String {
@@ -453,7 +459,7 @@ fn server_default(
     }
 }
 
-fn quote_identifier_for_backend(
+pub(super) fn quote_identifier_for_backend(
     identifier: &str,
     backend: &tyrus_core::db::DatabaseBackend,
 ) -> String {
@@ -1980,7 +1986,7 @@ fn write_new_file_atomically(path: &Path, contents: &[u8], kind: &str) -> Result
     result
 }
 
-fn validate_name(name: &str) -> Result<(), String> {
+pub(super) fn validate_name(name: &str) -> Result<(), String> {
     if name.is_empty()
         || !name
             .bytes()
@@ -2449,12 +2455,12 @@ fn run_async(project_root: &Path, apply: bool) -> Result<(), String> {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum ServerMigrationBackend {
+pub(super) enum ServerMigrationBackend {
     Postgresql,
     Mysql,
 }
 
-fn server_connection_string(
+pub(super) fn server_connection_string(
     project_root: &Path,
     database: &tyrus_core::db::DatabaseConfig,
 ) -> Result<String, String> {
@@ -2486,7 +2492,7 @@ fn server_connection_string(
         .ok_or_else(|| "database connection variable is not set".to_string())
 }
 
-async fn open_server_migration_pool(
+pub(super) async fn open_server_migration_pool(
     backend: ServerMigrationBackend,
     connection_string: &str,
     pool_config: Option<&tyrus_core::db::DatabasePoolConfig>,

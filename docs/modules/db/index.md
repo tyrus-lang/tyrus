@@ -5,7 +5,7 @@ description: SQL and ORM/ODM for SQLite, PostgreSQL, and MySQL with offline sche
 
 # tyrus:db
 
-`tyrus:db` provides relational SQL statements for SQLite, PostgreSQL, and MySQL with offline schema validation. Every SQL and ORM/ODM operation is asynchronous: use `await` and handle its `Promise<Result<..., DbError>>`. Configure `database` in `tyrus.json` and provide a local schema snapshot before building. SQLite schema commands and the supported initial PostgreSQL/MySQL Model migration generation are documented in [Database schema commands](/tooling/cli#database-schema-commands).
+`tyrus:db` provides relational SQL statements for SQLite, PostgreSQL, and MySQL with offline schema validation. Every SQL and ORM/ODM operation is asynchronous: use `await` and handle its `Promise<Result<..., DbError>>`. Configure `database` in `tyrus.json` and provide a local schema snapshot before building. Schema introspection and drift checks support all three SQL backends. SQLite supports Model comparison and safe incremental migrations, including reviewed table rebuilds. PostgreSQL and MySQL generate initial schemas, new Model tables, and safe additive columns; destructive or in-place changes require manually authored SQL migrations. See [Database schema commands](/tooling/cli#database-schema-commands).
 
 ## Available API
 
@@ -48,7 +48,7 @@ PostgreSQL and MySQL servers remain external to the application. Configure `data
 }
 ```
 
-PostgreSQL currently supports booleans, signed integers, floating-point numbers, text, and bytes. MySQL currently supports `SMALLINT`, `INT`, `BIGINT`, floating-point numbers, text, and bytes; MySQL `TINYINT` and `BOOLEAN` result columns are not supported yet. Relation includes are currently SQLite-only; PostgreSQL and MySQL return `ERR_DB_FEATURE_UNSUPPORTED` for them. Unsigned values above the signed 64-bit range and backend-native types outside these mappings return a recoverable `DbError`. Initial PostgreSQL/MySQL migration generation and backend-specific manual SQL file creation are supported. Migration status and application work for all three SQL backends; introspection and drift checks remain SQLite-only. Builds and the Language Server remain offline and use the configured local snapshot. Recoverable failures use `Result`, never `throws`.
+PostgreSQL currently supports booleans, signed integers, floating-point numbers, text, and bytes. MySQL currently supports `SMALLINT`, `INT`, `BIGINT`, floating-point numbers, text, and bytes; MySQL `TINYINT` and `BOOLEAN` result columns are not supported yet. Relation includes are currently SQLite-only; PostgreSQL and MySQL return `ERR_DB_FEATURE_UNSUPPORTED` for them. Unsigned values above the signed 64-bit range and backend-native types outside these mappings return a recoverable `DbError`. PostgreSQL/MySQL support initial Model migrations, new Model tables, safe additive columns, and backend-specific manual SQL files. Incremental generation verifies the snapshot and rejects destructive or ambiguous changes. Migration status, application, schema introspection, and drift checks work for all three SQL backends; Model comparison and destructive/in-place generation remain SQLite-only. Builds and the Language Server remain offline and use the configured local snapshot. Recoverable failures use `Result`, never `throws`.
 
 ## Backend capability matrix
 
@@ -65,6 +65,6 @@ The runtime maps database values to Tyrus scalars rather than exposing driver ty
 | Numbered and cursor pagination | Supported; ordering uses `@id`, and `total` is read with the page in one transaction | Supported; ordering uses `@id`, and `total` is read with the page in one `REPEATABLE READ` transaction | Supported; ordering uses `@id`, and `total` is read with the page in one `REPEATABLE READ` transaction |
 | Public transaction API | Not available; Tyrus uses internal transactions for page reads | Not available; Tyrus uses internal transactions for page reads | Not available; Tyrus uses internal transactions for page reads |
 | Relation includes | Supported, with explicit collection limits | `E3307` during compilation; the runtime guard returns `ERR_DB_FEATURE_UNSUPPORTED` | `E3307` during compilation; the runtime guard returns `ERR_DB_FEATURE_UNSUPPORTED` |
-| Schema introspection and migration commands | Introspection, generation, status and apply | Initial Model generation, manual SQL files, status and apply | Initial Model generation, manual SQL files, status and apply |
+| Schema introspection and migration commands | Introspection, generation, status and apply | Initial Model generation, new tables, safe additive columns, manual SQL files, introspection, status and apply | Initial Model generation, new tables, safe additive columns, manual SQL files, introspection, status and apply |
 
 The database drivers return `DbError` for native result types outside the supported boolean, integer, floating-point, text, and binary mappings. `db.query` uses `?` placeholders in source on every backend; the runtime rewrites only the PostgreSQL form. All backends enforce the same conservative 999-parameter statement limit and 500-row batch ceiling.

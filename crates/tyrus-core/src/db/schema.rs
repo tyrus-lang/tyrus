@@ -100,9 +100,18 @@ struct DbSchemaHashInput<'a> {
 
 impl DbSchemaSnapshot {
     pub fn new(source: String, schema_version: i64, tables: Vec<DbTableSchema>) -> Self {
+        Self::new_for_backend(DatabaseBackend::Sqlite, source, schema_version, tables)
+    }
+
+    pub fn new_for_backend(
+        backend: DatabaseBackend,
+        source: String,
+        schema_version: i64,
+        tables: Vec<DbTableSchema>,
+    ) -> Self {
         let mut snapshot = Self {
             format_version: DB_SCHEMA_FORMAT_VERSION,
-            backend: DatabaseBackend::Sqlite,
+            backend,
             source,
             schema_version,
             schema_hash: String::new(),
@@ -367,7 +376,13 @@ impl DbSchemaCache {
         config: &DatabaseConfig,
     ) -> Result<Arc<DbSchemaSnapshot>, String> {
         let path = config.resolve_schema_path(project_root)?;
-        self.load(&path)
+        let snapshot = self.load(&path)?;
+        if snapshot.backend != config.backend {
+            return Err(
+                "database schema snapshot backend does not match `database.backend`".to_string(),
+            );
+        }
+        Ok(snapshot)
     }
 
     pub fn load(&mut self, path: &Path) -> Result<Arc<DbSchemaSnapshot>, String> {
