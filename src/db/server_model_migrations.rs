@@ -62,8 +62,15 @@ pub(super) fn generate(
             changes.push(statement.to_string());
             continue;
         };
-        let additions =
-            compare_existing_model(model_name, fields, model, table, statement, &config.backend)?;
+        let additions = compare_existing_model(
+            model_name,
+            fields,
+            model,
+            table,
+            &actual,
+            statement,
+            &config.backend,
+        )?;
         changes.extend(additions);
     }
     if changes.is_empty() {
@@ -79,6 +86,7 @@ fn compare_existing_model(
     fields: &[tyrus_core::ast::Field],
     model: &tyrus_core::ast::DbModelMetadata,
     table: &DbTableSchema,
+    schema: &DbSchemaSnapshot,
     statement: &str,
     backend: &DatabaseBackend,
 ) -> Result<Vec<String>, String> {
@@ -175,9 +183,9 @@ fn compare_existing_model(
                 ));
             }
         } else {
-            if field.id || field.unique || field.foreign_key.is_some() {
+            if field.id {
                 return Err(format!(
-                    "adding key or foreign-key column `{}` to existing table `{}` requires a manually reviewed server migration",
+                    "adding a primary-key column `{}` to existing table `{}` requires a manually reviewed server migration",
                     field.column, table.name
                 ));
             }
@@ -191,12 +199,47 @@ fn compare_existing_model(
                     table.name, field.column
                 ));
             }
+            if field.unique && (!nullable || field.default_value.is_some()) {
+                return Err(format!(
+                    "adding unique column `{}.{}` requires an optional field without a default to avoid collisions with existing rows",
+                    table.name, field.column
+                ));
+            }
+            if let Some((target_table, target_column)) = &field.foreign_key {
+                if *backend != DatabaseBackend::Postgresql
+                    || !nullable
+                    || field.default_value.is_some()
+                {
+                    return Err(format!(
+                        "adding foreign-key column `{}.{}` is supported incrementally only for nullable PostgreSQL fields without a default; author and review this server migration manually",
+                        table.name, field.column
+                    ));
+                }
+                let source_type = model_field_type(model_name, field, fields, backend)?;
+                validate_existing_foreign_key(
+                    model_name,
+                    target_table,
+                    target_column,
+                    &source_type,
+                    schema,
+                    backend,
+                )?;
+            }
             let sql = format!(
                 "ALTER TABLE {} ADD COLUMN {};",
                 quote(&table.name),
                 sql_definition
             );
             additions.push(sql);
+            if let Some((target_table, target_column)) = &field.foreign_key {
+                additions.push(format!(
+                    "ALTER TABLE {} ADD FOREIGN KEY ({}) REFERENCES {} ({});",
+                    quote(&table.name),
+                    quote(&field.column),
+                    quote(target_table),
+                    quote(target_column)
+                ));
+            }
         }
     }
     for existing in &table.columns {
@@ -257,6 +300,51 @@ fn compare_existing_model(
         ));
     }
     Ok(additions)
+}
+
+fn validate_existing_foreign_key(
+    model_name: &str,
+    target_table_name: &str,
+    target_column_name: &str,
+    source_type: &str,
+    schema: &DbSchemaSnapshot,
+    backend: &DatabaseBackend,
+) -> Result<(), String> {
+    let insensitive = *backend == DatabaseBackend::Mysql;
+    let target_table = schema
+        .tables
+        .iter()
+        .find(|table| identifier_eq(&table.name, target_table_name, insensitive))
+        .ok_or_else(|| {
+            format!(
+                "foreign-key target table `{target_table_name}` for model `{model_name}` is not present in the live schema; generate its table first or author SQL manually"
+            )
+        })?;
+    let target_column = target_table
+        .columns
+        .iter()
+        .find(|column| identifier_eq(&column.name, target_column_name, insensitive))
+        .ok_or_else(|| {
+            format!(
+                "foreign-key target column `{}.{target_column_name}` for model `{model_name}` is not present in the live schema",
+                target_table.name
+            )
+        })?;
+    let target_is_unique = target_table
+        .primary_key
+        .iter()
+        .any(|column| identifier_eq(column, target_column_name, insensitive))
+        || target_table
+            .unique
+            .iter()
+            .any(|key| key.len() == 1 && identifier_eq(&key[0], target_column_name, insensitive));
+    if !target_is_unique || target_column.logical_type != source_type {
+        return Err(format!(
+            "foreign-key target `{}.{target_column_name}` for model `{model_name}` must be unique and have a compatible type",
+            target_table.name
+        ));
+    }
+    Ok(())
 }
 
 fn split_column_definition(
