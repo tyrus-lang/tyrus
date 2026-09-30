@@ -1022,6 +1022,7 @@ pub fn validate_select_against_snapshot_with_mappings(
                             )
                         })?,
                         default: None,
+                        native_type: None,
                     },
                 ));
             } else {
@@ -1635,6 +1636,7 @@ mod tests {
             1,
             vec![DbTableSchema {
                 name: "users".to_string(),
+                engine: None,
                 columns: vec![
                     DbColumnSchema {
                         name: "id".to_string(),
@@ -1642,6 +1644,7 @@ mod tests {
                         nullable: false,
                         ordinal: 0,
                         default: None,
+                        native_type: None,
                     },
                     DbColumnSchema {
                         name: "name".to_string(),
@@ -1649,6 +1652,7 @@ mod tests {
                         nullable: true,
                         ordinal: 1,
                         default: None,
+                        native_type: None,
                     },
                 ],
                 primary_key: vec!["id".to_string()],
@@ -1750,6 +1754,7 @@ mod tests {
             1,
             vec![DbTableSchema {
                 name: "users".to_string(),
+                engine: None,
                 columns: vec![
                     DbColumnSchema {
                         name: "id".to_string(),
@@ -1757,6 +1762,7 @@ mod tests {
                         nullable: false,
                         ordinal: 0,
                         default: None,
+                        native_type: None,
                     },
                     DbColumnSchema {
                         name: "name".to_string(),
@@ -1764,6 +1770,7 @@ mod tests {
                         nullable: true,
                         ordinal: 1,
                         default: None,
+                        native_type: None,
                     },
                 ],
                 primary_key: vec!["id".to_string()],

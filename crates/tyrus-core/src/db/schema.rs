@@ -33,6 +33,8 @@ pub struct DbSchemaSnapshot {
 #[serde(deny_unknown_fields)]
 pub struct DbTableSchema {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
     pub columns: Vec<DbColumnSchema>,
     #[serde(rename = "primaryKey")]
     pub primary_key: Vec<String>,
@@ -61,6 +63,12 @@ pub struct DbColumnSchema {
     pub ordinal: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default: Option<String>,
+    #[serde(
+        rename = "nativeType",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub native_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -428,6 +436,7 @@ mod tests {
 
     fn table(name: &str, column: &str) -> DbTableSchema {
         DbTableSchema {
+            engine: None,
             name: name.to_string(),
             columns: vec![DbColumnSchema {
                 name: column.to_string(),
@@ -435,6 +444,7 @@ mod tests {
                 nullable: false,
                 ordinal: 0,
                 default: None,
+                native_type: None,
             }],
             primary_key: vec![column.to_string()],
             unique: vec![],
@@ -517,6 +527,7 @@ mod tests {
             nullable: false,
             ordinal: 1,
             default: None,
+            native_type: None,
         });
         let duplicate_column =
             DbSchemaSnapshot::new("./app.db".to_string(), 1, vec![duplicate_column]);

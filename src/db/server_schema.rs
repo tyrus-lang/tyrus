@@ -13,10 +13,10 @@ pub(super) async fn inspect(
 ) -> Result<DbSchemaSnapshot, String> {
     let table_sql = match backend {
         ServerMigrationBackend::Postgresql => {
-            "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
+            "SELECT table_name AS name, NULL::text AS engine FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
         }
         ServerMigrationBackend::Mysql => {
-            "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = database() AND table_type = 'BASE TABLE' ORDER BY table_name"
+            "SELECT table_name AS name, engine FROM information_schema.tables WHERE table_schema = database() AND table_type = 'BASE TABLE' ORDER BY table_name"
         }
     };
     let mut tables = Vec::new();
@@ -28,10 +28,13 @@ pub(super) async fn inspect(
         let name: String = row
             .try_get("name")
             .map_err(|_| "could not read server database table name".to_string())?;
+        let engine: Option<String> = row
+            .try_get("engine")
+            .map_err(|_| "could not read server database table engine".to_string())?;
         if name.starts_with("_tyrus_") {
             continue;
         }
-        tables.push(inspect_table(pool, backend, &name).await?);
+        tables.push(inspect_table(pool, backend, &name, engine).await?);
     }
     tables.sort_by(|left, right| left.name.cmp(&right.name));
     let backend = match backend {
@@ -47,6 +50,7 @@ async fn inspect_table(
     pool: &Pool<Any>,
     backend: ServerMigrationBackend,
     name: &str,
+    engine: Option<String>,
 ) -> Result<DbTableSchema, String> {
     let (columns_sql, key_sql, unique_sql, foreign_sql, index_sql, trigger_sql) = match backend {
         ServerMigrationBackend::Postgresql => (
@@ -96,6 +100,7 @@ async fn inspect_table(
             ordinal: u32::try_from(ordinal - 1)
                 .map_err(|_| "server column ordinal is out of range".to_string())?,
             default,
+            native_type: Some(native_type),
         });
     }
 
@@ -157,6 +162,7 @@ async fn inspect_table(
 
     Ok(DbTableSchema {
         name: name.to_string(),
+        engine,
         columns,
         primary_key,
         unique,

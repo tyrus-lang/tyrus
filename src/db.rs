@@ -197,6 +197,15 @@ fn diff_table(expected: &DbTableSchema, actual: &DbTableSchema, changes: &mut Ve
                 actual_column.logical_type
             ));
         }
+        if expected_column.native_type != actual_column.native_type {
+            changes.push(format!(
+                "~ column `{}.{}` native type: {:?} -> {:?}",
+                expected.name,
+                expected_column.name,
+                expected_column.native_type,
+                actual_column.native_type
+            ));
+        }
         if expected_column.nullable != actual_column.nullable {
             changes.push(format!(
                 "~ column `{}.{}` nullable: {} -> {}",
@@ -217,6 +226,12 @@ fn diff_table(expected: &DbTableSchema, actual: &DbTableSchema, changes: &mut Ve
         changes.push(format!(
             "~ table `{}` primary key: {:?} -> {:?}",
             expected.name, expected.primary_key, actual.primary_key
+        ));
+    }
+    if expected.engine != actual.engine {
+        changes.push(format!(
+            "~ table `{}` engine: {:?} -> {:?}",
+            expected.name, expected.engine, actual.engine
         ));
     }
     if expected.unique != actual.unique {
@@ -471,6 +486,7 @@ async fn inspect_table(
             ordinal: u32::try_from(ordinal)
                 .map_err(|_| "SQLite column ordinal is out of range".to_string())?,
             default,
+            native_type: None,
         });
     }
     columns.sort_by_key(|column| column.ordinal);
@@ -639,6 +655,7 @@ async fn inspect_table(
     }
     Ok(DbTableSchema {
         name,
+        engine: None,
         columns,
         primary_key,
         unique,

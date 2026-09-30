@@ -5,7 +5,7 @@ description: SQL y ORM/ODM para SQLite, PostgreSQL y MySQL con snapshots offline
 
 # tyrus:db
 
-`tyrus:db` ofrece operaciones SQL relacionales para SQLite, PostgreSQL y MySQL con validación offline del schema. Todas las operaciones SQL y ORM/ODM son asíncronas: usa `await` y trata su `Promise<Result<..., DbError>>`. Configura `database` en `tyrus.json` y proporciona un snapshot local del schema antes de compilar. La introspección del schema y la comprobación de diferencias admiten los tres backends SQL. SQLite admite comparación de Model y migraciones incrementales seguras, incluidas reconstrucciones revisables de tablas. PostgreSQL y MySQL generan schemas iniciales, nuevas tablas de Model y columnas aditivas seguras; los cambios destructivos o in-place requieren migraciones SQL escritas manualmente. Consulta [Comandos de schema de la base](/es/tooling/cli#comandos-del-schema-de-la-base).
+`tyrus:db` ofrece operaciones SQL relacionales para SQLite, PostgreSQL y MySQL con validación offline del schema. Todas las operaciones SQL y ORM/ODM son asíncronas: usa `await` y trata su `Promise<Result<..., DbError>>`. Configura `database` en `tyrus.json` y proporciona un snapshot local del schema antes de compilar. La introspección del schema, la comprobación de diferencias y la comparación de solo lectura entre Models y snapshot admiten los tres backends SQL. SQLite admite migraciones incrementales seguras, incluidas reconstrucciones revisables de tablas. PostgreSQL y MySQL generan schemas iniciales, nuevas tablas de Model y columnas aditivas seguras; los cambios destructivos o in-place requieren migraciones SQL escritas manualmente. Consulta [Comandos de schema de la base](/es/tooling/cli#comandos-del-schema-de-la-base).
 
 ## API disponible
 

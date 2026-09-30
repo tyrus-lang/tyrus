@@ -29,6 +29,16 @@ pub(super) fn diff_models(project_root: &Path, snapshot: &DbSchemaSnapshot) -> R
     let model_snapshot = model_snapshot(&program.items, snapshot)?;
     let mut comparable_snapshot = snapshot.clone();
     let mut comparable_models = model_snapshot;
+    for table in comparable_snapshot
+        .tables
+        .iter_mut()
+        .chain(&mut comparable_models.tables)
+    {
+        table.engine = None;
+        for column in &mut table.columns {
+            column.native_type = None;
+        }
+    }
     if snapshot.backend == DatabaseBackend::Mysql {
         normalize_mysql_identifiers(&mut comparable_snapshot);
         normalize_mysql_identifiers(&mut comparable_models);
@@ -131,6 +141,7 @@ fn model_snapshot(items: &[Item], current: &DbSchemaSnapshot) -> Result<DbSchema
                 ordinal: u32::try_from(ordinal)
                     .map_err(|_| "model field ordinal is out of range".to_string())?,
                 default,
+                native_type: None,
             });
             if metadata.id {
                 primary_key.push(metadata.column.clone());
@@ -182,6 +193,7 @@ fn model_snapshot(items: &[Item], current: &DbSchemaSnapshot) -> Result<DbSchema
         });
         tables.push(DbTableSchema {
             name: model.table.clone(),
+            engine: None,
             columns,
             primary_key,
             unique,
@@ -455,21 +467,39 @@ fn compare_existing_model(
                 ));
             }
             if let Some((target_table, target_column)) = &field.foreign_key {
-                if *backend != DatabaseBackend::Postgresql
-                    || !nullable
+                if !matches!(
+                    backend,
+                    DatabaseBackend::Postgresql | DatabaseBackend::Mysql
+                ) || !nullable
                     || field.default_value.is_some()
                 {
                     return Err(format!(
-                        "adding foreign-key column `{}.{}` is supported incrementally only for nullable PostgreSQL fields without a default; author and review this server migration manually",
+                        "adding foreign-key column `{}.{}` requires an optional PostgreSQL/MySQL field without a default; author and review this server migration manually",
                         table.name, field.column
                     ));
                 }
                 let source_type = model_field_type(model_name, field, fields, backend)?;
+                let source_field = fields
+                    .iter()
+                    .find(|candidate| candidate.name == field.field)
+                    .ok_or_else(|| {
+                        format!("model `{model_name}` field metadata is inconsistent")
+                    })?;
+                let source_base_type = match &source_field.ty {
+                    Type::Optional(inner) => inner.as_ref(),
+                    ty => ty,
+                };
+                let source_native_type = migrate::server_sql_type(source_base_type, backend)
+                    .ok_or_else(|| {
+                        format!("model `{model_name}` foreign-key field has no server type mapping")
+                    })?;
                 validate_existing_foreign_key(
                     model_name,
                     target_table,
                     target_column,
                     &source_type,
+                    source_native_type,
+                    table,
                     schema,
                     backend,
                 )?;
@@ -556,6 +586,8 @@ fn validate_existing_foreign_key(
     target_table_name: &str,
     target_column_name: &str,
     source_type: &str,
+    source_native_type: &str,
+    source_table: &DbTableSchema,
     schema: &DbSchemaSnapshot,
     backend: &DatabaseBackend,
 ) -> Result<(), String> {
@@ -587,13 +619,51 @@ fn validate_existing_foreign_key(
             .unique
             .iter()
             .any(|key| key.len() == 1 && identifier_eq(&key[0], target_column_name, insensitive));
-    if !target_is_unique || target_column.logical_type != source_type {
+    let mysql_type_matches = if *backend == DatabaseBackend::Mysql {
+        source_table
+            .engine
+            .as_deref()
+            .is_some_and(|engine| engine.eq_ignore_ascii_case("innodb"))
+            && target_table
+                .engine
+                .as_deref()
+                .is_some_and(|engine| engine.eq_ignore_ascii_case("innodb"))
+            && target_column
+                .native_type
+                .as_deref()
+                .is_some_and(|native_type| {
+                    mysql_integer_type_matches(source_native_type, native_type)
+                })
+    } else {
+        true
+    };
+    if !target_is_unique || target_column.logical_type != source_type || !mysql_type_matches {
         return Err(format!(
-            "foreign-key target `{}.{target_column_name}` for model `{model_name}` must be unique and have a compatible type",
+            "foreign-key target `{}.{target_column_name}` for model `{model_name}` must be unique, type-compatible, and use InnoDB with complete MySQL type metadata when the backend is MySQL",
             target_table.name
         ));
     }
     Ok(())
+}
+
+fn mysql_integer_type_matches(source_type: &str, target_type: &str) -> bool {
+    fn signature(sql_type: &str) -> Option<(&'static str, bool)> {
+        let normalized = sql_type.to_ascii_lowercase();
+        let mut words = normalized.split_whitespace();
+        let raw_name = words.next()?;
+        let name = raw_name.split('(').next()?;
+        let unsigned = words.any(|word| word == "unsigned" || word == "zerofill");
+        let canonical = match name {
+            "smallint" => "smallint",
+            "integer" | "int" => "int",
+            "bigint" => "bigint",
+            _ => return None,
+        };
+        Some((canonical, unsigned))
+    }
+    signature(source_type)
+        .zip(signature(target_type))
+        .is_some_and(|(source, target)| source == target)
 }
 
 fn split_column_definition(

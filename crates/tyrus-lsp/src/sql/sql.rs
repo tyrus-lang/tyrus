@@ -415,12 +415,14 @@ mod tests {
             1,
             vec![DbTableSchema {
                 name: "users".to_string(),
+                engine: None,
                 columns: vec![DbColumnSchema {
                     name: "id".to_string(),
                     logical_type: "i64".to_string(),
                     nullable: false,
                     ordinal: 0,
                     default: None,
+                    native_type: None,
                 }],
                 primary_key: vec!["id".to_string()],
                 unique: Vec::new(),
