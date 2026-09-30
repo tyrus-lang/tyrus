@@ -7,6 +7,10 @@ description: Declara los mapeos de tablas y columnas relacionales en interfaces.
 
 Marca una interfaz con `@model("table_name")` para asociarla con una tabla relacional. Exporta el modelo desde su módulo e impórtalo donde lo necesites; la importación habilita operaciones como `User.findMany(filter)` en el nombre de tipo del modelo.
 
+## ObjectId de MongoDB
+
+Importa `ObjectId` desde `tyrus:db` cuando un identificador de Model MongoDB necesite un tipo explícito. Su representación en JSON es una cadena hexadecimal de 24 caracteres; los filtros sobre el campo `@id` del Model convierten ese valor a BSON ObjectId, y los valores no válidos devuelven `ERR_DB_INVALID_OBJECT_ID`. MongoDB almacena el campo `@id` del Model como `_id`.
+
 `@model` habilita los campos automáticos `createdAt` y `updatedAt` de forma predeterminada. Son propiedades sintéticas del modelo de tipo `Instant`, así que no las declares en la interfaz. Usa `{ timestamps: false }` en las opciones de `@model` para desactivarlos. `{ snakeCase: true }` cambia solo los nombres físicos de las columnas de esos timestamps a `created_at` y `updated_at`; no renombra la tabla ni los demás campos. Usa `@column("physical_name")` para asignar nombres físicos a campos comunes. Como `snakeCase` solo transforma las columnas de timestamps automáticos, combinarlo con `{ timestamps: false }` es inválido. El ORM convierte `Instant` a la representación de fecha nativa o canónica del backend y actualiza `updatedAt` en las operaciones ORM de actualización.
 
 <!-- @include: ../../../.fragments/modules/db/models/example.md -->

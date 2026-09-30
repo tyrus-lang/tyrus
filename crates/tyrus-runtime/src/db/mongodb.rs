@@ -338,6 +338,13 @@ impl MongoRuntimeError {
             message: "MongoDB returned a value that cannot be represented by the declared Model",
         }
     }
+
+    pub(crate) const fn invalid_object_id() -> Self {
+        Self {
+            code: "ERR_DB_INVALID_OBJECT_ID",
+            message: "MongoDB ObjectId must be a 24-character hexadecimal string",
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -475,20 +482,33 @@ fn sql_like_pattern(pattern: &str) -> String {
 }
 
 fn resolve_parameter(value: &Value, parameters: &[DbValue]) -> Result<Bson, MongoRuntimeError> {
-    if let Some(index) = value
-        .as_object()
-        .filter(|object| object.len() == 1)
-        .and_then(|object| object.get("$tyrusParam"))
+    let Some(object) = value.as_object().filter(|object| object.len() == 1) else {
+        return Err(MongoRuntimeError::invalid_operation());
+    };
+    if let Some(index) = object
+        .get("$tyrusObjectIdParam")
         .and_then(Value::as_u64)
         .and_then(|index| usize::try_from(index).ok())
     {
-        return parameters
-            .get(index)
-            .map(db_value_to_bson)
-            .transpose()?
-            .ok_or_else(MongoRuntimeError::invalid_operation);
+        let Some(DbValue::Text(value)) = parameters.get(index) else {
+            return Err(MongoRuntimeError::invalid_object_id());
+        };
+        return mongodb::bson::oid::ObjectId::parse_str(value)
+            .map(Bson::ObjectId)
+            .map_err(|_| MongoRuntimeError::invalid_object_id());
     }
-    Err(MongoRuntimeError::invalid_operation())
+    let Some(index) = object
+        .get("$tyrusParam")
+        .and_then(Value::as_u64)
+        .and_then(|index| usize::try_from(index).ok())
+    else {
+        return Err(MongoRuntimeError::invalid_operation());
+    };
+    parameters
+        .get(index)
+        .map(db_value_to_bson)
+        .transpose()?
+        .ok_or_else(MongoRuntimeError::invalid_operation)
 }
 
 fn db_value_to_bson(value: &DbValue) -> Result<Bson, MongoRuntimeError> {

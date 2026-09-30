@@ -138,6 +138,19 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "ObjectId".to_string(),
+            ExportInfo {
+                target: "ObjectId".to_string(),
+                ty: Type::Named("ObjectId".to_string()),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: Some(Type::Str),
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "query".to_string(),
             ExportInfo {
                 target: QUERY_TARGET.to_string(),

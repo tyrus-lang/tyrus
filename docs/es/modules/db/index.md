@@ -20,6 +20,7 @@ description: SQL y ORM/ODM para SQLite, PostgreSQL y MySQL con snapshots offline
 - [`Model.deleteMany(filter)`](./delete-many.md) elimina todos los registros que coinciden con un filtro no vacío.
 - [`Model.count(filter)`](./count.md) devuelve la cantidad de registros coincidentes como `Promise<Result<u64, DbError>>` y acepta `{}` para contar todos los registros.
 - [`Page<T>`](./page.md) documenta el tipo de resultado de paginación, que debe importarse explícitamente.
+- [`ObjectId`](./models.md#objectid-de-mongodb) es el tipo explícito de identificador para los Models de MongoDB.
 - [Modelos de base de datos](./models.md) declaran y validan mapeos explícitos de tablas y columnas relacionales.
 - [Migraciones](./migrations.md) explica cómo generar, revisar y aplicar migraciones de schema y seeds.
 - [Joins SQL](./joins.md) describen los joins internos y externos y los campos opcionales que requieren en el resultado.

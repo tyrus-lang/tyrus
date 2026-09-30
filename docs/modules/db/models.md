@@ -7,6 +7,10 @@ description: Declare relational table and column mappings on interfaces.
 
 Mark an interface with `@model("table_name")` to associate it with one relational table. Export the model from its module and import it where needed; the import makes model operations such as `User.findMany(filter)` available on that model's type name.
 
+## MongoDB ObjectId
+
+Import `ObjectId` from `tyrus:db` when a MongoDB model identifier needs an explicit type. Its JSON representation is a 24-character hexadecimal string; filters on the model's `@id` field convert that value to BSON ObjectId, and invalid values return `ERR_DB_INVALID_OBJECT_ID`. MongoDB stores the model's `@id` field as `_id`.
+
 `@model` enables automatic `createdAt` and `updatedAt` fields by default. They are synthetic model properties of type `Instant`, so do not declare them in the interface. Set `{ timestamps: false }` in the `@model` options to disable them. `{ snakeCase: true }` changes only their physical database column names to `created_at` and `updated_at`; it does not rename the table or other fields. Use `@column("physical_name")` to map ordinary fields. Because `snakeCase` only transforms automatic timestamp columns, combining it with `{ timestamps: false }` is invalid. The ORM converts `Instant` to the backend's native or canonical date representation and updates `updatedAt` on ORM updates.
 
 <!-- @include: ../../.fragments/modules/db/models/example.md -->

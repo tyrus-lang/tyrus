@@ -20,18 +20,18 @@ include = [
 [workspace]
 members = [
     ".",
+    "crates/tyrus-codegen",
     "crates/tyrus-core",
     "crates/tyrus-decimal",
     "crates/tyrus-encoding",
-    "crates/tyrus-codegen",
+    "crates/tyrus-fmt",
+    "crates/tyrus-lint",
     "crates/tyrus-lsp",
     "crates/tyrus-runtime",
     "crates/tyrus-runtime-wasm",
-    "crates/tyrus-temporal-data",
     "crates/tyrus-string",
+    "crates/tyrus-temporal-data",
     "crates/tyrus-validators",
-    "crates/tyrus-fmt",
-    "crates/tyrus-lint",
     "xtask",
 ]
 # The Zed extension is a separate WASM crate (targets wasm32, depends on

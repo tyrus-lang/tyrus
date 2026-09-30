@@ -87,7 +87,7 @@ fn encode_filter(
             .find(|field| field.field == *name)
             .ok_or_else(|| format!("unknown model filter field `{name}`"))?;
         let document_name = mongo_field_name(field).to_string();
-        let condition = encode_condition(value, parameters)?;
+        let condition = encode_condition(value, parameters, field.id)?;
         if output.insert(document_name, condition).is_some() {
             return Err("multiple model fields map to the same MongoDB field".to_string());
         }
@@ -95,10 +95,17 @@ fn encode_filter(
     Ok(Value::Object(output))
 }
 
-fn encode_condition(value: &Expr, parameters: &mut Vec<Expr>) -> Result<Value, String> {
+fn encode_condition(
+    value: &Expr,
+    parameters: &mut Vec<Expr>,
+    object_id: bool,
+) -> Result<Value, String> {
     if let ExprKind::ObjectLit(operators) = value.kind() {
         if operators.is_empty() {
             return Err("comparison filters must contain at least one operator".to_string());
+        }
+        if object_id && operators.iter().any(|(operator, _)| operator == "like") {
+            return Err("MongoDB ObjectId filters do not support `like`".to_string());
         }
         let mut output = Map::new();
         for (operator, operand) in operators {
@@ -123,22 +130,26 @@ fn encode_condition(value: &Expr, parameters: &mut Vec<Expr>) -> Result<Value, S
                 Value::Array(
                     values
                         .iter()
-                        .map(|value| parameter_ref(value, parameters))
+                        .map(|value| parameter_ref(value, parameters, object_id))
                         .collect(),
                 )
             } else {
-                parameter_ref(operand, parameters)
+                parameter_ref(operand, parameters, object_id)
             };
             output.insert(mongo_operator.to_string(), encoded);
         }
         Ok(Value::Object(output))
     } else {
-        Ok(parameter_ref(value, parameters))
+        Ok(parameter_ref(value, parameters, object_id))
     }
 }
 
-fn parameter_ref(value: &Expr, parameters: &mut Vec<Expr>) -> Value {
+fn parameter_ref(value: &Expr, parameters: &mut Vec<Expr>, object_id: bool) -> Value {
     let index = parameters.len();
     parameters.push(value.clone());
-    json!({"$tyrusParam": index})
+    if object_id {
+        json!({"$tyrusObjectIdParam": index})
+    } else {
+        json!({"$tyrusParam": index})
+    }
 }
