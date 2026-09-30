@@ -1765,9 +1765,11 @@ export interface Asset {
 pub(super) fn run_seed(project_root: &Path, args: &[String]) -> Result<(), String> {
     match args {
         [command, name] if command == "create" => create_seed(project_root, name),
-        [command] if command == "status" => run_seed_async(project_root, false),
-        [command] if command == "apply" => run_seed_async(project_root, true),
-        _ => Err("usage: tyrus db seed <create <name>|status|apply>".to_string()),
+        [command] if command == "status" => run_seed_async(project_root, false, None),
+        [command, name] if command == "status" => run_seed_async(project_root, false, Some(name)),
+        [command] if command == "apply" => run_seed_async(project_root, true, None),
+        [command, name] if command == "apply" => run_seed_async(project_root, true, Some(name)),
+        _ => Err("usage: tyrus db seed <create <name>|status [name]|apply [name]>".to_string()),
     }
 }
 
@@ -2057,11 +2059,18 @@ fn load_seeds(dir: &Path) -> Result<Vec<Seed>, String> {
     Ok(seeds.into_values().collect())
 }
 
-fn run_seed_async(project_root: &Path, apply: bool) -> Result<(), String> {
+fn run_seed_async(
+    project_root: &Path,
+    apply: bool,
+    selected_seed: Option<&str>,
+) -> Result<(), String> {
+    if let Some(name) = selected_seed {
+        validate_name(name)?;
+    }
     let database_config = load_database_config(project_root)?;
     match database_config.backend {
         tyrus_core::db::DatabaseBackend::Postgresql | tyrus_core::db::DatabaseBackend::Mysql => {
-            return run_server_seed_async(project_root, database_config, apply);
+            return run_server_seed_async(project_root, database_config, apply, selected_seed);
         }
         tyrus_core::db::DatabaseBackend::Mongodb => {
             return Err("seeds are not available for MongoDB".to_string());
@@ -2074,6 +2083,7 @@ fn run_seed_async(project_root: &Path, apply: bool) -> Result<(), String> {
     }
     let seeds = load_seeds(&seed_dir(project_root)?)?;
     let migrations = load_migrations(&migration_dir(project_root)?)?;
+    validate_selected_seed(&seeds, selected_seed)?;
     if apply && seeds.is_empty() {
         return Err("no seeds found in db/seeds".to_string());
     }
@@ -2093,9 +2103,9 @@ fn run_seed_async(project_root: &Path, apply: bool) -> Result<(), String> {
         .map_err(|_| "could not initialize SQLite seeds".to_string())?;
     runtime.block_on(async move {
         if apply {
-            apply_seeds(&database_path, &seeds, &migrations).await
+            apply_seeds(&database_path, &seeds, &migrations, selected_seed).await
         } else {
-            seed_status(&database_path, &seeds).await
+            seed_status(&database_path, &seeds, selected_seed).await
         }
     })
 }
@@ -2104,6 +2114,7 @@ fn run_server_seed_async(
     project_root: &Path,
     database_config: tyrus_core::db::DatabaseConfig,
     apply: bool,
+    selected_seed: Option<&str>,
 ) -> Result<(), String> {
     let backend = match database_config.backend {
         tyrus_core::db::DatabaseBackend::Postgresql => ServerMigrationBackend::Postgresql,
@@ -2111,6 +2122,7 @@ fn run_server_seed_async(
         _ => unreachable!(),
     };
     let seeds = load_seeds(&seed_dir(project_root)?)?;
+    validate_selected_seed(&seeds, selected_seed)?;
     let migrations = load_migrations(&migration_dir(project_root)?)?;
     if apply && seeds.is_empty() {
         return Err("no seeds found in db/seeds".to_string());
@@ -2163,13 +2175,22 @@ fn run_server_seed_async(
         )
         .await?;
         let result = if apply {
-            apply_server_seeds(&pool, backend, &seeds, &migrations).await
+            apply_server_seeds(&pool, backend, &seeds, &migrations, selected_seed).await
         } else {
-            server_seed_status(&pool, backend, &seeds).await
+            server_seed_status(&pool, backend, &seeds, selected_seed).await
         };
         pool.close().await;
         result
     })
+}
+
+fn validate_selected_seed(seeds: &[Seed], selected_seed: Option<&str>) -> Result<(), String> {
+    if let Some(name) = selected_seed {
+        if !seeds.iter().any(|seed| seed.name == name) {
+            return Err(format!("seed `{name}` was not found in db/seeds"));
+        }
+    }
+    Ok(())
 }
 
 async fn seed_history(
@@ -2225,7 +2246,11 @@ fn verify_seed_history(seeds: &[Seed], applied: &BTreeMap<String, String>) -> Re
     Ok(())
 }
 
-async fn seed_status(path: &Path, seeds: &[Seed]) -> Result<(), String> {
+async fn seed_status(
+    path: &Path,
+    seeds: &[Seed],
+    selected_seed: Option<&str>,
+) -> Result<(), String> {
     let applied = if path.exists() {
         let mut connection = SqliteConnection::connect_with(&connect_options(path, false))
             .await
@@ -2235,7 +2260,11 @@ async fn seed_status(path: &Path, seeds: &[Seed]) -> Result<(), String> {
         BTreeMap::new()
     };
     verify_seed_history(seeds, &applied)?;
-    for seed in seeds {
+    let displayed = seeds
+        .iter()
+        .filter(|seed| selected_seed.is_none_or(|name| seed.name == name))
+        .collect::<Vec<_>>();
+    for seed in &displayed {
         let state = if applied.contains_key(&seed.name) {
             "applied"
         } else {
@@ -2243,15 +2272,24 @@ async fn seed_status(path: &Path, seeds: &[Seed]) -> Result<(), String> {
         };
         println!("{state}: {}", seed.name);
     }
+    let displayed_applied = displayed
+        .iter()
+        .filter(|seed| applied.contains_key(&seed.name))
+        .count();
     println!(
         "{} applied, {} pending",
-        applied.len(),
-        seeds.len() - applied.len()
+        displayed_applied,
+        displayed.len() - displayed_applied
     );
     Ok(())
 }
 
-async fn apply_seeds(path: &Path, seeds: &[Seed], migrations: &[Migration]) -> Result<(), String> {
+async fn apply_seeds(
+    path: &Path,
+    seeds: &[Seed],
+    migrations: &[Migration],
+    selected_seed: Option<&str>,
+) -> Result<(), String> {
     let mut connection = SqliteConnection::connect_with(&connect_options(path, true))
         .await
         .map_err(|_| "could not open SQLite database for seeds".to_string())?;
@@ -2259,7 +2297,7 @@ async fn apply_seeds(path: &Path, seeds: &[Seed], migrations: &[Migration]) -> R
         .execute(&mut connection)
         .await
         .map_err(|_| "could not acquire SQLite seed lock".to_string())?;
-    let result = apply_seeds_locked(&mut connection, seeds, migrations).await;
+    let result = apply_seeds_locked(&mut connection, seeds, migrations, selected_seed).await;
     match result {
         Ok(applied) => {
             sqlx::query("COMMIT")
@@ -2286,6 +2324,7 @@ async fn apply_seeds_locked(
     connection: &mut SqliteConnection,
     seeds: &[Seed],
     migrations: &[Migration],
+    selected_seed: Option<&str>,
 ) -> Result<Vec<String>, String> {
     if !migrations.is_empty() {
         let applied_migrations = history(connection).await?;
@@ -2300,7 +2339,10 @@ async fn apply_seeds_locked(
     let applied = seed_history(connection).await?;
     verify_seed_history(seeds, &applied)?;
     let mut completed = Vec::new();
-    for seed in seeds {
+    for seed in seeds
+        .iter()
+        .filter(|seed| selected_seed.is_none_or(|name| seed.name == name))
+    {
         if applied.contains_key(&seed.name) {
             continue;
         }
@@ -2333,6 +2375,7 @@ async fn server_seed_status(
     pool: &Pool<Any>,
     backend: ServerMigrationBackend,
     seeds: &[Seed],
+    selected_seed: Option<&str>,
 ) -> Result<(), String> {
     let exists_sql = match backend {
         ServerMigrationBackend::Postgresql => {
@@ -2356,7 +2399,11 @@ async fn server_seed_status(
         .map(|(name, (checksum, _))| (name.clone(), checksum.clone()))
         .collect::<BTreeMap<_, _>>();
     verify_seed_history(seeds, &checksums)?;
-    for seed in seeds {
+    let displayed = seeds
+        .iter()
+        .filter(|seed| selected_seed.is_none_or(|name| seed.name == name))
+        .collect::<Vec<_>>();
+    for seed in &displayed {
         let state = if applied.contains_key(&seed.name) {
             "applied"
         } else {
@@ -2366,8 +2413,14 @@ async fn server_seed_status(
     }
     println!(
         "{} applied, {} pending",
-        applied.len(),
-        seeds.len() - applied.len()
+        displayed
+            .iter()
+            .filter(|seed| applied.contains_key(&seed.name))
+            .count(),
+        displayed
+            .iter()
+            .filter(|seed| !applied.contains_key(&seed.name))
+            .count()
     );
     Ok(())
 }
@@ -2407,6 +2460,7 @@ async fn apply_server_seeds(
     backend: ServerMigrationBackend,
     seeds: &[Seed],
     migrations: &[Migration],
+    selected_seed: Option<&str>,
 ) -> Result<(), String> {
     match backend {
         ServerMigrationBackend::Postgresql => {
@@ -2418,9 +2472,15 @@ async fn apply_server_seeds(
                 .execute(&mut *transaction)
                 .await
                 .map_err(|_| "could not acquire PostgreSQL seed lock".to_string())?;
-            let result =
-                apply_server_seeds_locked(&mut *transaction, backend, seeds, migrations, true)
-                    .await;
+            let result = apply_server_seeds_locked(
+                &mut *transaction,
+                backend,
+                seeds,
+                migrations,
+                selected_seed,
+                true,
+            )
+            .await;
             match result {
                 Ok(completed) => {
                     transaction
@@ -2451,8 +2511,15 @@ async fn apply_server_seeds(
             if lock != Some(1) {
                 return Err("could not acquire MySQL seed lock".to_string());
             }
-            let result =
-                apply_server_seeds_locked(&mut connection, backend, seeds, migrations, false).await;
+            let result = apply_server_seeds_locked(
+                &mut connection,
+                backend,
+                seeds,
+                migrations,
+                selected_seed,
+                false,
+            )
+            .await;
             let unlock =
                 sqlx::query_scalar::<_, Option<i64>>("SELECT RELEASE_LOCK('_tyrus_seeds')")
                     .fetch_one(&mut *connection)
@@ -2480,6 +2547,7 @@ async fn apply_server_seeds_locked(
     backend: ServerMigrationBackend,
     seeds: &[Seed],
     migrations: &[Migration],
+    selected_seed: Option<&str>,
     transactional: bool,
 ) -> Result<Vec<String>, String> {
     verify_server_migrations_applied(connection, backend, migrations).await?;
@@ -2513,7 +2581,10 @@ async fn apply_server_seeds_locked(
     }
     verify_seed_history(seeds, &applied)?;
     let mut completed = Vec::new();
-    for seed in seeds {
+    for seed in seeds
+        .iter()
+        .filter(|seed| selected_seed.is_none_or(|name| seed.name == name))
+    {
         if applied.contains_key(&seed.name) {
             continue;
         }
