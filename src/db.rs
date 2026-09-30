@@ -334,6 +334,16 @@ fn inspect_server(
         .and_then(|tls| tls.get("caFile"))
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
+    let cert_file = runtime_target
+        .get("tls")
+        .and_then(|tls| tls.get("certFile"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let key_file = runtime_target
+        .get("tls")
+        .and_then(|tls| tls.get("keyFile"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
     let source = server_snapshot_source(backend, &connection_string)?;
     let query_timeout_ms = config
         .pool
@@ -350,6 +360,8 @@ fn inspect_server(
             &connection_string,
             config.pool.as_ref(),
             ca_file.as_deref(),
+            cert_file.as_deref(),
+            key_file.as_deref(),
         )
         .await?;
         tokio::time::timeout(

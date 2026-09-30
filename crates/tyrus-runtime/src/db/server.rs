@@ -97,8 +97,10 @@ impl ServerDatabase {
         connection_string: &str,
         options: ServerPoolOptions,
         ca_file: Option<&str>,
+        cert_file: Option<&str>,
+        key_file: Option<&str>,
     ) -> Result<Self, DbRuntimeError> {
-        if let Some(path) = ca_file {
+        for path in [ca_file, cert_file, key_file].into_iter().flatten() {
             let file = std::fs::File::open(path).map_err(|_| invalid_tls_configuration())?;
             if !file
                 .metadata()
@@ -108,7 +110,11 @@ impl ServerDatabase {
                 return Err(invalid_tls_configuration());
             }
         }
-        let mut connection_string = secure_connection_string(backend, connection_string, ca_file)?;
+        if cert_file.is_some() != key_file.is_some() {
+            return Err(invalid_tls_configuration());
+        }
+        let mut connection_string =
+            secure_connection_string(backend, connection_string, ca_file, cert_file, key_file)?;
         sqlx::any::install_default_drivers();
         let opened = tokio::time::timeout(
             Duration::from_millis(options.connect_timeout_ms),
@@ -266,6 +272,8 @@ fn secure_connection_string(
     backend: ServerBackend,
     connection_string: &str,
     ca_file: Option<&str>,
+    cert_file: Option<&str>,
+    key_file: Option<&str>,
 ) -> Result<String, DbRuntimeError> {
     let Ok(options) = connection_string.parse::<sqlx::any::AnyConnectOptions>() else {
         return Err(invalid_connection_error());
@@ -308,6 +316,21 @@ fn secure_connection_string(
             return Err(invalid_tls_configuration());
         }
         url.query_pairs_mut().append_pair(ca_parameter, ca_file);
+    }
+    let (cert_parameter, key_parameter) = match backend {
+        ServerBackend::Postgresql => ("sslcert", "sslkey"),
+        ServerBackend::Mysql => ("ssl-cert", "ssl-key"),
+    };
+    let has_client_certificate_parameter = url.query_pairs().any(|(name, _)| {
+        name.eq_ignore_ascii_case(cert_parameter) || name.eq_ignore_ascii_case(key_parameter)
+    });
+    if has_client_certificate_parameter {
+        return Err(invalid_tls_configuration());
+    }
+    if let (Some(cert_file), Some(key_file)) = (cert_file, key_file) {
+        url.query_pairs_mut()
+            .append_pair(cert_parameter, cert_file)
+            .append_pair(key_parameter, key_file);
     }
     Ok(url.into())
 }

@@ -2383,16 +2383,30 @@ fn run_async(project_root: &Path, apply: bool) -> Result<(), String> {
                 .get("tls")
                 .and_then(|tls| tls.get("caFile"))
                 .and_then(serde_json::Value::as_str)
-                .map(|path| {
-                    let resolved = PathBuf::from(path);
-                    let metadata = fs::metadata(&resolved)
-                        .map_err(|_| "could not read configured database CA file".to_string())?;
-                    if !metadata.is_file() {
-                        return Err("configured database CA path is not a file".to_string());
+                .map(str::to_string);
+            let cert_file = runtime_target
+                .get("tls")
+                .and_then(|tls| tls.get("certFile"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            let key_file = runtime_target
+                .get("tls")
+                .and_then(|tls| tls.get("keyFile"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            for (label, path) in [
+                ("CA", ca_file.as_deref()),
+                ("client certificate", cert_file.as_deref()),
+                ("client key", key_file.as_deref()),
+            ] {
+                if let Some(path) = path {
+                    if !fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+                        return Err(format!(
+                            "configured database {label} path is not a readable file"
+                        ));
                     }
-                    Ok(resolved.to_string_lossy().into_owned())
-                })
-                .transpose()?;
+                }
+            }
             let backend = match database_config.backend {
                 tyrus_core::db::DatabaseBackend::Postgresql => ServerMigrationBackend::Postgresql,
                 tyrus_core::db::DatabaseBackend::Mysql => ServerMigrationBackend::Mysql,
@@ -2408,6 +2422,8 @@ fn run_async(project_root: &Path, apply: bool) -> Result<(), String> {
                     &connection_string,
                     pool_options,
                     ca_file.as_deref(),
+                    cert_file.as_deref(),
+                    key_file.as_deref(),
                 )
                 .await;
                 let pool = opened?;
@@ -2497,10 +2513,17 @@ pub(super) async fn open_server_migration_pool(
     connection_string: &str,
     pool_config: Option<&tyrus_core::db::DatabasePoolConfig>,
     ca_file: Option<&str>,
+    cert_file: Option<&str>,
+    key_file: Option<&str>,
 ) -> Result<Pool<Any>, String> {
-    if let Some(path) = ca_file {
+    if cert_file.is_some() != key_file.is_some() {
+        return Err(
+            "database client TLS certificate and key must be configured together".to_string(),
+        );
+    }
+    for path in [ca_file, cert_file, key_file].into_iter().flatten() {
         if !fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
-            return Err("configured database CA path is not a readable file".to_string());
+            return Err("configured database TLS path is not a readable file".to_string());
         }
     }
     let mut connect_options = connection_string
@@ -2543,6 +2566,23 @@ pub(super) async fn open_server_migration_pool(
             );
         }
         url.query_pairs_mut().append_pair(ca_key, ca_file);
+    }
+    let (cert_key, private_key) = match backend {
+        ServerMigrationBackend::Postgresql => ("sslcert", "sslkey"),
+        ServerMigrationBackend::Mysql => ("ssl-cert", "ssl-key"),
+    };
+    if url
+        .query_pairs()
+        .any(|(key, _)| key.eq_ignore_ascii_case(cert_key) || key.eq_ignore_ascii_case(private_key))
+    {
+        return Err(
+            "database URL and database.tls cannot both set the client certificate".to_string(),
+        );
+    }
+    if let (Some(cert_file), Some(key_file)) = (cert_file, key_file) {
+        url.query_pairs_mut()
+            .append_pair(cert_key, cert_file)
+            .append_pair(private_key, key_file);
     }
     sqlx::any::install_default_drivers();
     let connect_timeout = pool_config

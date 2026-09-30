@@ -260,7 +260,7 @@ fn worker(receiver: mpsc::Receiver<Option<Request>>, shutdown: Arc<(Mutex<bool>,
                     drop(permit);
                 });
             }
-            RuntimeTarget::Server(backend, env_name, pool, ca_file) => {
+            RuntimeTarget::Server(backend, env_name, pool, ca_file, cert_file, key_file) => {
                 if !server_databases.contains_key(&request.target) {
                     let Some(mut connection_string) = crate::env::lookup(&env_name) else {
                         let _ = request.reply.send(Err(missing_connection_variable()));
@@ -272,6 +272,8 @@ fn worker(receiver: mpsc::Receiver<Option<Request>>, shutdown: Arc<(Mutex<bool>,
                         &connection_string,
                         pool,
                         ca_file.as_deref(),
+                        cert_file.as_deref(),
+                        key_file.as_deref(),
                     ));
                     use zeroize::Zeroize;
                     connection_string.zeroize();
@@ -403,7 +405,14 @@ async fn run_server_request(
 
 enum RuntimeTarget {
     Sqlite(String),
-    Server(ServerBackend, String, ServerPoolOptions, Option<String>),
+    Server(
+        ServerBackend,
+        String,
+        ServerPoolOptions,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ),
     Mongodb(String),
 }
 
@@ -440,17 +449,32 @@ fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
             if !pool.validate() {
                 return Err(invalid_target());
             }
-            let ca_file = match value.get("tls") {
-                None => None,
+            let (ca_file, cert_file, key_file) = match value.get("tls") {
+                None => (None, None, None),
                 Some(tls) => {
                     let tls = tls.as_object().ok_or_else(invalid_target)?;
-                    if tls.keys().any(|key| key != "caFile") {
+                    if tls
+                        .keys()
+                        .any(|key| !matches!(key.as_str(), "caFile" | "certFile" | "keyFile"))
+                    {
                         return Err(invalid_target());
                     }
-                    match tls.get("caFile") {
-                        None | Some(serde_json::Value::Null) => None,
-                        Some(value) => Some(value.as_str().ok_or_else(invalid_target)?.to_string()),
+                    let path = |key: &str| -> Result<Option<String>, DbRuntimeError> {
+                        match tls.get(key) {
+                            None | Some(serde_json::Value::Null) => Ok(None),
+                            Some(value) => value
+                                .as_str()
+                                .map(|value| Some(value.to_string()))
+                                .ok_or_else(invalid_target),
+                        }
+                    };
+                    let ca_file = path("caFile")?;
+                    let cert_file = path("certFile")?;
+                    let key_file = path("keyFile")?;
+                    if cert_file.is_some() != key_file.is_some() {
+                        return Err(invalid_target());
                     }
+                    (ca_file, cert_file, key_file)
                 }
             };
             Ok(RuntimeTarget::Server(
@@ -458,6 +482,8 @@ fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
                 connection_env,
                 pool,
                 ca_file,
+                cert_file,
+                key_file,
             ))
         }
         "mongodb" => value

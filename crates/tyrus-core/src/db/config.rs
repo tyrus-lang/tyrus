@@ -26,6 +26,8 @@ pub struct DatabasePoolConfig {
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct DatabaseTlsConfig {
     pub ca_file: Option<String>,
+    pub cert_file: Option<String>,
+    pub key_file: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -150,10 +152,21 @@ impl DatabaseConfig {
                     );
                 }
                 if let Some(tls) = &self.tls {
-                    let ca_file = tls.ca_file.as_deref().ok_or_else(|| {
-                        "invalid tyrus.json: `database.tls.caFile` is required when `database.tls` is set".to_string()
-                    })?;
-                    validate_project_relative_path(ca_file, false, "database.tls.caFile")?;
+                    if tls.ca_file.is_none() && tls.cert_file.is_none() && tls.key_file.is_none() {
+                        return Err("invalid tyrus.json: `database.tls` must configure `caFile` or a client certificate and key".to_string());
+                    }
+                    if let Some(path) = tls.ca_file.as_deref() {
+                        validate_project_relative_path(path, false, "database.tls.caFile")?;
+                    }
+                    match (tls.cert_file.as_deref(), tls.key_file.as_deref()) {
+                        (Some(cert), Some(key)) => {
+                            validate_project_relative_path(cert, false, "database.tls.certFile")?;
+                            validate_project_relative_path(key, false, "database.tls.keyFile")?;
+                        }
+                        (Some(_), None) => return Err("invalid tyrus.json: `database.tls.keyFile` is required when `database.tls.certFile` is set".to_string()),
+                        (None, Some(_)) => return Err("invalid tyrus.json: `database.tls.certFile` is required when `database.tls.keyFile` is set".to_string()),
+                        (None, None) => {}
+                    }
                 }
             }
         }
@@ -215,7 +228,29 @@ impl DatabaseConfig {
                     .map(|resolved| resolved.to_string_lossy().into_owned())
             })
             .transpose()?;
-        Ok(serde_json::json!({ "caFile": ca_file }))
+        let cert_file = self
+            .tls
+            .as_ref()
+            .and_then(|tls| tls.cert_file.as_deref())
+            .map(|path| {
+                resolve_confined_path(project_root, Path::new(path), "database.tls.certFile")
+                    .map(|resolved| resolved.to_string_lossy().into_owned())
+            })
+            .transpose()?;
+        let key_file = self
+            .tls
+            .as_ref()
+            .and_then(|tls| tls.key_file.as_deref())
+            .map(|path| {
+                resolve_confined_path(project_root, Path::new(path), "database.tls.keyFile")
+                    .map(|resolved| resolved.to_string_lossy().into_owned())
+            })
+            .transpose()?;
+        Ok(serde_json::json!({
+            "caFile": ca_file,
+            "certFile": cert_file,
+            "keyFile": key_file,
+        }))
     }
 
     pub fn resolve_schema_path(&self, project_root: &Path) -> Result<PathBuf, String> {

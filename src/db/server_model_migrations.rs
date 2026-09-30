@@ -423,25 +423,119 @@ fn compare_existing_model(
                     table.name
                 ));
             }
-            if field.unique
-                != table.unique.iter().any(|key| {
-                    key.len() == 1
-                        && identifier_eq(&key[0], &column_name, *backend == DatabaseBackend::Mysql)
-                })
-            {
+            let has_single_column_unique =
+                field.id || has_unique_column(table, &column_name, backend);
+            if field.unique && !has_single_column_unique {
+                additions.push(format!(
+                    "ALTER TABLE {} ADD UNIQUE ({});",
+                    quote(&table.name),
+                    quote(&column_name)
+                ));
+            } else if !field.unique && has_single_column_unique && !field.id {
                 return Err(format!(
-                    "model `{model_name}` changes unique constraints on table `{}`; author and review this server migration manually",
+                    "model `{model_name}` removes an existing unique constraint from table `{}`; author and review this server migration manually",
                     table.name
                 ));
             }
-            if field.default_value.is_some()
-                || existing.default.is_some()
-                || field.foreign_key.is_some()
-            {
-                return Err(format!(
-                    "model `{model_name}` has defaults or foreign-key metadata on existing table `{}`, which require a manually reviewed server migration",
-                    table.name
-                ));
+            if let Some((target_table, target_column)) = &field.foreign_key {
+                if !expected_nullable {
+                    return Err(format!(
+                        "adding foreign-key metadata to existing required column `{}.{}` requires a manually reviewed server migration",
+                        table.name, field.column
+                    ));
+                }
+                let already_matches = table.foreign_keys.iter().any(|key| {
+                    key.columns.len() == 1
+                        && key.referenced_columns.len() == 1
+                        && identifier_eq(
+                            &key.columns[0],
+                            &field.column,
+                            *backend == DatabaseBackend::Mysql,
+                        )
+                        && identifier_eq(
+                            &key.referenced_table,
+                            target_table,
+                            *backend == DatabaseBackend::Mysql,
+                        )
+                        && identifier_eq(
+                            &key.referenced_columns[0],
+                            target_column,
+                            *backend == DatabaseBackend::Mysql,
+                        )
+                });
+                if !already_matches {
+                    if table.foreign_keys.iter().any(|key| {
+                        key.columns.iter().any(|column| {
+                            identifier_eq(column, &field.column, *backend == DatabaseBackend::Mysql)
+                        })
+                    }) {
+                        return Err(format!(
+                            "model `{model_name}` changes an existing foreign key on `{}.{}`; author and review this server migration manually",
+                            table.name, field.column
+                        ));
+                    }
+                    let declaration = fields
+                        .iter()
+                        .find(|candidate| candidate.name == field.field)
+                        .ok_or_else(|| {
+                            format!("model `{model_name}` field metadata is inconsistent")
+                        })?;
+                    let base_type = match &declaration.ty {
+                        Type::Optional(inner) => inner.as_ref(),
+                        ty => ty,
+                    };
+                    let source_type = model_field_type(model_name, field, fields, backend)?;
+                    let source_native_type = migrate::server_sql_type(base_type, backend)
+                        .ok_or_else(|| {
+                            format!(
+                                "model `{model_name}` foreign-key field has no server type mapping"
+                            )
+                        })?;
+                    validate_existing_foreign_key(
+                        model_name,
+                        target_table,
+                        target_column,
+                        &source_type,
+                        source_native_type,
+                        table,
+                        schema,
+                        backend,
+                    )?;
+                    additions.push(format!(
+                        "ALTER TABLE {} ADD FOREIGN KEY ({}) REFERENCES {} ({});",
+                        quote(&table.name),
+                        quote(&field.column),
+                        quote(target_table),
+                        quote(target_column)
+                    ));
+                }
+            }
+            if !field.id || field.default_value.is_some() {
+                let desired_default = server_model_default(model_name, field, fields, backend)?;
+                match (desired_default, existing.default.as_deref()) {
+                    (Some(default), current) if !server_defaults_match(&default, current) => {
+                        additions.push(format!(
+                            "ALTER TABLE {} ALTER COLUMN {} SET DEFAULT {};",
+                            quote(&table.name),
+                            quote(&existing.name),
+                            default
+                        ));
+                    }
+                    (None, Some(current)) if is_literal_server_default(current) => {
+                        additions.push(format!(
+                            "ALTER TABLE {} ALTER COLUMN {} DROP DEFAULT;",
+                            quote(&table.name),
+                            quote(&existing.name)
+                        ));
+                    }
+                    (None, Some(_)) => {
+                        return Err(format!(
+                            "model `{model_name}` removes a non-literal default from `{}.{}`; author and review this server migration manually",
+                            table.name, existing.name
+                        ));
+                    }
+                    _ => {}
+                }
             }
         } else {
             if field.id {
@@ -581,6 +675,84 @@ fn compare_existing_model(
     Ok(additions)
 }
 
+fn server_model_default(
+    model_name: &str,
+    field: &tyrus_core::ast::DbModelFieldMetadata,
+    fields: &[tyrus_core::ast::Field],
+    backend: &DatabaseBackend,
+) -> Result<Option<String>, String> {
+    let Some(value) = &field.default_value else {
+        return Ok(None);
+    };
+    let declaration = fields
+        .iter()
+        .find(|candidate| candidate.name == field.field)
+        .ok_or_else(|| format!("model `{model_name}` field metadata is inconsistent"))?;
+    let base_type = match &declaration.ty {
+        Type::Optional(inner) => inner.as_ref(),
+        ty => ty,
+    };
+    let mut default = migrate::server_default(value.kind(), backend);
+    if *backend == DatabaseBackend::Postgresql
+        && matches!(base_type, Type::Str | Type::Char)
+        && matches!(value.kind(), ExprKind::StrLit(_))
+    {
+        default.push_str("::text");
+    }
+    Ok(Some(default))
+}
+
+fn has_unique_column(table: &DbTableSchema, column: &str, backend: &DatabaseBackend) -> bool {
+    let insensitive = *backend == DatabaseBackend::Mysql;
+    table
+        .unique
+        .iter()
+        .any(|key| key.len() == 1 && identifier_eq(&key[0], column, insensitive))
+        || table.indexes.iter().any(|index| {
+            index.unique
+                && !index.partial
+                && !index.expression
+                && index.columns.len() == 1
+                && identifier_eq(&index.columns[0], column, insensitive)
+        })
+}
+
+fn server_defaults_match(expected: &str, actual: Option<&str>) -> bool {
+    actual.is_some_and(|actual| {
+        normalize_server_default(expected) == normalize_server_default(actual)
+    })
+}
+
+fn normalize_server_default(value: &str) -> String {
+    let mut normalized = value.trim().to_string();
+    while normalized.starts_with('(') && normalized.ends_with(')') {
+        normalized = normalized[1..normalized.len() - 1].trim().to_string();
+    }
+    if let Some((literal, _cast)) = normalized.split_once("::") {
+        normalized = literal.trim().to_string();
+    }
+    if normalized.len() >= 2 && normalized.starts_with('\'') && normalized.ends_with('\'') {
+        normalized = normalized[1..normalized.len() - 1].replace("''", "'");
+    } else {
+        normalized.make_ascii_lowercase();
+    }
+    normalized
+}
+
+fn is_literal_server_default(value: &str) -> bool {
+    let mut literal = value.trim();
+    if let Some((value, _cast)) = literal.split_once("::") {
+        literal = value.trim();
+    }
+    while literal.starts_with('(') && literal.ends_with(')') {
+        literal = literal[1..literal.len() - 1].trim();
+    }
+    (literal.starts_with('\'') && literal.ends_with('\''))
+        || matches!(literal.to_ascii_lowercase().as_str(), "true" | "false")
+        || literal.parse::<i128>().is_ok()
+        || literal.parse::<f64>().is_ok()
+}
+
 fn validate_existing_foreign_key(
     model_name: &str,
     target_table_name: &str,
@@ -619,7 +791,7 @@ fn validate_existing_foreign_key(
             .unique
             .iter()
             .any(|key| key.len() == 1 && identifier_eq(&key[0], target_column_name, insensitive));
-    let mysql_type_matches = if *backend == DatabaseBackend::Mysql {
+    let backend_type_matches = if *backend == DatabaseBackend::Mysql {
         source_table
             .engine
             .as_deref()
@@ -635,15 +807,33 @@ fn validate_existing_foreign_key(
                     mysql_integer_type_matches(source_native_type, native_type)
                 })
     } else {
-        true
+        target_column
+            .native_type
+            .as_deref()
+            .is_some_and(|native_type| postgresql_type_matches(source_native_type, native_type))
     };
-    if !target_is_unique || target_column.logical_type != source_type || !mysql_type_matches {
+    if !target_is_unique || target_column.logical_type != source_type || !backend_type_matches {
         return Err(format!(
             "foreign-key target `{}.{target_column_name}` for model `{model_name}` must be unique, type-compatible, and use InnoDB with complete MySQL type metadata when the backend is MySQL",
             target_table.name
         ));
     }
     Ok(())
+}
+
+fn postgresql_type_matches(source_type: &str, target_type: &str) -> bool {
+    let expected = match source_type.to_ascii_lowercase().as_str() {
+        "smallint" => "int2",
+        "integer" => "int4",
+        "bigint" => "int8",
+        "boolean" => "bool",
+        "real" => "float4",
+        "double precision" => "float8",
+        "text" => "text",
+        "bytea" => "bytea",
+        _ => return false,
+    };
+    target_type.eq_ignore_ascii_case(expected)
 }
 
 fn mysql_integer_type_matches(source_type: &str, target_type: &str) -> bool {
