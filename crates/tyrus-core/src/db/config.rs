@@ -118,7 +118,7 @@ impl DatabaseConfig {
                 }
                 if self.tls.is_some() {
                     return Err(
-                        "invalid tyrus.json: `database.tls` is only valid for PostgreSQL and MySQL"
+                        "invalid tyrus.json: `database.tls` is only valid for server databases"
                             .to_string(),
                     );
                 }
@@ -137,21 +137,25 @@ impl DatabaseConfig {
                     return Err("invalid tyrus.json: `database.connectionEnv` must be a valid environment variable name".to_string());
                 }
                 if let Some(pool) = &self.pool {
-                    if self.backend == DatabaseBackend::Mongodb {
-                        return Err(
-                            "invalid tyrus.json: `database.pool` is not supported for MongoDB yet"
-                                .to_string(),
-                        );
-                    }
                     pool.validate()?;
-                }
-                if self.backend == DatabaseBackend::Mongodb && self.tls.is_some() {
-                    return Err(
-                        "invalid tyrus.json: `database.tls` is not supported for MongoDB yet"
-                            .to_string(),
-                    );
+                    if self.backend == DatabaseBackend::Mongodb {
+                        if pool.query_timeout_ms.is_some() {
+                            return Err("invalid tyrus.json: `database.pool.queryTimeoutMs` is not supported for MongoDB until document operations are available".to_string());
+                        }
+                        if pool.acquire_timeout_ms.is_some() {
+                            return Err("invalid tyrus.json: `database.pool.acquireTimeoutMs` is not supported for MongoDB because the driver does not enforce a pool wait timeout".to_string());
+                        }
+                        if pool.max_lifetime_ms.is_some() {
+                            return Err("invalid tyrus.json: `database.pool.maxLifetimeMs` is not supported for MongoDB".to_string());
+                        }
+                    }
                 }
                 if let Some(tls) = &self.tls {
+                    if self.backend == DatabaseBackend::Mongodb
+                        && (tls.cert_file.is_some() || tls.key_file.is_some())
+                    {
+                        return Err("invalid tyrus.json: MongoDB currently supports `database.tls.caFile` but not client certificate files".to_string());
+                    }
                     if tls.ca_file.is_none() && tls.cert_file.is_none() && tls.key_file.is_none() {
                         return Err("invalid tyrus.json: `database.tls` must configure `caFile` or a client certificate and key".to_string());
                     }
@@ -212,6 +216,12 @@ impl DatabaseConfig {
             DatabaseBackend::Mongodb => serde_json::json!({
                 "backend": "mongodb",
                 "connectionEnv": self.connection_env.as_deref(),
+                "pool": {
+                    "maxConnections": pool.max_connections,
+                    "connectTimeoutMs": pool.connect_timeout_ms,
+                    "idleTimeoutMs": pool.idle_timeout_ms,
+                },
+                "tls": self.resolve_tls_target(project_root)?,
             }),
         };
         serde_json::to_string(&target)

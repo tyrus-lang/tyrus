@@ -1,3 +1,4 @@
+use super::mongodb::{MongoDatabase, MongoPoolOptions, MongoRuntimeError};
 use super::server::{ServerBackend, ServerDatabase, ServerPoolOptions};
 use super::sqlite::{DbExecResult, DbRuntimeError, SqliteDatabase};
 use super::{DbRow, DbStatement, DbValue};
@@ -32,7 +33,7 @@ struct Request {
 }
 
 struct Service {
-    sender: mpsc::SyncSender<Option<Request>>,
+    sender: mpsc::SyncSender<Request>,
     shutdown: Arc<(Mutex<bool>, Condvar)>,
 }
 
@@ -173,7 +174,7 @@ fn request(
         operation,
         reply,
     };
-    match service.sender.try_send(Some(request)) {
+    match service.sender.try_send(request) {
         Ok(()) => {}
         Err(mpsc::TrySendError::Full(_)) => return Err(database_busy()),
         Err(mpsc::TrySendError::Disconnected(_)) => return Err(unavailable()),
@@ -186,15 +187,23 @@ pub(super) fn shutdown() {
     let Some(Ok(service)) = SERVICE.get() else {
         return;
     };
-    match service.sender.try_send(None) {
-        Ok(()) | Err(mpsc::TrySendError::Full(_)) | Err(mpsc::TrySendError::Disconnected(_)) => {}
-    }
     let (stopped, ready) = &*service.shutdown;
-    let Ok(stopped) = stopped.lock() else {
+    let Ok(mut stopped) = stopped.lock() else {
         return;
     };
-    if !*stopped {
-        let _ = ready.wait_timeout(stopped, Duration::from_millis(100));
+    let deadline = std::time::Instant::now() + Duration::from_millis(100);
+    while !*stopped {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let Ok((next, timeout)) = ready.wait_timeout(stopped, remaining) else {
+            return;
+        };
+        stopped = next;
+        if timeout.timed_out() {
+            break;
+        }
     }
 }
 
@@ -205,15 +214,24 @@ fn database_busy() -> DbRuntimeError {
     }
 }
 
-fn worker(receiver: mpsc::Receiver<Option<Request>>, shutdown: Arc<(Mutex<bool>, Condvar)>) {
+fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar)>) {
     let runtime = Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build();
     let mut databases = HashMap::<String, SqliteDatabase>::new();
     let mut server_databases = HashMap::<String, ServerDatabase>::new();
+    let mut mongo_databases = HashMap::<String, MongoDatabase>::new();
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(DB_CONCURRENT_REQUEST_LIMIT));
-    while let Ok(Some(request)) = receiver.recv() {
+    loop {
+        if SHUTTING_DOWN.load(Ordering::Acquire) {
+            break;
+        }
+        let request = match receiver.recv_timeout(Duration::from_millis(10)) {
+            Ok(request) => request,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
         if SHUTTING_DOWN.load(Ordering::Acquire) {
             let _ = request.reply.send(Err(unavailable()));
             break;
@@ -298,21 +316,45 @@ fn worker(receiver: mpsc::Receiver<Option<Request>>, shutdown: Arc<(Mutex<bool>,
                     drop(permit);
                 });
             }
-            RuntimeTarget::Mongodb(connection_env) => {
-                let result: Result<DbResponse, DbRuntimeError> =
-                    match crate::env::lookup(&connection_env) {
-                        Some(mut connection) => {
-                            let validation = validate_mongodb_connection(&connection);
-                            use zeroize::Zeroize;
-                            connection.zeroize();
-                            match validation {
-                                Ok(()) => Err(backend_unavailable()),
-                                Err(error) => Err(error),
-                            }
-                        }
-                        None => Err(missing_connection_variable()),
+            RuntimeTarget::Mongodb {
+                connection_env,
+                pool,
+                ca_file,
+                cert_file,
+                key_file,
+            } => {
+                if !mongo_databases.contains_key(&request.target) {
+                    let Some(mut connection_string) = crate::env::lookup(&connection_env) else {
+                        let _ = request.reply.send(Err(missing_connection_variable()));
+                        drop(permit);
+                        continue;
                     };
-                let _ = request.reply.send(result);
+                    let opened = runtime.block_on(MongoDatabase::open(
+                        &connection_string,
+                        pool,
+                        ca_file.as_deref(),
+                        cert_file.as_deref(),
+                        key_file.as_deref(),
+                    ));
+                    use zeroize::Zeroize;
+                    connection_string.zeroize();
+                    match opened {
+                        Ok(database) => {
+                            mongo_databases.insert(request.target.clone(), database);
+                        }
+                        Err(error) => {
+                            let _ = request.reply.send(Err(mongo_error(error)));
+                            drop(permit);
+                            continue;
+                        }
+                    }
+                }
+                let database = mongo_databases
+                    .get(&request.target)
+                    .expect("MongoDB client was inserted before use");
+                let _ = request
+                    .reply
+                    .send(Err(mongo_error(database.unsupported_operation())));
                 drop(permit);
             }
         }
@@ -323,6 +365,9 @@ fn worker(receiver: mpsc::Receiver<Option<Request>>, shutdown: Arc<(Mutex<bool>,
                 database.close().await;
             }
             for database in server_databases.into_values() {
+                database.close().await;
+            }
+            for database in mongo_databases.into_values() {
                 database.close().await;
             }
         };
@@ -413,7 +458,13 @@ enum RuntimeTarget {
         Option<String>,
         Option<String>,
     ),
-    Mongodb(String),
+    Mongodb {
+        connection_env: String,
+        pool: MongoPoolOptions,
+        ca_file: Option<String>,
+        cert_file: Option<String>,
+        key_file: Option<String>,
+    },
 }
 
 fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
@@ -449,34 +500,7 @@ fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
             if !pool.validate() {
                 return Err(invalid_target());
             }
-            let (ca_file, cert_file, key_file) = match value.get("tls") {
-                None => (None, None, None),
-                Some(tls) => {
-                    let tls = tls.as_object().ok_or_else(invalid_target)?;
-                    if tls
-                        .keys()
-                        .any(|key| !matches!(key.as_str(), "caFile" | "certFile" | "keyFile"))
-                    {
-                        return Err(invalid_target());
-                    }
-                    let path = |key: &str| -> Result<Option<String>, DbRuntimeError> {
-                        match tls.get(key) {
-                            None | Some(serde_json::Value::Null) => Ok(None),
-                            Some(value) => value
-                                .as_str()
-                                .map(|value| Some(value.to_string()))
-                                .ok_or_else(invalid_target),
-                        }
-                    };
-                    let ca_file = path("caFile")?;
-                    let cert_file = path("certFile")?;
-                    let key_file = path("keyFile")?;
-                    if cert_file.is_some() != key_file.is_some() {
-                        return Err(invalid_target());
-                    }
-                    (ca_file, cert_file, key_file)
-                }
-            };
+            let (ca_file, cert_file, key_file) = parse_tls_target(value.get("tls"))?;
             Ok(RuntimeTarget::Server(
                 backend,
                 connection_env,
@@ -486,107 +510,67 @@ fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
                 key_file,
             ))
         }
-        "mongodb" => value
-            .get("connectionEnv")
-            .and_then(serde_json::Value::as_str)
-            .map(|name| RuntimeTarget::Mongodb(name.to_string()))
-            .ok_or_else(invalid_target),
+        "mongodb" => {
+            let connection_env = value
+                .get("connectionEnv")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(invalid_target)?
+                .to_string();
+            let pool = match value.get("pool") {
+                Some(pool) => MongoPoolOptions::from_json(pool).ok_or_else(invalid_target)?,
+                None => MongoPoolOptions::default(),
+            };
+            if !pool.validate() {
+                return Err(invalid_target());
+            }
+            let (ca_file, cert_file, key_file) = parse_tls_target(value.get("tls"))?;
+            Ok(RuntimeTarget::Mongodb {
+                connection_env,
+                pool,
+                ca_file,
+                cert_file,
+                key_file,
+            })
+        }
         _ => Err(invalid_target()),
     }
 }
 
-fn validate_mongodb_connection(connection: &str) -> Result<(), DbRuntimeError> {
-    let (remainder, srv) = if let Some(rest) = connection.strip_prefix("mongodb://") {
-        (rest, false)
-    } else if let Some(rest) = connection.strip_prefix("mongodb+srv://") {
-        (rest, true)
-    } else {
-        return Err(invalid_connection());
+fn parse_tls_target(
+    value: Option<&serde_json::Value>,
+) -> Result<(Option<String>, Option<String>, Option<String>), DbRuntimeError> {
+    let Some(value) = value else {
+        return Ok((None, None, None));
     };
-    let authority = remainder
-        .split(['/', '?', '#'])
-        .next()
-        .filter(|authority| !authority.is_empty())
-        .ok_or_else(invalid_connection)?;
-    if authority
-        .chars()
-        .any(|character| character.is_whitespace() || character.is_control())
+    let tls = value.as_object().ok_or_else(invalid_target)?;
+    if tls
+        .keys()
+        .any(|key| !matches!(key.as_str(), "caFile" | "certFile" | "keyFile"))
     {
-        return Err(invalid_connection());
+        return Err(invalid_target());
     }
-    let hosts = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, hosts)| hosts);
-    if srv && hosts.contains(',') {
-        return Err(invalid_connection());
-    }
-    let hosts = hosts.split(',').collect::<Vec<_>>();
-    if hosts.is_empty() || hosts.iter().any(|host| !valid_mongodb_host(host, srv)) {
-        return Err(invalid_connection());
-    }
-    Ok(())
-}
-
-fn valid_mongodb_host(host: &str, srv: bool) -> bool {
-    if host.is_empty() {
-        return false;
-    }
-    if let Some(address) = host.strip_prefix('[') {
-        if srv {
-            return false;
+    let path = |key: &str| -> Result<Option<String>, DbRuntimeError> {
+        match tls.get(key) {
+            None | Some(serde_json::Value::Null) => Ok(None),
+            Some(value) => value
+                .as_str()
+                .map(|value| Some(value.to_string()))
+                .ok_or_else(invalid_target),
         }
-        let Some((address, suffix)) = address.split_once(']') else {
-            return false;
-        };
-        return address.parse::<std::net::Ipv6Addr>().is_ok() && valid_mongodb_port_suffix(suffix);
+    };
+    let ca_file = path("caFile")?;
+    let cert_file = path("certFile")?;
+    let key_file = path("keyFile")?;
+    if cert_file.is_some() != key_file.is_some() {
+        return Err(invalid_target());
     }
-    let mut parts = host.split(':');
-    let name = parts.next().unwrap_or_default();
-    let port = parts.next();
-    if parts.next().is_some() || !valid_mongodb_hostname(name) {
-        return false;
-    }
-    if srv && port.is_some() {
-        return false;
-    }
-    port.is_none_or(valid_mongodb_port)
+    Ok((ca_file, cert_file, key_file))
 }
 
-fn valid_mongodb_port_suffix(suffix: &str) -> bool {
-    suffix
-        .strip_prefix(':')
-        .map_or(suffix.is_empty(), valid_mongodb_port)
-}
-
-fn valid_mongodb_port(port: &str) -> bool {
-    port.parse::<u16>().is_ok_and(|port| port > 0)
-}
-
-fn valid_mongodb_hostname(name: &str) -> bool {
-    let name = name.strip_suffix('.').unwrap_or(name);
-    !name.is_empty()
-        && name.len() <= 253
-        && name.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && label
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-                && label
-                    .bytes()
-                    .next()
-                    .is_some_and(|byte| byte.is_ascii_alphanumeric())
-                && label
-                    .bytes()
-                    .last()
-                    .is_some_and(|byte| byte.is_ascii_alphanumeric())
-        })
-}
-
-fn invalid_connection() -> DbRuntimeError {
+fn mongo_error(error: MongoRuntimeError) -> DbRuntimeError {
     DbRuntimeError {
-        code: "ERR_DB_INVALID_CONNECTION",
-        message: "connection variable does not contain a valid URL for the configured backend",
+        code: error.code,
+        message: error.message,
     }
 }
 
@@ -601,13 +585,6 @@ fn invalid_target() -> DbRuntimeError {
     DbRuntimeError {
         code: "ERR_DB_INVALID_CONFIGURATION",
         message: "database runtime target is invalid",
-    }
-}
-
-fn backend_unavailable() -> DbRuntimeError {
-    DbRuntimeError {
-        code: "ERR_DB_BACKEND_UNAVAILABLE",
-        message: "the configured database backend is not available in this Tyrus build",
     }
 }
 
