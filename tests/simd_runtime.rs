@@ -331,7 +331,10 @@ fn hello_tyrus_simd_example_runs_and_prints_expected_integer_values() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout, "11.0\n22.0\n33.0\n44.0\n55.0\n11\n55\n0\n[-16, -16, -16, -16, -16]\n[17, 26, 35, 44, 53]\n[6.0, 12.0, 20.0, 30.0, 42.0]\n[11, 22, 33, 44, 55]\n[-9, -18, -27, -36, -45]\n[10, 40, 90, 160, 250]\n[10, 9, 9, 11, 7]\n");
+    assert_eq!(
+        stdout,
+        "11.0\n22.0\n33.0\n44.0\n55.0\n11\n55\n0\n[-16, -16, -16, -16, -16]\n[17, 26, 35, 44, 53]\n[6.0, 12.0, 20.0, 30.0, 42.0]\n[11, 22, 33, 44, 55]\n[-9, -18, -27, -36, -45]\n[10, 40, 90, 160, 250]\n[10, 9, 9, 11, 7]\n"
+    );
     assert!(String::from_utf8_lossy(&output.stderr).contains("ERR_SIMD_LENGTH_MISMATCH"));
 }
 

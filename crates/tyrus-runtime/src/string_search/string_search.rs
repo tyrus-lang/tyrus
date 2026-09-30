@@ -63,88 +63,96 @@ use crate::TyrusArray;
 use tyrus_string::TyrusString;
 
 unsafe fn bytes(data: *const c_char, length: usize) -> Option<&'static [u8]> {
-    if length == 0 {
-        return Some(&[]);
+    unsafe {
+        if length == 0 {
+            return Some(&[]);
+        }
+        if data.is_null() {
+            return None;
+        }
+        Some(std::slice::from_raw_parts(data.cast::<u8>(), length))
     }
-    if data.is_null() {
-        return None;
-    }
-    Some(std::slice::from_raw_parts(data.cast::<u8>(), length))
 }
 
 unsafe fn write_usize_array(output: *mut TyrusArray, values: Vec<usize>) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut values = values;
-    *output = if values.is_empty() {
-        TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        }
-    } else {
-        let result = TyrusArray {
-            data: values.as_mut_ptr().cast(),
-            length: values.len(),
-            capacity: values.capacity(),
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
         };
-        std::mem::forget(values);
-        result
-    };
+        let mut values = values;
+        *output = if values.is_empty() {
+            TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            }
+        } else {
+            let result = TyrusArray {
+                data: values.as_mut_ptr().cast(),
+                length: values.len(),
+                capacity: values.capacity(),
+            };
+            std::mem::forget(values);
+            result
+        };
+    }
 }
 
 unsafe fn write_pair_array(output: *mut TyrusArray, values: Vec<(usize, usize)>) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut values = values;
-    *output = if values.is_empty() {
-        TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        }
-    } else {
-        let result = TyrusArray {
-            data: values.as_mut_ptr().cast(),
-            length: values.len(),
-            capacity: values.capacity(),
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
         };
-        std::mem::forget(values);
-        result
-    };
+        let mut values = values;
+        *output = if values.is_empty() {
+            TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            }
+        } else {
+            let result = TyrusArray {
+                data: values.as_mut_ptr().cast(),
+                length: values.len(),
+                capacity: values.capacity(),
+            };
+            std::mem::forget(values);
+            result
+        };
+    }
 }
 
 unsafe fn clone_string_array(output: *mut TyrusArray, values: &[TyrusString]) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let mut copies = values
-        .iter()
-        .map(|value| {
-            if value.is_null() {
-                TyrusString::null()
-            } else {
-                crate::strings::alloc_string(value.as_str())
-            }
-        })
-        .collect::<Vec<TyrusString>>();
-    *output = if copies.is_empty() {
-        TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        }
-    } else {
-        let result = TyrusArray {
-            data: copies.as_mut_ptr().cast(),
-            length: copies.len(),
-            capacity: copies.capacity(),
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
         };
-        std::mem::forget(copies);
-        result
-    };
+        let mut copies = values
+            .iter()
+            .map(|value| {
+                if value.is_null() {
+                    TyrusString::null()
+                } else {
+                    crate::strings::alloc_string(value.as_str())
+                }
+            })
+            .collect::<Vec<TyrusString>>();
+        *output = if copies.is_empty() {
+            TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            }
+        } else {
+            let result = TyrusArray {
+                data: copies.as_mut_ptr().cast(),
+                length: copies.len(),
+                capacity: copies.capacity(),
+            };
+            std::mem::forget(copies);
+            result
+        };
+    }
 }
 
 fn kmp_search(text: &[u8], pattern: &[u8]) -> Vec<usize> {
@@ -480,10 +488,10 @@ fn levenshtein_info(a: &[u8], b: &[u8]) -> (usize, usize) {
 }
 
 unsafe fn string_parts(data: *const c_char, length: usize) -> Option<&'static [u8]> {
-    bytes(data, length)
+    unsafe { bytes(data, length) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_kmp_search(
     text: *const c_char,
     text_len: usize,
@@ -491,12 +499,15 @@ pub unsafe extern "C" fn tyrus_algorithm_kmp_search(
     pattern_len: usize,
     output: *mut TyrusArray,
 ) {
-    let (Some(text), Some(pattern)) = (bytes(text, text_len), bytes(pattern, pattern_len)) else {
-        return;
-    };
-    write_usize_array(output, kmp_search(text, pattern));
+    unsafe {
+        let (Some(text), Some(pattern)) = (bytes(text, text_len), bytes(pattern, pattern_len))
+        else {
+            return;
+        };
+        write_usize_array(output, kmp_search(text, pattern));
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_kmp_search_info(
     text: *const c_char,
     text_len: usize,
@@ -504,111 +515,117 @@ pub unsafe extern "C" fn tyrus_algorithm_kmp_search_info(
     pattern_len: usize,
     output: *mut TyrusKmpSearchInfo,
 ) {
-    let (Some(text_bytes), Some(pattern_bytes), Some(output)) = (
-        bytes(text, text_len),
-        bytes(pattern, pattern_len),
-        output.as_mut(),
-    ) else {
-        return;
-    };
-    let mut prefix = vec![0; pattern_bytes.len()];
-    let mut comparisons = 0;
-    let mut fallbacks = 0;
-    for i in 1..pattern_bytes.len() {
-        let mut j = prefix[i - 1];
-        while j > 0 && pattern_bytes[i] != pattern_bytes[j] {
+    unsafe {
+        let (Some(text_bytes), Some(pattern_bytes), Some(output)) = (
+            bytes(text, text_len),
+            bytes(pattern, pattern_len),
+            output.as_mut(),
+        ) else {
+            return;
+        };
+        let mut prefix = vec![0; pattern_bytes.len()];
+        let mut comparisons = 0;
+        let mut fallbacks = 0;
+        for i in 1..pattern_bytes.len() {
+            let mut j = prefix[i - 1];
+            while j > 0 && pattern_bytes[i] != pattern_bytes[j] {
+                comparisons += 1;
+                fallbacks += 1;
+                j = prefix[j - 1];
+            }
             comparisons += 1;
-            fallbacks += 1;
-            j = prefix[j - 1];
+            if pattern_bytes[i] == pattern_bytes[j] {
+                j += 1;
+            }
+            prefix[i] = j;
         }
-        comparisons += 1;
-        if pattern_bytes[i] == pattern_bytes[j] {
-            j += 1;
-        }
-        prefix[i] = j;
+        let matches = kmp_search(text_bytes, pattern_bytes);
+        let mut matches_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut prefix_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        write_usize_array(&mut matches_out, matches);
+        write_usize_array(&mut prefix_out, prefix);
+        *output = TyrusKmpSearchInfo {
+            text: crate::strings::alloc_string(std::str::from_utf8(text_bytes).unwrap_or_default()),
+            pattern: crate::strings::alloc_string(
+                std::str::from_utf8(pattern_bytes).unwrap_or_default(),
+            ),
+            matches: matches_out,
+            comparison_count: comparisons + text_len,
+            shift_count: text_len,
+            prefix_table: prefix_out,
+            prefix_fallback_count: fallbacks,
+        };
     }
-    let matches = kmp_search(text_bytes, pattern_bytes);
-    let mut matches_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut prefix_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    write_usize_array(&mut matches_out, matches);
-    write_usize_array(&mut prefix_out, prefix);
-    *output = TyrusKmpSearchInfo {
-        text: crate::strings::alloc_string(std::str::from_utf8(text_bytes).unwrap_or_default()),
-        pattern: crate::strings::alloc_string(
-            std::str::from_utf8(pattern_bytes).unwrap_or_default(),
-        ),
-        matches: matches_out,
-        comparison_count: comparisons + text_len,
-        shift_count: text_len,
-        prefix_table: prefix_out,
-        prefix_fallback_count: fallbacks,
-    };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_z_algorithm(
     text: *const c_char,
     text_len: usize,
     output: *mut TyrusArray,
 ) {
-    let Some(text) = bytes(text, text_len) else {
-        return;
-    };
-    write_usize_array(output, z_algorithm(text));
+    unsafe {
+        let Some(text) = bytes(text, text_len) else {
+            return;
+        };
+        write_usize_array(output, z_algorithm(text));
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_z_algorithm_info(
     text: *const c_char,
     text_len: usize,
     output: *mut TyrusZAlgorithmInfo,
 ) {
-    let (Some(text_bytes), Some(output)) = (bytes(text, text_len), output.as_mut()) else {
-        return;
-    };
-    let mut table = vec![0; text_bytes.len()];
-    let (mut left, mut right) = (0, 0);
-    let mut comparisons = 0;
-    let mut extensions = 0;
-    for i in 1..text_bytes.len() {
-        if i <= right {
-            table[i] = (right - i + 1).min(table[i - left]);
-        }
-        while i + table[i] < text_bytes.len() {
-            comparisons += 1;
-            if text_bytes[table[i]] != text_bytes[i + table[i]] {
-                break;
+    unsafe {
+        let (Some(text_bytes), Some(output)) = (bytes(text, text_len), output.as_mut()) else {
+            return;
+        };
+        let mut table = vec![0; text_bytes.len()];
+        let (mut left, mut right) = (0, 0);
+        let mut comparisons = 0;
+        let mut extensions = 0;
+        for i in 1..text_bytes.len() {
+            if i <= right {
+                table[i] = (right - i + 1).min(table[i - left]);
             }
-            table[i] += 1;
-            extensions += 1;
+            while i + table[i] < text_bytes.len() {
+                comparisons += 1;
+                if text_bytes[table[i]] != text_bytes[i + table[i]] {
+                    break;
+                }
+                table[i] += 1;
+                extensions += 1;
+            }
+            if i + table[i] > 0 && i + table[i] - 1 > right {
+                left = i;
+                right = i + table[i] - 1;
+            }
         }
-        if i + table[i] > 0 && i + table[i] - 1 > right {
-            left = i;
-            right = i + table[i] - 1;
-        }
+        let mut z_table = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        write_usize_array(&mut z_table, table);
+        *output = TyrusZAlgorithmInfo {
+            text: crate::strings::alloc_string(std::str::from_utf8(text_bytes).unwrap_or_default()),
+            z_table,
+            comparison_count: comparisons,
+            window_extension_count: extensions,
+        };
     }
-    let mut z_table = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    write_usize_array(&mut z_table, table);
-    *output = TyrusZAlgorithmInfo {
-        text: crate::strings::alloc_string(std::str::from_utf8(text_bytes).unwrap_or_default()),
-        z_table,
-        comparison_count: comparisons,
-        window_extension_count: extensions,
-    };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_rabin_karp(
     text: *const c_char,
     text_len: usize,
@@ -616,12 +633,15 @@ pub unsafe extern "C" fn tyrus_algorithm_rabin_karp(
     pattern_len: usize,
     output: *mut TyrusArray,
 ) {
-    let (Some(text), Some(pattern)) = (bytes(text, text_len), bytes(pattern, pattern_len)) else {
-        return;
-    };
-    write_usize_array(output, rabin_karp(text, pattern));
+    unsafe {
+        let (Some(text), Some(pattern)) = (bytes(text, text_len), bytes(pattern, pattern_len))
+        else {
+            return;
+        };
+        write_usize_array(output, rabin_karp(text, pattern));
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_rabin_karp_info(
     text: *const c_char,
     text_len: usize,
@@ -629,42 +649,44 @@ pub unsafe extern "C" fn tyrus_algorithm_rabin_karp_info(
     pattern_len: usize,
     output: *mut TyrusRabinKarpInfo,
 ) {
-    let (Some(text_bytes), Some(pattern_bytes), Some(output)) = (
-        bytes(text, text_len),
-        bytes(pattern, pattern_len),
-        output.as_mut(),
-    ) else {
-        return;
-    };
-    let matches = rabin_karp(text_bytes, pattern_bytes);
-    let windows = if pattern_len == 0 {
-        text_len + 1
-    } else if pattern_len > text_len {
-        0
-    } else {
-        text_len - pattern_len + 1
-    };
-    let mut result = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    write_usize_array(&mut result, matches.clone());
-    *output = TyrusRabinKarpInfo {
-        text: crate::strings::alloc_string(std::str::from_utf8(text_bytes).unwrap_or_default()),
-        pattern: crate::strings::alloc_string(
-            std::str::from_utf8(pattern_bytes).unwrap_or_default(),
-        ),
-        matches: result,
-        comparison_count: windows.saturating_mul(pattern_len),
-        shift_count: windows.saturating_sub(1),
-        window_count: windows,
-        hash_collision_count: 0,
-        text_verification_count: matches.len(),
-    };
+    unsafe {
+        let (Some(text_bytes), Some(pattern_bytes), Some(output)) = (
+            bytes(text, text_len),
+            bytes(pattern, pattern_len),
+            output.as_mut(),
+        ) else {
+            return;
+        };
+        let matches = rabin_karp(text_bytes, pattern_bytes);
+        let windows = if pattern_len == 0 {
+            text_len + 1
+        } else if pattern_len > text_len {
+            0
+        } else {
+            text_len - pattern_len + 1
+        };
+        let mut result = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        write_usize_array(&mut result, matches.clone());
+        *output = TyrusRabinKarpInfo {
+            text: crate::strings::alloc_string(std::str::from_utf8(text_bytes).unwrap_or_default()),
+            pattern: crate::strings::alloc_string(
+                std::str::from_utf8(pattern_bytes).unwrap_or_default(),
+            ),
+            matches: result,
+            comparison_count: windows.saturating_mul(pattern_len),
+            shift_count: windows.saturating_sub(1),
+            window_count: windows,
+            hash_collision_count: 0,
+            text_verification_count: matches.len(),
+        };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_boyer_moore(
     text: *const c_char,
     text_len: usize,
@@ -672,13 +694,16 @@ pub unsafe extern "C" fn tyrus_algorithm_boyer_moore(
     pattern_len: usize,
     output: *mut TyrusArray,
 ) {
-    let (Some(text), Some(pattern)) = (bytes(text, text_len), bytes(pattern, pattern_len)) else {
-        return;
-    };
-    write_usize_array(output, boyer_moore(text, pattern));
+    unsafe {
+        let (Some(text), Some(pattern)) = (bytes(text, text_len), bytes(pattern, pattern_len))
+        else {
+            return;
+        };
+        write_usize_array(output, boyer_moore(text, pattern));
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_boyer_moore_info(
     text: *const c_char,
     text_len: usize,
@@ -686,137 +711,143 @@ pub unsafe extern "C" fn tyrus_algorithm_boyer_moore_info(
     pattern_len: usize,
     output: *mut TyrusBoyerMooreInfo,
 ) {
-    let (Some(text_bytes), Some(pattern_bytes), Some(output)) = (
-        bytes(text, text_len),
-        bytes(pattern, pattern_len),
-        output.as_mut(),
-    ) else {
-        return;
-    };
-    let (matches, comparisons, table, shifts) = boyer_moore_info(text_bytes, pattern_bytes);
-    let mut matches_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut table_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut shifts_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    write_usize_array(&mut matches_out, matches);
-    write_pair_array(&mut table_out, table);
-    write_usize_array(&mut shifts_out, shifts.clone());
-    *output = TyrusBoyerMooreInfo {
-        text: crate::strings::alloc_string(std::str::from_utf8(text_bytes).unwrap_or_default()),
-        pattern: crate::strings::alloc_string(
-            std::str::from_utf8(pattern_bytes).unwrap_or_default(),
-        ),
-        matches: matches_out,
-        comparison_count: comparisons,
-        shift_count: shifts.len(),
-        bad_character_table: table_out,
-        applied_shifts: shifts_out,
-    };
+    unsafe {
+        let (Some(text_bytes), Some(pattern_bytes), Some(output)) = (
+            bytes(text, text_len),
+            bytes(pattern, pattern_len),
+            output.as_mut(),
+        ) else {
+            return;
+        };
+        let (matches, comparisons, table, shifts) = boyer_moore_info(text_bytes, pattern_bytes);
+        let mut matches_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut table_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut shifts_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        write_usize_array(&mut matches_out, matches);
+        write_pair_array(&mut table_out, table);
+        write_usize_array(&mut shifts_out, shifts.clone());
+        *output = TyrusBoyerMooreInfo {
+            text: crate::strings::alloc_string(std::str::from_utf8(text_bytes).unwrap_or_default()),
+            pattern: crate::strings::alloc_string(
+                std::str::from_utf8(pattern_bytes).unwrap_or_default(),
+            ),
+            matches: matches_out,
+            comparison_count: comparisons,
+            shift_count: shifts.len(),
+            bad_character_table: table_out,
+            applied_shifts: shifts_out,
+        };
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_aho_corasick(
     text: *const c_char,
     text_len: usize,
     patterns: *const TyrusArray,
     output: *mut TyrusArray,
 ) {
-    let (Some(text), Some(patterns)) = (bytes(text, text_len), patterns.as_ref()) else {
-        return;
-    };
-    if patterns.length > 0 && patterns.data.is_null() {
-        return;
+    unsafe {
+        let (Some(text), Some(patterns)) = (bytes(text, text_len), patterns.as_ref()) else {
+            return;
+        };
+        if patterns.length > 0 && patterns.data.is_null() {
+            return;
+        }
+        let pointers = if patterns.length == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(patterns.data.cast::<TyrusString>(), patterns.length)
+        };
+        let pattern_values = pointers
+            .iter()
+            .map(|pattern| {
+                if pattern.is_null() {
+                    Vec::new()
+                } else {
+                    pattern.as_str().as_bytes().to_vec()
+                }
+            })
+            .collect::<Vec<_>>();
+        write_pair_array(output, aho_corasick(text, &pattern_values));
     }
-    let pointers = if patterns.length == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(patterns.data.cast::<TyrusString>(), patterns.length)
-    };
-    let pattern_values = pointers
-        .iter()
-        .map(|pattern| {
-            if pattern.is_null() {
-                Vec::new()
-            } else {
-                pattern.as_str().as_bytes().to_vec()
-            }
-        })
-        .collect::<Vec<_>>();
-    write_pair_array(output, aho_corasick(text, &pattern_values));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_aho_corasick_info(
     text: *const c_char,
     text_len: usize,
     patterns: *const TyrusArray,
     output: *mut TyrusAhoCorasickInfo,
 ) {
-    let (Some(text_bytes), Some(patterns), Some(output)) =
-        (bytes(text, text_len), patterns.as_ref(), output.as_mut())
-    else {
-        return;
-    };
-    if patterns.length > 0 && patterns.data.is_null() {
-        return;
+    unsafe {
+        let (Some(text_bytes), Some(patterns), Some(output)) =
+            (bytes(text, text_len), patterns.as_ref(), output.as_mut())
+        else {
+            return;
+        };
+        if patterns.length > 0 && patterns.data.is_null() {
+            return;
+        }
+        let pointers = if patterns.length == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(patterns.data.cast::<TyrusString>(), patterns.length)
+        };
+        let pattern_values = pointers
+            .iter()
+            .map(|pattern| {
+                if pattern.is_null() {
+                    Vec::new()
+                } else {
+                    pattern.as_str().as_bytes().to_vec()
+                }
+            })
+            .collect::<Vec<_>>();
+        let (matches, visited_states, transition_count, failure_follow_count) =
+            aho_corasick_info(text_bytes, &pattern_values);
+        let mut patterns_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut matches_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut states_out = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        clone_string_array(&mut patterns_out, pointers);
+        write_pair_array(&mut matches_out, matches);
+        write_usize_array(&mut states_out, visited_states);
+        *output = TyrusAhoCorasickInfo {
+            text: crate::strings::alloc_string(std::str::from_utf8(text_bytes).unwrap_or_default()),
+            patterns: patterns_out,
+            matches: matches_out,
+            visited_states: states_out,
+            transition_count,
+            failure_follow_count,
+        };
     }
-    let pointers = if patterns.length == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(patterns.data.cast::<TyrusString>(), patterns.length)
-    };
-    let pattern_values = pointers
-        .iter()
-        .map(|pattern| {
-            if pattern.is_null() {
-                Vec::new()
-            } else {
-                pattern.as_str().as_bytes().to_vec()
-            }
-        })
-        .collect::<Vec<_>>();
-    let (matches, visited_states, transition_count, failure_follow_count) =
-        aho_corasick_info(text_bytes, &pattern_values);
-    let mut patterns_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut matches_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    let mut states_out = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    clone_string_array(&mut patterns_out, pointers);
-    write_pair_array(&mut matches_out, matches);
-    write_usize_array(&mut states_out, visited_states);
-    *output = TyrusAhoCorasickInfo {
-        text: crate::strings::alloc_string(std::str::from_utf8(text_bytes).unwrap_or_default()),
-        patterns: patterns_out,
-        matches: matches_out,
-        visited_states: states_out,
-        transition_count,
-        failure_follow_count,
-    };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_levenshtein(
     a: *const c_char,
     a_len: usize,
@@ -824,18 +855,20 @@ pub unsafe extern "C" fn tyrus_algorithm_levenshtein(
     b_len: usize,
     output: *mut usize,
 ) -> i32 {
-    let (Some(a), Some(b), Some(output)) = (
-        string_parts(a, a_len),
-        string_parts(b, b_len),
-        output.as_mut(),
-    ) else {
-        return 0;
-    };
-    *output = levenshtein(a, b);
-    1
+    unsafe {
+        let (Some(a), Some(b), Some(output)) = (
+            string_parts(a, a_len),
+            string_parts(b, b_len),
+            output.as_mut(),
+        ) else {
+            return 0;
+        };
+        *output = levenshtein(a, b);
+        1
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_levenshtein_info(
     left: *const c_char,
     left_len: usize,
@@ -843,22 +876,26 @@ pub unsafe extern "C" fn tyrus_algorithm_levenshtein_info(
     right_len: usize,
     output: *mut TyrusEditDistanceInfo,
 ) {
-    let (Some(left_bytes), Some(right_bytes), Some(output)) = (
-        bytes(left, left_len),
-        bytes(right, right_len),
-        output.as_mut(),
-    ) else {
-        return;
-    };
-    let (distance, evaluated_cell_count) = levenshtein_info(left_bytes, right_bytes);
-    *output = TyrusEditDistanceInfo {
-        left: crate::strings::alloc_string(std::str::from_utf8(left_bytes).unwrap_or_default()),
-        right: crate::strings::alloc_string(std::str::from_utf8(right_bytes).unwrap_or_default()),
-        distance,
-        row_count: left_len + 1,
-        column_count: right_len + 1,
-        evaluated_cell_count,
-    };
+    unsafe {
+        let (Some(left_bytes), Some(right_bytes), Some(output)) = (
+            bytes(left, left_len),
+            bytes(right, right_len),
+            output.as_mut(),
+        ) else {
+            return;
+        };
+        let (distance, evaluated_cell_count) = levenshtein_info(left_bytes, right_bytes);
+        *output = TyrusEditDistanceInfo {
+            left: crate::strings::alloc_string(std::str::from_utf8(left_bytes).unwrap_or_default()),
+            right: crate::strings::alloc_string(
+                std::str::from_utf8(right_bytes).unwrap_or_default(),
+            ),
+            distance,
+            row_count: left_len + 1,
+            column_count: right_len + 1,
+            evaluated_cell_count,
+        };
+    }
 }
 
 #[cfg(test)]

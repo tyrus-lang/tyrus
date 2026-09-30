@@ -3119,9 +3119,11 @@ fn parses_validator_const_arrow_declaration() {
 fn rejects_validator_modifier_without_function_declaration() {
     let tokens = crate::lexer::lex("validator const rule = true;").unwrap();
     let error = Parser::new(tokens).parse_program().unwrap_err();
-    assert!(error
-        .message
-        .contains("validator const` must be initialized with a synchronous arrow function"));
+    assert!(
+        error
+            .message
+            .contains("validator const` must be initialized with a synchronous arrow function")
+    );
 }
 
 #[test]

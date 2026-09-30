@@ -406,11 +406,12 @@ mod tests {
         db.execute(&statement("CREATE TABLE sample (value REAL)", vec![]))
             .await
             .unwrap();
-        assert!(db
-            .query_one(&statement("SELECT value FROM sample", vec![]))
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            db.query_one(&statement("SELECT value FROM sample", vec![]))
+                .await
+                .unwrap()
+                .is_none()
+        );
         db.execute(&statement(
             "INSERT INTO sample VALUES (?)",
             vec![DbValue::Real(2.5)],

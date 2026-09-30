@@ -28,6 +28,7 @@ Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada lla
 | `ERR_DB_INVALID_CONNECTION` | La URL de conexión no coincide con el backend configurado. |
 | `ERR_DB_BACKEND_UNAVAILABLE` | El backend configurado todavía no tiene un controlador de runtime en esta compilación. |
 | `ERR_DB_INVALID_SQL` | No se pudo preparar el SQL para el backend configurado. |
+| `ERR_DB_FEATURE_UNSUPPORTED` | El backend configurado no admite la funcionalidad de base de datos solicitada. |
 | `ERR_DB_SQLITE_BUSY` | SQLite no consiguió el bloqueo necesario antes del timeout. |
 | `ERR_DB_SQLITE_CONSTRAINT` | Una restricción de la base rechazó el cambio. |
 | `ERR_DB_EXECUTE_FAILED` | El backend de base de datos configurado rechazó o no pudo ejecutar el comando. |

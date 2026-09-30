@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::Connection;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 
 static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
 
@@ -653,8 +653,10 @@ const main = (): void => {};
     .unwrap();
     let generated = project.command(&["db", "migrate", "generate", "no_change"]);
     assert!(!generated.status.success());
-    assert!(String::from_utf8_lossy(&generated.stderr)
-        .contains("models match the database schema; no migration is needed"));
+    assert!(
+        String::from_utf8_lossy(&generated.stderr)
+            .contains("models match the database schema; no migration is needed")
+    );
     assert!(!project.path().join("db/migrations").exists());
 
     let project = TestProject::new();
@@ -719,8 +721,10 @@ const main = (): void => {};
     .unwrap();
     let generated = project.command(&["db", "migrate", "generate", "invalid_mapping"]);
     assert!(!generated.status.success());
-    assert!(String::from_utf8_lossy(&generated.stderr)
-        .contains("maps multiple fields to column `NAME`"));
+    assert!(
+        String::from_utf8_lossy(&generated.stderr)
+            .contains("maps multiple fields to column `NAME`")
+    );
     assert!(!project.path().join("db/migrations").exists());
 }
 
@@ -777,8 +781,11 @@ const main = async (): Promise<void> => {
     let migration =
         fs::read_to_string(project.path().join("db/migrations/0001_add_nickname.sql")).unwrap();
     assert!(migration.contains("ALTER TABLE \"users\" ADD COLUMN \"nickname\" TEXT;"));
-    assert!(migration
-        .contains("ALTER TABLE \"users\" ADD COLUMN \"title\" TEXT DEFAULT 'untitled' NOT NULL;"));
+    assert!(
+        migration.contains(
+            "ALTER TABLE \"users\" ADD COLUMN \"title\" TEXT DEFAULT 'untitled' NOT NULL;"
+        )
+    );
     assert_eq!(fs::read(project.database()).unwrap(), database_before);
 }
 
@@ -1005,12 +1012,16 @@ const main = (): void => {};
 
     let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
     assert!(!generated.status.success());
-    assert!(String::from_utf8_lossy(&generated.stderr)
-        .contains("removes columns referenced by custom indexes"));
-    assert!(!project
-        .path()
-        .join("db/migrations/0001_remove_obsolete.sql")
-        .exists());
+    assert!(
+        String::from_utf8_lossy(&generated.stderr)
+            .contains("removes columns referenced by custom indexes")
+    );
+    assert!(
+        !project
+            .path()
+            .join("db/migrations/0001_remove_obsolete.sql")
+            .exists()
+    );
 }
 
 #[test]
@@ -1296,10 +1307,12 @@ const main = (): void => {};
     assert!(
         String::from_utf8_lossy(&generated.stderr).contains("while another table references it")
     );
-    assert!(!project
-        .path()
-        .join("db/migrations/0001_remove_team_column.sql")
-        .exists());
+    assert!(
+        !project
+            .path()
+            .join("db/migrations/0001_remove_team_column.sql")
+            .exists()
+    );
 }
 
 #[test]
@@ -1401,12 +1414,16 @@ const main = (): void => {};
 
     let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
     assert!(!generated.status.success());
-    assert!(String::from_utf8_lossy(&generated.stderr)
-        .contains("generated migration breaks view `user_obsolete`"));
-    assert!(!project
-        .path()
-        .join("db/migrations/0001_remove_obsolete.sql")
-        .exists());
+    assert!(
+        String::from_utf8_lossy(&generated.stderr)
+            .contains("generated migration breaks view `user_obsolete`")
+    );
+    assert!(
+        !project
+            .path()
+            .join("db/migrations/0001_remove_obsolete.sql")
+            .exists()
+    );
 }
 
 #[test]
@@ -1489,12 +1506,16 @@ const main = (): void => {};
 
     let generated = project.command(&["db", "migrate", "generate", "remove_obsolete"]);
     assert!(!generated.status.success());
-    assert!(String::from_utf8_lossy(&generated.stderr)
-        .contains("removes a column referenced by a trigger"));
-    assert!(!project
-        .path()
-        .join("db/migrations/0001_remove_obsolete.sql")
-        .exists());
+    assert!(
+        String::from_utf8_lossy(&generated.stderr)
+            .contains("removes a column referenced by a trigger")
+    );
+    assert!(
+        !project
+            .path()
+            .join("db/migrations/0001_remove_obsolete.sql")
+            .exists()
+    );
 }
 
 #[test]
@@ -1587,10 +1608,12 @@ const main = (): void => {};
     let generated = project.command(&["db", "migrate", "generate", "add_name"]);
     assert!(!generated.status.success());
     assert!(String::from_utf8_lossy(&generated.stderr).contains("without a default"));
-    assert!(!project
-        .path()
-        .join("db/migrations/0001_add_name.sql")
-        .exists());
+    assert!(
+        !project
+            .path()
+            .join("db/migrations/0001_add_name.sql")
+            .exists()
+    );
 }
 
 #[test]
@@ -1626,10 +1649,12 @@ const main = (): void => {};
     let generated = project.command(&["db", "migrate", "generate", "add_field"]);
     assert!(!generated.status.success());
     assert!(String::from_utf8_lossy(&generated.stderr).contains("schema drift detected"));
-    assert!(!project
-        .path()
-        .join("db/migrations/0001_add_field.sql")
-        .exists());
+    assert!(
+        !project
+            .path()
+            .join("db/migrations/0001_add_field.sql")
+            .exists()
+    );
 }
 
 #[test]

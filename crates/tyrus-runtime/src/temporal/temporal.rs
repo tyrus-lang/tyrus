@@ -5,9 +5,9 @@
 
 use super::strings::alloc_string;
 use jiff::{
+    RoundMode, Span, SpanRound, Timestamp, Unit, Zoned,
     civil::{Date, DateDifference, DateTime, DateTimeDifference, Time, TimeDifference},
     tz::TimeZone,
-    RoundMode, Span, SpanRound, Timestamp, Unit, Zoned,
 };
 use std::ffi::CStr;
 use tyrus_string::TyrusString;
@@ -95,7 +95,7 @@ pub struct TemporalErrorTaken {
     pub message: TyrusString,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_take_error(out: *mut TemporalErrorTaken) {
     LAST_TEMPORAL_ERROR.with(|slot| {
         if let Some((code, message)) = slot.take() {
@@ -113,7 +113,7 @@ pub unsafe extern "C" fn tyrus_temporal_take_error(out: *mut TemporalErrorTaken)
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_temporal_timezone_from(name: TyrusString) -> i32 {
     if name.is_null() {
         set_temporal_error(
@@ -141,7 +141,7 @@ fn timezone_name(ordinal: i32) -> Option<&'static str> {
     tyrus_temporal_data::name(ordinal)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_temporal_timezone_name(ordinal: i32) -> TyrusString {
     let Some(name) = timezone_name(ordinal) else {
         return TyrusString::null();
@@ -149,7 +149,7 @@ pub extern "C" fn tyrus_temporal_timezone_name(ordinal: i32) -> TyrusString {
     alloc_string(name)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_temporal_timezone_offset(ordinal: i32, timestamp: i64) -> i32 {
     let Some(name) = timezone_name(ordinal) else {
         return 0;
@@ -164,7 +164,7 @@ pub extern "C" fn tyrus_temporal_timezone_offset(ordinal: i32, timestamp: i64) -
     zoned.offset().seconds()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_temporal_timezone_count() -> i32 {
     tyrus_temporal_data::TIME_ZONE_COUNT as i32
 }
@@ -677,7 +677,7 @@ fn now_timestamp() -> Timestamp {
 #[cfg(target_arch = "wasm32")]
 fn now_timestamp() -> Timestamp {
     #[link(wasm_import_module = "env")]
-    extern "C" {
+    unsafe extern "C" {
         fn tyrus_host_now_millis() -> f64;
     }
     let millis = unsafe { tyrus_host_now_millis() };
@@ -805,282 +805,312 @@ pub extern "C" fn tyrus_temporal_instant_subtract_duration(
     instant_duration_operation(instant, duration, true)
 }
 
-#[export_name = "tyrus_temporal_instant_now"]
+#[unsafe(export_name = "tyrus_temporal_instant_now")]
 pub unsafe extern "C" fn tyrus_temporal_instant_now_ffi(out: *mut Instant) {
-    write_ffi_value(
-        out,
-        tyrus_temporal_instant_now(),
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant output pointer must not be null",
-    );
+    unsafe {
+        write_ffi_value(
+            out,
+            tyrus_temporal_instant_now(),
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_instant_from"]
+#[unsafe(export_name = "tyrus_temporal_instant_from")]
 pub unsafe extern "C" fn tyrus_temporal_instant_from_ffi(input: TyrusString, out: *mut Instant) {
-    write_ffi_value(
-        out,
-        tyrus_temporal_instant_from(input),
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant output pointer must not be null",
-    );
+    unsafe {
+        write_ffi_value(
+            out,
+            tyrus_temporal_instant_from(input),
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_instant_from_epoch_milliseconds"]
+#[unsafe(export_name = "tyrus_temporal_instant_from_epoch_milliseconds")]
 pub unsafe extern "C" fn tyrus_temporal_instant_from_epoch_milliseconds_ffi(
     milliseconds: i64,
     out: *mut Instant,
 ) {
-    write_ffi_value(
-        out,
-        tyrus_temporal_instant_from_epoch_milliseconds(milliseconds),
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant output pointer must not be null",
-    );
+    unsafe {
+        write_ffi_value(
+            out,
+            tyrus_temporal_instant_from_epoch_milliseconds(milliseconds),
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_instant_to_epoch_milliseconds"]
+#[unsafe(export_name = "tyrus_temporal_instant_to_epoch_milliseconds")]
 pub unsafe extern "C" fn tyrus_temporal_instant_to_epoch_milliseconds_ffi(
     instant: *const Instant,
 ) -> i64 {
-    let Some(instant) = read_ffi_value(
-        instant,
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant pointer must not be null",
-    ) else {
-        return 0;
-    };
-    tyrus_temporal_instant_to_epoch_milliseconds(instant)
+    unsafe {
+        let Some(instant) = read_ffi_value(
+            instant,
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant pointer must not be null",
+        ) else {
+            return 0;
+        };
+        tyrus_temporal_instant_to_epoch_milliseconds(instant)
+    }
 }
 
-#[export_name = "tyrus_temporal_instant_to_string"]
+#[unsafe(export_name = "tyrus_temporal_instant_to_string")]
 pub unsafe extern "C" fn tyrus_temporal_instant_to_string_ffi(
     instant: *const Instant,
 ) -> TyrusString {
-    let Some(instant) = read_ffi_value(
-        instant,
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant pointer must not be null",
-    ) else {
-        return TyrusString::null();
-    };
-    tyrus_temporal_instant_to_string(instant)
+    unsafe {
+        let Some(instant) = read_ffi_value(
+            instant,
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant pointer must not be null",
+        ) else {
+            return TyrusString::null();
+        };
+        tyrus_temporal_instant_to_string(instant)
+    }
 }
 
-#[export_name = "tyrus_temporal_instant_add_duration"]
+#[unsafe(export_name = "tyrus_temporal_instant_add_duration")]
 pub unsafe extern "C" fn tyrus_temporal_instant_add_duration_ffi(
     instant: *const Instant,
     duration: *const Duration,
     out: *mut Instant,
 ) {
-    let Some(instant) = read_ffi_value(
-        instant,
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant pointer must not be null",
-    ) else {
-        return;
-    };
-    let Some(duration) = read_ffi_value(
-        duration,
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration pointer must not be null",
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_instant_add_duration(instant, duration),
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant output pointer must not be null",
-    );
+    unsafe {
+        let Some(instant) = read_ffi_value(
+            instant,
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant pointer must not be null",
+        ) else {
+            return;
+        };
+        let Some(duration) = read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_instant_add_duration(instant, duration),
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_instant_subtract_duration"]
+#[unsafe(export_name = "tyrus_temporal_instant_subtract_duration")]
 pub unsafe extern "C" fn tyrus_temporal_instant_subtract_duration_ffi(
     instant: *const Instant,
     duration: *const Duration,
     out: *mut Instant,
 ) {
-    let Some(instant) = read_ffi_value(
-        instant,
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant pointer must not be null",
-    ) else {
-        return;
-    };
-    let Some(duration) = read_ffi_value(
-        duration,
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration pointer must not be null",
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_instant_subtract_duration(instant, duration),
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant output pointer must not be null",
-    );
+    unsafe {
+        let Some(instant) = read_ffi_value(
+            instant,
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant pointer must not be null",
+        ) else {
+            return;
+        };
+        let Some(duration) = read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_instant_subtract_duration(instant, duration),
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_zoned_date_time_from"]
+#[unsafe(export_name = "tyrus_temporal_zoned_date_time_from")]
 pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_from_ffi(
     input: TyrusString,
     out: *mut ZonedDateTime,
 ) {
-    write_ffi_value(
-        out,
-        tyrus_temporal_zoned_date_time_from(input),
-        c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-        c"zoned date-time output pointer must not be null",
-    );
+    unsafe {
+        write_ffi_value(
+            out,
+            tyrus_temporal_zoned_date_time_from(input),
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_zoned_date_time_to_instant"]
+#[unsafe(export_name = "tyrus_temporal_zoned_date_time_to_instant")]
 pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_to_instant_ffi(
     value: *const ZonedDateTime,
     out: *mut Instant,
 ) {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-        c"zoned date-time pointer must not be null",
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_zoned_date_time_to_instant(value),
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant output pointer must not be null",
-    );
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time pointer must not be null",
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_zoned_date_time_to_instant(value),
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_zoned_date_time_to_string"]
+#[unsafe(export_name = "tyrus_temporal_zoned_date_time_to_string")]
 pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_to_string_ffi(
     value: *const ZonedDateTime,
 ) -> TyrusString {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-        c"zoned date-time pointer must not be null",
-    ) else {
-        return TyrusString::null();
-    };
-    tyrus_temporal_zoned_date_time_to_string(value)
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time pointer must not be null",
+        ) else {
+            return TyrusString::null();
+        };
+        tyrus_temporal_zoned_date_time_to_string(value)
+    }
 }
 
-#[export_name = "tyrus_temporal_instant_to_zoned_date_time"]
+#[unsafe(export_name = "tyrus_temporal_instant_to_zoned_date_time")]
 pub unsafe extern "C" fn tyrus_temporal_instant_to_zoned_date_time_ffi(
     instant: *const Instant,
     time_zone: i32,
     out: *mut ZonedDateTime,
 ) {
-    let Some(instant) = read_ffi_value(
-        instant,
-        c"ERR_TEMPORAL_INVALID_INSTANT",
-        c"instant pointer must not be null",
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_instant_to_zoned_date_time(instant, time_zone),
-        c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-        c"zoned date-time output pointer must not be null",
-    );
+    unsafe {
+        let Some(instant) = read_ffi_value(
+            instant,
+            c"ERR_TEMPORAL_INVALID_INSTANT",
+            c"instant pointer must not be null",
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_instant_to_zoned_date_time(instant, time_zone),
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_zoned_date_time_equals"]
+#[unsafe(export_name = "tyrus_temporal_zoned_date_time_equals")]
 pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_equals_ffi(
     left: *const ZonedDateTime,
     right: *const ZonedDateTime,
 ) -> bool {
-    let (Some(left), Some(right)) = (
-        read_ffi_value(
-            left,
-            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-            c"zoned date-time pointer must not be null",
-        ),
-        read_ffi_value(
-            right,
-            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-            c"zoned date-time pointer must not be null",
-        ),
-    ) else {
-        return false;
-    };
-    tyrus_temporal_zoned_date_time_equals(left, right)
+    unsafe {
+        let (Some(left), Some(right)) = (
+            read_ffi_value(
+                left,
+                c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+                c"zoned date-time pointer must not be null",
+            ),
+            read_ffi_value(
+                right,
+                c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+                c"zoned date-time pointer must not be null",
+            ),
+        ) else {
+            return false;
+        };
+        tyrus_temporal_zoned_date_time_equals(left, right)
+    }
 }
 
-#[export_name = "tyrus_temporal_zoned_date_time_add_duration"]
+#[unsafe(export_name = "tyrus_temporal_zoned_date_time_add_duration")]
 pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_add_duration_ffi(
     value: *const ZonedDateTime,
     duration: *const Duration,
     out: *mut ZonedDateTime,
 ) {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-        c"zoned date-time pointer must not be null",
-    ) else {
-        return;
-    };
-    let Some(duration) = read_ffi_value(
-        duration,
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration pointer must not be null",
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_zoned_date_time_add_duration(value, duration),
-        c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-        c"zoned date-time output pointer must not be null",
-    );
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time pointer must not be null",
+        ) else {
+            return;
+        };
+        let Some(duration) = read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_zoned_date_time_add_duration(value, duration),
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_zoned_date_time_until"]
+#[unsafe(export_name = "tyrus_temporal_zoned_date_time_until")]
 pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_until_ffi(
     start: *const ZonedDateTime,
     end: *const ZonedDateTime,
     out: *mut Duration,
 ) {
-    let (Some(start), Some(end)) = (
-        read_ffi_value(
-            start,
-            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-            c"zoned date-time pointer must not be null",
-        ),
-        read_ffi_value(
-            end,
-            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-            c"zoned date-time pointer must not be null",
-        ),
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_zoned_date_time_until(start, end),
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration output pointer must not be null",
-    );
+    unsafe {
+        let (Some(start), Some(end)) = (
+            read_ffi_value(
+                start,
+                c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+                c"zoned date-time pointer must not be null",
+            ),
+            read_ffi_value(
+                end,
+                c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+                c"zoned date-time pointer must not be null",
+            ),
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_zoned_date_time_until(start, end),
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_zoned_date_time_format"]
+#[unsafe(export_name = "tyrus_temporal_zoned_date_time_format")]
 pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_format_ffi(
     value: *const ZonedDateTime,
     pattern: TyrusString,
 ) -> TyrusString {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
-        c"zoned date-time pointer must not be null",
-    ) else {
-        return TyrusString::null();
-    };
-    tyrus_temporal_zoned_date_time_format(value, pattern)
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
+            c"zoned date-time pointer must not be null",
+        ) else {
+            return TyrusString::null();
+        };
+        tyrus_temporal_zoned_date_time_format(value, pattern)
+    }
 }
 
 fn plain_date_from_jiff(date: Date) -> PlainDate {
@@ -1452,202 +1482,219 @@ pub extern "C" fn tyrus_temporal_plain_time_since(start: PlainTime, end: PlainTi
     tyrus_temporal_plain_time_until(end, start)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_from(
     input: TyrusString,
     out: *mut PlainDateTime,
 ) {
-    let invalid = PlainDateTime {
-        date: PlainDate {
-            year: 0,
-            month: 1,
-            day: 1,
-        },
-        time: PlainTime {
-            hour: 0,
-            minute: 0,
-            second: 0,
-            nanosecond: 0,
-        },
-    };
-    let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_DATE_TIME",
-            c"date-time must be valid UTF-8",
-        );
-        write_plain_date_time(out, invalid);
-        return;
-    };
-    let result = match text.parse::<DateTime>() {
-        Ok(value) => plain_date_time_from_jiff(value),
-        Err(_) => {
-            set_temporal_error(c"ERR_TEMPORAL_INVALID_DATE_TIME", c"invalid ISO date-time");
-            invalid
-        }
-    };
-    write_plain_date_time(out, result);
+    unsafe {
+        let invalid = PlainDateTime {
+            date: PlainDate {
+                year: 0,
+                month: 1,
+                day: 1,
+            },
+            time: PlainTime {
+                hour: 0,
+                minute: 0,
+                second: 0,
+                nanosecond: 0,
+            },
+        };
+        let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_DATE_TIME",
+                c"date-time must be valid UTF-8",
+            );
+            write_plain_date_time(out, invalid);
+            return;
+        };
+        let result = match text.parse::<DateTime>() {
+            Ok(value) => plain_date_time_from_jiff(value),
+            Err(_) => {
+                set_temporal_error(c"ERR_TEMPORAL_INVALID_DATE_TIME", c"invalid ISO date-time");
+                invalid
+            }
+        };
+        write_plain_date_time(out, result);
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_from_fields(
     value: *const PlainDateTime,
     out: *mut PlainDateTime,
 ) {
-    let Some(value) = read_plain_date_time(value) else {
-        write_plain_date_time(out, invalid_plain_date_time());
-        return;
-    };
-    if jiff_from_plain_date_time(value).is_err() {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_DATE_TIME",
-            c"date-time fields are invalid",
-        );
+    unsafe {
+        let Some(value) = read_plain_date_time(value) else {
+            write_plain_date_time(out, invalid_plain_date_time());
+            return;
+        };
+        if jiff_from_plain_date_time(value).is_err() {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_DATE_TIME",
+                c"date-time fields are invalid",
+            );
+        }
+        write_plain_date_time(out, value);
     }
-    write_plain_date_time(out, value);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_to_string(
     value: *const PlainDateTime,
 ) -> TyrusString {
-    let Some(value) = read_plain_date_time(value) else {
-        return TyrusString::null();
-    };
-    let Ok(value) = jiff_from_plain_date_time(value) else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_DATE_TIME",
-            c"date-time fields are invalid",
-        );
-        return TyrusString::null();
-    };
-    let text = value.to_string().replace(' ', "T");
-    alloc_string(&text)
+    unsafe {
+        let Some(value) = read_plain_date_time(value) else {
+            return TyrusString::null();
+        };
+        let Ok(value) = jiff_from_plain_date_time(value) else {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_DATE_TIME",
+                c"date-time fields are invalid",
+            );
+            return TyrusString::null();
+        };
+        let text = value.to_string().replace(' ', "T");
+        alloc_string(&text)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_equals(
     left: *const PlainDateTime,
     right: *const PlainDateTime,
 ) -> bool {
-    let (Some(left), Some(right)) = (read_plain_date_time(left), read_plain_date_time(right))
-    else {
-        return false;
-    };
-    left == right
+    unsafe {
+        let (Some(left), Some(right)) = (read_plain_date_time(left), read_plain_date_time(right))
+        else {
+            return false;
+        };
+        left == right
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_with(
     value: *const PlainDateTime,
     replacement: *const PlainDateTime,
     out: *mut PlainDateTime,
 ) {
-    let (Some(value), Some(replacement)) = (
-        read_plain_date_time(value),
-        read_plain_date_time(replacement),
-    ) else {
-        write_plain_date_time(out, invalid_plain_date_time());
-        return;
-    };
-    if jiff_from_plain_date_time(replacement).is_err() {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_DATE_TIME",
-            c"replacement date-time fields are invalid",
-        );
+    unsafe {
+        let (Some(value), Some(replacement)) = (
+            read_plain_date_time(value),
+            read_plain_date_time(replacement),
+        ) else {
+            write_plain_date_time(out, invalid_plain_date_time());
+            return;
+        };
+        if jiff_from_plain_date_time(replacement).is_err() {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_DATE_TIME",
+                c"replacement date-time fields are invalid",
+            );
+        }
+        let _ = value;
+        write_plain_date_time(out, replacement);
     }
-    let _ = value;
-    write_plain_date_time(out, replacement);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_add_duration(
     value: *const PlainDateTime,
     duration: *const Duration,
     out: *mut PlainDateTime,
 ) {
-    let Some(value) = read_plain_date_time(value) else {
-        write_plain_date_time(out, invalid_plain_date_time());
-        return;
-    };
-    let Some(duration) = read_ffi_value(
-        duration,
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration pointer must not be null",
-    ) else {
-        return;
-    };
-    let Ok(value) = jiff_from_plain_date_time(value) else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_DATE_TIME",
-            c"date-time fields are invalid",
-        );
-        write_plain_date_time(out, value);
-        return;
-    };
-    let Ok(span) = duration_to_span(duration) else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_DURATION_OVERFLOW",
-            c"duration fields exceed the supported range",
-        );
-        write_plain_date_time(out, plain_date_time_from_jiff(value));
-        return;
-    };
-    let result = match value.checked_add(span) {
-        Ok(result) => plain_date_time_from_jiff(result),
-        Err(_) => {
+    unsafe {
+        let Some(value) = read_plain_date_time(value) else {
+            write_plain_date_time(out, invalid_plain_date_time());
+            return;
+        };
+        let Some(duration) = read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        ) else {
+            return;
+        };
+        let Ok(value) = jiff_from_plain_date_time(value) else {
             set_temporal_error(
-                c"ERR_TEMPORAL_DATE_TIME_OVERFLOW",
-                c"date-time arithmetic overflow",
+                c"ERR_TEMPORAL_INVALID_DATE_TIME",
+                c"date-time fields are invalid",
             );
-            plain_date_time_from_jiff(value)
-        }
-    };
-    write_plain_date_time(out, result);
+            write_plain_date_time(out, value);
+            return;
+        };
+        let Ok(span) = duration_to_span(duration) else {
+            set_temporal_error(
+                c"ERR_TEMPORAL_DURATION_OVERFLOW",
+                c"duration fields exceed the supported range",
+            );
+            write_plain_date_time(out, plain_date_time_from_jiff(value));
+            return;
+        };
+        let result = match value.checked_add(span) {
+            Ok(result) => plain_date_time_from_jiff(result),
+            Err(_) => {
+                set_temporal_error(
+                    c"ERR_TEMPORAL_DATE_TIME_OVERFLOW",
+                    c"date-time arithmetic overflow",
+                );
+                plain_date_time_from_jiff(value)
+            }
+        };
+        write_plain_date_time(out, result);
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_subtract_duration(
     value: *const PlainDateTime,
     duration: *const Duration,
     out: *mut PlainDateTime,
 ) {
-    let Some(value) = read_plain_date_time(value) else {
-        write_plain_date_time(out, invalid_plain_date_time());
-        return;
-    };
-    let Some(duration) = read_ffi_value(
-        duration,
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration pointer must not be null",
-    ) else {
-        return;
-    };
-    let Some(negated) = negate_duration(duration) else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_DURATION_OVERFLOW",
-            c"duration subtraction overflow",
-        );
-        write_plain_date_time(out, value);
-        return;
-    };
-    tyrus_temporal_plain_date_time_add_duration(&value, &negated, out);
+    unsafe {
+        let Some(value) = read_plain_date_time(value) else {
+            write_plain_date_time(out, invalid_plain_date_time());
+            return;
+        };
+        let Some(duration) = read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        ) else {
+            return;
+        };
+        let Some(negated) = negate_duration(duration) else {
+            set_temporal_error(
+                c"ERR_TEMPORAL_DURATION_OVERFLOW",
+                c"duration subtraction overflow",
+            );
+            write_plain_date_time(out, value);
+            return;
+        };
+        tyrus_temporal_plain_date_time_add_duration(&value, &negated, out);
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_until(
     start: *const PlainDateTime,
     end: *const PlainDateTime,
     out: *mut Duration,
 ) {
-    let (Some(start), Some(end)) = (read_plain_date_time(start), read_plain_date_time(end)) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        plain_date_time_until_value(start, end),
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration output pointer must not be null",
-    );
+    unsafe {
+        let (Some(start), Some(end)) = (read_plain_date_time(start), read_plain_date_time(end))
+        else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            plain_date_time_until_value(start, end),
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration output pointer must not be null",
+        );
+    }
 }
 
 fn plain_date_time_until_value(start: PlainDateTime, end: PlainDateTime) -> Duration {
@@ -1673,13 +1720,15 @@ fn plain_date_time_until_value(start: PlainDateTime, end: PlainDateTime) -> Dura
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_since(
     start: *const PlainDateTime,
     end: *const PlainDateTime,
     out: *mut Duration,
 ) {
-    tyrus_temporal_plain_date_time_until(end, start, out);
+    unsafe {
+        tyrus_temporal_plain_date_time_until(end, start, out);
+    }
 }
 
 pub extern "C" fn tyrus_temporal_plain_date_until_with_options(
@@ -1784,7 +1833,7 @@ pub extern "C" fn tyrus_temporal_plain_time_since_with_options(
     tyrus_temporal_plain_time_until_with_options(end, start, largest, smallest, increment, mode)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_until_with_options(
     start: *const PlainDateTime,
     end: *const PlainDateTime,
@@ -1794,17 +1843,21 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_time_until_with_options(
     mode: TyrusString,
     out: *mut Duration,
 ) {
-    let (Some(start), Some(end)) = (read_plain_date_time(start), read_plain_date_time(end)) else {
-        return;
-    };
-    let result =
-        plain_date_time_until_with_options_value(start, end, largest, smallest, increment, mode);
-    write_ffi_value(
-        out,
-        result,
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration output pointer must not be null",
-    );
+    unsafe {
+        let (Some(start), Some(end)) = (read_plain_date_time(start), read_plain_date_time(end))
+        else {
+            return;
+        };
+        let result = plain_date_time_until_with_options_value(
+            start, end, largest, smallest, increment, mode,
+        );
+        write_ffi_value(
+            out,
+            result,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration output pointer must not be null",
+        );
+    }
 }
 
 fn plain_date_time_until_with_options_value(
@@ -1853,7 +1906,7 @@ fn plain_date_time_until_with_options_value(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_since_with_options(
     start: *const PlainDateTime,
     end: *const PlainDateTime,
@@ -1863,246 +1916,262 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_time_since_with_options(
     mode: TyrusString,
     out: *mut Duration,
 ) {
-    tyrus_temporal_plain_date_time_until_with_options(
-        end, start, largest, smallest, increment, mode, out,
-    );
+    unsafe {
+        tyrus_temporal_plain_date_time_until_with_options(
+            end, start, largest, smallest, increment, mode, out,
+        );
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_year_month_from(
     input: TyrusString,
     out: *mut PlainYearMonth,
 ) {
-    let invalid = PlainYearMonth { year: 0, month: 1 };
-    let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-            c"year-month must be valid UTF-8",
-        );
+    unsafe {
+        let invalid = PlainYearMonth { year: 0, month: 1 };
+        let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+                c"year-month must be valid UTF-8",
+            );
+            write_ffi_value(
+                out,
+                invalid,
+                c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+                c"year-month output pointer must not be null",
+            );
+            return;
+        };
+        let Ok(date) = format!("{text}-01").parse::<Date>() else {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+                c"invalid ISO year-month",
+            );
+            write_ffi_value(
+                out,
+                invalid,
+                c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+                c"year-month output pointer must not be null",
+            );
+            return;
+        };
         write_ffi_value(
             out,
-            invalid,
+            PlainYearMonth {
+                year: i32::from(date.year()),
+                month: u32::try_from(date.month()).unwrap_or(0),
+            },
             c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
             c"year-month output pointer must not be null",
         );
-        return;
-    };
-    let Ok(date) = format!("{text}-01").parse::<Date>() else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-            c"invalid ISO year-month",
-        );
-        write_ffi_value(
-            out,
-            invalid,
-            c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-            c"year-month output pointer must not be null",
-        );
-        return;
-    };
-    write_ffi_value(
-        out,
-        PlainYearMonth {
-            year: i32::from(date.year()),
-            month: u32::try_from(date.month()).unwrap_or(0),
-        },
-        c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-        c"year-month output pointer must not be null",
-    );
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_year_month_from_fields(
     value: *const PlainYearMonth,
     out: *mut PlainYearMonth,
 ) {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-        c"year-month pointer must not be null",
-    ) else {
-        return;
-    };
-    if jiff_from_plain_year_month(value).is_err() {
-        set_temporal_error(
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
             c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-            c"year-month fields are invalid",
+            c"year-month pointer must not be null",
+        ) else {
+            return;
+        };
+        if jiff_from_plain_year_month(value).is_err() {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+                c"year-month fields are invalid",
+            );
+        }
+        write_ffi_value(
+            out,
+            value,
+            c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+            c"year-month output pointer must not be null",
         );
     }
-    write_ffi_value(
-        out,
-        value,
-        c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-        c"year-month output pointer must not be null",
-    );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_year_month_to_string(
     value: *const PlainYearMonth,
 ) -> TyrusString {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-        c"year-month pointer must not be null",
-    ) else {
-        return TyrusString::null();
-    };
-    if jiff_from_plain_year_month(value).is_err() {
-        set_temporal_error(
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
             c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-            c"year-month fields are invalid",
-        );
-        return TyrusString::null();
+            c"year-month pointer must not be null",
+        ) else {
+            return TyrusString::null();
+        };
+        if jiff_from_plain_year_month(value).is_err() {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+                c"year-month fields are invalid",
+            );
+            return TyrusString::null();
+        }
+        alloc_string(&format!("{:04}-{:02}", value.year, value.month))
     }
-    alloc_string(&format!("{:04}-{:02}", value.year, value.month))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_year_month_add(
     value: *const PlainYearMonth,
     months: i64,
     out: *mut PlainYearMonth,
 ) {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-        c"year-month pointer must not be null",
-    ) else {
-        return;
-    };
-    if jiff_from_plain_year_month(value).is_err() {
-        set_temporal_error(
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
             c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-            c"year-month fields are invalid",
-        );
+            c"year-month pointer must not be null",
+        ) else {
+            return;
+        };
+        if jiff_from_plain_year_month(value).is_err() {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+                c"year-month fields are invalid",
+            );
+            write_ffi_value(
+                out,
+                value,
+                c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+                c"year-month output pointer must not be null",
+            );
+            return;
+        }
+        let total = i128::from(value.year) * 12 + i128::from(value.month) - 1 + i128::from(months);
+        let year = total.div_euclid(12);
+        let month = total.rem_euclid(12) + 1;
+        let Ok(year) = i32::try_from(year) else {
+            set_temporal_error(
+                c"ERR_TEMPORAL_YEAR_MONTH_OVERFLOW",
+                c"year-month arithmetic overflow",
+            );
+            write_ffi_value(
+                out,
+                value,
+                c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+                c"year-month output pointer must not be null",
+            );
+            return;
+        };
+        let result = PlainYearMonth {
+            year,
+            month: u32::try_from(month).unwrap_or(1),
+        };
+        if jiff_from_plain_year_month(result).is_err() {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
+                c"year-month fields are invalid",
+            );
+        }
         write_ffi_value(
             out,
-            value,
+            result,
             c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
             c"year-month output pointer must not be null",
         );
-        return;
     }
-    let total = i128::from(value.year) * 12 + i128::from(value.month) - 1 + i128::from(months);
-    let year = total.div_euclid(12);
-    let month = total.rem_euclid(12) + 1;
-    let Ok(year) = i32::try_from(year) else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_YEAR_MONTH_OVERFLOW",
-            c"year-month arithmetic overflow",
-        );
-        write_ffi_value(
-            out,
-            value,
-            c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-            c"year-month output pointer must not be null",
-        );
-        return;
-    };
-    let result = PlainYearMonth {
-        year,
-        month: u32::try_from(month).unwrap_or(1),
-    };
-    if jiff_from_plain_year_month(result).is_err() {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-            c"year-month fields are invalid",
-        );
-    }
-    write_ffi_value(
-        out,
-        result,
-        c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
-        c"year-month output pointer must not be null",
-    );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_month_day_from(
     input: TyrusString,
     out: *mut PlainMonthDay,
 ) {
-    let invalid = PlainMonthDay { month: 1, day: 1 };
-    let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_MONTH_DAY",
-            c"month-day must be valid UTF-8",
-        );
+    unsafe {
+        let invalid = PlainMonthDay { month: 1, day: 1 };
+        let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_MONTH_DAY",
+                c"month-day must be valid UTF-8",
+            );
+            write_ffi_value(
+                out,
+                invalid,
+                c"ERR_TEMPORAL_INVALID_MONTH_DAY",
+                c"month-day output pointer must not be null",
+            );
+            return;
+        };
+        let Ok(date) = format!("1972-{text}").parse::<Date>() else {
+            set_temporal_error(c"ERR_TEMPORAL_INVALID_MONTH_DAY", c"invalid ISO month-day");
+            write_ffi_value(
+                out,
+                invalid,
+                c"ERR_TEMPORAL_INVALID_MONTH_DAY",
+                c"month-day output pointer must not be null",
+            );
+            return;
+        };
         write_ffi_value(
             out,
-            invalid,
+            PlainMonthDay {
+                month: u32::try_from(date.month()).unwrap_or(0),
+                day: u32::try_from(date.day()).unwrap_or(0),
+            },
             c"ERR_TEMPORAL_INVALID_MONTH_DAY",
             c"month-day output pointer must not be null",
         );
-        return;
-    };
-    let Ok(date) = format!("1972-{text}").parse::<Date>() else {
-        set_temporal_error(c"ERR_TEMPORAL_INVALID_MONTH_DAY", c"invalid ISO month-day");
-        write_ffi_value(
-            out,
-            invalid,
-            c"ERR_TEMPORAL_INVALID_MONTH_DAY",
-            c"month-day output pointer must not be null",
-        );
-        return;
-    };
-    write_ffi_value(
-        out,
-        PlainMonthDay {
-            month: u32::try_from(date.month()).unwrap_or(0),
-            day: u32::try_from(date.day()).unwrap_or(0),
-        },
-        c"ERR_TEMPORAL_INVALID_MONTH_DAY",
-        c"month-day output pointer must not be null",
-    );
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_month_day_from_fields(
     value: *const PlainMonthDay,
     out: *mut PlainMonthDay,
 ) {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_MONTH_DAY",
-        c"month-day pointer must not be null",
-    ) else {
-        return;
-    };
-    if jiff_from_plain_month_day(value).is_err() {
-        set_temporal_error(
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
             c"ERR_TEMPORAL_INVALID_MONTH_DAY",
-            c"month-day fields are invalid",
+            c"month-day pointer must not be null",
+        ) else {
+            return;
+        };
+        if jiff_from_plain_month_day(value).is_err() {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_MONTH_DAY",
+                c"month-day fields are invalid",
+            );
+        }
+        write_ffi_value(
+            out,
+            value,
+            c"ERR_TEMPORAL_INVALID_MONTH_DAY",
+            c"month-day output pointer must not be null",
         );
     }
-    write_ffi_value(
-        out,
-        value,
-        c"ERR_TEMPORAL_INVALID_MONTH_DAY",
-        c"month-day output pointer must not be null",
-    );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_plain_month_day_to_string(
     value: *const PlainMonthDay,
 ) -> TyrusString {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_MONTH_DAY",
-        c"month-day pointer must not be null",
-    ) else {
-        return TyrusString::null();
-    };
-    if jiff_from_plain_month_day(value).is_err() {
-        set_temporal_error(
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
             c"ERR_TEMPORAL_INVALID_MONTH_DAY",
-            c"month-day fields are invalid",
-        );
-        return TyrusString::null();
+            c"month-day pointer must not be null",
+        ) else {
+            return TyrusString::null();
+        };
+        if jiff_from_plain_month_day(value).is_err() {
+            set_temporal_error(
+                c"ERR_TEMPORAL_INVALID_MONTH_DAY",
+                c"month-day fields are invalid",
+            );
+            return TyrusString::null();
+        }
+        alloc_string(&format!("{:02}-{:02}", value.month, value.day))
     }
-    alloc_string(&format!("{:02}-{:02}", value.month, value.day))
 }
 
 pub extern "C" fn tyrus_temporal_plain_month_day_to_plain_date(
@@ -2190,85 +2259,89 @@ pub extern "C" fn tyrus_temporal_duration_round(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_duration_from_fields(
     duration: *const Duration,
     out: *mut Duration,
 ) {
-    let Some(duration) = read_ffi_value(
-        duration,
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration pointer must not be null",
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        duration,
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration output pointer must not be null",
-    );
+    unsafe {
+        let Some(duration) = read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration output pointer must not be null",
+        );
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_temporal_duration_total(
     duration: *const Duration,
     unit: TyrusString,
 ) -> i64 {
-    let Some(duration) = read_ffi_value(
-        duration,
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration pointer must not be null",
-    ) else {
-        return 0;
-    };
-    let Some(unit) = (!unit.is_null()).then(|| unsafe { unit.as_str() }) else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_DURATION_UNIT",
-            c"duration unit must not be null",
-        );
-        return 0;
-    };
-    if duration.years != 0 || duration.months != 0 {
-        set_temporal_error(
-            c"ERR_TEMPORAL_VARIABLE_DURATION_UNIT",
-            c"years and months require a calendar reference",
-        );
-        return 0;
-    }
-    let nanoseconds = i128::from(duration.weeks) * 604_800_000_000_000
-        + i128::from(duration.days) * 86_400_000_000_000
-        + i128::from(duration.hours) * 3_600_000_000_000
-        + i128::from(duration.minutes) * 60_000_000_000
-        + i128::from(duration.seconds) * 1_000_000_000
-        + i128::from(duration.milliseconds) * 1_000_000
-        + i128::from(duration.microseconds) * 1_000
-        + i128::from(duration.nanoseconds);
-    let divisor = match unit {
-        "weeks" => 604_800_000_000_000,
-        "days" => 86_400_000_000_000,
-        "hours" => 3_600_000_000_000,
-        "minutes" => 60_000_000_000,
-        "seconds" => 1_000_000_000,
-        "milliseconds" => 1_000_000,
-        "microseconds" => 1_000,
-        "nanoseconds" => 1,
-        _ => {
+    unsafe {
+        let Some(duration) = read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        ) else {
+            return 0;
+        };
+        let Some(unit) = (!unit.is_null()).then(|| unsafe { unit.as_str() }) else {
             set_temporal_error(
                 c"ERR_TEMPORAL_INVALID_DURATION_UNIT",
-                c"unsupported duration unit",
+                c"duration unit must not be null",
+            );
+            return 0;
+        };
+        if duration.years != 0 || duration.months != 0 {
+            set_temporal_error(
+                c"ERR_TEMPORAL_VARIABLE_DURATION_UNIT",
+                c"years and months require a calendar reference",
             );
             return 0;
         }
-    };
-    match i64::try_from(nanoseconds / divisor) {
-        Ok(total) => total,
-        Err(_) => {
-            set_temporal_error(
-                c"ERR_TEMPORAL_DURATION_OVERFLOW",
-                c"duration total exceeds i64",
-            );
-            0
+        let nanoseconds = i128::from(duration.weeks) * 604_800_000_000_000
+            + i128::from(duration.days) * 86_400_000_000_000
+            + i128::from(duration.hours) * 3_600_000_000_000
+            + i128::from(duration.minutes) * 60_000_000_000
+            + i128::from(duration.seconds) * 1_000_000_000
+            + i128::from(duration.milliseconds) * 1_000_000
+            + i128::from(duration.microseconds) * 1_000
+            + i128::from(duration.nanoseconds);
+        let divisor = match unit {
+            "weeks" => 604_800_000_000_000,
+            "days" => 86_400_000_000_000,
+            "hours" => 3_600_000_000_000,
+            "minutes" => 60_000_000_000,
+            "seconds" => 1_000_000_000,
+            "milliseconds" => 1_000_000,
+            "microseconds" => 1_000,
+            "nanoseconds" => 1,
+            _ => {
+                set_temporal_error(
+                    c"ERR_TEMPORAL_INVALID_DURATION_UNIT",
+                    c"unsupported duration unit",
+                );
+                return 0;
+            }
+        };
+        match i64::try_from(nanoseconds / divisor) {
+            Ok(total) => total,
+            Err(_) => {
+                set_temporal_error(
+                    c"ERR_TEMPORAL_DURATION_OVERFLOW",
+                    c"duration total exceeds i64",
+                );
+                0
+            }
         }
     }
 }
@@ -2350,7 +2423,7 @@ pub extern "C" fn tyrus_temporal_plain_time_add_duration(
 #[cfg(test)]
 mod tests {
     use super::{
-        tyrus_temporal_duration_from_fields, tyrus_temporal_duration_total,
+        Duration, tyrus_temporal_duration_from_fields, tyrus_temporal_duration_total,
         tyrus_temporal_instant_from_epoch_milliseconds,
         tyrus_temporal_instant_to_epoch_milliseconds, tyrus_temporal_instant_to_string,
         tyrus_temporal_instant_to_zoned_date_time, tyrus_temporal_plain_date_add_days,
@@ -2371,7 +2444,7 @@ mod tests {
         tyrus_temporal_zoned_date_time_add_duration, tyrus_temporal_zoned_date_time_equals,
         tyrus_temporal_zoned_date_time_format, tyrus_temporal_zoned_date_time_from,
         tyrus_temporal_zoned_date_time_to_instant, tyrus_temporal_zoned_date_time_to_string,
-        tyrus_temporal_zoned_date_time_until, Duration,
+        tyrus_temporal_zoned_date_time_until,
     };
     use tyrus_string::TyrusString;
 
@@ -2865,92 +2938,104 @@ mod tests {
 }
 
 macro_rules! temporal_ffi_from_text {
-    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr, $label:expr) => {
-        #[export_name = $symbol]
+    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr_2021, $label:expr_2021) => {
+        #[unsafe(export_name = $symbol)]
         pub unsafe extern "C" fn $wrapper(input: TyrusString, out: *mut $ty) {
-            write_ffi_value(out, $function(input), $code, $label);
+            unsafe {
+                write_ffi_value(out, $function(input), $code, $label);
+            }
         }
     };
 }
 
 macro_rules! temporal_ffi_to_string {
-    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr, $input:expr) => {
-        #[export_name = $symbol]
+    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr_2021, $input:expr_2021) => {
+        #[unsafe(export_name = $symbol)]
         pub unsafe extern "C" fn $wrapper(value: *const $ty) -> TyrusString {
-            let Some(value) = read_ffi_value(value, $code, $input) else {
-                return TyrusString::null();
-            };
-            $function(value)
+            unsafe {
+                let Some(value) = read_ffi_value(value, $code, $input) else {
+                    return TyrusString::null();
+                };
+                $function(value)
+            }
         }
     };
 }
 
 macro_rules! temporal_ffi_equals {
-    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr, $input:expr) => {
-        #[export_name = $symbol]
+    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr_2021, $input:expr_2021) => {
+        #[unsafe(export_name = $symbol)]
         pub unsafe extern "C" fn $wrapper(left: *const $ty, right: *const $ty) -> bool {
-            let (Some(left), Some(right)) = (
-                read_ffi_value(left, $code, $input),
-                read_ffi_value(right, $code, $input),
-            ) else {
-                return false;
-            };
-            $function(left, right)
+            unsafe {
+                let (Some(left), Some(right)) = (
+                    read_ffi_value(left, $code, $input),
+                    read_ffi_value(right, $code, $input),
+                ) else {
+                    return false;
+                };
+                $function(left, right)
+            }
         }
     };
 }
 
 macro_rules! temporal_ffi_amount_output {
-    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr, $input:expr, $output:expr) => {
-        #[export_name = $symbol]
+    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr_2021, $input:expr_2021, $output:expr_2021) => {
+        #[unsafe(export_name = $symbol)]
         pub unsafe extern "C" fn $wrapper(value: *const $ty, amount: i64, out: *mut $ty) {
-            let Some(value) = read_ffi_value(value, $code, $input) else {
-                return;
-            };
-            write_ffi_value(out, $function(value, amount), $code, $output);
+            unsafe {
+                let Some(value) = read_ffi_value(value, $code, $input) else {
+                    return;
+                };
+                write_ffi_value(out, $function(value, amount), $code, $output);
+            }
         }
     };
 }
 
 macro_rules! temporal_ffi_duration_output {
-    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr, $input:expr, $output:expr) => {
-        #[export_name = $symbol]
+    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr_2021, $input:expr_2021, $output:expr_2021) => {
+        #[unsafe(export_name = $symbol)]
         pub unsafe extern "C" fn $wrapper(
             value: *const $ty,
             duration: *const Duration,
             out: *mut $ty,
         ) {
-            let Some(value) = read_ffi_value(value, $code, $input) else {
-                return;
-            };
-            let Some(duration) = read_ffi_value(
-                duration,
-                c"ERR_TEMPORAL_INVALID_DURATION",
-                c"duration pointer must not be null",
-            ) else {
-                return;
-            };
-            write_ffi_value(out, $function(value, duration), $code, $output);
+            unsafe {
+                let Some(value) = read_ffi_value(value, $code, $input) else {
+                    return;
+                };
+                let Some(duration) = read_ffi_value(
+                    duration,
+                    c"ERR_TEMPORAL_INVALID_DURATION",
+                    c"duration pointer must not be null",
+                ) else {
+                    return;
+                };
+                write_ffi_value(out, $function(value, duration), $code, $output);
+            }
         }
     };
 }
 
 macro_rules! temporal_ffi_binary_duration {
-    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr, $input:expr) => {
-        #[export_name = $symbol]
+    ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr_2021, $input:expr_2021) => {
+        #[unsafe(export_name = $symbol)]
         pub unsafe extern "C" fn $wrapper(start: *const $ty, end: *const $ty, out: *mut Duration) {
-            let (Some(start), Some(end)) = (
-                read_ffi_value(start, $code, $input),
-                read_ffi_value(end, $code, $input),
-            ) else {
-                return;
-            };
-            write_ffi_value(
-                out,
-                $function(start, end),
-                c"ERR_TEMPORAL_INVALID_DURATION",
-                c"duration output pointer must not be null",
-            );
+            unsafe {
+                let (Some(start), Some(end)) = (
+                    read_ffi_value(start, $code, $input),
+                    read_ffi_value(end, $code, $input),
+                ) else {
+                    return;
+                };
+                write_ffi_value(
+                    out,
+                    $function(start, end),
+                    c"ERR_TEMPORAL_INVALID_DURATION",
+                    c"duration output pointer must not be null",
+                );
+            }
         }
     };
 }
@@ -3118,165 +3203,181 @@ temporal_ffi_binary_duration!(
     c"time pointer must not be null"
 );
 
-#[export_name = "tyrus_temporal_plain_date_day_of_week"]
+#[unsafe(export_name = "tyrus_temporal_plain_date_day_of_week")]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_day_of_week_ffi(value: *const PlainDate) -> u32 {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_DATE",
-        c"date pointer must not be null",
-    ) else {
-        return 0;
-    };
-    tyrus_temporal_plain_date_day_of_week(value)
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_DATE",
+            c"date pointer must not be null",
+        ) else {
+            return 0;
+        };
+        tyrus_temporal_plain_date_day_of_week(value)
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_date_day_of_year"]
+#[unsafe(export_name = "tyrus_temporal_plain_date_day_of_year")]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_day_of_year_ffi(value: *const PlainDate) -> u32 {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_DATE",
-        c"date pointer must not be null",
-    ) else {
-        return 0;
-    };
-    tyrus_temporal_plain_date_day_of_year(value)
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_DATE",
+            c"date pointer must not be null",
+        ) else {
+            return 0;
+        };
+        tyrus_temporal_plain_date_day_of_year(value)
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_date_days_until"]
+#[unsafe(export_name = "tyrus_temporal_plain_date_days_until")]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_days_until_ffi(
     start: *const PlainDate,
     end: *const PlainDate,
 ) -> i64 {
-    let (Some(start), Some(end)) = (
-        read_ffi_value(
-            start,
-            c"ERR_TEMPORAL_INVALID_DATE",
-            c"date pointer must not be null",
-        ),
-        read_ffi_value(
-            end,
-            c"ERR_TEMPORAL_INVALID_DATE",
-            c"date pointer must not be null",
-        ),
-    ) else {
-        return 0;
-    };
-    tyrus_temporal_plain_date_days_until(start, end)
+    unsafe {
+        let (Some(start), Some(end)) = (
+            read_ffi_value(
+                start,
+                c"ERR_TEMPORAL_INVALID_DATE",
+                c"date pointer must not be null",
+            ),
+            read_ffi_value(
+                end,
+                c"ERR_TEMPORAL_INVALID_DATE",
+                c"date pointer must not be null",
+            ),
+        ) else {
+            return 0;
+        };
+        tyrus_temporal_plain_date_days_until(start, end)
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_time_seconds_until"]
+#[unsafe(export_name = "tyrus_temporal_plain_time_seconds_until")]
 pub unsafe extern "C" fn tyrus_temporal_plain_time_seconds_until_ffi(
     start: *const PlainTime,
     end: *const PlainTime,
 ) -> i64 {
-    let (Some(start), Some(end)) = (
-        read_ffi_value(
-            start,
-            c"ERR_TEMPORAL_INVALID_TIME",
-            c"time pointer must not be null",
-        ),
-        read_ffi_value(
-            end,
-            c"ERR_TEMPORAL_INVALID_TIME",
-            c"time pointer must not be null",
-        ),
-    ) else {
-        return 0;
-    };
-    tyrus_temporal_plain_time_seconds_until(start, end)
+    unsafe {
+        let (Some(start), Some(end)) = (
+            read_ffi_value(
+                start,
+                c"ERR_TEMPORAL_INVALID_TIME",
+                c"time pointer must not be null",
+            ),
+            read_ffi_value(
+                end,
+                c"ERR_TEMPORAL_INVALID_TIME",
+                c"time pointer must not be null",
+            ),
+        ) else {
+            return 0;
+        };
+        tyrus_temporal_plain_time_seconds_until(start, end)
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_time_nanoseconds_until"]
+#[unsafe(export_name = "tyrus_temporal_plain_time_nanoseconds_until")]
 pub unsafe extern "C" fn tyrus_temporal_plain_time_nanoseconds_until_ffi(
     start: *const PlainTime,
     end: *const PlainTime,
 ) -> i64 {
-    let (Some(start), Some(end)) = (
-        read_ffi_value(
-            start,
-            c"ERR_TEMPORAL_INVALID_TIME",
-            c"time pointer must not be null",
-        ),
-        read_ffi_value(
-            end,
-            c"ERR_TEMPORAL_INVALID_TIME",
-            c"time pointer must not be null",
-        ),
-    ) else {
-        return 0;
-    };
-    tyrus_temporal_plain_time_nanoseconds_until(start, end)
+    unsafe {
+        let (Some(start), Some(end)) = (
+            read_ffi_value(
+                start,
+                c"ERR_TEMPORAL_INVALID_TIME",
+                c"time pointer must not be null",
+            ),
+            read_ffi_value(
+                end,
+                c"ERR_TEMPORAL_INVALID_TIME",
+                c"time pointer must not be null",
+            ),
+        ) else {
+            return 0;
+        };
+        tyrus_temporal_plain_time_nanoseconds_until(start, end)
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_date_from_fields"]
+#[unsafe(export_name = "tyrus_temporal_plain_date_from_fields")]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_from_fields_ffi(
     value: *const PlainDate,
     out: *mut PlainDate,
 ) {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_DATE",
-        c"date pointer must not be null",
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_plain_date_from_fields(value),
-        c"ERR_TEMPORAL_INVALID_DATE",
-        c"date output pointer must not be null",
-    );
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_DATE",
+            c"date pointer must not be null",
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_plain_date_from_fields(value),
+            c"ERR_TEMPORAL_INVALID_DATE",
+            c"date output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_time_from_fields"]
+#[unsafe(export_name = "tyrus_temporal_plain_time_from_fields")]
 pub unsafe extern "C" fn tyrus_temporal_plain_time_from_fields_ffi(
     value: *const PlainTime,
     out: *mut PlainTime,
 ) {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_TIME",
-        c"time pointer must not be null",
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_plain_time_from_fields(value),
-        c"ERR_TEMPORAL_INVALID_TIME",
-        c"time output pointer must not be null",
-    );
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_TIME",
+            c"time pointer must not be null",
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_plain_time_from_fields(value),
+            c"ERR_TEMPORAL_INVALID_TIME",
+            c"time output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_date_with"]
+#[unsafe(export_name = "tyrus_temporal_plain_date_with")]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_with_ffi(
     value: *const PlainDate,
     replacement: *const PlainDate,
     out: *mut PlainDate,
 ) {
-    let (Some(value), Some(replacement)) = (
-        read_ffi_value(
-            value,
+    unsafe {
+        let (Some(value), Some(replacement)) = (
+            read_ffi_value(
+                value,
+                c"ERR_TEMPORAL_INVALID_DATE",
+                c"date pointer must not be null",
+            ),
+            read_ffi_value(
+                replacement,
+                c"ERR_TEMPORAL_INVALID_DATE",
+                c"date pointer must not be null",
+            ),
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_plain_date_with(value, replacement),
             c"ERR_TEMPORAL_INVALID_DATE",
-            c"date pointer must not be null",
-        ),
-        read_ffi_value(
-            replacement,
-            c"ERR_TEMPORAL_INVALID_DATE",
-            c"date pointer must not be null",
-        ),
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_plain_date_with(value, replacement),
-        c"ERR_TEMPORAL_INVALID_DATE",
-        c"date output pointer must not be null",
-    );
+            c"date output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_date_until_with_options"]
+#[unsafe(export_name = "tyrus_temporal_plain_date_until_with_options")]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_until_with_options_ffi(
     start: *const PlainDate,
     end: *const PlainDate,
@@ -3286,31 +3387,33 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_until_with_options_ffi(
     mode: TyrusString,
     out: *mut Duration,
 ) {
-    let (Some(start), Some(end)) = (
-        read_ffi_value(
-            start,
-            c"ERR_TEMPORAL_INVALID_DATE",
-            c"date pointer must not be null",
-        ),
-        read_ffi_value(
-            end,
-            c"ERR_TEMPORAL_INVALID_DATE",
-            c"date pointer must not be null",
-        ),
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_plain_date_until_with_options(
-            start, end, largest, smallest, increment, mode,
-        ),
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration output pointer must not be null",
-    );
+    unsafe {
+        let (Some(start), Some(end)) = (
+            read_ffi_value(
+                start,
+                c"ERR_TEMPORAL_INVALID_DATE",
+                c"date pointer must not be null",
+            ),
+            read_ffi_value(
+                end,
+                c"ERR_TEMPORAL_INVALID_DATE",
+                c"date pointer must not be null",
+            ),
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_plain_date_until_with_options(
+                start, end, largest, smallest, increment, mode,
+            ),
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_date_since_with_options"]
+#[unsafe(export_name = "tyrus_temporal_plain_date_since_with_options")]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_since_with_options_ffi(
     start: *const PlainDate,
     end: *const PlainDate,
@@ -3320,31 +3423,33 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_since_with_options_ffi(
     mode: TyrusString,
     out: *mut Duration,
 ) {
-    let (Some(start), Some(end)) = (
-        read_ffi_value(
-            start,
-            c"ERR_TEMPORAL_INVALID_DATE",
-            c"date pointer must not be null",
-        ),
-        read_ffi_value(
-            end,
-            c"ERR_TEMPORAL_INVALID_DATE",
-            c"date pointer must not be null",
-        ),
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_plain_date_since_with_options(
-            start, end, largest, smallest, increment, mode,
-        ),
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration output pointer must not be null",
-    );
+    unsafe {
+        let (Some(start), Some(end)) = (
+            read_ffi_value(
+                start,
+                c"ERR_TEMPORAL_INVALID_DATE",
+                c"date pointer must not be null",
+            ),
+            read_ffi_value(
+                end,
+                c"ERR_TEMPORAL_INVALID_DATE",
+                c"date pointer must not be null",
+            ),
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_plain_date_since_with_options(
+                start, end, largest, smallest, increment, mode,
+            ),
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_time_until_with_options"]
+#[unsafe(export_name = "tyrus_temporal_plain_time_until_with_options")]
 pub unsafe extern "C" fn tyrus_temporal_plain_time_until_with_options_ffi(
     start: *const PlainTime,
     end: *const PlainTime,
@@ -3354,31 +3459,33 @@ pub unsafe extern "C" fn tyrus_temporal_plain_time_until_with_options_ffi(
     mode: TyrusString,
     out: *mut Duration,
 ) {
-    let (Some(start), Some(end)) = (
-        read_ffi_value(
-            start,
-            c"ERR_TEMPORAL_INVALID_TIME",
-            c"time pointer must not be null",
-        ),
-        read_ffi_value(
-            end,
-            c"ERR_TEMPORAL_INVALID_TIME",
-            c"time pointer must not be null",
-        ),
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_plain_time_until_with_options(
-            start, end, largest, smallest, increment, mode,
-        ),
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration output pointer must not be null",
-    );
+    unsafe {
+        let (Some(start), Some(end)) = (
+            read_ffi_value(
+                start,
+                c"ERR_TEMPORAL_INVALID_TIME",
+                c"time pointer must not be null",
+            ),
+            read_ffi_value(
+                end,
+                c"ERR_TEMPORAL_INVALID_TIME",
+                c"time pointer must not be null",
+            ),
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_plain_time_until_with_options(
+                start, end, largest, smallest, increment, mode,
+            ),
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_time_since_with_options"]
+#[unsafe(export_name = "tyrus_temporal_plain_time_since_with_options")]
 pub unsafe extern "C" fn tyrus_temporal_plain_time_since_with_options_ffi(
     start: *const PlainTime,
     end: *const PlainTime,
@@ -3388,52 +3495,56 @@ pub unsafe extern "C" fn tyrus_temporal_plain_time_since_with_options_ffi(
     mode: TyrusString,
     out: *mut Duration,
 ) {
-    let (Some(start), Some(end)) = (
-        read_ffi_value(
-            start,
-            c"ERR_TEMPORAL_INVALID_TIME",
-            c"time pointer must not be null",
-        ),
-        read_ffi_value(
-            end,
-            c"ERR_TEMPORAL_INVALID_TIME",
-            c"time pointer must not be null",
-        ),
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_plain_time_since_with_options(
-            start, end, largest, smallest, increment, mode,
-        ),
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration output pointer must not be null",
-    );
+    unsafe {
+        let (Some(start), Some(end)) = (
+            read_ffi_value(
+                start,
+                c"ERR_TEMPORAL_INVALID_TIME",
+                c"time pointer must not be null",
+            ),
+            read_ffi_value(
+                end,
+                c"ERR_TEMPORAL_INVALID_TIME",
+                c"time pointer must not be null",
+            ),
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_plain_time_since_with_options(
+                start, end, largest, smallest, increment, mode,
+            ),
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_plain_month_day_to_plain_date"]
+#[unsafe(export_name = "tyrus_temporal_plain_month_day_to_plain_date")]
 pub unsafe extern "C" fn tyrus_temporal_plain_month_day_to_plain_date_ffi(
     value: *const PlainMonthDay,
     year: i32,
     out: *mut PlainDate,
 ) {
-    let Some(value) = read_ffi_value(
-        value,
-        c"ERR_TEMPORAL_INVALID_MONTH_DAY",
-        c"month-day pointer must not be null",
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_plain_month_day_to_plain_date(value, year),
-        c"ERR_TEMPORAL_INVALID_DATE",
-        c"date output pointer must not be null",
-    );
+    unsafe {
+        let Some(value) = read_ffi_value(
+            value,
+            c"ERR_TEMPORAL_INVALID_MONTH_DAY",
+            c"month-day pointer must not be null",
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_plain_month_day_to_plain_date(value, year),
+            c"ERR_TEMPORAL_INVALID_DATE",
+            c"date output pointer must not be null",
+        );
+    }
 }
 
-#[export_name = "tyrus_temporal_duration_round"]
+#[unsafe(export_name = "tyrus_temporal_duration_round")]
 pub unsafe extern "C" fn tyrus_temporal_duration_round_ffi(
     duration: *const Duration,
     unit: TyrusString,
@@ -3442,24 +3553,26 @@ pub unsafe extern "C" fn tyrus_temporal_duration_round_ffi(
     relative_to: *const PlainDate,
     out: *mut Duration,
 ) {
-    let Some(duration) = read_ffi_value(
-        duration,
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration pointer must not be null",
-    ) else {
-        return;
-    };
-    let Some(relative_to) = read_ffi_value(
-        relative_to,
-        c"ERR_TEMPORAL_INVALID_DATE",
-        c"date pointer must not be null",
-    ) else {
-        return;
-    };
-    write_ffi_value(
-        out,
-        tyrus_temporal_duration_round(duration, unit, increment, mode, relative_to),
-        c"ERR_TEMPORAL_INVALID_DURATION",
-        c"duration output pointer must not be null",
-    );
+    unsafe {
+        let Some(duration) = read_ffi_value(
+            duration,
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration pointer must not be null",
+        ) else {
+            return;
+        };
+        let Some(relative_to) = read_ffi_value(
+            relative_to,
+            c"ERR_TEMPORAL_INVALID_DATE",
+            c"date pointer must not be null",
+        ) else {
+            return;
+        };
+        write_ffi_value(
+            out,
+            tyrus_temporal_duration_round(duration, unit, increment, mode, relative_to),
+            c"ERR_TEMPORAL_INVALID_DURATION",
+            c"duration output pointer must not be null",
+        );
+    }
 }

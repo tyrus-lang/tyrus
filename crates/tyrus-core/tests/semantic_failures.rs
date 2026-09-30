@@ -2229,8 +2229,8 @@ type TestModuleError = (&'static str, String, usize, String, Vec<String>);
 
 fn test_module_errors(source: &str) -> Vec<TestModuleError> {
     use tyrus_core::test::{
-        describe_type, expect_type, test_type, DESCRIBE_TARGET, EXPECT_TARGET, IT_TARGET,
-        TEST_TARGET,
+        DESCRIBE_TARGET, EXPECT_TARGET, IT_TARGET, TEST_TARGET, describe_type, expect_type,
+        test_type,
     };
     let program = Parser::from_source(source)
         .unwrap()
@@ -2468,7 +2468,9 @@ it("typo", () => { expect(1).toBeGreat(2); });
     );
     assert_eq!(
         help,
-        &["narrow the value instead, with `match` or an optional check, and assert what the narrowed value holds"]
+        &[
+            "narrow the value instead, with `match` or an optional check, and assert what the narrowed value holds"
+        ]
     );
 
     let (_, _, _, _, help) = test_module_error(
@@ -2532,7 +2534,9 @@ it("but rejects is fine", () => { expect(nothing()).not.rejects.toThrow(); });
     );
     assert_eq!(
         help,
-        &["assert that it did not fail with `.rejects` and `.not`, as in `expect(run()).not.rejects.toThrow()`"]
+        &[
+            "assert that it did not fail with `.rejects` and `.not`, as in `expect(run()).not.rejects.toThrow()`"
+        ]
     );
 }
 
@@ -2600,8 +2604,7 @@ fn rejects_array_equals_on_non_scalar_elements() {
 
 #[test]
 fn rejects_equality_on_arrays_and_objects() {
-    let source =
-        "const main = (): void => { const a: i32[] = [1]; const b: i32[] = [1]; console.log(a === b); };";
+    let source = "const main = (): void => { const a: i32[] = [1]; const b: i32[] = [1]; console.log(a === b); };";
     let program = Parser::from_source(source)
         .unwrap()
         .parse_program()
@@ -2677,7 +2680,10 @@ fn rejects_composite_values_stored_in_unknown() {
         "const collect = (...values: unknown[]): void => {};\nconst main = (): void => { collect(1, [2]); };",
     ] {
         let codes = error_codes(source);
-        assert!(codes.contains(&"E0794"), "expected E0794 for {source:?}, got {codes:?}");
+        assert!(
+            codes.contains(&"E0794"),
+            "expected E0794 for {source:?}, got {codes:?}"
+        );
     }
 }
 

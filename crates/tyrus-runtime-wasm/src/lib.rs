@@ -16,7 +16,7 @@
     reason = "exported functions form an internal compiler/runtime C ABI"
 )]
 
-use std::ffi::{c_void, CString};
+use std::ffi::{CString, c_void};
 use std::ptr;
 
 // wasm32 only: dlmalloc backs this allocator and is meant for the WASM/no-std

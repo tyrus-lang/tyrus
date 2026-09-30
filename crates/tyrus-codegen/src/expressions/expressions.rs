@@ -4026,11 +4026,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         };
         self.builder.build_store(ptr, result).unwrap();
-        if is_post {
-            Ok(val)
-        } else {
-            Ok(result)
-        }
+        if is_post { Ok(val) } else { Ok(result) }
     }
 
     fn ternary_arm_is_branchless(&self, expr: &Expr) -> bool {

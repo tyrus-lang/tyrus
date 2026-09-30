@@ -1182,19 +1182,19 @@ mod utility_type_fmt_tests {
 
     #[test]
     fn preserves_compact_match_arms() {
-        let out = fmt("function classify(score: i32): string { match (score) { 1 => \"one\"; _ => \"other\"; } }");
+        let out = fmt(
+            "function classify(score: i32): string { match (score) { 1 => \"one\"; _ => \"other\"; } }",
+        );
         assert!(out.contains("1 => \"one\";"), "{out}");
         assert!(out.contains("_ => \"other\";"), "{out}");
     }
 
     #[test]
     fn formats_behavior_interfaces_and_shorthand_bindings() {
-        let out = fmt(
-            "interface User { age: u32; }\n\
+        let out = fmt("interface User { age: u32; }\n\
              interface UserMethods at User { isAdult(user: User): boolean { return user.age >= 18; } }\n\
              const ageText = (user: User): string => user.age.toString();\n\
-             interface UserText at User { ageText; }\n",
-        );
+             interface UserText at User { ageText; }\n");
         assert!(out.contains("interface UserMethods at User"));
         assert!(out.contains("isAdult(user: User): boolean"));
         assert!(out.contains("interface UserText at User"));

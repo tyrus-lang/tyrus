@@ -1,4 +1,4 @@
-use std::ffi::{c_char, CStr};
+use std::ffi::{CStr, c_char};
 use tyrus_string::TyrusString;
 
 /// Report `message` on standard error (falling back to `fallback` when the
@@ -31,21 +31,23 @@ pub(crate) unsafe fn abort_with(message: TyrusString, fallback: &str) -> ! {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_panic(message: *const c_char) -> ! {
-    let lent = if message.is_null() {
-        TyrusString::null()
-    } else {
-        unsafe { CStr::from_ptr(message) }
-            .to_str()
-            .ok()
-            .and_then(|text| unsafe { TyrusString::lend(text) })
-            .unwrap_or_else(TyrusString::null)
-    };
-    abort_with(lent, "tyrus runtime error")
+    unsafe {
+        let lent = if message.is_null() {
+            TyrusString::null()
+        } else {
+            unsafe { CStr::from_ptr(message) }
+                .to_str()
+                .ok()
+                .and_then(|text| unsafe { TyrusString::lend(text) })
+                .unwrap_or_else(TyrusString::null)
+        };
+        abort_with(lent, "tyrus runtime error")
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_panic_user(message: TyrusString) -> ! {
-    abort_with(message, "explicit panic")
+    unsafe { abort_with(message, "explicit panic") }
 }

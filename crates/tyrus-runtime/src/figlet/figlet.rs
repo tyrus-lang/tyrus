@@ -6,12 +6,14 @@
 use figlet_rs::FIGlet;
 use tyrus_string::TyrusString;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_figlet(text: TyrusString, font: TyrusString) -> TyrusString {
-    let text = text_of(&text);
-    let font = text_of(&font);
-    let banner = render(&text, &font).unwrap_or(text);
-    crate::strings::alloc_string(&banner)
+    unsafe {
+        let text = text_of(&text);
+        let font = text_of(&font);
+        let banner = render(&text, &font).unwrap_or(text);
+        crate::strings::alloc_string(&banner)
+    }
 }
 
 fn render(text: &str, font: &str) -> Option<String> {

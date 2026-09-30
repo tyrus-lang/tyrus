@@ -153,8 +153,8 @@ impl<'ctx> Codegen<'ctx> {
                                     }
                                 };
                                 return Err(format!(
-                                            "error: missing required argument for `{callee}` param `{pattern_display}`"
-                                        ));
+                                    "error: missing required argument for `{callee}` param `{pattern_display}`"
+                                ));
                             }
                         } else {
                             self.emit_expr_as(

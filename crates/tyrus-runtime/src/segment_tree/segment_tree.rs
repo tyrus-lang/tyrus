@@ -50,7 +50,7 @@ fn query_rec(tree: &[i32], node: usize, l: usize, r: usize, from: usize, to: usi
         + query_rec(tree, 2 * node + 2, mid, r, from, to)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_new(
     data: *const i32,
     length: usize,
@@ -67,45 +67,51 @@ pub unsafe extern "C" fn tyrus_segment_tree_new(
     Box::into_raw(st)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_update(
     st: *mut TyrusSegmentTree,
     index: usize,
     value: i32,
 ) {
-    let st = &mut *st;
-    if index >= st.size {
-        out_of_bounds_index();
+    unsafe {
+        let st = &mut *st;
+        if index >= st.size {
+            out_of_bounds_index();
+        }
+        update_rec(&mut st.tree, 0, 0, st.size, index, value);
     }
-    update_rec(&mut st.tree, 0, 0, st.size, index, value);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_query(
     st: *const TyrusSegmentTree,
     from: usize,
     to: usize,
 ) -> i32 {
-    let st = &*st;
-    if from > to || to > st.size {
-        out_of_bounds_range();
+    unsafe {
+        let st = &*st;
+        if from > to || to > st.size {
+            out_of_bounds_range();
+        }
+        query_rec(&st.tree, 0, 0, st.size, from, to)
     }
-    query_rec(&st.tree, 0, 0, st.size, from, to)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_len(st: *const TyrusSegmentTree) -> usize {
-    (*st).size
+    unsafe { (*st).size }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_is_empty(st: *const TyrusSegmentTree) -> bool {
-    (*st).size == 0
+    unsafe { (*st).size == 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_free(st: *mut TyrusSegmentTree) {
-    if !st.is_null() {
-        drop(Box::from_raw(st));
+    unsafe {
+        if !st.is_null() {
+            drop(Box::from_raw(st));
+        }
     }
 }

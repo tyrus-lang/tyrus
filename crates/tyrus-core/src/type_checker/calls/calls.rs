@@ -40,8 +40,12 @@ impl TypeChecker {
         );
         if let Some(last) = self.diagnostics.last_mut() {
             last.help = vec![
-                format!("`unknown` holds only `string`, `boolean`, `char`, numeric and `decimal` values, and `{found}` is none of them"),
-                format!("pass a scalar value as {label}, or give that parameter a type that describes the value"),
+                format!(
+                    "`unknown` holds only `string`, `boolean`, `char`, numeric and `decimal` values, and `{found}` is none of them"
+                ),
+                format!(
+                    "pass a scalar value as {label}, or give that parameter a type that describes the value"
+                ),
             ];
         }
     }
@@ -133,7 +137,7 @@ impl TypeChecker {
                             "the task passed to `spawn` must be an `async` function".to_string(),
                             task.span,
                             vec![
-                                "mark the function `async`, e.g. `async () => { ... }`".to_string()
+                                "mark the function `async`, e.g. `async () => { ... }`".to_string(),
                             ],
                         );
                         return ValueType::Error;
@@ -2457,7 +2461,7 @@ impl TypeChecker {
         args: &[Expr],
     ) -> ValueType {
         use crate::test::{
-            registrar_display, test_modifier, TestModifier, UNIMPLEMENTED_MODIFIERS,
+            TestModifier, UNIMPLEMENTED_MODIFIERS, registrar_display, test_modifier,
         };
         let owner = registrar_display(target);
         let available = if owner == "describe" {
@@ -2497,7 +2501,9 @@ impl TypeChecker {
             let shape = if modifier == TestModifier::Todo {
                 format!("pass only the test name, as in `{owner}.{method}(\"name\")`")
             } else {
-                format!("pass a name and a callback, as in `{owner}.{method}(\"name\", () => {{ ... }})`")
+                format!(
+                    "pass a name and a callback, as in `{owner}.{method}(\"name\", () => {{ ... }})`"
+                )
             };
             self.error_at_member_with_help(
                 "E0061",

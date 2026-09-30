@@ -75,7 +75,7 @@ fn query_rec(
     query_rec(st, 2 * node + 1, l, mid, from, to) + query_rec(st, 2 * node + 2, mid, r, from, to)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_lazy_new(
     data: *const i32,
     length: usize,
@@ -96,48 +96,54 @@ pub unsafe extern "C" fn tyrus_segment_tree_lazy_new(
     Box::into_raw(st)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_lazy_update_range(
     st: *mut TyrusSegmentTreeLazy,
     from: usize,
     to: usize,
     delta: i32,
 ) {
-    let st = &mut *st;
-    if from > to || to > st.size {
-        out_of_bounds_range();
+    unsafe {
+        let st = &mut *st;
+        if from > to || to > st.size {
+            out_of_bounds_range();
+        }
+        let size = st.size;
+        update_range_rec(st, 0, 0, size, from, to, delta);
     }
-    let size = st.size;
-    update_range_rec(st, 0, 0, size, from, to, delta);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_lazy_query(
     st: *mut TyrusSegmentTreeLazy,
     from: usize,
     to: usize,
 ) -> i32 {
-    let st = &mut *st;
-    if from > to || to > st.size {
-        out_of_bounds_range();
+    unsafe {
+        let st = &mut *st;
+        if from > to || to > st.size {
+            out_of_bounds_range();
+        }
+        let size = st.size;
+        query_rec(st, 0, 0, size, from, to)
     }
-    let size = st.size;
-    query_rec(st, 0, 0, size, from, to)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_lazy_len(st: *const TyrusSegmentTreeLazy) -> usize {
-    (*st).size
+    unsafe { (*st).size }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_lazy_is_empty(st: *const TyrusSegmentTreeLazy) -> bool {
-    (*st).size == 0
+    unsafe { (*st).size == 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_segment_tree_lazy_free(st: *mut TyrusSegmentTreeLazy) {
-    if !st.is_null() {
-        drop(Box::from_raw(st));
+    unsafe {
+        if !st.is_null() {
+            drop(Box::from_raw(st));
+        }
     }
 }

@@ -1,11 +1,11 @@
-use crate::analysis::{render_diagnostic, AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity};
+use crate::analysis::{AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity, render_diagnostic};
 use crate::ast::*;
 use crate::collections::{HashMap, HashSet};
 use crate::env::EnvSchema;
 use crate::parser::ParseError;
 #[cfg(test)]
 use crate::parser::Parser;
-use crate::project::{resolve_import_path_in_project, ImportMap};
+use crate::project::{ImportMap, resolve_import_path_in_project};
 use crate::span::Span;
 use std::fs;
 use std::path::{Path, PathBuf};

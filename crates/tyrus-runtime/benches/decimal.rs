@@ -1,6 +1,6 @@
-use criterion::{criterion_group, criterion_main, Criterion};
+use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
-use tyrus_runtime::{tyrus_decimal_add, tyrus_decimal_div, tyrus_decimal_mul, TyrusDecimal};
+use tyrus_runtime::{TyrusDecimal, tyrus_decimal_add, tyrus_decimal_div, tyrus_decimal_mul};
 
 fn decimal_arithmetic(c: &mut Criterion) {
     let left = TyrusDecimal {

@@ -410,7 +410,7 @@ pub(crate) fn escape_debug(text: &str) -> String {
 }
 
 pub(crate) fn url_encode(text: &str) -> String {
-    use percent_encoding::{percent_encode, AsciiSet, NON_ALPHANUMERIC};
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 
     const ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
         .remove(b'-')

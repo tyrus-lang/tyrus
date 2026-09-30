@@ -1712,8 +1712,7 @@ impl<'ctx> Codegen<'ctx> {
         let Some((slot, ty)) = self.vars[scope_index].get(name).cloned() else {
             return;
         };
-        if matches!(transparent_codegen_type(&ty), Type::Named(ref value) if value == "DigestStream")
-        {
+        if matches!(transparent_codegen_type(&ty), Type::Named(value) if value == "DigestStream") {
             let null = self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())

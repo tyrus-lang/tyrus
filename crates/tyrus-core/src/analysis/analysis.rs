@@ -1,12 +1,12 @@
 use crate::ast::ExprKind;
 use crate::ast::{
-    contains_outer_topic, resolve_enum, BehaviorInterfaceInfo, Expr, Field, Item, Param,
-    ParamPattern, Program, Stmt, TemplatePart, Type,
+    BehaviorInterfaceInfo, Expr, Field, Item, Param, ParamPattern, Program, Stmt, TemplatePart,
+    Type, contains_outer_topic, resolve_enum,
 };
 use crate::ast::{DeferKind, StmtKind};
 use crate::borrow_checker::BorrowChecker;
 use crate::collections::{HashMap, HashSet};
-use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComment};
+use crate::doc_comments::{DocComment, doc_comment_before_decl, extract_doc_comments};
 use crate::lexer::Token;
 use crate::parser::Parser;
 use crate::span::Span;

@@ -2341,7 +2341,10 @@ pub(super) fn push_unhandled_throw_code_actions(
         .chars()
         .take_while(|character| character.is_whitespace() && *character != '\n')
         .collect::<String>();
-    let wrapped = format!("{indent}try {{\n{indent}    {}{indent}}} catch (error: {effect}) {{\n{indent}    // Handle {effect}.\n{indent}}}\n", line.trim_start());
+    let wrapped = format!(
+        "{indent}try {{\n{indent}    {}{indent}}} catch (error: {effect}) {{\n{indent}    // Handle {effect}.\n{indent}}}\n",
+        line.trim_start()
+    );
     actions.push(CodeActionOrCommand::CodeAction(CodeAction {
         title: format!("Wrap in try/catch for `{effect}`"),
         kind: Some(CodeActionKind::QUICKFIX),

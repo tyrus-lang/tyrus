@@ -2,14 +2,16 @@ use crate::abi::TyrusArray;
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
-use std::ffi::{c_char, CStr};
+use std::ffi::{CStr, c_char};
 use std::net::{IpAddr, ToSocketAddrs};
 use tyrus_string::TyrusString;
 
 unsafe fn timeout_duration(timeout_ms: *const u64) -> Option<std::time::Duration> {
-    timeout_ms
-        .as_ref()
-        .map(|value| std::time::Duration::from_millis(*value))
+    unsafe {
+        timeout_ms
+            .as_ref()
+            .map(|value| std::time::Duration::from_millis(*value))
+    }
 }
 
 fn rejection_text(code: &'static str) -> (&'static str, &'static str) {
@@ -133,76 +135,80 @@ fn reverse_ip(_address: &str) -> Result<String, &'static str> {
 }
 
 unsafe fn fulfill_string_array(promise: *mut TyrusPromise, values: Vec<String>) {
-    let mut strings = Vec::<TyrusString>::with_capacity(values.len());
-    for value in values {
-        let string = alloc_string(&value);
-        if string.is_null() {
-            for previous in strings {
-                previous.release();
+    unsafe {
+        let mut strings = Vec::<TyrusString>::with_capacity(values.len());
+        for value in values {
+            let string = alloc_string(&value);
+            if string.is_null() {
+                for previous in strings {
+                    previous.release();
+                }
+                promise_rejection(promise, "ERR_NET_ALLOCATION_FAILED");
+                return;
             }
-            promise_rejection(promise, "ERR_NET_ALLOCATION_FAILED");
-            return;
+            strings.push(string);
         }
-        strings.push(string);
+        let array = Box::new(TyrusArray {
+            data: strings.as_mut_ptr().cast(),
+            length: strings.len(),
+            capacity: strings.capacity(),
+        });
+        std::mem::forget(strings);
+        crate::tyrus_promise_fulfill_owned(
+            promise,
+            Box::into_raw(array).cast(),
+            Some(crate::async_payload::tyrus_drop_async_string_array),
+        );
     }
-    let array = Box::new(TyrusArray {
-        data: strings.as_mut_ptr().cast(),
-        length: strings.len(),
-        capacity: strings.capacity(),
-    });
-    std::mem::forget(strings);
-    crate::tyrus_promise_fulfill_owned(
-        promise,
-        Box::into_raw(array).cast(),
-        Some(crate::async_payload::tyrus_drop_async_string_array),
-    );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_resolve(
     host: TyrusString,
     timeout_ms: *const u64,
 ) -> *mut TyrusPromise {
-    let promise = crate::tyrus_promise_pending();
-    let Ok(host) = (if host.is_null() {
-        Err(())
-    } else {
-        Ok(host.as_str().to_owned())
-    }) else {
+    unsafe {
+        let promise = crate::tyrus_promise_pending();
+        let Ok(host) = (if host.is_null() {
+            Err(())
+        } else {
+            Ok(host.as_str().to_owned())
+        }) else {
+            crate::tyrus_promise_retain(promise);
+            let address = promise as usize;
+            executor().spawn(async move {
+                let promise = address as *mut TyrusPromise;
+                promise_rejection(promise, "ERR_NET_INVALID_HOST");
+                crate::tyrus_promise_free(promise);
+            });
+            return promise;
+        };
+        let timeout = timeout_duration(timeout_ms);
         crate::tyrus_promise_retain(promise);
         let address = promise as usize;
         executor().spawn(async move {
+            let lookup = tokio::task::spawn_blocking(move || resolve_host(&host));
+            let result = if let Some(timeout) = timeout {
+                match tokio::time::timeout(timeout, lookup).await {
+                    Ok(result) => result,
+                    Err(_) => {
+                        reject_and_free(address, "ERR_NET_TIMEOUT").await;
+                        return;
+                    }
+                }
+            } else {
+                lookup.await
+            };
             let promise = address as *mut TyrusPromise;
-            promise_rejection(promise, "ERR_NET_INVALID_HOST");
+            match result {
+                Ok(Ok(values)) => fulfill_string_array(promise, values),
+                Ok(Err(code)) => promise_rejection(promise, code),
+                Err(_) => promise_rejection(promise, "ERR_NET_RESOLVE"),
+            }
             crate::tyrus_promise_free(promise);
         });
-        return promise;
-    };
-    let timeout = timeout_duration(timeout_ms);
-    crate::tyrus_promise_retain(promise);
-    let address = promise as usize;
-    executor().spawn(async move {
-        let lookup = tokio::task::spawn_blocking(move || resolve_host(&host));
-        let result = if let Some(timeout) = timeout {
-            match tokio::time::timeout(timeout, lookup).await {
-                Ok(result) => result,
-                Err(_) => {
-                    reject_and_free(address, "ERR_NET_TIMEOUT").await;
-                    return;
-                }
-            }
-        } else {
-            lookup.await
-        };
-        let promise = address as *mut TyrusPromise;
-        match result {
-            Ok(Ok(values)) => fulfill_string_array(promise, values),
-            Ok(Err(code)) => promise_rejection(promise, code),
-            Err(_) => promise_rejection(promise, "ERR_NET_RESOLVE"),
-        }
-        crate::tyrus_promise_free(promise);
-    });
-    promise
+        promise
+    }
 }
 
 async fn reject_and_free(address: usize, code: &'static str) {
@@ -211,59 +217,61 @@ async fn reject_and_free(address: usize, code: &'static str) {
     unsafe { crate::tyrus_promise_free(promise) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_reverse_lookup(
     address: TyrusString,
     timeout_ms: *const u64,
 ) -> *mut TyrusPromise {
-    let promise = crate::tyrus_promise_pending();
-    let Ok(address) = (if address.is_null() {
-        Err(())
-    } else {
-        Ok(address.as_str().to_owned())
-    }) else {
+    unsafe {
+        let promise = crate::tyrus_promise_pending();
+        let Ok(address) = (if address.is_null() {
+            Err(())
+        } else {
+            Ok(address.as_str().to_owned())
+        }) else {
+            crate::tyrus_promise_retain(promise);
+            let address = promise as usize;
+            executor().spawn(async move {
+                let promise = address as *mut TyrusPromise;
+                promise_rejection(promise, "ERR_NET_INVALID_ADDRESS");
+                crate::tyrus_promise_free(promise);
+            });
+            return promise;
+        };
+        let timeout = timeout_duration(timeout_ms);
         crate::tyrus_promise_retain(promise);
-        let address = promise as usize;
+        let promise_address = promise as usize;
         executor().spawn(async move {
-            let promise = address as *mut TyrusPromise;
-            promise_rejection(promise, "ERR_NET_INVALID_ADDRESS");
+            let lookup = tokio::task::spawn_blocking(move || reverse_ip(&address));
+            let result = if let Some(timeout) = timeout {
+                match tokio::time::timeout(timeout, lookup).await {
+                    Ok(result) => result,
+                    Err(_) => {
+                        reject_and_free(promise_address, "ERR_NET_TIMEOUT").await;
+                        return;
+                    }
+                }
+            } else {
+                lookup.await
+            };
+            let promise = promise_address as *mut TyrusPromise;
+            match result {
+                Ok(Ok(name)) => unsafe {
+                    let value = alloc_string(&name);
+                    let slot = Box::into_raw(Box::new(value));
+                    crate::tyrus_promise_fulfill_owned(
+                        promise,
+                        slot.cast(),
+                        Some(crate::async_payload::tyrus_drop_async_string),
+                    );
+                },
+                Ok(Err(code)) => promise_rejection(promise, code),
+                Err(_) => promise_rejection(promise, "ERR_NET_REVERSE_LOOKUP"),
+            }
             crate::tyrus_promise_free(promise);
         });
-        return promise;
-    };
-    let timeout = timeout_duration(timeout_ms);
-    crate::tyrus_promise_retain(promise);
-    let promise_address = promise as usize;
-    executor().spawn(async move {
-        let lookup = tokio::task::spawn_blocking(move || reverse_ip(&address));
-        let result = if let Some(timeout) = timeout {
-            match tokio::time::timeout(timeout, lookup).await {
-                Ok(result) => result,
-                Err(_) => {
-                    reject_and_free(promise_address, "ERR_NET_TIMEOUT").await;
-                    return;
-                }
-            }
-        } else {
-            lookup.await
-        };
-        let promise = promise_address as *mut TyrusPromise;
-        match result {
-            Ok(Ok(name)) => unsafe {
-                let value = alloc_string(&name);
-                let slot = Box::into_raw(Box::new(value));
-                crate::tyrus_promise_fulfill_owned(
-                    promise,
-                    slot.cast(),
-                    Some(crate::async_payload::tyrus_drop_async_string),
-                );
-            },
-            Ok(Err(code)) => promise_rejection(promise, code),
-            Err(_) => promise_rejection(promise, "ERR_NET_REVERSE_LOOKUP"),
-        }
-        crate::tyrus_promise_free(promise);
-    });
-    promise
+        promise
+    }
 }
 
 #[cfg(test)]

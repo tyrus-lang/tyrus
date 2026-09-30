@@ -129,16 +129,20 @@ pub(super) fn object_projection_key_completion_recognizes_only_a_direct_receiver
         object_projection_key_completion_receiver("account.omit([", "account.omit([".len()),
         Some("account".to_string())
     );
-    assert!(object_projection_key_completion_receiver(
-        "account.pick([\"id\"])",
-        "account.pick([\"id\"])".len()
-    )
-    .is_none());
-    assert!(object_projection_key_completion_receiver(
-        "makeAccount().pick([",
-        "makeAccount().pick([".len()
-    )
-    .is_none());
+    assert!(
+        object_projection_key_completion_receiver(
+            "account.pick([\"id\"])",
+            "account.pick([\"id\"])".len()
+        )
+        .is_none()
+    );
+    assert!(
+        object_projection_key_completion_receiver(
+            "makeAccount().pick([",
+            "makeAccount().pick([".len()
+        )
+        .is_none()
+    );
     assert_eq!(
         object_projection_type_key_completion_receiver(
             "type Public = Pick<Account, \"",
@@ -189,10 +193,12 @@ pub(super) fn validator_completion_offers_decorators_after_at_sign() {
         .expect("email completion");
     assert_eq!(email.kind, Some(CompletionItemKind::FUNCTION));
     assert_eq!(email.insert_text.as_deref(), Some("email($0)"));
-    assert!(email
-        .detail
-        .as_deref()
-        .is_some_and(|detail| detail.starts_with("@email(")));
+    assert!(
+        email
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.starts_with("@email("))
+    );
 }
 
 #[test]
@@ -287,11 +293,13 @@ pub(super) fn promise_static_completion_lists_native_methods() {
             "missing Promise static completion `{expected}`"
         );
     }
-    assert!(items
-        .iter()
-        .find(|item| item.label == "all")
-        .and_then(|item| item.documentation.as_ref())
-        .is_some());
+    assert!(
+        items
+            .iter()
+            .find(|item| item.label == "all")
+            .and_then(|item| item.documentation.as_ref())
+            .is_some()
+    );
 }
 
 #[test]
@@ -306,10 +314,11 @@ pub(super) fn promise_instance_completion_lists_native_methods() {
         );
     }
     let then = items.iter().find(|item| item.label == "then").unwrap();
-    assert!(then
-        .detail
-        .as_deref()
-        .is_some_and(|detail| detail.contains("value: i32")));
+    assert!(
+        then.detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("value: i32"))
+    );
 }
 
 #[test]

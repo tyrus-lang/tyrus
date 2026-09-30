@@ -24,7 +24,7 @@ pub struct TyrusBloomFilter {
 }
 
 impl TyrusBloomFilter {
-    fn probes(&self, key: &[u8]) -> impl Iterator<Item = usize> {
+    fn probes(&self, key: &[u8]) -> impl Iterator<Item = usize> + use<> {
         let k = self.k;
         let num_bits = self.num_bits;
         let h1 = fnv1a(key, 0xcbf2_9ce4_8422_2325);
@@ -44,7 +44,7 @@ impl TyrusBloomFilter {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_bloom_filter_new(k: usize, m: usize) -> *mut TyrusBloomFilter {
     if k == 0 {
         panic_invalid("requires k > 0 hash functions");
@@ -60,33 +60,39 @@ pub unsafe extern "C" fn tyrus_bloom_filter_new(k: usize, m: usize) -> *mut Tyru
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_bloom_filter_insert(bf: *mut TyrusBloomFilter, key: TyrusString) {
-    let bf = &mut *bf;
-    if key.is_null() {
-        panic_invalid("insert key is null");
+    unsafe {
+        let bf = &mut *bf;
+        if key.is_null() {
+            panic_invalid("insert key is null");
+        }
+        let key = key.as_str().as_bytes();
+        bf.insert_bytes(key);
     }
-    let key = key.as_str().as_bytes();
-    bf.insert_bytes(key);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_bloom_filter_contains(
     bf: *const TyrusBloomFilter,
     key: TyrusString,
 ) -> bool {
-    let bf = &*bf;
-    if key.is_null() {
-        panic_invalid("contains key is null");
+    unsafe {
+        let bf = &*bf;
+        if key.is_null() {
+            panic_invalid("contains key is null");
+        }
+        let key = key.as_str().as_bytes();
+        bf.contains_bytes(key)
     }
-    let key = key.as_str().as_bytes();
-    bf.contains_bytes(key)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_bloom_filter_free(bf: *mut TyrusBloomFilter) {
-    if !bf.is_null() {
-        drop(Box::from_raw(bf));
+    unsafe {
+        if !bf.is_null() {
+            drop(Box::from_raw(bf));
+        }
     }
 }
 

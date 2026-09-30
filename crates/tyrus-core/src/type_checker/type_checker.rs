@@ -1,8 +1,8 @@
 use crate::ast::ExprKind;
 use crate::ast::{
-    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
-    EnumPayload, Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, OnFail, OnFailHandler,
-    Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
+    AssignOp, BehaviorInterfaceInfo, BinOp, EnumPayload, Expr, Field, FloatLiteral, FormatSpec,
+    Item, MatchPattern, OnFail, OnFailHandler, Param, ParamPattern, Program, ResolvedEnum, Stmt,
+    TemplatePart, Type, ValidatorDecorator, contains_outer_topic, desugar_pipeline, resolve_enum,
 };
 use crate::ast::{DeferKind, StmtKind};
 use crate::async_types::{
@@ -16,10 +16,10 @@ use crate::numeric_types::{
     numeric_constant_type,
 };
 use crate::span::Span;
-use crate::type_resolve::{project_object_fields, ObjectProjectionMode};
+use crate::type_resolve::{ObjectProjectionMode, project_object_fields};
 use crate::validators::{
-    regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
-    validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
+    ValidatorDiagnosticSeverity, regex_runtime_pattern_with_context, validate_decorator,
+    validate_decorator_set, validate_literal_value, validator_display,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -51,8 +51,8 @@ mod functional_arrays;
 use functional_arrays::is_functional_array_method;
 pub(super) use support::*;
 pub use support::{
-    const_assertion_type, integer_constant_value, is_array_mutating_method, tuple_sequence,
-    TupleSequence, MAX_ARRAY_REPEAT_COUNT,
+    MAX_ARRAY_REPEAT_COUNT, TupleSequence, const_assertion_type, integer_constant_value,
+    is_array_mutating_method, tuple_sequence,
 };
 pub(crate) use support::{
     is_mutex_guard_typed, is_rwlock_read_guard_typed, is_rwlock_write_guard_typed,

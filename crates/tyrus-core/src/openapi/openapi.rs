@@ -1,7 +1,7 @@
 use crate::ast::{Expr, ExprKind, Field, ResolvedEnum, Type, ValidatorDecorator};
 use crate::collections::HashMap;
 use crate::http_body::{BYTES_BODY, MULTIPART_BODY, STREAM_BODY, TEXT_BODY};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 
 pub struct SchemaTables<'a> {
@@ -833,18 +833,22 @@ mod tests {
             );
             serde_json::from_str(&fragment).unwrap()
         };
-        assert!(describe(BYTES_BODY)["operation"]["requestBody"]["content"]
-            .get("application/octet-stream")
-            .is_some());
+        assert!(
+            describe(BYTES_BODY)["operation"]["requestBody"]["content"]
+                .get("application/octet-stream")
+                .is_some()
+        );
         assert!(
             describe(MULTIPART_BODY)["operation"]["requestBody"]["content"]
                 .get("multipart/form-data")
                 .is_some()
         );
         let no_content = describe(TEXT_BODY);
-        assert!(no_content["operation"]["responses"]["204"]
-            .get("content")
-            .is_none());
+        assert!(
+            no_content["operation"]["responses"]["204"]
+                .get("content")
+                .is_none()
+        );
     }
 
     #[test]

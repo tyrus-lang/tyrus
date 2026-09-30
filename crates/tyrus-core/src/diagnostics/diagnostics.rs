@@ -1,4 +1,4 @@
 #[path = "codes/codes.rs"]
 mod codes;
 
-pub use codes::{codes, find, DiagnosticCategory, DiagnosticCode};
+pub use codes::{DiagnosticCategory, DiagnosticCode, codes, find};

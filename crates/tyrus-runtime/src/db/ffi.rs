@@ -20,7 +20,7 @@ const INVALID_RESULT: DbRuntimeError = DbRuntimeError {
 ///
 /// The string arguments must be valid borrowed Tyrus strings. All output
 /// pointers must refer to initialized, writable values for this call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_db_query_exec(
     path: *const TyrusString,
     sql: *const TyrusString,
@@ -67,7 +67,7 @@ pub unsafe extern "C" fn tyrus_db_query_exec(
 ///
 /// The string arguments must be valid borrowed Tyrus strings. Both output
 /// pointers must refer to initialized, writable values for this call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_db_get_one(
     path: TyrusString,
     sql: TyrusString,
@@ -95,7 +95,7 @@ pub unsafe extern "C" fn tyrus_db_get_one(
     finish_json_result(result, output, error)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_db_count(
     path: TyrusString,
     sql: TyrusString,
@@ -137,7 +137,7 @@ pub unsafe extern "C" fn tyrus_db_count(
 ///
 /// The string arguments must be valid borrowed Tyrus strings. Both output
 /// pointers must refer to initialized, writable values for this call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_db_get_many(
     path: TyrusString,
     sql: TyrusString,
@@ -167,7 +167,7 @@ pub unsafe extern "C" fn tyrus_db_get_many(
 ///
 /// The string arguments must be valid borrowed Tyrus strings. Both output
 /// pointers must refer to initialized, writable values for this call.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_db_get_page(
     path: TyrusString,
     rows_sql: TyrusString,

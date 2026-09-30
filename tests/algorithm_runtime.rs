@@ -853,7 +853,10 @@ const main = (): void => {
         "program failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "[0, 1, 2, 3] 4 4 false [0, 1, 1, 2] 4 2\n[0, 2, 1, 3] 4 4 false [2, 2, 2, 2] 3 [9, 9]\n[] 0 2 true [1, 1] 2 [1, 0]\n");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[0, 1, 2, 3] 4 4 false [0, 1, 1, 2] 4 2\n[0, 2, 1, 3] 4 4 false [2, 2, 2, 2] 3 [9, 9]\n[] 0 2 true [1, 1] 2 [1, 0]\n"
+    );
 }
 
 #[test]
@@ -954,7 +957,10 @@ const main = (): void => {
         "program failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "[[1, 3]] 8 [0, 1, 2, 3] [0, 0, 0, 3] 1\n[1] 8 [0, 1, 2, 3] [0, 0, 0, 3] 1\n2 8 [0, 1, 2, 3] [0, 0, 0, 3] 2\n[[1, 3]] 8 1\n");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[[1, 3]] 8 [0, 1, 2, 3] [0, 0, 0, 3] 1\n[1] 8 [0, 1, 2, 3] [0, 0, 0, 3] 1\n2 8 [0, 1, 2, 3] [0, 0, 0, 3] 2\n[[1, 3]] 8 1\n"
+    );
 }
 
 #[test]
@@ -1137,7 +1143,10 @@ const main = (): void => {
         "program failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "true true\nassert: true true\n2 2\nassert: 2 2\n1 1 2\nassert: 1 1 2\ntrue true\nassert: true true\n2\nassert: 2\n3 2\nassert: 3 2\n4\nassert: 4\n");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true true\nassert: true true\n2 2\nassert: 2 2\n1 1 2\nassert: 1 1 2\ntrue true\nassert: true true\n2\nassert: 2\n3 2\nassert: 3 2\n4\nassert: 4\n"
+    );
     assert!(output.stderr.is_empty());
 }
 

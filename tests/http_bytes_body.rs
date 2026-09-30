@@ -86,11 +86,7 @@ fn get_raw(port: u16, path: &str) -> Option<Vec<u8>> {
         .ok()?;
     let mut raw = Vec::new();
     let _ = socket.read_to_end(&mut raw);
-    if raw.is_empty() {
-        None
-    } else {
-        Some(raw)
-    }
+    if raw.is_empty() { None } else { Some(raw) }
 }
 
 /// Splits a raw response into its lowercased headers and its body bytes.
@@ -321,11 +317,7 @@ fn post_raw(port: u16, path: &str, content_type: &str, body: &[u8]) -> Option<Ve
     socket.write_all(body).ok()?;
     let mut raw = Vec::new();
     let _ = socket.read_to_end(&mut raw);
-    if raw.is_empty() {
-        None
-    } else {
-        Some(raw)
-    }
+    if raw.is_empty() { None } else { Some(raw) }
 }
 
 /// A request body arrives as the bytes that were sent.

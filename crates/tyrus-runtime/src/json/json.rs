@@ -55,12 +55,12 @@ pub struct TyrusJsonArray {
     text_sourced: bool,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_parse(
     body: TyrusString,
     status: *mut i32,
 ) -> *mut TyrusJsonDocument {
-    parse_document(body, status, false)
+    unsafe { parse_document(body, status, false) }
 }
 
 /// Reports whether a runtime-generated JSON scalar is the `null` literal.
@@ -68,7 +68,7 @@ pub unsafe extern "C" fn tyrus_json_document_parse(
 /// # Safety
 ///
 /// `value` must be a valid borrowed Tyrus string.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_is_null_literal(value: TyrusString) -> i32 {
     if unsafe { value.as_str() } == "null" {
         1
@@ -77,12 +77,12 @@ pub unsafe extern "C" fn tyrus_json_is_null_literal(value: TyrusString) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_parse_text(
     body: TyrusString,
     status: *mut i32,
 ) -> *mut TyrusJsonDocument {
-    parse_document(body, status, true)
+    unsafe { parse_document(body, status, true) }
 }
 
 unsafe fn parse_document(
@@ -90,82 +90,92 @@ unsafe fn parse_document(
     status: *mut i32,
     text_sourced: bool,
 ) -> *mut TyrusJsonDocument {
-    match parse_object(body) {
-        Ok(object) => {
-            if !status.is_null() {
-                *status = JSON_OK;
+    unsafe {
+        match parse_object(body) {
+            Ok(object) => {
+                if !status.is_null() {
+                    *status = JSON_OK;
+                }
+                Box::into_raw(Box::new(TyrusJsonDocument {
+                    object,
+                    text_sourced,
+                }))
             }
-            Box::into_raw(Box::new(TyrusJsonDocument {
-                object,
-                text_sourced,
-            }))
-        }
-        Err(code) => {
-            if !status.is_null() {
-                *status = code;
+            Err(code) => {
+                if !status.is_null() {
+                    *status = code;
+                }
+                ptr::null_mut()
             }
-            ptr::null_mut()
         }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_free(document: *mut TyrusJsonDocument) {
-    if !document.is_null() {
-        drop(Box::from_raw(document));
+    unsafe {
+        if !document.is_null() {
+            drop(Box::from_raw(document));
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_array(
     document: *const TyrusJsonDocument,
     key: TyrusString,
     status: *mut i32,
 ) -> *mut TyrusJsonArray {
-    let result = match document_field_value(document, key) {
-        Ok(Some((text_sourced, Value::Array(values)))) if values.len() <= MAX_JSON_ARRAY_LENGTH => {
-            Ok(TyrusJsonArray {
-                values: values.clone(),
-                text_sourced,
-            })
-        }
-        Ok(Some((_, Value::Array(_)))) => Err(JSON_LIMIT_EXCEEDED),
-        Ok(Some(_)) => Err(JSON_TYPE_ERROR),
-        Ok(None) => Err(JSON_MISSING),
-        Err(code) => Err(code),
-    };
-    match result {
-        Ok(array) => {
-            if !status.is_null() {
-                *status = JSON_OK;
+    unsafe {
+        let result = match document_field_value(document, key) {
+            Ok(Some((text_sourced, Value::Array(values))))
+                if values.len() <= MAX_JSON_ARRAY_LENGTH =>
+            {
+                Ok(TyrusJsonArray {
+                    values: values.clone(),
+                    text_sourced,
+                })
             }
-            Box::into_raw(Box::new(array))
-        }
-        Err(code) => {
-            if !status.is_null() {
-                *status = code;
+            Ok(Some((_, Value::Array(_)))) => Err(JSON_LIMIT_EXCEEDED),
+            Ok(Some(_)) => Err(JSON_TYPE_ERROR),
+            Ok(None) => Err(JSON_MISSING),
+            Err(code) => Err(code),
+        };
+        match result {
+            Ok(array) => {
+                if !status.is_null() {
+                    *status = JSON_OK;
+                }
+                Box::into_raw(Box::new(array))
             }
-            ptr::null_mut()
+            Err(code) => {
+                if !status.is_null() {
+                    *status = code;
+                }
+                ptr::null_mut()
+            }
         }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_raw(
     document: *const TyrusJsonDocument,
     key: TyrusString,
 ) -> TyrusString {
-    match document_field_value(document, key)
-        .ok()
-        .flatten()
-        .and_then(|(_, value)| serde_json::to_string(value).ok())
-    {
-        Some(value) => crate::strings::alloc_string(&value),
-        None => TyrusString::null(),
+    unsafe {
+        match document_field_value(document, key)
+            .ok()
+            .flatten()
+            .and_then(|(_, value)| serde_json::to_string(value).ok())
+        {
+            Some(value) => crate::strings::alloc_string(&value),
+            None => TyrusString::null(),
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_variant_tag(
     body: TyrusString,
     key: TyrusString,
@@ -188,110 +198,120 @@ pub unsafe extern "C" fn tyrus_json_variant_tag(
     crate::strings::alloc_string(&rendered)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_parse(
     body: TyrusString,
     status: *mut i32,
 ) -> *mut TyrusJsonArray {
-    let result = text(&body)
-        .map_err(|()| JSON_INVALID)
-        .and_then(|body| {
-            if body.len() > MAX_JSON_INPUT_BYTES {
-                return Err(JSON_LIMIT_EXCEEDED);
-            }
-            serde_json::from_str::<Value>(&body).map_err(|_| JSON_INVALID)
-        })
-        .and_then(|value| {
-            if json_depth(&value) > MAX_JSON_DEPTH {
-                return Err(JSON_LIMIT_EXCEEDED);
-            }
-            match value {
-                Value::Array(values) if values.len() <= MAX_JSON_ARRAY_LENGTH => {
-                    Ok(TyrusJsonArray {
-                        values,
-                        text_sourced: false,
-                    })
+    unsafe {
+        let result = text(&body)
+            .map_err(|()| JSON_INVALID)
+            .and_then(|body| {
+                if body.len() > MAX_JSON_INPUT_BYTES {
+                    return Err(JSON_LIMIT_EXCEEDED);
                 }
-                Value::Array(_) => Err(JSON_LIMIT_EXCEEDED),
-                _ => Err(JSON_TYPE_ERROR),
+                serde_json::from_str::<Value>(&body).map_err(|_| JSON_INVALID)
+            })
+            .and_then(|value| {
+                if json_depth(&value) > MAX_JSON_DEPTH {
+                    return Err(JSON_LIMIT_EXCEEDED);
+                }
+                match value {
+                    Value::Array(values) if values.len() <= MAX_JSON_ARRAY_LENGTH => {
+                        Ok(TyrusJsonArray {
+                            values,
+                            text_sourced: false,
+                        })
+                    }
+                    Value::Array(_) => Err(JSON_LIMIT_EXCEEDED),
+                    _ => Err(JSON_TYPE_ERROR),
+                }
+            });
+        match result {
+            Ok(array) => {
+                if !status.is_null() {
+                    *status = JSON_OK;
+                }
+                Box::into_raw(Box::new(array))
             }
-        });
-    match result {
-        Ok(array) => {
-            if !status.is_null() {
-                *status = JSON_OK;
+            Err(code) => {
+                if !status.is_null() {
+                    *status = code;
+                }
+                ptr::null_mut()
             }
-            Box::into_raw(Box::new(array))
-        }
-        Err(code) => {
-            if !status.is_null() {
-                *status = code;
-            }
-            ptr::null_mut()
         }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_free(array: *mut TyrusJsonArray) {
-    if !array.is_null() {
-        drop(Box::from_raw(array));
+    unsafe {
+        if !array.is_null() {
+            drop(Box::from_raw(array));
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_len(array: *const TyrusJsonArray) -> usize {
-    array.as_ref().map_or(0, |array| array.values.len())
+    unsafe { array.as_ref().map_or(0, |array| array.values.len()) }
 }
 
 unsafe fn array_value<'a>(
     array: *const TyrusJsonArray,
     index: usize,
 ) -> Result<(bool, &'a Value), i32> {
-    let Some(array) = array.as_ref() else {
-        return Err(JSON_INVALID);
-    };
-    array
-        .values
-        .get(index)
-        .map(|value| (array.text_sourced, value))
-        .ok_or(JSON_MISSING)
+    unsafe {
+        let Some(array) = array.as_ref() else {
+            return Err(JSON_INVALID);
+        };
+        array
+            .values
+            .get(index)
+            .map(|value| (array.text_sourced, value))
+            .ok_or(JSON_MISSING)
+    }
 }
 
 macro_rules! array_scalar_getter {
-    ($name:ident, $ty:ty, $convert:expr) => {
-        #[no_mangle]
+    ($name:ident, $ty:ty, $convert:expr_2021) => {
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(
             array: *const TyrusJsonArray,
             index: usize,
             out: *mut $ty,
         ) -> i32 {
-            match array_value(array, index) {
-                Ok((text_sourced, value)) => ($convert)(text_sourced, value)
-                    .map_or_else(|code| code, |value| write_out(out, value)),
-                Err(code) => code,
+            unsafe {
+                match array_value(array, index) {
+                    Ok((text_sourced, value)) => ($convert)(text_sourced, value)
+                        .map_or_else(|code| code, |value| write_out(out, value)),
+                    Err(code) => code,
+                }
             }
         }
     };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_get_string(
     array: *const TyrusJsonArray,
     index: usize,
     out: *mut TyrusString,
 ) -> i32 {
-    match array_value(array, index) {
-        Ok((_, Value::String(value))) => {
-            let allocated = crate::strings::alloc_string(value);
-            if allocated.is_null() {
-                JSON_TYPE_ERROR
-            } else {
-                write_out_string(out, allocated)
+    unsafe {
+        match array_value(array, index) {
+            Ok((_, Value::String(value))) => {
+                let allocated = crate::strings::alloc_string(value);
+                if allocated.is_null() {
+                    JSON_TYPE_ERROR
+                } else {
+                    write_out_string(out, allocated)
+                }
             }
+            Ok(_) => JSON_TYPE_ERROR,
+            Err(code) => code,
         }
-        Ok(_) => JSON_TYPE_ERROR,
-        Err(code) => code,
     }
 }
 
@@ -349,93 +369,103 @@ array_scalar_getter!(
     })
 );
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_get_decimal(
     array: *const TyrusJsonArray,
     index: usize,
     out: *mut TyrusDecimal,
 ) -> i32 {
-    match array_value(array, index) {
-        Ok((text_sourced, value)) => field_decimal(text_sourced, value)
-            .map_or_else(|code| code, |value| write_out(out, value)),
-        Err(code) => code,
+    unsafe {
+        match array_value(array, index) {
+            Ok((text_sourced, value)) => field_decimal(text_sourced, value)
+                .map_or_else(|code| code, |value| write_out(out, value)),
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_get_raw(
     array: *const TyrusJsonArray,
     index: usize,
 ) -> TyrusString {
-    match array_value(array, index)
-        .ok()
-        .and_then(|(_, value)| serde_json::to_string(value).ok())
-    {
-        Some(value) => crate::strings::alloc_string(&value),
-        None => TyrusString::null(),
+    unsafe {
+        match array_value(array, index)
+            .ok()
+            .and_then(|(_, value)| serde_json::to_string(value).ok())
+        {
+            Some(value) => crate::strings::alloc_string(&value),
+            None => TyrusString::null(),
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_unknown_field(
     document: *const TyrusJsonDocument,
     known_fields: TyrusString,
 ) -> TyrusString {
-    let Some(document) = document.as_ref() else {
-        return TyrusString::null();
-    };
-    let Ok(known_fields) = text(&known_fields) else {
-        return TyrusString::null();
-    };
-    let known = known_fields
-        .split(',')
-        .collect::<std::collections::HashSet<_>>();
-    document
-        .object
-        .keys()
-        .find(|field| !known.contains(field.as_str()))
-        .map_or_else(TyrusString::null, |field| {
-            crate::strings::alloc_string(field)
-        })
+    unsafe {
+        let Some(document) = document.as_ref() else {
+            return TyrusString::null();
+        };
+        let Ok(known_fields) = text(&known_fields) else {
+            return TyrusString::null();
+        };
+        let known = known_fields
+            .split(',')
+            .collect::<std::collections::HashSet<_>>();
+        document
+            .object
+            .keys()
+            .find(|field| !known.contains(field.as_str()))
+            .map_or_else(TyrusString::null, |field| {
+                crate::strings::alloc_string(field)
+            })
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_has_only_fields(
     document: *const TyrusJsonDocument,
     known_fields: TyrusString,
 ) -> bool {
-    let Some(document) = document.as_ref() else {
-        return false;
-    };
-    let Ok(known_fields) = text(&known_fields) else {
-        return false;
-    };
-    let known = known_fields
-        .split(',')
-        .filter(|field| !field.is_empty())
-        .collect::<std::collections::HashSet<_>>();
-    document
-        .object
-        .keys()
-        .all(|field| known.contains(field.as_str()))
+    unsafe {
+        let Some(document) = document.as_ref() else {
+            return false;
+        };
+        let Ok(known_fields) = text(&known_fields) else {
+            return false;
+        };
+        let known = known_fields
+            .split(',')
+            .filter(|field| !field.is_empty())
+            .collect::<std::collections::HashSet<_>>();
+        document
+            .object
+            .keys()
+            .all(|field| known.contains(field.as_str()))
+    }
 }
 
 unsafe fn document_field_value<'a>(
     document: *const TyrusJsonDocument,
     key: TyrusString,
 ) -> Result<Option<(bool, &'a Value)>, i32> {
-    // SAFETY: the generated caller keeps the document and key alive for this lookup; the returned
-    // reference is consumed before the document can be freed.
-    let Some(document) = document.as_ref() else {
-        return Err(JSON_INVALID);
-    };
-    let Ok(key) = text(&key) else {
-        return Err(JSON_INVALID);
-    };
-    Ok(document
-        .object
-        .get(&key)
-        .map(|value| (document.text_sourced, value)))
+    unsafe {
+        // SAFETY: the generated caller keeps the document and key alive for this lookup; the returned
+        // reference is consumed before the document can be freed.
+        let Some(document) = document.as_ref() else {
+            return Err(JSON_INVALID);
+        };
+        let Ok(key) = text(&key) else {
+            return Err(JSON_INVALID);
+        };
+        Ok(document
+            .object
+            .get(&key)
+            .map(|value| (document.text_sourced, value)))
+    }
 }
 
 fn text_number(text_sourced: bool, value: &Value) -> Option<Result<Number, i32>> {
@@ -501,188 +531,207 @@ fn field_decimal(text_sourced: bool, value: &Value) -> Result<TyrusDecimal, i32>
     decimal_value(value).ok_or(JSON_TYPE_ERROR)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_string(
     document: *const TyrusJsonDocument,
     key: TyrusString,
     out: *mut TyrusString,
 ) -> i32 {
-    match document_field_value(document, key) {
-        Ok(Some((_, Value::String(value)))) => {
-            let allocated = crate::strings::alloc_string(value.as_str());
-            if allocated.is_null() {
-                JSON_TYPE_ERROR
-            } else {
-                write_out_string(out, allocated)
+    unsafe {
+        match document_field_value(document, key) {
+            Ok(Some((_, Value::String(value)))) => {
+                let allocated = crate::strings::alloc_string(value.as_str());
+                if allocated.is_null() {
+                    JSON_TYPE_ERROR
+                } else {
+                    write_out_string(out, allocated)
+                }
             }
+            Ok(Some(_)) => JSON_TYPE_ERROR,
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
         }
-        Ok(Some(_)) => JSON_TYPE_ERROR,
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_bool(
     document: *const TyrusJsonDocument,
     key: TyrusString,
     out: *mut bool,
 ) -> i32 {
-    match document_field_value(document, key) {
-        Ok(Some((text_sourced, value))) => {
-            field_bool(text_sourced, value).map_or_else(|code| code, |value| write_out(out, value))
+    unsafe {
+        match document_field_value(document, key) {
+            Ok(Some((text_sourced, value))) => field_bool(text_sourced, value)
+                .map_or_else(|code| code, |value| write_out(out, value)),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
         }
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_i64(
     document: *const TyrusJsonDocument,
     key: TyrusString,
     out: *mut i64,
 ) -> i32 {
-    match document_field_value(document, key) {
-        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
-            |code| code,
-            |number| {
-                number
-                    .as_i64()
-                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
-            },
-        ),
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match document_field_value(document, key) {
+            Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+                |code| code,
+                |number| {
+                    number
+                        .as_i64()
+                        .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
+                },
+            ),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_i32(
     document: *const TyrusJsonDocument,
     key: TyrusString,
     out: *mut i32,
 ) -> i32 {
-    match document_field_value(document, key) {
-        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
-            |code| code,
-            |number| {
-                number
-                    .as_i64()
-                    .and_then(|value| i32::try_from(value).ok())
-                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
-            },
-        ),
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match document_field_value(document, key) {
+            Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+                |code| code,
+                |number| {
+                    number
+                        .as_i64()
+                        .and_then(|value| i32::try_from(value).ok())
+                        .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
+                },
+            ),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_u64(
     document: *const TyrusJsonDocument,
     key: TyrusString,
     out: *mut u64,
 ) -> i32 {
-    match document_field_value(document, key) {
-        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
-            |code| code,
-            |number| {
-                number
-                    .as_u64()
-                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
-            },
-        ),
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match document_field_value(document, key) {
+            Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+                |code| code,
+                |number| {
+                    number
+                        .as_u64()
+                        .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
+                },
+            ),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_u32(
     document: *const TyrusJsonDocument,
     key: TyrusString,
     out: *mut u32,
 ) -> i32 {
-    match document_field_value(document, key) {
-        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
-            |code| code,
-            |number| {
-                number
-                    .as_u64()
-                    .and_then(|value| u32::try_from(value).ok())
-                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
-            },
-        ),
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match document_field_value(document, key) {
+            Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+                |code| code,
+                |number| {
+                    number
+                        .as_u64()
+                        .and_then(|value| u32::try_from(value).ok())
+                        .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
+                },
+            ),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_f64(
     document: *const TyrusJsonDocument,
     key: TyrusString,
     out: *mut f64,
 ) -> i32 {
-    match document_field_value(document, key) {
-        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
-            |code| code,
-            |number| {
-                number
-                    .as_f64()
-                    .filter(|value| value.is_finite())
-                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
-            },
-        ),
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match document_field_value(document, key) {
+            Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+                |code| code,
+                |number| {
+                    number
+                        .as_f64()
+                        .filter(|value| value.is_finite())
+                        .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
+                },
+            ),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_f32(
     document: *const TyrusJsonDocument,
     key: TyrusString,
     out: *mut f32,
 ) -> i32 {
-    match document_field_value(document, key) {
-        Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
-            |code| code,
-            |number| {
-                number
-                    .as_f64()
-                    .filter(|value| value.is_finite())
-                    .map(|value| value as f32)
-                    .filter(|value| value.is_finite())
-                    .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
-            },
-        ),
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match document_field_value(document, key) {
+            Ok(Some((text_sourced, value))) => field_number(text_sourced, value).map_or_else(
+                |code| code,
+                |number| {
+                    number
+                        .as_f64()
+                        .filter(|value| value.is_finite())
+                        .map(|value| value as f32)
+                        .filter(|value| value.is_finite())
+                        .map_or(JSON_NUMBER_OUT_OF_RANGE, |value| write_out(out, value))
+                },
+            ),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_document_get_decimal(
     document: *const TyrusJsonDocument,
     key: TyrusString,
     out: *mut TyrusDecimal,
 ) -> i32 {
-    match document_field_value(document, key) {
-        Ok(Some((text_sourced, value))) => field_decimal(text_sourced, value)
-            .map_or_else(|code| code, |value| write_out(out, value)),
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match document_field_value(document, key) {
+            Ok(Some((text_sourced, value))) => field_decimal(text_sourced, value)
+                .map_or_else(|code| code, |value| write_out(out, value)),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
 unsafe fn write_out<T: Copy>(out: *mut T, value: T) -> i32 {
-    if out.is_null() {
-        return JSON_INVALID;
+    unsafe {
+        if out.is_null() {
+            return JSON_INVALID;
+        }
+        *out = value;
+        JSON_OK
     }
-    *out = value;
-    JSON_OK
 }
 
 /// The string sibling of [`write_out`]. A `string` is not `Copy`, two values
@@ -690,107 +739,121 @@ unsafe fn write_out<T: Copy>(out: *mut T, value: T) -> i32 {
 /// instead of being bit-copied, and `write` rather than assignment because the
 /// slot is uninitialized.
 unsafe fn write_out_string(out: *mut TyrusString, value: TyrusString) -> i32 {
-    if out.is_null() {
-        value.release();
-        return JSON_INVALID;
+    unsafe {
+        if out.is_null() {
+            value.release();
+            return JSON_INVALID;
+        }
+        std::ptr::write(out, value);
+        JSON_OK
     }
-    std::ptr::write(out, value);
-    JSON_OK
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_get_string(
     body: TyrusString,
     key: TyrusString,
     out: *mut TyrusString,
 ) -> i32 {
-    match field_value(body, key) {
-        Ok(Some(Value::String(value))) => {
-            let allocated = crate::strings::alloc_string(&value);
-            if allocated.is_null() {
-                JSON_NUMBER_OUT_OF_RANGE
-            } else {
-                write_out_string(out, allocated)
+    unsafe {
+        match field_value(body, key) {
+            Ok(Some(Value::String(value))) => {
+                let allocated = crate::strings::alloc_string(&value);
+                if allocated.is_null() {
+                    JSON_NUMBER_OUT_OF_RANGE
+                } else {
+                    write_out_string(out, allocated)
+                }
             }
+            Ok(Some(_)) => JSON_TYPE_ERROR,
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
         }
-        Ok(Some(_)) => JSON_TYPE_ERROR,
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_get_bool(
     body: TyrusString,
     key: TyrusString,
     out: *mut bool,
 ) -> i32 {
-    match field_value(body, key) {
-        Ok(Some(Value::Bool(value))) => write_out(out, value),
-        Ok(Some(_)) => JSON_TYPE_ERROR,
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match field_value(body, key) {
+            Ok(Some(Value::Bool(value))) => write_out(out, value),
+            Ok(Some(_)) => JSON_TYPE_ERROR,
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_get_i64(
     body: TyrusString,
     key: TyrusString,
     out: *mut i64,
 ) -> i32 {
-    match field_value(body, key) {
-        Ok(Some(value)) => value
-            .as_i64()
-            .map_or(JSON_TYPE_ERROR, |value| write_out(out, value)),
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match field_value(body, key) {
+            Ok(Some(value)) => value
+                .as_i64()
+                .map_or(JSON_TYPE_ERROR, |value| write_out(out, value)),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_get_u64(
     body: TyrusString,
     key: TyrusString,
     out: *mut u64,
 ) -> i32 {
-    match field_value(body, key) {
-        Ok(Some(value)) => value
-            .as_u64()
-            .map_or(JSON_TYPE_ERROR, |value| write_out(out, value)),
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match field_value(body, key) {
+            Ok(Some(value)) => value
+                .as_u64()
+                .map_or(JSON_TYPE_ERROR, |value| write_out(out, value)),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_get_f64(
     body: TyrusString,
     key: TyrusString,
     out: *mut f64,
 ) -> i32 {
-    match field_value(body, key) {
-        Ok(Some(value)) => value
-            .as_f64()
-            .filter(|value| value.is_finite())
-            .map_or(JSON_TYPE_ERROR, |value| write_out(out, value)),
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
+    unsafe {
+        match field_value(body, key) {
+            Ok(Some(value)) => value
+                .as_f64()
+                .filter(|value| value.is_finite())
+                .map_or(JSON_TYPE_ERROR, |value| write_out(out, value)),
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_get_decimal(
     body: TyrusString,
     key: TyrusString,
     out: *mut TyrusDecimal,
 ) -> i32 {
-    match field_value(body, key) {
-        Ok(Some(value)) => {
-            decimal_value(&value).map_or(JSON_TYPE_ERROR, |value| write_out(out, value))
+    unsafe {
+        match field_value(body, key) {
+            Ok(Some(value)) => {
+                decimal_value(&value).map_or(JSON_TYPE_ERROR, |value| write_out(out, value))
+            }
+            Ok(None) => JSON_MISSING,
+            Err(code) => code,
         }
-        Ok(None) => JSON_MISSING,
-        Err(code) => code,
     }
 }
 
@@ -804,17 +867,19 @@ pub struct TyrusJsonArrayBuilder {
     values: Vec<Value>,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_json_builder_new() -> *mut TyrusJsonBuilder {
     Box::into_raw(Box::new(TyrusJsonBuilder {
         object: serde_json::Map::new(),
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_builder_free(builder: *mut TyrusJsonBuilder) {
-    if !builder.is_null() {
-        drop(Box::from_raw(builder));
+    unsafe {
+        if !builder.is_null() {
+            drop(Box::from_raw(builder));
+        }
     }
 }
 
@@ -822,162 +887,182 @@ unsafe fn builder_and_key<'a>(
     builder: *mut TyrusJsonBuilder,
     key: TyrusString,
 ) -> Option<(&'a mut TyrusJsonBuilder, String)> {
-    Some((builder.as_mut()?, text(&key).ok()?))
+    unsafe { Some((builder.as_mut()?, text(&key).ok()?)) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_builder_add_string(
     builder: *mut TyrusJsonBuilder,
     key: TyrusString,
     value: TyrusString,
 ) -> i32 {
-    let Some((builder, key)) = builder_and_key(builder, key) else {
-        return -1;
-    };
-    let Ok(value) = text(&value) else {
-        return -1;
-    };
-    builder.object.insert(key, Value::String(value));
-    0
+    unsafe {
+        let Some((builder, key)) = builder_and_key(builder, key) else {
+            return -1;
+        };
+        let Ok(value) = text(&value) else {
+            return -1;
+        };
+        builder.object.insert(key, Value::String(value));
+        0
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_builder_add_bool(
     builder: *mut TyrusJsonBuilder,
     key: TyrusString,
     value: bool,
 ) -> i32 {
-    let Some((builder, key)) = builder_and_key(builder, key) else {
-        return -1;
-    };
-    builder.object.insert(key, Value::Bool(value));
-    0
+    unsafe {
+        let Some((builder, key)) = builder_and_key(builder, key) else {
+            return -1;
+        };
+        builder.object.insert(key, Value::Bool(value));
+        0
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_builder_add_i64(
     builder: *mut TyrusJsonBuilder,
     key: TyrusString,
     value: i64,
 ) -> i32 {
-    let Some((builder, key)) = builder_and_key(builder, key) else {
-        return -1;
-    };
-    builder.object.insert(key, Value::Number(value.into()));
-    0
+    unsafe {
+        let Some((builder, key)) = builder_and_key(builder, key) else {
+            return -1;
+        };
+        builder.object.insert(key, Value::Number(value.into()));
+        0
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_builder_add_u64(
     builder: *mut TyrusJsonBuilder,
     key: TyrusString,
     value: u64,
 ) -> i32 {
-    let Some((builder, key)) = builder_and_key(builder, key) else {
-        return -1;
-    };
-    builder.object.insert(key, Value::Number(value.into()));
-    0
+    unsafe {
+        let Some((builder, key)) = builder_and_key(builder, key) else {
+            return -1;
+        };
+        builder.object.insert(key, Value::Number(value.into()));
+        0
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_builder_add_f64(
     builder: *mut TyrusJsonBuilder,
     key: TyrusString,
     value: f64,
 ) -> i32 {
-    let Some((builder, key)) = builder_and_key(builder, key) else {
-        return -1;
-    };
-    let Some(number) = Number::from_f64(value) else {
-        return -1;
-    };
-    builder.object.insert(key, Value::Number(number));
-    0
+    unsafe {
+        let Some((builder, key)) = builder_and_key(builder, key) else {
+            return -1;
+        };
+        let Some(number) = Number::from_f64(value) else {
+            return -1;
+        };
+        builder.object.insert(key, Value::Number(number));
+        0
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_builder_add_decimal(
     builder: *mut TyrusJsonBuilder,
     key: TyrusString,
     value: *const TyrusDecimal,
 ) -> i32 {
-    let Some((builder, key)) = builder_and_key(builder, key) else {
-        return -1;
-    };
-    let Some(value) = value.as_ref() else {
-        return -1;
-    };
-    let Ok(number) = value.json_number_text().parse::<Number>() else {
-        return -1;
-    };
-    builder.object.insert(key, Value::Number(number));
-    0
+    unsafe {
+        let Some((builder, key)) = builder_and_key(builder, key) else {
+            return -1;
+        };
+        let Some(value) = value.as_ref() else {
+            return -1;
+        };
+        let Ok(number) = value.json_number_text().parse::<Number>() else {
+            return -1;
+        };
+        builder.object.insert(key, Value::Number(number));
+        0
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_builder_add_raw(
     builder: *mut TyrusJsonBuilder,
     key: TyrusString,
     value: TyrusString,
 ) -> i32 {
-    let Some((builder, key)) = builder_and_key(builder, key) else {
-        return -1;
-    };
-    let Ok(value) = text(&value) else {
-        return -1;
-    };
-    let Ok(value) = serde_json::from_str(&value) else {
-        return -1;
-    };
-    builder.object.insert(key, value);
-    0
+    unsafe {
+        let Some((builder, key)) = builder_and_key(builder, key) else {
+            return -1;
+        };
+        let Ok(value) = text(&value) else {
+            return -1;
+        };
+        let Ok(value) = serde_json::from_str(&value) else {
+            return -1;
+        };
+        builder.object.insert(key, value);
+        0
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_json_array_builder_new() -> *mut TyrusJsonArrayBuilder {
     Box::into_raw(Box::new(TyrusJsonArrayBuilder { values: Vec::new() }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_builder_free(builder: *mut TyrusJsonArrayBuilder) {
-    if !builder.is_null() {
-        drop(Box::from_raw(builder));
+    unsafe {
+        if !builder.is_null() {
+            drop(Box::from_raw(builder));
+        }
     }
 }
 
 unsafe fn array_builder<'a>(
     builder: *mut TyrusJsonArrayBuilder,
 ) -> Option<&'a mut TyrusJsonArrayBuilder> {
-    builder.as_mut()
+    unsafe { builder.as_mut() }
 }
 
 macro_rules! array_builder_add {
-    ($name:ident, $ty:ty, $value:expr) => {
-        #[no_mangle]
+    ($name:ident, $ty:ty, $value:expr_2021) => {
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(builder: *mut TyrusJsonArrayBuilder, value: $ty) -> i32 {
-            let Some(builder) = array_builder(builder) else {
-                return -1;
-            };
-            builder.values.push($value(value));
-            0
+            unsafe {
+                let Some(builder) = array_builder(builder) else {
+                    return -1;
+                };
+                builder.values.push($value(value));
+                0
+            }
         }
     };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_builder_add_string(
     builder: *mut TyrusJsonArrayBuilder,
     value: TyrusString,
 ) -> i32 {
-    let Some(builder) = array_builder(builder) else {
-        return -1;
-    };
-    let Ok(value) = text(&value) else {
-        return -1;
-    };
-    builder.values.push(Value::String(value));
-    0
+    unsafe {
+        let Some(builder) = array_builder(builder) else {
+            return -1;
+        };
+        let Ok(value) = text(&value) else {
+            return -1;
+        };
+        builder.values.push(Value::String(value));
+        0
+    }
 }
 array_builder_add!(tyrus_json_array_builder_add_bool, bool, Value::Bool);
 array_builder_add!(tyrus_json_array_builder_add_i64, i64, |value: i64| {
@@ -990,53 +1075,59 @@ array_builder_add!(tyrus_json_array_builder_add_f64, f64, |value: f64| {
     Number::from_f64(value).map_or(Value::Null, Value::Number)
 });
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_builder_add_decimal(
     builder: *mut TyrusJsonArrayBuilder,
     value: *const TyrusDecimal,
 ) -> i32 {
-    let Some(builder) = array_builder(builder) else {
-        return -1;
-    };
-    let Some(value) = value.as_ref() else {
-        return -1;
-    };
-    let Ok(number) = value.json_number_text().parse::<Number>() else {
-        return -1;
-    };
-    builder.values.push(Value::Number(number));
-    0
+    unsafe {
+        let Some(builder) = array_builder(builder) else {
+            return -1;
+        };
+        let Some(value) = value.as_ref() else {
+            return -1;
+        };
+        let Ok(number) = value.json_number_text().parse::<Number>() else {
+            return -1;
+        };
+        builder.values.push(Value::Number(number));
+        0
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_builder_add_raw(
     builder: *mut TyrusJsonArrayBuilder,
     value: TyrusString,
 ) -> i32 {
-    let Some(builder) = array_builder(builder) else {
-        return -1;
-    };
-    let Ok(value) = text(&value) else {
-        return -1;
-    };
-    let Ok(value) = serde_json::from_str(&value) else {
-        return -1;
-    };
-    builder.values.push(value);
-    0
+    unsafe {
+        let Some(builder) = array_builder(builder) else {
+            return -1;
+        };
+        let Ok(value) = text(&value) else {
+            return -1;
+        };
+        let Ok(value) = serde_json::from_str(&value) else {
+            return -1;
+        };
+        builder.values.push(value);
+        0
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_array_builder_finish(
     builder: *mut TyrusJsonArrayBuilder,
 ) -> TyrusString {
-    let Some(builder) = builder.as_ref() else {
-        return TyrusString::null();
-    };
-    serde_json::to_string(&builder.values).map_or_else(
-        |_| TyrusString::null(),
-        |text| crate::strings::alloc_string(&text),
-    )
+    unsafe {
+        let Some(builder) = builder.as_ref() else {
+            return TyrusString::null();
+        };
+        serde_json::to_string(&builder.values).map_or_else(
+            |_| TyrusString::null(),
+            |text| crate::strings::alloc_string(&text),
+        )
+    }
 }
 
 fn compact_json_with_spaces(text: &str) -> String {
@@ -1089,22 +1180,26 @@ fn json_text(value: Result<String, serde_json::Error>, pretty: bool) -> TyrusStr
         })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_builder_finish(builder: *mut TyrusJsonBuilder) -> TyrusString {
-    let Some(builder) = builder.as_ref() else {
-        return TyrusString::null();
-    };
-    json_text(serde_json::to_string(&builder.object), false)
+    unsafe {
+        let Some(builder) = builder.as_ref() else {
+            return TyrusString::null();
+        };
+        json_text(serde_json::to_string(&builder.object), false)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_json_builder_finish_pretty(
     builder: *mut TyrusJsonBuilder,
 ) -> TyrusString {
-    let Some(builder) = builder.as_ref() else {
-        return TyrusString::null();
-    };
-    json_text(serde_json::to_string(&builder.object), true)
+    unsafe {
+        let Some(builder) = builder.as_ref() else {
+            return TyrusString::null();
+        };
+        json_text(serde_json::to_string(&builder.object), true)
+    }
 }
 
 #[cfg(test)]

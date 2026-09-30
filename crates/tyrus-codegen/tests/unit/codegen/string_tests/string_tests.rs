@@ -806,8 +806,8 @@ pub(super) fn reduce_with_a_string_accumulator_frees_every_superseded_intermedia
 }
 
 #[test]
-pub(super) fn a_mutable_string_reassigned_from_a_closure_compiling_call_does_not_desync_scope_stacks(
-) {
+pub(super) fn a_mutable_string_reassigned_from_a_closure_compiling_call_does_not_desync_scope_stacks()
+ {
     // Regression test for a compiler panic (`index out of bounds`), not a
     // leak: `emit_arrow_fn`/`emit_async_arrow_fn` save and restore several
     // parallel scope-stack fields while compiling a closure's body in
@@ -912,10 +912,12 @@ pub(super) fn a_string_is_two_fields_wide_as_the_c_abi_requires() {
 
     let string_type = codegen.string_type();
     assert_eq!(string_type.count_fields(), 2);
-    assert!(string_type
-        .get_field_type_at_index(0)
-        .unwrap()
-        .is_pointer_type());
+    assert!(
+        string_type
+            .get_field_type_at_index(0)
+            .unwrap()
+            .is_pointer_type()
+    );
     assert_eq!(
         string_type
             .get_field_type_at_index(1)

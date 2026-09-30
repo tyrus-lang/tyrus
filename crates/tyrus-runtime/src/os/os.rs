@@ -1,9 +1,9 @@
 use super::abi::{ColorFfi, NotifyOptionsFfi, OsErrorTaken, TyrusArray, UserInfo};
 use std::ffi::CString;
-use std::ffi::{c_char, CStr};
+use std::ffi::{CStr, c_char};
 use tyrus_string::TyrusString;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_platform() -> i32 {
     match std::env::consts::OS {
         "linux" => 0,
@@ -13,7 +13,7 @@ pub extern "C" fn tyrus_os_platform() -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_arch() -> i32 {
     match std::env::consts::ARCH {
         "x86_64" => 0,
@@ -24,7 +24,7 @@ pub extern "C" fn tyrus_os_arch() -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_hostname() -> TyrusString {
     let name = hostname::get()
         .ok()
@@ -34,13 +34,13 @@ pub extern "C" fn tyrus_os_hostname() -> TyrusString {
     crate::strings::alloc_string(&name)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_release() -> TyrusString {
     let release = sysinfo::System::kernel_version().unwrap_or_else(|| "unknown".to_string());
     crate::strings::alloc_string(&release)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_system_name() -> TyrusString {
     let name = match std::env::consts::OS {
         "macos" => "Darwin",
@@ -51,13 +51,13 @@ pub extern "C" fn tyrus_os_system_name() -> TyrusString {
     crate::strings::alloc_string(name)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_locale() -> TyrusString {
     let locale = sys_locale::get_locale().unwrap_or_else(|| "und".to_string());
     crate::strings::alloc_string(&locale)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_language() -> TyrusString {
     let locale = sys_locale::get_locale().unwrap_or_else(|| "und".to_string());
     let language = locale.split(['-', '_']).next().unwrap_or("und");
@@ -92,7 +92,7 @@ fn base_dirs_home() -> String {
         .unwrap_or_default()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_user_info(out: *mut UserInfo) {
     if out.is_null() {
         return;
@@ -104,17 +104,17 @@ pub unsafe extern "C" fn tyrus_os_user_info(out: *mut UserInfo) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_user_name() -> TyrusString {
     crate::strings::alloc_string(&env_username())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_home_dir() -> TyrusString {
     crate::strings::alloc_string(&base_dirs_home())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_cache_dir() -> TyrusString {
     let dir = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
@@ -125,7 +125,7 @@ pub extern "C" fn tyrus_os_cache_dir() -> TyrusString {
     crate::strings::alloc_string(&dir)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_config_dir() -> TyrusString {
     let dir = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
@@ -136,7 +136,7 @@ pub extern "C" fn tyrus_os_config_dir() -> TyrusString {
     crate::strings::alloc_string(&dir)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_data_dir() -> TyrusString {
     let dir = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
@@ -147,7 +147,7 @@ pub extern "C" fn tyrus_os_data_dir() -> TyrusString {
     crate::strings::alloc_string(&dir)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_temp_dir() -> TyrusString {
     let dir = std::env::temp_dir().to_string_lossy().into_owned();
     crate::strings::alloc_string(&dir)
@@ -164,7 +164,7 @@ fn box_optional_string(value: TyrusString) -> BoxedPayload {
     storage.cast()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_desktop_dir() -> BoxedPayload {
     let found = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
@@ -179,7 +179,7 @@ pub extern "C" fn tyrus_os_desktop_dir() -> BoxedPayload {
     box_optional_string(crate::strings::alloc_string(&path))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_documents_dir() -> BoxedPayload {
     let found = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
@@ -194,7 +194,7 @@ pub extern "C" fn tyrus_os_documents_dir() -> BoxedPayload {
     box_optional_string(crate::strings::alloc_string(&path))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_app_data_dir(app: TyrusString) -> TyrusString {
     if app.is_null() {
         return crate::strings::alloc_string("");
@@ -209,7 +209,7 @@ pub unsafe extern "C" fn tyrus_os_app_data_dir(app: TyrusString) -> TyrusString 
     crate::strings::alloc_string(&dir)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_whoami() -> BoxedPayload {
     let result = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
@@ -227,7 +227,7 @@ pub struct CpuInfo {
     pub speed: u32,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_cpus(out_array: *mut TyrusArray) {
     if out_array.is_null() {
         return;
@@ -260,22 +260,22 @@ fn memory_snapshot() -> sysinfo::System {
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_total_mem() -> u64 {
     memory_snapshot().total_memory()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_free_mem() -> u64 {
     memory_snapshot().free_memory()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_uptime() -> u64 {
     sysinfo::System::uptime()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_load_avg(out_array: *mut TyrusArray) {
     if out_array.is_null() {
         return;
@@ -317,7 +317,7 @@ pub struct BatteryInfo {
     pub time_to_empty: BoxedPayload,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_battery() -> BoxedPayload {
     let Ok(manager) = starship_battery::Manager::new() else {
         return std::ptr::null_mut();
@@ -361,7 +361,7 @@ fn invalid_cpu_temp_unit(unit: &str) -> ! {
     unsafe { crate::tyrus_panic(message.as_ptr()) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_cpu_temp(unit: TyrusString) -> BoxedPayload {
     let fahrenheit = if unit.is_null() {
         false
@@ -400,7 +400,7 @@ pub struct NetworkInterface {
     pub family: TyrusString,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_network_interfaces(out_array: *mut TyrusArray) {
     if out_array.is_null() {
         return;
@@ -446,17 +446,17 @@ fn set_os_error(code: &'static CStr, message: &'static CStr) {
 }
 
 macro_rules! os_error {
-    ($code:expr, $message:expr, ()) => {{
+    ($code:expr_2021, $message:expr_2021, ()) => {{
         set_os_error($code, $message);
         return;
     }};
-    ($code:expr, $message:expr, $fallback:expr) => {{
+    ($code:expr_2021, $message:expr_2021, $fallback:expr_2021) => {{
         set_os_error($code, $message);
         return $fallback;
     }};
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_clear_error() {
     LAST_OS_ERROR.with(|slot| slot.set(None));
 }
@@ -477,7 +477,7 @@ pub extern "C" fn tyrus_os_clear_error() {
 ///
 /// `out` must point at a writable, zeroed `OsErrorTaken`, or be null (the
 /// error is still consumed either way; a null `out` just discards it).
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
     LAST_OS_ERROR.with(|slot| {
         if let Some((code, message)) = slot.take() {
@@ -495,7 +495,7 @@ pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_open_url(url: TyrusString) -> bool {
     if url.is_null() {
         os_error!(c"ERR_OS_INVALID_ARGUMENT", c"url must not be null", false);
@@ -511,7 +511,7 @@ pub unsafe extern "C" fn tyrus_os_open_url(url: TyrusString) -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_trash(path: TyrusString) -> bool {
     if path.is_null() {
         os_error!(c"ERR_OS_INVALID_ARGUMENT", c"path must not be null", false);
@@ -527,7 +527,7 @@ pub unsafe extern "C" fn tyrus_os_trash(path: TyrusString) -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_request_attention(critical: bool) {
     use std::io::Write;
     let bell: &[u8] = if critical { b"\x07\x07\x07" } else { b"\x07" };
@@ -535,7 +535,7 @@ pub extern "C" fn tyrus_os_request_attention(critical: bool) {
     let _ = std::io::stderr().flush();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) {
     if path.is_null() {
         return;
@@ -577,7 +577,7 @@ unsafe fn unbox_u32(boxed: *mut c_char) -> Option<u32> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_notify(
     title: TyrusString,
     body: TyrusString,
@@ -608,7 +608,7 @@ pub unsafe extern "C" fn tyrus_os_notify(
     let _ = notification.show();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_clipboard_write(text: TyrusString) {
     if text.is_null() {
         return;
@@ -619,7 +619,7 @@ pub unsafe extern "C" fn tyrus_os_clipboard_write(text: TyrusString) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_clipboard_read() -> BoxedPayload {
     let Ok(mut clipboard) = arboard::Clipboard::new() else {
         return std::ptr::null_mut();
@@ -630,12 +630,12 @@ pub extern "C" fn tyrus_os_clipboard_read() -> BoxedPayload {
     box_optional_string(crate::strings::alloc_string(&text))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_is_dark_mode() -> bool {
     matches!(dark_light::detect(), Ok(dark_light::Mode::Dark))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_terminal_size() -> BoxedPayload {
     let Ok((columns, rows)) = crossterm::terminal::size() else {
         return std::ptr::null_mut();
@@ -678,7 +678,7 @@ fn screensaver_active() -> Option<bool> {
     Some(String::from_utf8_lossy(&output.stdout).contains("boolean true"))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_is_screen_locked() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -690,7 +690,7 @@ pub extern "C" fn tyrus_os_is_screen_locked() -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_is_session_locked() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -711,7 +711,7 @@ unsafe extern "system" {
     fn SetThreadExecutionState(flags: u32) -> u32;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_prevent_sleep() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -796,7 +796,7 @@ pub extern "C" fn tyrus_os_prevent_sleep() -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_allow_sleep() -> bool {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
@@ -825,7 +825,7 @@ pub struct FontInfo {
     pub path: TyrusString,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_system_fonts(out_array: *mut TyrusArray) {
     if out_array.is_null() {
         return;
@@ -880,7 +880,7 @@ fn relative_luminance(color: &ColorFfi) -> f64 {
         + 0.0722 * srgb_to_linear(color.b)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(
     fg: *const ColorFfi,
     bg: *const ColorFfi,
@@ -918,11 +918,7 @@ fn passwd_shell() -> Option<String> {
     let shell = unsafe { CStr::from_ptr(passwd.pw_shell) }
         .to_string_lossy()
         .into_owned();
-    if shell.is_empty() {
-        None
-    } else {
-        Some(shell)
-    }
+    if shell.is_empty() { None } else { Some(shell) }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1019,7 +1015,7 @@ fn has_fonts_capability() -> bool {
     has_faces
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_has_capability(capability: i32) -> bool {
     match capability {
         0 => has_notification_capability(),

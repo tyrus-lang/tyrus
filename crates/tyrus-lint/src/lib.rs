@@ -1,8 +1,8 @@
 use std::ops::Range;
 use std::path::Path;
 use tyrus_core::analysis::{
-    analyze, analyze_with_context, resolve_import_path, AnalysisDiagnostic, AnalyzeContext,
-    DiagnosticSeverity, DocumentAnalysis, SymbolKind,
+    AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity, DocumentAnalysis, SymbolKind, analyze,
+    analyze_with_context, resolve_import_path,
 };
 use tyrus_core::ast::{ExprKind, Field, Item, Program, StmtKind, Type};
 use tyrus_core::collections::{HashMap, HashSet};
@@ -14,7 +14,7 @@ pub mod config;
 #[path = "rules/rules.rs"]
 mod rules;
 
-pub use config::{Category, LintConfig, RuleMeta, Severity, RULES};
+pub use config::{Category, LintConfig, RULES, RuleMeta, Severity};
 
 #[derive(Debug, Clone)]
 pub struct SpannedToken {

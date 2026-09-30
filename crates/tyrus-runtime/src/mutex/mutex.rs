@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
+use crate::TyrusPromise;
 use crate::abi::TyrusPromiseDrop;
 use crate::executor::executor;
 use crate::promise::{tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_retain};
-use crate::TyrusPromise;
 
 pub struct TyrusMutex {
     lock: Arc<AsyncMutex<()>>,
@@ -36,7 +36,7 @@ pub struct TyrusMutexGuard {
     _permit: OwnedMutexGuard<()>,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_mutex_new(
     value: *mut c_void,
     drop_value: TyrusPromiseDrop,
@@ -49,73 +49,83 @@ pub unsafe extern "C" fn tyrus_mutex_new(
     Arc::into_raw(mutex)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_mutex_retain(mutex: *const TyrusMutex) -> *const TyrusMutex {
-    Arc::increment_strong_count(mutex);
-    mutex
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_mutex_free(mutex: *const TyrusMutex) {
-    if !mutex.is_null() {
-        drop(Arc::from_raw(mutex));
+    unsafe {
+        Arc::increment_strong_count(mutex);
+        mutex
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_mutex_free(mutex: *const TyrusMutex) {
+    unsafe {
+        if !mutex.is_null() {
+            drop(Arc::from_raw(mutex));
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_mutex_lock(mutex: *const TyrusMutex) -> *mut TyrusPromise {
-    let mutex_arc = Arc::from_raw(mutex);
-    let mutex_arc = std::mem::ManuallyDrop::new(mutex_arc);
-    let mutex_clone: Arc<TyrusMutex> = Arc::clone(&mutex_arc);
-    let promise = tyrus_promise_pending();
-    tyrus_promise_retain(promise);
-    let promise_address = promise as usize;
-    let lock = Arc::clone(&mutex_clone.lock);
-    executor().spawn(async move {
-        let permit = lock.lock_owned().await;
+    unsafe {
+        let mutex_arc = Arc::from_raw(mutex);
+        let mutex_arc = std::mem::ManuallyDrop::new(mutex_arc);
+        let mutex_clone: Arc<TyrusMutex> = Arc::clone(&mutex_arc);
+        let promise = tyrus_promise_pending();
+        tyrus_promise_retain(promise);
+        let promise_address = promise as usize;
+        let lock = Arc::clone(&mutex_clone.lock);
+        executor().spawn(async move {
+            let permit = lock.lock_owned().await;
+            let guard = Box::new(TyrusMutexGuard {
+                mutex: Arc::into_raw(mutex_clone),
+                _permit: permit,
+            });
+            let guard_ptr: *mut TyrusMutexGuard = Box::into_raw(guard);
+            let boxed = libc::malloc(std::mem::size_of::<*mut TyrusMutexGuard>())
+                as *mut *mut TyrusMutexGuard;
+            std::ptr::write(boxed, guard_ptr);
+            let promise = promise_address as *mut TyrusPromise;
+            tyrus_promise_fulfill(
+                promise,
+                boxed.cast(),
+                Some(crate::async_payload::tyrus_drop_async_box),
+            );
+            crate::promise::tyrus_promise_free(promise);
+        });
+        promise
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_mutex_try_lock(mutex: *const TyrusMutex) -> *mut c_void {
+    unsafe {
+        let mutex_ref = &*mutex;
+        let Ok(permit) = Arc::clone(&mutex_ref.lock).try_lock_owned() else {
+            return std::ptr::null_mut();
+        };
+        tyrus_mutex_retain(mutex);
         let guard = Box::new(TyrusMutexGuard {
-            mutex: Arc::into_raw(mutex_clone),
+            mutex,
             _permit: permit,
         });
-        let guard_ptr: *mut TyrusMutexGuard = Box::into_raw(guard);
-        let boxed =
-            libc::malloc(std::mem::size_of::<*mut TyrusMutexGuard>()) as *mut *mut TyrusMutexGuard;
-        std::ptr::write(boxed, guard_ptr);
-        let promise = promise_address as *mut TyrusPromise;
-        tyrus_promise_fulfill(
-            promise,
-            boxed.cast(),
-            Some(crate::async_payload::tyrus_drop_async_box),
-        );
-        crate::promise::tyrus_promise_free(promise);
-    });
-    promise
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_mutex_try_lock(mutex: *const TyrusMutex) -> *mut c_void {
-    let mutex_ref = &*mutex;
-    let Ok(permit) = Arc::clone(&mutex_ref.lock).try_lock_owned() else {
-        return std::ptr::null_mut();
-    };
-    tyrus_mutex_retain(mutex);
-    let guard = Box::new(TyrusMutexGuard {
-        mutex,
-        _permit: permit,
-    });
-    Box::into_raw(guard).cast()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_mutex_guard_storage(guard: *const TyrusMutexGuard) -> *mut c_void {
-    (*(*guard).mutex).storage
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_mutex_guard_unlock(guard: *mut TyrusMutexGuard) {
-    if guard.is_null() {
-        return;
+        Box::into_raw(guard).cast()
     }
-    let guard = Box::from_raw(guard);
-    tyrus_mutex_free(guard.mutex);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_mutex_guard_storage(guard: *const TyrusMutexGuard) -> *mut c_void {
+    unsafe { (*(*guard).mutex).storage }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_mutex_guard_unlock(guard: *mut TyrusMutexGuard) {
+    unsafe {
+        if guard.is_null() {
+            return;
+        }
+        let guard = Box::from_raw(guard);
+        tyrus_mutex_free(guard.mutex);
+    }
 }

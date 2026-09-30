@@ -801,7 +801,9 @@ impl TypeChecker {
                         "!=="
                     };
                     let help = if has_equals {
-                        format!("compare them with `left.equals(right)`, which compares {kind} by their contents")
+                        format!(
+                            "compare them with `left.equals(right)`, which compares {kind} by their contents"
+                        )
                     } else {
                         "compare the fields that matter, one by one".to_string()
                     };

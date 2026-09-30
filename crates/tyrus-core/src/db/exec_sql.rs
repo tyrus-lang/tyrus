@@ -1,5 +1,5 @@
 use super::schema::DbSchemaSnapshot;
-use super::sql::{tokenize_sql, SqlParseError, SqlToken, SqlTokenKind};
+use super::sql::{SqlParseError, SqlToken, SqlTokenKind, tokenize_sql};
 use crate::ast::Type;
 use std::ops::Range;
 

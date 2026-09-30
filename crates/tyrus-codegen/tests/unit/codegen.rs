@@ -2503,8 +2503,8 @@ fn object_update_registers_a_boxed_optional_field_as_owned() {
 }
 
 #[test]
-fn object_update_with_an_already_allocating_optional_override_leaves_the_general_fallback_to_claim_it(
-) {
+fn object_update_with_an_already_allocating_optional_override_leaves_the_general_fallback_to_claim_it()
+ {
     // `{ ...base, label: "value".toUpperCase() }`: the override's own value
     // is already a pending owned result (the raw string `.toUpperCase()`
     // registered) *before* it gets boxed into `label`'s `string?` storage.
@@ -8115,8 +8115,8 @@ fn concurrent_stdout_captures_do_not_steal_each_others_output() {
 #[test]
 fn capture_excludes_what_another_thread_prints_through_rust_stdout() {
     use std::io::Write;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     let stop = Arc::new(AtomicBool::new(false));
     let started = Arc::new(AtomicBool::new(false));

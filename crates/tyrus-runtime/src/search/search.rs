@@ -2,7 +2,7 @@ use crate::TyrusArray;
 use std::ffi::c_void;
 use std::ptr;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
 }
@@ -48,49 +48,55 @@ pub struct TyrusSelectionInfo {
     pub partitions: usize,
 }
 unsafe fn read_i32(source: *const TyrusArray) -> Option<Vec<i32>> {
-    let source = source.as_ref()?;
-    if source.length == 0 {
-        return Some(Vec::new());
+    unsafe {
+        let source = source.as_ref()?;
+        if source.length == 0 {
+            return Some(Vec::new());
+        }
+        if source.data.is_null() {
+            return None;
+        }
+        Some(std::slice::from_raw_parts(source.data.cast::<i32>(), source.length).to_vec())
     }
-    if source.data.is_null() {
-        return None;
-    }
-    Some(std::slice::from_raw_parts(source.data.cast::<i32>(), source.length).to_vec())
 }
 
 unsafe fn write_array<T>(output: *mut TyrusArray, values: Vec<T>) -> i32 {
-    let Some(output) = output.as_mut() else {
-        return -1;
-    };
-    let bytes = values.len().saturating_mul(std::mem::size_of::<T>());
-    let data = if bytes == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(bytes)
-    };
-    if bytes != 0 && data.is_null() {
-        return -1;
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return -1;
+        };
+        let bytes = values.len().saturating_mul(std::mem::size_of::<T>());
+        let data = if bytes == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(bytes)
+        };
+        if bytes != 0 && data.is_null() {
+            return -1;
+        }
+        if !values.is_empty() {
+            ptr::copy_nonoverlapping(values.as_ptr(), data.cast::<T>(), values.len());
+        }
+        *output = TyrusArray {
+            data: data.cast(),
+            length: values.len(),
+            capacity: values.len(),
+        };
+        0
     }
-    if !values.is_empty() {
-        ptr::copy_nonoverlapping(values.as_ptr(), data.cast::<T>(), values.len());
-    }
-    *output = TyrusArray {
-        data: data.cast(),
-        length: values.len(),
-        capacity: values.len(),
-    };
-    0
 }
 
 unsafe fn optional_box<T>(value: Option<T>) -> *mut T {
-    let Some(value) = value else {
-        return ptr::null_mut();
-    };
-    let pointer = malloc(std::mem::size_of::<T>()).cast::<T>();
-    if !pointer.is_null() {
-        pointer.write(value);
+    unsafe {
+        let Some(value) = value else {
+            return ptr::null_mut();
+        };
+        let pointer = malloc(std::mem::size_of::<T>()).cast::<T>();
+        if !pointer.is_null() {
+            pointer.write(value);
+        }
+        pointer
     }
-    pointer
 }
 
 fn binary_search_info(values: &[i32], target: i32) -> (Option<usize>, usize, usize) {
@@ -317,228 +323,244 @@ fn exponential_search(values: &[i32], target: i32) -> Option<usize> {
     binary_search(&values[low..high], target).map(|index| low + index)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_quickselect(
     source: *const TyrusArray,
     k: usize,
     output: *mut i32,
 ) -> i32 {
-    let Some(mut values) = read_i32(source) else {
-        return 0;
-    };
-    let Some(value) = quickselect(&mut values, k) else {
-        return 0;
-    };
-    if output.is_null() {
-        return 0;
+    unsafe {
+        let Some(mut values) = read_i32(source) else {
+            return 0;
+        };
+        let Some(value) = quickselect(&mut values, k) else {
+            return 0;
+        };
+        if output.is_null() {
+            return 0;
+        }
+        output.write(value);
+        1
     }
-    output.write(value);
-    1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_binary_search(
     source: *const TyrusArray,
     target: i32,
     output: *mut usize,
 ) -> i32 {
-    let Some(values) = read_i32(source) else {
-        return 0;
-    };
-    let Some(value) = binary_search(&values, target) else {
-        return 0;
-    };
-    if output.is_null() {
-        return 0;
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return 0;
+        };
+        let Some(value) = binary_search(&values, target) else {
+            return 0;
+        };
+        if output.is_null() {
+            return 0;
+        }
+        output.write(value);
+        1
     }
-    output.write(value);
-    1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_interpolation_search(
     source: *const TyrusArray,
     target: i32,
     output: *mut usize,
 ) -> i32 {
-    let Some(values) = read_i32(source) else {
-        return 0;
-    };
-    let Some(value) = interpolation_search(&values, target) else {
-        return 0;
-    };
-    if output.is_null() {
-        return 0;
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return 0;
+        };
+        let Some(value) = interpolation_search(&values, target) else {
+            return 0;
+        };
+        if output.is_null() {
+            return 0;
+        }
+        output.write(value);
+        1
     }
-    output.write(value);
-    1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_exponential_search(
     source: *const TyrusArray,
     target: i32,
     output: *mut usize,
 ) -> i32 {
-    let Some(values) = read_i32(source) else {
-        return 0;
-    };
-    let Some(value) = exponential_search(&values, target) else {
-        return 0;
-    };
-    if output.is_null() {
-        return 0;
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return 0;
+        };
+        let Some(value) = exponential_search(&values, target) else {
+            return 0;
+        };
+        if output.is_null() {
+            return 0;
+        }
+        output.write(value);
+        1
     }
-    output.write(value);
-    1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_binary_search_info(
     source: *const TyrusArray,
     target: i32,
     output: *mut TyrusSearchInfo,
 ) -> i32 {
-    let Some(values) = read_i32(source) else {
-        return -1;
-    };
-    let (index, comparisons, probes) = binary_search_info(&values, target);
-    let mut snapshot = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if write_array(&mut snapshot, values) != 0 {
-        return -1;
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return -1;
+        };
+        let (index, comparisons, probes) = binary_search_info(&values, target);
+        let mut snapshot = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if write_array(&mut snapshot, values) != 0 {
+            return -1;
+        }
+        let Some(output) = output.as_mut() else {
+            free(snapshot.data.cast());
+            return -1;
+        };
+        let index = optional_box(index);
+        *output = TyrusSearchInfo {
+            values: snapshot,
+            target,
+            index,
+            comparisons,
+            probes,
+        };
+        0
     }
-    let Some(output) = output.as_mut() else {
-        free(snapshot.data.cast());
-        return -1;
-    };
-    let index = optional_box(index);
-    *output = TyrusSearchInfo {
-        values: snapshot,
-        target,
-        index,
-        comparisons,
-        probes,
-    };
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_interpolation_search_info(
     source: *const TyrusArray,
     target: i32,
     output: *mut TyrusInterpolationSearchInfo,
 ) -> i32 {
-    let Some(values) = read_i32(source) else {
-        return -1;
-    };
-    let (index, comparisons, probes, positions) = interpolation_search_info(&values, target);
-    let (mut snapshot, mut estimated_positions) = (
-        TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-        TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        },
-    );
-    if write_array(&mut snapshot, values) != 0
-        || write_array(&mut estimated_positions, positions) != 0
-    {
-        free(snapshot.data.cast());
-        free(estimated_positions.data.cast());
-        return -1;
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return -1;
+        };
+        let (index, comparisons, probes, positions) = interpolation_search_info(&values, target);
+        let (mut snapshot, mut estimated_positions) = (
+            TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+            TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            },
+        );
+        if write_array(&mut snapshot, values) != 0
+            || write_array(&mut estimated_positions, positions) != 0
+        {
+            free(snapshot.data.cast());
+            free(estimated_positions.data.cast());
+            return -1;
+        }
+        let Some(output) = output.as_mut() else {
+            free(snapshot.data.cast());
+            free(estimated_positions.data.cast());
+            return -1;
+        };
+        *output = TyrusInterpolationSearchInfo {
+            values: snapshot,
+            target,
+            index: optional_box(index),
+            comparisons,
+            probes,
+            estimated_positions,
+        };
+        0
     }
-    let Some(output) = output.as_mut() else {
-        free(snapshot.data.cast());
-        free(estimated_positions.data.cast());
-        return -1;
-    };
-    *output = TyrusInterpolationSearchInfo {
-        values: snapshot,
-        target,
-        index: optional_box(index),
-        comparisons,
-        probes,
-        estimated_positions,
-    };
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_exponential_search_info(
     source: *const TyrusArray,
     target: i32,
     output: *mut TyrusExponentialSearchInfo,
 ) -> i32 {
-    let Some(values) = read_i32(source) else {
-        return -1;
-    };
-    let (index, comparisons, probes, range_expansions, final_low, final_high) =
-        exponential_search_info(&values, target);
-    let mut snapshot = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if write_array(&mut snapshot, values) != 0 {
-        return -1;
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return -1;
+        };
+        let (index, comparisons, probes, range_expansions, final_low, final_high) =
+            exponential_search_info(&values, target);
+        let mut snapshot = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if write_array(&mut snapshot, values) != 0 {
+            return -1;
+        }
+        let Some(output) = output.as_mut() else {
+            free(snapshot.data.cast());
+            return -1;
+        };
+        *output = TyrusExponentialSearchInfo {
+            values: snapshot,
+            target,
+            index: optional_box(index),
+            comparisons,
+            probes,
+            range_expansions,
+            final_low,
+            final_high,
+        };
+        0
     }
-    let Some(output) = output.as_mut() else {
-        free(snapshot.data.cast());
-        return -1;
-    };
-    *output = TyrusExponentialSearchInfo {
-        values: snapshot,
-        target,
-        index: optional_box(index),
-        comparisons,
-        probes,
-        range_expansions,
-        final_low,
-        final_high,
-    };
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_quickselect_info(
     source: *const TyrusArray,
     rank: usize,
     output: *mut TyrusSelectionInfo,
 ) -> i32 {
-    let Some(mut values) = read_i32(source) else {
-        return -1;
-    };
-    let snapshot_values = values.clone();
-    let (selected, comparisons, swaps, partitions) = quickselect_info(&mut values, rank);
-    let mut snapshot = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if write_array(&mut snapshot, snapshot_values) != 0 {
-        return -1;
+    unsafe {
+        let Some(mut values) = read_i32(source) else {
+            return -1;
+        };
+        let snapshot_values = values.clone();
+        let (selected, comparisons, swaps, partitions) = quickselect_info(&mut values, rank);
+        let mut snapshot = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if write_array(&mut snapshot, snapshot_values) != 0 {
+            return -1;
+        }
+        let Some(output) = output.as_mut() else {
+            free(snapshot.data.cast());
+            return -1;
+        };
+        *output = TyrusSelectionInfo {
+            values: snapshot,
+            selected: optional_box(selected),
+            rank,
+            comparisons,
+            swaps,
+            partitions,
+        };
+        0
     }
-    let Some(output) = output.as_mut() else {
-        free(snapshot.data.cast());
-        return -1;
-    };
-    *output = TyrusSelectionInfo {
-        values: snapshot,
-        selected: optional_box(selected),
-        rank,
-        comparisons,
-        swaps,
-        partitions,
-    };
-    0
 }
 
 #[cfg(test)]

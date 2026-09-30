@@ -49,7 +49,7 @@ struct AsyncDbInput {
 ///
 /// String arguments must be valid borrowed Tyrus strings. The function copies
 /// their contents before returning and retains the Promise until the worker settles it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_db_async_query(
     operation: u32,
     path: *const TyrusString,
@@ -62,30 +62,32 @@ pub unsafe extern "C" fn tyrus_db_async_query(
     page_size: u64,
     page_number: u64,
 ) -> *mut TyrusPromise {
-    let Some(operation) = operation_from_code(operation) else {
-        let promise = crate::tyrus_promise_pending();
-        fulfill_envelope(promise, Err(INVALID_OPERATION));
-        return promise;
-    };
-    let input = AsyncDbInput {
-        operation,
-        path: unsafe { &*path }.as_str().to_owned(),
-        sql: unsafe { &*sql }.as_str().to_owned(),
-        parameters: unsafe { &*parameters }.as_str().to_owned(),
-        count_sql: unsafe { &*count_sql }.as_str().to_owned(),
-        count_parameters: unsafe { &*count_parameters }.as_str().to_owned(),
-        after: unsafe { &*after }.as_str().to_owned(),
-        cursor_field: unsafe { &*cursor_field }.as_str().to_owned(),
-        page_size,
-        page_number,
-    };
-    let context = Box::into_raw(Box::new(Some(input))).cast::<c_void>();
     unsafe {
-        crate::executor::tyrus_spawn_blocking(
-            Some(run_async_db_task),
-            context,
-            Some(drop_async_db_task),
-        )
+        let Some(operation) = operation_from_code(operation) else {
+            let promise = crate::tyrus_promise_pending();
+            fulfill_envelope(promise, Err(INVALID_OPERATION));
+            return promise;
+        };
+        let input = AsyncDbInput {
+            operation,
+            path: unsafe { &*path }.as_str().to_owned(),
+            sql: unsafe { &*sql }.as_str().to_owned(),
+            parameters: unsafe { &*parameters }.as_str().to_owned(),
+            count_sql: unsafe { &*count_sql }.as_str().to_owned(),
+            count_parameters: unsafe { &*count_parameters }.as_str().to_owned(),
+            after: unsafe { &*after }.as_str().to_owned(),
+            cursor_field: unsafe { &*cursor_field }.as_str().to_owned(),
+            page_size,
+            page_number,
+        };
+        let context = Box::into_raw(Box::new(Some(input))).cast::<c_void>();
+        unsafe {
+            crate::executor::tyrus_spawn_blocking(
+                Some(run_async_db_task),
+                context,
+                Some(drop_async_db_task),
+            )
+        }
     }
 }
 

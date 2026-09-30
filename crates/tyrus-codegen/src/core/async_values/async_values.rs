@@ -431,7 +431,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.builder.position_at_end(merge);
             }
-            Type::Named(ref name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {
+            Type::Named(name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {
                 self.builder
                     .build_store(destination, value)
                     .map_err(|error| error.to_string())?;
@@ -1481,7 +1481,7 @@ impl<'ctx> Codegen<'ctx> {
             // through to here left it with no owner at all, which cost a leak
             // per router created in an `async` function. Reaching this arm is a
             // claim that some other call releases the handle, not a default.
-            Type::Named(ref name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {}
+            Type::Named(name) if tyrus_core::native_handles::is_opaque_handle_name(name) => {}
             Type::Named(_) | Type::Object(_) => {
                 let fields = self.async_object_fields(&ty).ok_or_else(|| {
                     format!("internal: async object payload `{ty}` has no fields")

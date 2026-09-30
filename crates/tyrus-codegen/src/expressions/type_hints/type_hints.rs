@@ -354,11 +354,13 @@ impl Codegen<'_> {
                     "race" | "any" => {
                         return Some(Type::Apply {
                             name: "Promise".to_string(),
-                            args: vec![type_args
-                                .first()
-                                .cloned()
-                                .or_else(|| self.promise_combinator_payload(args))
-                                .unwrap_or(Type::Unknown)],
+                            args: vec![
+                                type_args
+                                    .first()
+                                    .cloned()
+                                    .or_else(|| self.promise_combinator_payload(args))
+                                    .unwrap_or(Type::Unknown),
+                            ],
                         });
                     }
                     "withResolvers" => {

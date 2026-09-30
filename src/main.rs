@@ -1435,7 +1435,7 @@ fn parse_run_args(args: &[String]) -> Result<(Option<PathBuf>, bool, bool, Vec<S
             "--sandbox" => {}
             _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`")),
             _ if entry.is_some() => {
-                return Err("only one standalone entry file may be specified".to_string())
+                return Err("only one standalone entry file may be specified".to_string());
             }
             _ => entry = Some(PathBuf::from(arg)),
         }
@@ -1543,7 +1543,7 @@ fn test_options_from(args: &[String]) -> Result<TestOptions, String> {
         let arg = arg.as_str();
         match arg {
             other if other.starts_with('-') => {
-                return Err(format!("error: unknown option `{other}` for `tyrus test`"))
+                return Err(format!("error: unknown option `{other}` for `tyrus test`"));
             }
             path => {
                 if options.entry.is_some() {
@@ -1655,7 +1655,10 @@ fn cmd_test(dir: &Path, args: &[String]) {
     });
 
     if !dir.join("tyrus.json").exists() {
-        eprintln!("error: `tyrus.json` not found in `{}`\nhelp: run `tyrus new <name>` to create a project, or run `tyrus test` from the project root", dir.display());
+        eprintln!(
+            "error: `tyrus.json` not found in `{}`\nhelp: run `tyrus new <name>` to create a project, or run `tyrus test` from the project root",
+            dir.display()
+        );
         process::exit(1);
     }
 
@@ -1809,22 +1812,24 @@ fn run_test_files_in_parallel(dir: &Path, entries: &[PathBuf], jobs: usize) {
 
     std::thread::scope(|scope| {
         for _ in 0..jobs {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                let Some(entry) = entries.get(index) else {
-                    break;
-                };
-                let report = dir
-                    .join("target")
-                    .join(format!(".tyrus-test-report-{}-{index}", process::id()));
-                let _ = fs::remove_file(&report);
-                let output = run_test_file_child(dir, entry, &report, color);
-                let counts = fs::read_to_string(&report)
-                    .ok()
-                    .as_deref()
-                    .and_then(parse_test_report);
-                let _ = fs::remove_file(&report);
-                *runs[index].lock().unwrap() = Some(FileRun { output, counts });
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let Some(entry) = entries.get(index) else {
+                        break;
+                    };
+                    let report = dir
+                        .join("target")
+                        .join(format!(".tyrus-test-report-{}-{index}", process::id()));
+                    let _ = fs::remove_file(&report);
+                    let output = run_test_file_child(dir, entry, &report, color);
+                    let counts = fs::read_to_string(&report)
+                        .ok()
+                        .as_deref()
+                        .and_then(parse_test_report);
+                    let _ = fs::remove_file(&report);
+                    *runs[index].lock().unwrap() = Some(FileRun { output, counts });
+                }
             });
         }
     });

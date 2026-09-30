@@ -30,22 +30,24 @@ unsafe fn text_of(value: &TyrusString) -> String {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_style(
     open: TyrusString,
     text: TyrusString,
     close: TyrusString,
 ) -> TyrusString {
-    let text = text_of(&text);
-    let result = if color_enabled() {
-        format!("{}{text}{}", text_of(&open), text_of(&close))
-    } else {
-        text
-    };
-    crate::strings::alloc_string(&result)
+    unsafe {
+        let text = text_of(&text);
+        let result = if color_enabled() {
+            format!("{}{text}{}", text_of(&open), text_of(&close))
+        } else {
+            text
+        };
+        crate::strings::alloc_string(&result)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_console_stderr_color_enabled() -> bool {
     stderr_color_enabled()
 }

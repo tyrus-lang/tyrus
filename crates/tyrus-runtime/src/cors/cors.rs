@@ -91,22 +91,24 @@ fn cors_layer(options: &CorsOptions) -> Result<CorsLayer, String> {
     Ok(layer)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_cors(
     router: *mut HttpRouter,
     options: *const CorsOptions,
 ) -> i32 {
-    let (Some(router), Some(options)) = (router.as_mut(), options.as_ref()) else {
-        return -1;
-    };
-    match cors_layer(options) {
-        Ok(layer) => {
-            router.cors = Some(layer);
-            0
-        }
-        Err(error) => {
-            eprintln!("error: {error}");
-            -1
+    unsafe {
+        let (Some(router), Some(options)) = (router.as_mut(), options.as_ref()) else {
+            return -1;
+        };
+        match cors_layer(options) {
+            Ok(layer) => {
+                router.cors = Some(layer);
+                0
+            }
+            Err(error) => {
+                eprintln!("error: {error}");
+                -1
+            }
         }
     }
 }

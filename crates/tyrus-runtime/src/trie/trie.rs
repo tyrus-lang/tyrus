@@ -39,7 +39,7 @@ fn find_node<'a>(node: &'a TrieNode, bytes: &[u8]) -> Option<&'a TrieNode> {
     Some(node)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_trie_new() -> *mut TyrusTrie {
     Box::into_raw(Box::new(TyrusTrie {
         root: TrieNode::new(),
@@ -47,55 +47,65 @@ pub unsafe extern "C" fn tyrus_trie_new() -> *mut TyrusTrie {
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_trie_insert(trie: *mut TyrusTrie, word: TyrusString) {
-    let trie = &mut *trie;
-    let bytes = word.as_str().as_bytes().to_vec();
-    let mut inserted = false;
-    insert_rec(&mut trie.root, &bytes, &mut inserted);
-    if inserted {
-        trie.len += 1;
+    unsafe {
+        let trie = &mut *trie;
+        let bytes = word.as_str().as_bytes().to_vec();
+        let mut inserted = false;
+        insert_rec(&mut trie.root, &bytes, &mut inserted);
+        if inserted {
+            trie.len += 1;
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_trie_search(trie: *const TyrusTrie, word: TyrusString) -> bool {
-    let trie = &*trie;
-    let bytes = word.as_str().as_bytes().to_vec();
-    find_node(&trie.root, &bytes).is_some_and(|node| node.is_end)
+    unsafe {
+        let trie = &*trie;
+        let bytes = word.as_str().as_bytes().to_vec();
+        find_node(&trie.root, &bytes).is_some_and(|node| node.is_end)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_trie_starts_with(
     trie: *const TyrusTrie,
     prefix: TyrusString,
 ) -> bool {
-    let trie = &*trie;
-    let bytes = prefix.as_str().as_bytes().to_vec();
-    find_node(&trie.root, &bytes).is_some()
+    unsafe {
+        let trie = &*trie;
+        let bytes = prefix.as_str().as_bytes().to_vec();
+        find_node(&trie.root, &bytes).is_some()
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_trie_len(trie: *const TyrusTrie) -> usize {
-    (*trie).len
+    unsafe { (*trie).len }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_trie_is_empty(trie: *const TyrusTrie) -> bool {
-    (*trie).len == 0
+    unsafe { (*trie).len == 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_trie_clear(trie: *mut TyrusTrie) {
-    let trie = &mut *trie;
-    trie.root.children.clear();
-    trie.root.is_end = false;
-    trie.len = 0;
+    unsafe {
+        let trie = &mut *trie;
+        trie.root.children.clear();
+        trie.root.is_end = false;
+        trie.len = 0;
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_trie_free(trie: *mut TyrusTrie) {
-    if !trie.is_null() {
-        drop(Box::from_raw(trie));
+    unsafe {
+        if !trie.is_null() {
+            drop(Box::from_raw(trie));
+        }
     }
 }

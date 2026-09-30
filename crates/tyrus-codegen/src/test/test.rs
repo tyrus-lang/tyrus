@@ -633,7 +633,7 @@ impl<'ctx> Codegen<'ctx> {
         modifier: tyrus_core::test::TestModifier,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        use tyrus_core::test::{TestModifier, DESCRIBE_TARGET};
+        use tyrus_core::test::{DESCRIBE_TARGET, TestModifier};
         if modifier == TestModifier::Each {
             return self.emit_test_each(args);
         }
@@ -729,7 +729,7 @@ impl<'ctx> Codegen<'ctx> {
                     return Err(
                         "error: the callback of `test.each` must be written inline or named"
                             .to_string(),
-                    )
+                    );
                 }
             };
             let case_test = Expr::synthetic(ExprKind::ArrowFn {
@@ -1553,7 +1553,7 @@ impl<'ctx> Codegen<'ctx> {
             _ => {
                 return Err(format!(
                     "error: `{matcher_name}` on a value of type `{actual_ty}` is not supported yet"
-                ))
+                ));
             }
         };
         let expected = self

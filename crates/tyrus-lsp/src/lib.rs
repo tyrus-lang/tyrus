@@ -7,8 +7,8 @@ use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 use tower_lsp::{Client, LanguageServer, LspService, Server};
 use tyrus_core::analysis::{
-    analyze, analyze_with_context, resolve_import_path, AnalysisDiagnostic, AnalyzeContext,
-    DiagnosticSeverity, DocumentAnalysis, Symbol, SymbolKind,
+    AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity, DocumentAnalysis, Symbol, SymbolKind,
+    analyze, analyze_with_context, resolve_import_path,
 };
 use tyrus_core::ast::{Expr, Field, Item, Stmt, Type};
 use tyrus_core::parser::Parser;

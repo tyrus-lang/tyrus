@@ -1,7 +1,7 @@
 use super::*;
 use crate::backend::{
-    attach_import_alias_related_information, import_source_range, is_entry_point_uri,
-    is_lint_owned_analysis_diagnostic, InitializationOptions,
+    InitializationOptions, attach_import_alias_related_information, import_source_range,
+    is_entry_point_uri, is_lint_owned_analysis_diagnostic,
 };
 use crate::server::{
     inferred_type_inlay_hint, is_valid_inlay_argument_range, parameter_inlay_label,
@@ -286,10 +286,12 @@ fn credentialed_wildcard_cors_publishes_the_wildcard_range_to_lsp() {
         lsp_diagnostic.range,
         byte_range_to_lsp(source, wildcard..wildcard + "\"*\"".len())
     );
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help.contains("list the exact origins instead")));
+    assert!(
+        diagnostic
+            .help
+            .iter()
+            .any(|help| help.contains("list the exact origins instead"))
+    );
 }
 
 #[test]
@@ -308,9 +310,10 @@ fn auto_import_merges_into_existing_statement() {
     let source = "import { Account } from \"./interfaces/examples\";\n\nconst x = 1;\n";
     let edit = auto_import_edit(source, "./interfaces/examples", "Role")
         .expect("a new name from the same module produces an edit");
-    assert!(edit
-        .new_text
-        .contains("import { Account, Role } from \"./interfaces/examples\";"));
+    assert!(
+        edit.new_text
+            .contains("import { Account, Role } from \"./interfaces/examples\";")
+    );
     assert_eq!(edit.new_text.matches("import {").count(), 1);
 }
 
@@ -431,9 +434,11 @@ fn inferred_type_hints_only_for_omitted_annotations() {
         prefix.ends_with("annotated")
     }));
     let count_offset = source.find("count").unwrap() + "count".len();
-    assert!(hints
-        .iter()
-        .any(|(offset, ty)| *offset == count_offset && ty == "i32"));
+    assert!(
+        hints
+            .iter()
+            .any(|(offset, ty)| *offset == count_offset && ty == "i32")
+    );
 }
 
 #[test]
@@ -454,9 +459,11 @@ fn fn_return_type_hints_show_the_inferred_return_type_including_void() {
     let types: Vec<&str> = hints.iter().map(|(_, ty)| ty.as_str()).collect();
     assert_eq!(types, vec!["void", "i32"]);
     let hello_paren = source.find("hello()").unwrap() + "hello(".len() + 1;
-    assert!(hints
-        .iter()
-        .any(|(offset, ty)| *offset == hello_paren && ty == "void"));
+    assert!(
+        hints
+            .iter()
+            .any(|(offset, ty)| *offset == hello_paren && ty == "void")
+    );
     assert!(!hints.iter().any(|(offset, _)| {
         let prefix = &source[..*offset];
         prefix.ends_with("annotated()")
@@ -926,10 +933,12 @@ fn comptime_dynamic_value_publishes_range_related_help_and_wrapper_fix() {
         lsp_diagnostic.range,
         byte_range_to_lsp(source, diagnostic.range.clone())
     );
-    assert!(lsp_diagnostic
-        .related_information
-        .as_ref()
-        .is_some_and(|related| !related.is_empty()));
+    assert!(
+        lsp_diagnostic
+            .related_information
+            .as_ref()
+            .is_some_and(|related| !related.is_empty())
+    );
     let mut actions = Vec::new();
     crate::server::push_remove_comptime_wrapper_code_action(
         &mut actions,
@@ -976,10 +985,12 @@ fn comptime_evaluation_failure_publishes_the_cause_range_related_info_and_help()
     let zero = source.rfind('0').unwrap();
     assert_eq!(diagnostic.range, zero..zero + 1);
     assert!(diagnostic.message.contains("division by zero"));
-    assert!(diagnostic
-        .related
-        .iter()
-        .any(|related| related.message.contains("wrapper")));
+    assert!(
+        diagnostic
+            .related
+            .iter()
+            .any(|related| related.message.contains("wrapper"))
+    );
     assert!(diagnostic.help.iter().any(|help| help.contains("non-zero")));
 
     let uri = Url::parse("file:///test.tyr").unwrap();
@@ -988,10 +999,12 @@ fn comptime_evaluation_failure_publishes_the_cause_range_related_info_and_help()
         lsp_diagnostic.range,
         byte_range_to_lsp(source, zero..zero + 1)
     );
-    assert!(lsp_diagnostic
-        .related_information
-        .as_ref()
-        .is_some_and(|related| !related.is_empty()));
+    assert!(
+        lsp_diagnostic
+            .related_information
+            .as_ref()
+            .is_some_and(|related| !related.is_empty())
+    );
 }
 
 #[test]
@@ -1435,10 +1448,12 @@ fn completes_keywords_literals_and_types() {
     );
     let ifelse = keywords.iter().find(|item| item.label == "ifelse").unwrap();
     assert_eq!(ifelse.kind, Some(CompletionItemKind::SNIPPET));
-    assert!(ifelse
-        .insert_text
-        .as_deref()
-        .is_some_and(|text| text.contains("} else {")));
+    assert!(
+        ifelse
+            .insert_text
+            .as_deref()
+            .is_some_and(|text| text.contains("} else {"))
+    );
     let forin = keywords.iter().find(|item| item.label == "forin").unwrap();
     assert_eq!(
         forin.insert_text.as_deref(),
@@ -1908,10 +1923,12 @@ fn exposes_native_module_signatures() {
         native_import_detail("tyrus:temporal", "plainTimeAddNanoseconds"),
         Some("(time: PlainTime, nanoseconds: i64) => PlainTime throws TemporalError")
     );
-    assert!(native_enum_member_names("tyrus:temporal", "TimeZone")
-        .unwrap()
-        .iter()
-        .any(|name| name == "Europe_Paris"));
+    assert!(
+        native_enum_member_names("tyrus:temporal", "TimeZone")
+            .unwrap()
+            .iter()
+            .any(|name| name == "Europe_Paris")
+    );
     assert_eq!(
         native_import_type("tyrus:cli", "multiselect")
             .unwrap()
@@ -2068,56 +2085,80 @@ fn exposes_native_module_signatures() {
         "(usize) => UnionFind"
     );
     assert!(native_import_type("tyrus:cli", "missing").is_none());
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "select"));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "suffixArray" && export.kind == SymbolKind::Function));
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "select")
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "suffixArray" && export.kind == SymbolKind::Function)
+    );
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "suffixTreeUkkonen" && export.kind == SymbolKind::Function));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "lcaBinaryLifting" && export.kind == SymbolKind::Function));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "Lca" && export.kind == SymbolKind::TypeAlias));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "heavyLightDecomposition"
-            && export.kind == SymbolKind::Function));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "Hld" && export.kind == SymbolKind::TypeAlias));
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "lcaBinaryLifting" && export.kind == SymbolKind::Function)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "Lca" && export.kind == SymbolKind::TypeAlias)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "heavyLightDecomposition"
+                && export.kind == SymbolKind::Function)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "Hld" && export.kind == SymbolKind::TypeAlias)
+    );
     assert!(native_exports().iter().any(
         |export| export.name == "centroidDecomposition" && export.kind == SymbolKind::Function
     ));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "Centroid" && export.kind == SymbolKind::TypeAlias));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "HttpReply" && export.kind == SymbolKind::TypeAlias));
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.name == "HttpRouter" && export.kind == SymbolKind::TypeAlias));
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "Centroid" && export.kind == SymbolKind::TypeAlias)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "HttpReply" && export.kind == SymbolKind::TypeAlias)
+    );
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.name == "HttpRouter" && export.kind == SymbolKind::TypeAlias)
+    );
     for name in [
         "HttpRequest",
         "HttpResponse",
         "CorsOptions",
         "CookieOptions",
     ] {
-        assert!(native_exports()
-            .iter()
-            .any(|export| export.name == name && export.kind == SymbolKind::Interface));
+        assert!(
+            native_exports()
+                .iter()
+                .any(|export| export.name == name && export.kind == SymbolKind::Interface)
+        );
     }
-    assert!(!native_exports()
-        .iter()
-        .any(|export| export.name == "ErrorResponse"));
+    assert!(
+        !native_exports()
+            .iter()
+            .any(|export| export.name == "ErrorResponse")
+    );
 }
 
 #[test]
@@ -2159,21 +2200,25 @@ fn exposes_stream_capability_types() {
             native_import_example("tyrus:stream", name, name).as_deref(),
             Some(example)
         );
-        assert!(native_exports()
-            .iter()
-            .any(|export| export.uri.as_str() == "tyrus:stream"
-                && export.name == name
-                && export.kind == SymbolKind::TypeAlias));
+        assert!(
+            native_exports()
+                .iter()
+                .any(|export| export.uri.as_str() == "tyrus:stream"
+                    && export.name == name
+                    && export.kind == SymbolKind::TypeAlias)
+        );
     }
     assert_eq!(
         native_import_detail("tyrus:stream", "StreamError"),
         Some("interface StreamError { readonly code: string, readonly message: string }")
     );
-    assert!(native_exports()
-        .iter()
-        .any(|export| export.uri.as_str() == "tyrus:stream"
-            && export.name == "StreamError"
-            && export.kind == SymbolKind::Interface));
+    assert!(
+        native_exports()
+            .iter()
+            .any(|export| export.uri.as_str() == "tyrus:stream"
+                && export.name == "StreamError"
+                && export.kind == SymbolKind::Interface)
+    );
 }
 
 #[test]
@@ -2197,14 +2242,14 @@ fn completes_stream_capability_members_with_substituted_types() {
         args: vec![Type::Str, Type::Array(Box::new(Type::U8))],
     })
     .unwrap();
-    assert!(transform
-        .iter()
-        .any(|item| item.label == "writable"
-            && item.detail.as_deref() == Some("WritableStream<string>")));
-    assert!(transform
-        .iter()
-        .any(|item| item.label == "readable"
-            && item.detail.as_deref() == Some("ReadableStream<u8[]>")));
+    assert!(
+        transform.iter().any(|item| item.label == "writable"
+            && item.detail.as_deref() == Some("WritableStream<string>"))
+    );
+    assert!(
+        transform.iter().any(|item| item.label == "readable"
+            && item.detail.as_deref() == Some("ReadableStream<u8[]>"))
+    );
 }
 
 #[test]
@@ -2323,12 +2368,16 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
             "(values: i32[]) => BubbleSortInfo, sorted and original snapshots with deterministic Bubble Sort metrics"
         )
     );
-    assert!(native_exports()
-        .iter()
-        .any(|export| { export.name == "BubbleSortInfo" && export.kind == SymbolKind::Interface }));
-    assert!(!native_exports()
-        .iter()
-        .any(|export| export.name == "SortInfoMethods" || export.name == "BubbleSortInfoMethods"));
+    assert!(
+        native_exports().iter().any(|export| {
+            export.name == "BubbleSortInfo" && export.kind == SymbolKind::Interface
+        })
+    );
+    assert!(
+        !native_exports().iter().any(
+            |export| export.name == "SortInfoMethods" || export.name == "BubbleSortInfoMethods"
+        )
+    );
     for (function, interface, detail, parameters) in [
         (
             "kmpSearchInfo",
@@ -2358,12 +2407,16 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
             Some(parameters)
         );
         assert!(native_import_example("tyrus:algorithm", function, function).is_some());
-        assert!(native_exports()
-            .iter()
-            .any(|export| { export.name == function && export.kind == SymbolKind::Function }));
-        assert!(native_exports()
-            .iter()
-            .any(|export| { export.name == interface && export.kind == SymbolKind::Interface }));
+        assert!(
+            native_exports()
+                .iter()
+                .any(|export| { export.name == function && export.kind == SymbolKind::Function })
+        );
+        assert!(
+            native_exports()
+                .iter()
+                .any(|export| { export.name == interface && export.kind == SymbolKind::Interface })
+        );
     }
     assert!(native_exports().iter().any(|export| {
         export.name == "StringSearchInfo" && export.kind == SymbolKind::Interface
@@ -2372,9 +2425,11 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
         native_import_detail("tyrus:algorithm", "boyerMooreInfo"),
         Some("(text: string, pattern: string) => BoyerMooreInfo, bad-character search metrics")
     );
-    assert!(native_exports()
-        .iter()
-        .any(|export| { export.name == "BoyerMooreInfo" && export.kind == SymbolKind::Interface }));
+    assert!(
+        native_exports().iter().any(|export| {
+            export.name == "BoyerMooreInfo" && export.kind == SymbolKind::Interface
+        })
+    );
     assert_eq!(
         native_import_detail("tyrus:algorithm", "ahoCorasickInfo"),
         Some(
@@ -2581,10 +2636,11 @@ fn env_undeclared_variable_publishes_precise_range() {
         "const HOST = process.env.".len() as u32
     );
     assert_eq!(lsp.range.start.character as usize, start);
-    assert!(lsp
-        .data
-        .and_then(|data| data.get("help").cloned())
-        .is_some());
+    assert!(
+        lsp.data
+            .and_then(|data| data.get("help").cloned())
+            .is_some()
+    );
 }
 
 #[test]
@@ -3209,10 +3265,12 @@ fn borrow_annotation_help_is_only_read_from_its_own_message() {
         .as_deref(),
         Some("&string")
     );
-    assert!(crate::server::diagnostic_change_annotation_to_borrow_help(
-        "change the return type to `Promise<i32>`"
-    )
-    .is_none());
+    assert!(
+        crate::server::diagnostic_change_annotation_to_borrow_help(
+            "change the return type to `Promise<i32>`"
+        )
+        .is_none()
+    );
 }
 
 #[test]
@@ -3245,8 +3303,8 @@ fn inferred_type_hint_keeps_a_signed_for_counter_as_i32() {
 
 #[test]
 fn test_registrar_modifiers_are_valid_with_lsp_import_targets() {
-    use tyrus_core::analysis::{analyze_with_context, AnalyzeContext};
-    use tyrus_core::test::{test_type, IT_TARGET, TEST_TARGET};
+    use tyrus_core::analysis::{AnalyzeContext, analyze_with_context};
+    use tyrus_core::test::{IT_TARGET, TEST_TARGET, test_type};
 
     let source = concat!(
         "import { it, test } from \"tyrus:test\";\n\n",

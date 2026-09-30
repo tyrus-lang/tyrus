@@ -18,7 +18,7 @@ use std::ptr;
 use tyrus_encoding::RadixFailure;
 use tyrus_string::TyrusString;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -37,11 +37,11 @@ fn set_encoding_error(code: &'static CStr, message: &'static CStr) {
 }
 
 macro_rules! encoding_error {
-    ($code:expr, $message:expr, $fallback:expr) => {{
+    ($code:expr_2021, $message:expr_2021, $fallback:expr_2021) => {{
         set_encoding_error($code, $message);
         return $fallback;
     }};
-    ($code:expr, $message:expr) => {{
+    ($code:expr_2021, $message:expr_2021) => {{
         set_encoding_error($code, $message);
         return;
     }};
@@ -52,12 +52,12 @@ fn encoding_abort(message: &'static CStr) -> ! {
     unsafe { crate::tyrus_panic(message.as_ptr()) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_encoding_clear_error() {
     LAST_ENCODING_ERROR.with(|slot| slot.set(None));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_take_error(out: *mut EncodingErrorTaken) {
     LAST_ENCODING_ERROR.with(|slot| {
         if let Some((code, message)) = slot.take() {
@@ -132,13 +132,13 @@ fn utf16_string(value: Option<String>) -> TyrusString {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf8_encode(value: TyrusString, out: *mut TyrusArray) {
     let value = unsafe { input_string(&value) };
     unsafe { write_array(out, value.as_bytes()) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf8_decode(data: *const u8, length: usize) -> TyrusString {
     let bytes = unsafe { input_slice(data, length) };
     match std::str::from_utf8(bytes) {
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn tyrus_encoding_utf8_decode(data: *const u8, length: usi
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf8_decode_lossy(
     data: *const u8,
     length: usize,
@@ -160,7 +160,7 @@ pub unsafe extern "C" fn tyrus_encoding_utf8_decode_lossy(
     crate::strings::alloc_string(&String::from_utf8_lossy(bytes))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf16_encode(value: TyrusString, out: *mut TyrusArray) {
     let value = unsafe { input_string(&value) };
     let units: Vec<u16> = value.encode_utf16().collect();
@@ -182,12 +182,12 @@ unsafe fn encode_utf16_bytes(value: TyrusString, out: *mut TyrusArray, little_en
     unsafe { write_array(out, &bytes) };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf16_encode_le(value: TyrusString, out: *mut TyrusArray) {
     unsafe { encode_utf16_bytes(value, out, true) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf16_encode_be(value: TyrusString, out: *mut TyrusArray) {
     unsafe { encode_utf16_bytes(value, out, false) }
 }
@@ -210,42 +210,42 @@ unsafe fn decode_utf16_bytes(
     )
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf16_decode(
     data: *const u16,
     length: usize,
 ) -> TyrusString {
     unsafe { decode_utf16_units(data, length, false) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf16_decode_lossy(
     data: *const u16,
     length: usize,
 ) -> TyrusString {
     unsafe { decode_utf16_units(data, length, true) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf16_decode_le(
     data: *const u8,
     length: usize,
 ) -> TyrusString {
     unsafe { decode_utf16_bytes(data, length, true, false) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf16_decode_le_lossy(
     data: *const u8,
     length: usize,
 ) -> TyrusString {
     unsafe { decode_utf16_bytes(data, length, true, true) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf16_decode_be(
     data: *const u8,
     length: usize,
 ) -> TyrusString {
     unsafe { decode_utf16_bytes(data, length, false, false) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_utf16_decode_be_lossy(
     data: *const u8,
     length: usize,
@@ -253,7 +253,7 @@ pub unsafe extern "C" fn tyrus_encoding_utf16_decode_be_lossy(
     unsafe { decode_utf16_bytes(data, length, false, true) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_hex_encode(data: *const u8, length: usize) -> TyrusString {
     let bytes = unsafe { input_slice(data, length) };
     crate::strings::alloc_string(&tyrus_encoding::hex_encode(bytes))
@@ -273,7 +273,7 @@ unsafe fn decode_text_to_bytes(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_hex_decode(value: TyrusString, out: *mut TyrusArray) {
     unsafe {
         decode_text_to_bytes(
@@ -295,7 +295,7 @@ unsafe fn encode_bytes_to_string(
     crate::strings::alloc_string(&encode(bytes))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_base64_encode(
     data: *const u8,
     length: usize,
@@ -307,7 +307,7 @@ pub unsafe extern "C" fn tyrus_encoding_base64_encode(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_base64url_encode(
     data: *const u8,
     length: usize,
@@ -319,7 +319,7 @@ pub unsafe extern "C" fn tyrus_encoding_base64url_encode(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_base32_encode(
     data: *const u8,
     length: usize,
@@ -327,7 +327,7 @@ pub unsafe extern "C" fn tyrus_encoding_base32_encode(
     unsafe { encode_bytes_to_string(data, length, tyrus_encoding::base32_encode) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_base64_decode(value: TyrusString, out: *mut TyrusArray) {
     unsafe {
         decode_text_to_bytes(
@@ -340,7 +340,7 @@ pub unsafe extern "C" fn tyrus_encoding_base64_decode(value: TyrusString, out: *
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_base64url_decode(value: TyrusString, out: *mut TyrusArray) {
     unsafe {
         decode_text_to_bytes(
@@ -353,7 +353,7 @@ pub unsafe extern "C" fn tyrus_encoding_base64url_decode(value: TyrusString, out
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_base32_decode(value: TyrusString, out: *mut TyrusArray) {
     unsafe {
         decode_text_to_bytes(
@@ -384,7 +384,7 @@ fn radix_failure_error(failure: RadixFailure) {
     set_encoding_error(code, message);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_radix_format(value: i64, base: i32) -> TyrusString {
     match tyrus_encoding::radix_format_i64(value, base) {
         Ok(text) => crate::strings::alloc_string(&text),
@@ -394,7 +394,7 @@ pub unsafe extern "C" fn tyrus_encoding_radix_format(value: i64, base: i32) -> T
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_radix_parse_i64(value: TyrusString, base: i32) -> i64 {
     let text = unsafe { input_string(&value) };
     tyrus_encoding::radix_parse_i64(text.as_bytes(), base).unwrap_or_else(|failure| {
@@ -403,7 +403,7 @@ pub unsafe extern "C" fn tyrus_encoding_radix_parse_i64(value: TyrusString, base
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_encoding_radix_parse_u64(value: TyrusString, base: i32) -> u64 {
     let text = unsafe { input_string(&value) };
     tyrus_encoding::radix_parse_u64(text.as_bytes(), base).unwrap_or_else(|failure| {
@@ -416,7 +416,7 @@ pub unsafe extern "C" fn tyrus_encoding_radix_parse_u64(value: TyrusString, base
 mod tests {
     use super::*;
 
-    extern "C" {
+    unsafe extern "C" {
         fn free(pointer: *mut c_void);
     }
 

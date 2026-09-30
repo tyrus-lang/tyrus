@@ -166,14 +166,18 @@ pub fn matcher_summary(name: &str) -> &'static str {
         "toBeUndefined" => "Passes when the optional value is absent.",
         "toBeDefined" => "Passes when the optional value is present.",
         "toBeGreaterThan" => "Passes when the number is greater than `expected`.",
-        "toBeGreaterThanOrEqual" => "Passes when the number is greater than or equal to `expected`.",
+        "toBeGreaterThanOrEqual" => {
+            "Passes when the number is greater than or equal to `expected`."
+        }
         "toBeLessThan" => "Passes when the number is less than `expected`.",
         "toBeLessThanOrEqual" => "Passes when the number is less than or equal to `expected`.",
         "toBeCloseTo" => "Passes when the float is within `0.005` of `expected`.",
         "toHaveLength" => "Passes when the string or array has `length` elements.",
         "toContain" => "Passes when the string contains `text`.",
         "toMatch" => "Passes when the string contains `text`.",
-        "toThrow" => "Calls the function, which must declare `throws` and take no arguments, and passes when it throws; with `message`, the thrown `string` must equal it.",
+        "toThrow" => {
+            "Calls the function, which must declare `throws` and take no arguments, and passes when it throws; with `message`, the thrown `string` must equal it."
+        }
         _ => "",
     }
 }
@@ -188,7 +192,7 @@ pub fn modifier_help(owner: &str, modifier: TestModifier) -> (String, &'static s
             format!("{owner}.only(name, callback)"),
             "Focuses the file: when anything is focused, only focused tests run.",
         ),
-                TestModifier::Todo => (
+        TestModifier::Todo => (
             format!("{owner}.todo(name)"),
             "Lists a test that has not been written yet.",
         ),

@@ -61,7 +61,7 @@ fn write_decimal_zeros(fd: c_int, mut count: usize) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_decimal_print(mut coefficient: i128, mut exponent: i32, fd: c_int) {
     if coefficient == 0 {
         write_decimal_bytes(fd, b"0");
@@ -104,7 +104,7 @@ pub extern "C" fn tyrus_decimal_print(mut coefficient: i128, mut exponent: i32, 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_decimal_to_string(coefficient: i128, exponent: i32) -> TyrusString {
     crate::strings::alloc_string(&decimal_text(coefficient, exponent))
 }
@@ -190,7 +190,7 @@ unsafe fn decimal_operands<'a>(
 
 macro_rules! decimal_binary_abi {
     ($name:ident, $operation:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(
             out: *mut TyrusDecimal,
             left: *const TyrusDecimal,
@@ -208,7 +208,7 @@ decimal_binary_abi!(tyrus_decimal_mul, mul);
 decimal_binary_abi!(tyrus_decimal_div, div);
 decimal_binary_abi!(tyrus_decimal_pow, pow);
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_decimal_to_i128(value: *const TyrusDecimal) -> i128 {
     let Some(value) = (unsafe { value.as_ref() }) else {
         decimal_value_overflow();
@@ -220,7 +220,7 @@ pub unsafe extern "C" fn tyrus_decimal_to_i128(value: *const TyrusDecimal) -> i1
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_parse_decimal(text: TyrusString) -> *mut TyrusDecimal {
     if text.is_null() {
         return std::ptr::null_mut();
@@ -229,7 +229,7 @@ pub unsafe extern "C" fn tyrus_parse_decimal(text: TyrusString) -> *mut TyrusDec
     TyrusDecimal::parse(text).map_or(std::ptr::null_mut(), |value| Box::into_raw(Box::new(value)))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_decimal_compare(
     left: *const TyrusDecimal,
     right: *const TyrusDecimal,

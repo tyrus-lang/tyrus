@@ -712,9 +712,11 @@ fn resolves_public_stream_capability_imports() {
         })
         .collect::<Vec<_>>();
     assert_eq!(aliases.len(), 4);
-    assert!(aliases
-        .iter()
-        .all(|(_, ty)| matches!(ty, Type::Apply { .. })));
+    assert!(
+        aliases
+            .iter()
+            .all(|(_, ty)| matches!(ty, Type::Apply { .. }))
+    );
     let errors = stream_check_diagnostics(&source)
         .into_iter()
         .filter(|diagnostic| diagnostic.severity == crate::type_checker::CheckSeverity::Error)

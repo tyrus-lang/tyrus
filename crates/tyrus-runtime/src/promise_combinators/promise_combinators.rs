@@ -1,6 +1,6 @@
 use crate::promise::{
-    promise_error_string, rejected_aggregate, tyrus_promise_take_payload, TyrusPromise,
-    TyrusPromiseDrop, TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
+    TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING, TyrusPromise, TyrusPromiseDrop,
+    promise_error_string, rejected_aggregate, tyrus_promise_take_payload,
 };
 use crate::{
     tyrus_promise_free, tyrus_promise_fulfill, tyrus_promise_on_settle,
@@ -69,165 +69,178 @@ struct TypedAllSettledContext {
 }
 
 unsafe extern "C" fn drop_typed_all_context(context: *mut c_void) {
-    drop(Box::from_raw(context.cast::<TypedAllContext>()));
+    unsafe {
+        drop(Box::from_raw(context.cast::<TypedAllContext>()));
+    }
 }
 
 unsafe extern "C" fn drop_typed_all_settled_context(context: *mut c_void) {
-    drop(Box::from_raw(context.cast::<TypedAllSettledContext>()));
+    unsafe {
+        drop(Box::from_raw(context.cast::<TypedAllSettledContext>()));
+    }
 }
 
 unsafe extern "C" fn materialize_typed_all(
     value: *mut c_void,
     context: *mut c_void,
 ) -> *mut TyrusPromise {
-    let list = &mut *value.cast::<TyrusPromisePayloadList>();
-    let context = &*context.cast::<TypedAllContext>();
-    let Some(byte_len) = list.len.checked_mul(context.element_size) else {
-        return crate::tyrus_promise_reject(TyrusString::literal(
-            "Promise.all result is too large",
-        ));
-    };
-    let data = if byte_len == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(byte_len)
-    };
-    if byte_len != 0 && data.is_null() {
-        return crate::tyrus_promise_reject(TyrusString::literal(
-            "Promise.all could not allocate its result",
-        ));
-    }
-    for index in 0..list.len {
-        let item = &mut *list.items.add(index);
-        if context.element_size == 0 {
-            if !item.value.is_null() {
-                match item.drop_value {
-                    Some(drop_value) => drop_value(item.value),
-                    None => free(item.value),
-                }
-            }
-            item.value = ptr::null_mut();
-            item.drop_value = None;
-            continue;
-        }
-        if item.value.is_null() {
-            free(data);
+    unsafe {
+        let list = &mut *value.cast::<TyrusPromisePayloadList>();
+        let context = &*context.cast::<TypedAllContext>();
+        let Some(byte_len) = list.len.checked_mul(context.element_size) else {
             return crate::tyrus_promise_reject(TyrusString::literal(
-                "Promise.all received an empty payload",
+                "Promise.all result is too large",
+            ));
+        };
+        let data = if byte_len == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(byte_len)
+        };
+        if byte_len != 0 && data.is_null() {
+            return crate::tyrus_promise_reject(TyrusString::literal(
+                "Promise.all could not allocate its result",
             ));
         }
-        ptr::copy_nonoverlapping(
-            item.value.cast::<u8>(),
-            data.cast::<u8>().add(index * context.element_size),
-            context.element_size,
-        );
-        free(item.value);
-        item.value = ptr::null_mut();
-        item.drop_value = None;
+        for index in 0..list.len {
+            let item = &mut *list.items.add(index);
+            if context.element_size == 0 {
+                if !item.value.is_null() {
+                    match item.drop_value {
+                        Some(drop_value) => drop_value(item.value),
+                        None => free(item.value),
+                    }
+                }
+                item.value = ptr::null_mut();
+                item.drop_value = None;
+                continue;
+            }
+            if item.value.is_null() {
+                free(data);
+                return crate::tyrus_promise_reject(TyrusString::literal(
+                    "Promise.all received an empty payload",
+                ));
+            }
+            ptr::copy_nonoverlapping(
+                item.value.cast::<u8>(),
+                data.cast::<u8>().add(index * context.element_size),
+                context.element_size,
+            );
+            free(item.value);
+            item.value = ptr::null_mut();
+            item.drop_value = None;
+        }
+        let array = Box::new(TyrusArray {
+            data,
+            len: list.len,
+            capacity: list.len,
+        });
+        crate::tyrus_promise_resolve(Box::into_raw(array).cast(), context.drop_array)
     }
-    let array = Box::new(TyrusArray {
-        data,
-        len: list.len,
-        capacity: list.len,
-    });
-    crate::tyrus_promise_resolve(Box::into_raw(array).cast(), context.drop_array)
 }
 
 unsafe extern "C" fn materialize_typed_all_settled(
     value: *mut c_void,
     context: *mut c_void,
 ) -> *mut TyrusPromise {
-    let list = &mut *value.cast::<TyrusSettledPromiseList>();
-    let context = &*context.cast::<TypedAllSettledContext>();
-    let Some(byte_len) = list.len.checked_mul(context.result_size) else {
-        return crate::tyrus_promise_reject(TyrusString::literal(
-            "Promise.allSettled result is too large",
-        ));
-    };
-    let data = if byte_len == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(byte_len)
-    };
-    if byte_len != 0 && data.is_null() {
-        return crate::tyrus_promise_reject(TyrusString::literal(
-            "Promise.allSettled could not allocate its result",
-        ));
-    }
-    if byte_len != 0 {
-        ptr::write_bytes(data, 0, byte_len);
-    }
-    for index in 0..list.len {
-        let item = &mut *list.items.add(index);
-        let target = data.cast::<u8>().add(index * context.result_size);
-        if item.state == TYRUS_PROMISE_FULFILLED {
-            *target = 0;
-            *target.add(context.payload_offset).cast::<TyrusString>() =
-                TyrusString::literal("fulfilled");
-            if !item.value.is_null() {
-                ptr::copy_nonoverlapping(
-                    item.value.cast::<u8>(),
-                    target.add(context.fulfilled_value_offset),
-                    context.element_size,
-                );
-                free(item.value);
-                item.value = ptr::null_mut();
-                item.drop_value = None;
-            }
+    unsafe {
+        let list = &mut *value.cast::<TyrusSettledPromiseList>();
+        let context = &*context.cast::<TypedAllSettledContext>();
+        let Some(byte_len) = list.len.checked_mul(context.result_size) else {
+            return crate::tyrus_promise_reject(TyrusString::literal(
+                "Promise.allSettled result is too large",
+            ));
+        };
+        let data = if byte_len == 0 {
+            ptr::null_mut()
         } else {
-            *target = 1;
-            *target.add(context.payload_offset).cast::<TyrusString>() =
-                TyrusString::literal("rejected");
-            // The reason moves into the struct, so the payload stops owning it,
-            // one owner at a time is what keeps this from double freeing.
-            *target
-                .add(context.rejected_reason_offset)
-                .cast::<TyrusString>() = std::mem::replace(&mut item.error, TyrusString::null());
-            *target
-                .add(context.rejected_code_offset)
-                .cast::<TyrusString>() = TyrusString::literal("ERR_RUNTIME");
+            malloc(byte_len)
+        };
+        if byte_len != 0 && data.is_null() {
+            return crate::tyrus_promise_reject(TyrusString::literal(
+                "Promise.allSettled could not allocate its result",
+            ));
         }
+        if byte_len != 0 {
+            ptr::write_bytes(data, 0, byte_len);
+        }
+        for index in 0..list.len {
+            let item = &mut *list.items.add(index);
+            let target = data.cast::<u8>().add(index * context.result_size);
+            if item.state == TYRUS_PROMISE_FULFILLED {
+                *target = 0;
+                *target.add(context.payload_offset).cast::<TyrusString>() =
+                    TyrusString::literal("fulfilled");
+                if !item.value.is_null() {
+                    ptr::copy_nonoverlapping(
+                        item.value.cast::<u8>(),
+                        target.add(context.fulfilled_value_offset),
+                        context.element_size,
+                    );
+                    free(item.value);
+                    item.value = ptr::null_mut();
+                    item.drop_value = None;
+                }
+            } else {
+                *target = 1;
+                *target.add(context.payload_offset).cast::<TyrusString>() =
+                    TyrusString::literal("rejected");
+                // The reason moves into the struct, so the payload stops owning it,
+                // one owner at a time is what keeps this from double freeing.
+                *target
+                    .add(context.rejected_reason_offset)
+                    .cast::<TyrusString>() =
+                    std::mem::replace(&mut item.error, TyrusString::null());
+                *target
+                    .add(context.rejected_code_offset)
+                    .cast::<TyrusString>() = TyrusString::literal("ERR_RUNTIME");
+            }
+        }
+        let array = Box::new(TyrusArray {
+            data,
+            len: list.len,
+            capacity: list.len,
+        });
+        crate::tyrus_promise_resolve(Box::into_raw(array).cast(), context.drop_array)
     }
-    let array = Box::new(TyrusArray {
-        data,
-        len: list.len,
-        capacity: list.len,
-    });
-    crate::tyrus_promise_resolve(Box::into_raw(array).cast(), context.drop_array)
 }
 
 unsafe extern "C" fn drop_settled_list(value: *mut c_void) {
-    if value.is_null() {
-        return;
-    }
-    let list = Box::from_raw(value.cast::<TyrusSettledPromiseList>());
-    if list.len == 0 {
-        return;
-    }
-    let items = Vec::from_raw_parts(list.items, list.len, list.len);
-    for item in items {
-        if !item.value.is_null() {
-            if let Some(drop_value) = item.drop_value {
-                drop_value(item.value);
-            }
+    unsafe {
+        if value.is_null() {
+            return;
         }
-        item.error.release();
+        let list = Box::from_raw(value.cast::<TyrusSettledPromiseList>());
+        if list.len == 0 {
+            return;
+        }
+        let items = Vec::from_raw_parts(list.items, list.len, list.len);
+        for item in items {
+            if !item.value.is_null() {
+                if let Some(drop_value) = item.drop_value {
+                    drop_value(item.value);
+                }
+            }
+            item.error.release();
+        }
     }
 }
 
 unsafe extern "C" fn drop_payload_list(value: *mut c_void) {
-    if value.is_null() {
-        return;
-    }
-    let list = Box::from_raw(value.cast::<TyrusPromisePayloadList>());
-    if list.len == 0 {
-        return;
-    }
-    let items = Vec::from_raw_parts(list.items, list.len, list.len);
-    for payload in items {
-        if !payload.value.is_null() {
-            if let Some(drop_value) = payload.drop_value {
-                drop_value(payload.value);
+    unsafe {
+        if value.is_null() {
+            return;
+        }
+        let list = Box::from_raw(value.cast::<TyrusPromisePayloadList>());
+        if list.len == 0 {
+            return;
+        }
+        let items = Vec::from_raw_parts(list.items, list.len, list.len);
+        for payload in items {
+            if !payload.value.is_null() {
+                if let Some(drop_value) = payload.drop_value {
+                    drop_value(payload.value);
+                }
             }
         }
     }
@@ -274,138 +287,144 @@ struct WaitContext {
 }
 
 unsafe extern "C" fn combinator_wake(context: *mut c_void) {
-    let context = Box::from_raw(context.cast::<WaitContext>());
-    settle_input(&context.state, context.index);
+    unsafe {
+        let context = Box::from_raw(context.cast::<WaitContext>());
+        settle_input(&context.state, context.index);
+    }
 }
 
 unsafe fn fulfill_with_payload(output: *mut TyrusPromise, input: *mut TyrusPromise) {
-    let (value, drop_value) = tyrus_promise_take_payload(input);
-    tyrus_promise_fulfill(output, value, drop_value);
+    unsafe {
+        let (value, drop_value) = tyrus_promise_take_payload(input);
+        tyrus_promise_fulfill(output, value, drop_value);
+    }
 }
 
 unsafe fn settle_input(state: &Arc<CombinatorState>, index: usize) {
-    let input = state.inputs[index];
-    let input_state = tyrus_promise_state(input);
-    if input_state == TYRUS_PROMISE_PENDING {
-        return;
-    }
-    let mut data = state
-        .data
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if data.remaining == 0 {
-        return;
-    }
-    data.remaining -= 1;
-    match state.mode {
-        Mode::Race if !data.finished => {
-            data.finished = true;
-            if input_state == TYRUS_PROMISE_FULFILLED {
-                fulfill_with_payload(state.output, input);
-            } else {
+    unsafe {
+        let input = state.inputs[index];
+        let input_state = tyrus_promise_state(input);
+        if input_state == TYRUS_PROMISE_PENDING {
+            return;
+        }
+        let mut data = state
+            .data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if data.remaining == 0 {
+            return;
+        }
+        data.remaining -= 1;
+        match state.mode {
+            Mode::Race if !data.finished => {
+                data.finished = true;
+                if input_state == TYRUS_PROMISE_FULFILLED {
+                    fulfill_with_payload(state.output, input);
+                } else {
+                    tyrus_promise_propagate_failure(input, state.output);
+                }
+            }
+            Mode::All if input_state != TYRUS_PROMISE_FULFILLED && !data.finished => {
+                data.finished = true;
                 tyrus_promise_propagate_failure(input, state.output);
             }
-        }
-        Mode::All if input_state != TYRUS_PROMISE_FULFILLED && !data.finished => {
-            data.finished = true;
-            tyrus_promise_propagate_failure(input, state.output);
-        }
-        Mode::Any if input_state == TYRUS_PROMISE_FULFILLED && !data.finished => {
-            data.finished = true;
-            fulfill_with_payload(state.output, input);
-        }
-        Mode::Any if input_state != TYRUS_PROMISE_FULFILLED => {
-            data.errors[index] = Some(promise_error_string(input));
-        }
-        _ => {}
-    }
-    if data.remaining != 0 || data.finished {
-        return;
-    }
-    data.finished = true;
-    match state.mode {
-        Mode::All => {
-            let mut payloads = Vec::new();
-            if payloads.try_reserve_exact(state.inputs.len()).is_err() {
-                crate::tyrus_promise_reject_pending(
-                    state.output,
-                    TyrusString::literal("Promise.all could not allocate its result"),
-                );
-                return;
+            Mode::Any if input_state == TYRUS_PROMISE_FULFILLED && !data.finished => {
+                data.finished = true;
+                fulfill_with_payload(state.output, input);
             }
-            for input in &state.inputs {
-                let (value, drop_value) = tyrus_promise_take_payload(*input);
-                payloads.push(TyrusOwnedPromisePayload { value, drop_value });
+            Mode::Any if input_state != TYRUS_PROMISE_FULFILLED => {
+                data.errors[index] = Some(promise_error_string(input));
             }
-            let mut payloads = payloads.into_boxed_slice();
-            let list = Box::new(TyrusPromisePayloadList {
-                items: payloads.as_mut_ptr(),
-                len: payloads.len(),
-            });
-            std::mem::forget(payloads);
-            tyrus_promise_fulfill(
-                state.output,
-                Box::into_raw(list).cast(),
-                Some(drop_payload_list),
-            );
+            _ => {}
         }
-        Mode::Any => {
-            let errors = data
-                .errors
-                .iter_mut()
-                .map(|error| {
-                    error
-                        .take()
-                        .unwrap_or_else(|| "Promise cancelled".to_string())
-                })
-                .collect();
-            let aggregate = rejected_aggregate(errors);
-            tyrus_promise_propagate_failure(aggregate, state.output);
-            tyrus_promise_free(aggregate);
+        if data.remaining != 0 || data.finished {
+            return;
         }
-        Mode::AllSettled => {
-            let mut entries = Vec::new();
-            if entries.try_reserve_exact(state.inputs.len()).is_err() {
-                crate::tyrus_promise_reject_pending(
-                    state.output,
-                    TyrusString::literal("Promise.allSettled could not allocate its result"),
-                );
-                return;
-            }
-            for input in &state.inputs {
-                let input_state = tyrus_promise_state(*input);
-                let (value, drop_value, error) = if input_state == TYRUS_PROMISE_FULFILLED {
+        data.finished = true;
+        match state.mode {
+            Mode::All => {
+                let mut payloads = Vec::new();
+                if payloads.try_reserve_exact(state.inputs.len()).is_err() {
+                    crate::tyrus_promise_reject_pending(
+                        state.output,
+                        TyrusString::literal("Promise.all could not allocate its result"),
+                    );
+                    return;
+                }
+                for input in &state.inputs {
                     let (value, drop_value) = tyrus_promise_take_payload(*input);
-                    (value, drop_value, TyrusString::null())
-                } else {
-                    let error = crate::strings::alloc_string(&promise_error_string(*input));
-                    let error = if error.is_null() {
-                        crate::strings::alloc_string("Promise rejected")
-                    } else {
-                        error
-                    };
-                    (ptr::null_mut(), None, error)
-                };
-                entries.push(TyrusSettledPromisePayload {
-                    state: input_state,
-                    value,
-                    drop_value,
-                    error,
+                    payloads.push(TyrusOwnedPromisePayload { value, drop_value });
+                }
+                let mut payloads = payloads.into_boxed_slice();
+                let list = Box::new(TyrusPromisePayloadList {
+                    items: payloads.as_mut_ptr(),
+                    len: payloads.len(),
                 });
+                std::mem::forget(payloads);
+                tyrus_promise_fulfill(
+                    state.output,
+                    Box::into_raw(list).cast(),
+                    Some(drop_payload_list),
+                );
             }
-            let mut entries = entries.into_boxed_slice();
-            let list = Box::new(TyrusSettledPromiseList {
-                items: entries.as_mut_ptr(),
-                len: entries.len(),
-            });
-            std::mem::forget(entries);
-            tyrus_promise_fulfill(
-                state.output,
-                Box::into_raw(list).cast(),
-                Some(drop_settled_list),
-            );
+            Mode::Any => {
+                let errors = data
+                    .errors
+                    .iter_mut()
+                    .map(|error| {
+                        error
+                            .take()
+                            .unwrap_or_else(|| "Promise cancelled".to_string())
+                    })
+                    .collect();
+                let aggregate = rejected_aggregate(errors);
+                tyrus_promise_propagate_failure(aggregate, state.output);
+                tyrus_promise_free(aggregate);
+            }
+            Mode::AllSettled => {
+                let mut entries = Vec::new();
+                if entries.try_reserve_exact(state.inputs.len()).is_err() {
+                    crate::tyrus_promise_reject_pending(
+                        state.output,
+                        TyrusString::literal("Promise.allSettled could not allocate its result"),
+                    );
+                    return;
+                }
+                for input in &state.inputs {
+                    let input_state = tyrus_promise_state(*input);
+                    let (value, drop_value, error) = if input_state == TYRUS_PROMISE_FULFILLED {
+                        let (value, drop_value) = tyrus_promise_take_payload(*input);
+                        (value, drop_value, TyrusString::null())
+                    } else {
+                        let error = crate::strings::alloc_string(&promise_error_string(*input));
+                        let error = if error.is_null() {
+                            crate::strings::alloc_string("Promise rejected")
+                        } else {
+                            error
+                        };
+                        (ptr::null_mut(), None, error)
+                    };
+                    entries.push(TyrusSettledPromisePayload {
+                        state: input_state,
+                        value,
+                        drop_value,
+                        error,
+                    });
+                }
+                let mut entries = entries.into_boxed_slice();
+                let list = Box::new(TyrusSettledPromiseList {
+                    items: entries.as_mut_ptr(),
+                    len: entries.len(),
+                });
+                std::mem::forget(entries);
+                tyrus_promise_fulfill(
+                    state.output,
+                    Box::into_raw(list).cast(),
+                    Some(drop_settled_list),
+                );
+            }
+            Mode::Race => unreachable!(),
         }
-        Mode::Race => unreachable!(),
     }
 }
 
@@ -414,126 +433,136 @@ unsafe fn combinator(
     len: usize,
     mode: Mode,
 ) -> *mut TyrusPromise {
-    if len > MAX_COMBINATOR_INPUTS
-        || len
-            .checked_mul(std::mem::size_of::<*mut TyrusPromise>())
-            .is_none()
-    {
-        return crate::tyrus_promise_reject(TyrusString::literal(
-            "Promise combinator input is too large",
-        ));
-    }
-    if len == 0 {
-        return match mode {
-            Mode::All => {
-                let list = Box::new(TyrusPromisePayloadList {
-                    items: ptr::null_mut(),
-                    len: 0,
-                });
-                crate::tyrus_promise_resolve(Box::into_raw(list).cast(), Some(drop_payload_list))
-            }
-            Mode::AllSettled => {
-                let list = Box::new(TyrusSettledPromiseList {
-                    items: ptr::null_mut(),
-                    len: 0,
-                });
-                crate::tyrus_promise_resolve(Box::into_raw(list).cast(), Some(drop_settled_list))
-            }
-            Mode::Any => rejected_aggregate(Vec::new()),
-            Mode::Race => crate::tyrus_promise_pending(),
-        };
-    }
-    if inputs.is_null() {
-        return crate::tyrus_promise_reject(TyrusString::literal(
-            "Promise combinator received null inputs",
-        ));
-    }
-    let inputs = std::slice::from_raw_parts(inputs, len).to_vec();
-    let output = crate::tyrus_promise_pending();
-    tyrus_promise_retain(output);
-    for input in &inputs {
-        tyrus_promise_retain(*input);
-    }
-    let state = Arc::new(CombinatorState {
-        mode,
-        inputs,
-        output,
-        data: Mutex::new(CombinatorData {
-            remaining: len,
-            finished: false,
-            errors: vec![None; len],
-        }),
-    });
-    for index in 0..len {
-        let context = Box::new(WaitContext {
-            state: state.clone(),
-            index,
+    unsafe {
+        if len > MAX_COMBINATOR_INPUTS
+            || len
+                .checked_mul(std::mem::size_of::<*mut TyrusPromise>())
+                .is_none()
+        {
+            return crate::tyrus_promise_reject(TyrusString::literal(
+                "Promise combinator input is too large",
+            ));
+        }
+        if len == 0 {
+            return match mode {
+                Mode::All => {
+                    let list = Box::new(TyrusPromisePayloadList {
+                        items: ptr::null_mut(),
+                        len: 0,
+                    });
+                    crate::tyrus_promise_resolve(
+                        Box::into_raw(list).cast(),
+                        Some(drop_payload_list),
+                    )
+                }
+                Mode::AllSettled => {
+                    let list = Box::new(TyrusSettledPromiseList {
+                        items: ptr::null_mut(),
+                        len: 0,
+                    });
+                    crate::tyrus_promise_resolve(
+                        Box::into_raw(list).cast(),
+                        Some(drop_settled_list),
+                    )
+                }
+                Mode::Any => rejected_aggregate(Vec::new()),
+                Mode::Race => crate::tyrus_promise_pending(),
+            };
+        }
+        if inputs.is_null() {
+            return crate::tyrus_promise_reject(TyrusString::literal(
+                "Promise combinator received null inputs",
+            ));
+        }
+        let inputs = std::slice::from_raw_parts(inputs, len).to_vec();
+        let output = crate::tyrus_promise_pending();
+        tyrus_promise_retain(output);
+        for input in &inputs {
+            tyrus_promise_retain(*input);
+        }
+        let state = Arc::new(CombinatorState {
+            mode,
+            inputs,
+            output,
+            data: Mutex::new(CombinatorData {
+                remaining: len,
+                finished: false,
+                errors: vec![None; len],
+            }),
         });
-        tyrus_promise_on_settle(
-            state.inputs[index],
-            Some(combinator_wake),
-            Box::into_raw(context).cast(),
-        );
+        for index in 0..len {
+            let context = Box::new(WaitContext {
+                state: state.clone(),
+                index,
+            });
+            tyrus_promise_on_settle(
+                state.inputs[index],
+                Some(combinator_wake),
+                Box::into_raw(context).cast(),
+            );
+        }
+        drop(state);
+        output
     }
-    drop(state);
-    output
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_all(
     inputs: *const *mut TyrusPromise,
     len: usize,
 ) -> *mut TyrusPromise {
-    combinator(inputs, len, Mode::All)
+    unsafe { combinator(inputs, len, Mode::All) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_race(
     inputs: *const *mut TyrusPromise,
     len: usize,
 ) -> *mut TyrusPromise {
-    combinator(inputs, len, Mode::Race)
+    unsafe { combinator(inputs, len, Mode::Race) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_any(
     inputs: *const *mut TyrusPromise,
     len: usize,
 ) -> *mut TyrusPromise {
-    combinator(inputs, len, Mode::Any)
+    unsafe { combinator(inputs, len, Mode::Any) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_all_settled(
     inputs: *const *mut TyrusPromise,
     len: usize,
 ) -> *mut TyrusPromise {
-    combinator(inputs, len, Mode::AllSettled)
+    unsafe { combinator(inputs, len, Mode::AllSettled) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_all_typed(
     inputs: *const *mut TyrusPromise,
     len: usize,
     element_size: usize,
     drop_array: TyrusPromiseDrop,
 ) -> *mut TyrusPromise {
-    let raw = tyrus_promise_all(inputs, len);
-    let context = Box::new(TypedAllContext {
-        element_size,
-        drop_array,
-    });
-    let output = crate::promise_chains::tyrus_promise_then(
-        raw,
-        Some(materialize_typed_all),
-        Box::into_raw(context).cast(),
-        Some(drop_typed_all_context),
-    );
-    tyrus_promise_free(raw);
-    output
+    unsafe {
+        let raw = tyrus_promise_all(inputs, len);
+        let context = Box::new(TypedAllContext {
+            element_size,
+            drop_array,
+        });
+        let output = crate::promise_chains::tyrus_promise_then(
+            raw,
+            Some(materialize_typed_all),
+            Box::into_raw(context).cast(),
+            Some(drop_typed_all_context),
+        );
+        tyrus_promise_free(raw);
+        output
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_all_settled_typed(
     inputs: *const *mut TyrusPromise,
     len: usize,
@@ -545,41 +574,45 @@ pub unsafe extern "C" fn tyrus_promise_all_settled_typed(
     rejected_code_offset: usize,
     drop_array: TyrusPromiseDrop,
 ) -> *mut TyrusPromise {
-    if element_size == 0 || result_size == 0 {
-        return crate::tyrus_promise_reject(TyrusString::literal(
-            "Promise.allSettled requires sized payloads",
-        ));
+    unsafe {
+        if element_size == 0 || result_size == 0 {
+            return crate::tyrus_promise_reject(TyrusString::literal(
+                "Promise.allSettled requires sized payloads",
+            ));
+        }
+        let raw = tyrus_promise_all_settled(inputs, len);
+        let context = Box::new(TypedAllSettledContext {
+            element_size,
+            result_size,
+            payload_offset,
+            fulfilled_value_offset,
+            rejected_reason_offset,
+            rejected_code_offset,
+            drop_array,
+        });
+        let output = crate::promise_chains::tyrus_promise_then(
+            raw,
+            Some(materialize_typed_all_settled),
+            Box::into_raw(context).cast(),
+            Some(drop_typed_all_settled_context),
+        );
+        tyrus_promise_free(raw);
+        output
     }
-    let raw = tyrus_promise_all_settled(inputs, len);
-    let context = Box::new(TypedAllSettledContext {
-        element_size,
-        result_size,
-        payload_offset,
-        fulfilled_value_offset,
-        rejected_reason_offset,
-        rejected_code_offset,
-        drop_array,
-    });
-    let output = crate::promise_chains::tyrus_promise_then(
-        raw,
-        Some(materialize_typed_all_settled),
-        Box::into_raw(context).cast(),
-        Some(drop_typed_all_settled_context),
-    );
-    tyrus_promise_free(raw);
-    output
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
-        tyrus_promise_error_message, tyrus_promise_pending, tyrus_promise_reject_pending,
-        tyrus_promise_resolve, tyrus_promise_state, TYRUS_PROMISE_REJECTED,
+        TYRUS_PROMISE_REJECTED, tyrus_promise_error_message, tyrus_promise_pending,
+        tyrus_promise_reject_pending, tyrus_promise_resolve, tyrus_promise_state,
     };
 
     unsafe extern "C" fn drop_i32(value: *mut c_void) {
-        drop(Box::from_raw(value.cast::<i32>()));
+        unsafe {
+            drop(Box::from_raw(value.cast::<i32>()));
+        }
     }
 
     fn resolved(value: i32) -> *mut TyrusPromise {
@@ -587,8 +620,10 @@ mod tests {
     }
 
     unsafe extern "C" fn drop_test_array(value: *mut c_void) {
-        let array = Box::from_raw(value.cast::<TyrusArray>());
-        free(array.data);
+        unsafe {
+            let array = Box::from_raw(value.cast::<TyrusArray>());
+            free(array.data);
+        }
     }
 
     #[test]

@@ -955,12 +955,14 @@ impl TypeChecker {
                         name, metadata.field, model.table, metadata.column
                     ),
                     field.span,
-                    vec![if column.nullable {
-                        "declare the model field with an optional type such as `string?`"
-                    } else {
-                        "remove the optional type because the database column is NOT NULL"
-                    }
-                    .to_string()],
+                    vec![
+                        if column.nullable {
+                            "declare the model field with an optional type such as `string?`"
+                        } else {
+                            "remove the optional type because the database column is NOT NULL"
+                        }
+                        .to_string(),
+                    ],
                 );
             }
             if metadata.unique

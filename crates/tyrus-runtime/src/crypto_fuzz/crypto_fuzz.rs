@@ -34,7 +34,7 @@ pub fn aes_envelope(data: &[u8]) {
 pub fn utf8_and_ffi_bounds(data: &[u8]) {
     let _ = std::str::from_utf8(data);
     unsafe {
-        let _ = bytes_from_raw(data.borrow(), data.len());
+        let _ = bytes_from_raw(data.as_ptr(), data.len());
         let _ = bytes_from_raw(std::ptr::null(), 0);
         let _ = bytes_from_raw(std::ptr::null(), data.len().saturating_add(1));
     }

@@ -8,7 +8,7 @@ use tyrus_string::TyrusString;
 
 use crate::handles::*;
 use crate::panic::tyrus_panic;
-use crate::sandbox::{unavailable, FS_ERROR, OS_ERROR};
+use crate::sandbox::{FS_ERROR, OS_ERROR, unavailable};
 use crate::stubs::BoxedPayload;
 use std::ffi::{c_char, c_void};
 
@@ -30,7 +30,7 @@ unsafe fn process_unavailable() -> ! {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_exec(
     _command: TyrusString,
     _args: *const TyrusStringArray,
@@ -38,7 +38,7 @@ pub unsafe extern "C" fn tyrus_process_exec(
     unsafe { process_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_take_error(out: *mut ProcessErrorTaken) {
     if !out.is_null() {
         unsafe {
@@ -50,95 +50,95 @@ pub unsafe extern "C" fn tyrus_process_take_error(out: *mut ProcessErrorTaken) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_retain(
     child: *const TyrusChildProcess,
 ) -> *const TyrusChildProcess {
     unsafe { process_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_free(child: *const TyrusChildProcess) {
     unsafe { process_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_pid(child: *const TyrusChildProcess) -> u32 {
     unsafe { process_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_stdin(
     child: *const TyrusChildProcess,
 ) -> *const TyrusWritableStream {
     unsafe { process_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_stdout(
     child: *const TyrusChildProcess,
 ) -> *const TyrusReadableStream {
     unsafe { process_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_stderr(
     child: *const TyrusChildProcess,
 ) -> *const TyrusReadableStream {
     unsafe { process_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_wait(
     child: *const TyrusChildProcess,
 ) -> *mut TyrusPromise {
     unsafe { process_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_child_process_kill(
     child: *const TyrusChildProcess,
 ) -> *mut TyrusPromise {
     unsafe { process_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_stream_new(capacity_bytes: usize, out: *mut TyrusStreamPair) {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_readable_stream_retain(
     stream: *const TyrusReadableStream,
 ) -> *const TyrusReadableStream {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_readable_stream_free(stream: *const TyrusReadableStream) {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_writable_stream_retain(
     stream: *const TyrusWritableStream,
 ) -> *const TyrusWritableStream {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_writable_stream_free(stream: *const TyrusWritableStream) {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_readable_stream_read(
     stream: *const TyrusReadableStream,
 ) -> *mut TyrusPromise {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_writable_stream_write(
     stream: *const TyrusWritableStream,
     value: *mut c_void,
@@ -148,21 +148,21 @@ pub unsafe extern "C" fn tyrus_writable_stream_write(
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_readable_stream_close(
     stream: *const TyrusReadableStream,
 ) -> *mut TyrusPromise {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_writable_stream_close(
     stream: *const TyrusWritableStream,
 ) -> *mut TyrusPromise {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_readable_stream_pipe_to(
     source: *const TyrusReadableStream,
     destination: *const TyrusWritableStream,
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn tyrus_readable_stream_pipe_to(
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_new(
     readable: *const TyrusReadableStream,
     writable: *const TyrusWritableStream,
@@ -178,40 +178,40 @@ pub unsafe extern "C" fn tyrus_duplex_stream_new(
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_retain(
     stream: *const TyrusDuplexStream,
 ) -> *const TyrusDuplexStream {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_free(stream: *const TyrusDuplexStream) {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_readable(
     stream: *const TyrusDuplexStream,
 ) -> *const TyrusReadableStream {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_writable(
     stream: *const TyrusDuplexStream,
 ) -> *const TyrusWritableStream {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_duplex_stream_close(
     stream: *const TyrusDuplexStream,
 ) -> *mut TyrusPromise {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_new(
     readable: *const TyrusReadableStream,
     writable: *const TyrusWritableStream,
@@ -219,40 +219,40 @@ pub unsafe extern "C" fn tyrus_transform_stream_new(
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_retain(
     stream: *const TyrusTransformStream,
 ) -> *const TyrusTransformStream {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_free(stream: *const TyrusTransformStream) {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_readable(
     stream: *const TyrusTransformStream,
 ) -> *const TyrusReadableStream {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_writable(
     stream: *const TyrusTransformStream,
 ) -> *const TyrusWritableStream {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_transform_stream_close(
     stream: *const TyrusTransformStream,
 ) -> *mut TyrusPromise {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -263,7 +263,7 @@ pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_task_free(task: *mut TyrusAsyncTask) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -274,7 +274,7 @@ pub unsafe extern "C" fn tyrus_async_task_free(task: *mut TyrusAsyncTask) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_task_new(
     poll: TyrusAsyncPoll,
     drop_frame: TyrusAsyncDropFrame,
@@ -290,7 +290,7 @@ pub unsafe extern "C" fn tyrus_async_task_new(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_task_await(
     task: *mut TyrusAsyncTask,
     dependency: *mut TyrusPromise,
@@ -304,7 +304,7 @@ pub unsafe extern "C" fn tyrus_async_task_await(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_task_schedule(task: *mut TyrusAsyncTask) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -315,12 +315,12 @@ pub unsafe extern "C" fn tyrus_async_task_schedule(task: *mut TyrusAsyncTask) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_console_stderr_color_enabled() -> bool {
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_crypto_rand_random_bytes(length: u32, output: *mut TyrusArray) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -331,7 +331,7 @@ pub unsafe extern "C" fn tyrus_crypto_rand_random_bytes(length: u32, output: *mu
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_crypto_rand_random_int(min: i64, max: i64) -> i64 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -342,7 +342,7 @@ pub extern "C" fn tyrus_crypto_rand_random_int(min: i64, max: i64) -> i64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_crypto_timing_safe_equal(
     a_ptr: *const u8,
     a_len: usize,
@@ -358,7 +358,7 @@ pub unsafe extern "C" fn tyrus_crypto_timing_safe_equal(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_drop_async_aggregate_error(
     aggregate: *mut TyrusAsyncAggregateError,
 ) {
@@ -371,7 +371,7 @@ pub unsafe extern "C" fn tyrus_drop_async_aggregate_error(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_get_bool(_name: TyrusString) -> bool {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -382,7 +382,7 @@ pub unsafe extern "C" fn tyrus_env_get_bool(_name: TyrusString) -> bool {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_get_f64(_name: TyrusString) -> f64 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -393,7 +393,7 @@ pub unsafe extern "C" fn tyrus_env_get_f64(_name: TyrusString) -> f64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_get_i64(_name: TyrusString) -> i64 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -404,7 +404,7 @@ pub unsafe extern "C" fn tyrus_env_get_i64(_name: TyrusString) -> i64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_get_u64(_name: TyrusString) -> u64 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -415,7 +415,7 @@ pub unsafe extern "C" fn tyrus_env_get_u64(_name: TyrusString) -> u64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_require(
     _name: TyrusString,
     _type_code: u32,
@@ -430,7 +430,7 @@ pub unsafe extern "C" fn tyrus_env_require(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_figlet(_text: TyrusString, _font: TyrusString) -> TyrusString {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -441,32 +441,34 @@ pub unsafe extern "C" fn tyrus_figlet(_text: TyrusString, _font: TyrusString) ->
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fs_take_error(out: *mut FsErrorTaken) {
-    if out.is_null() {
-        return;
+    unsafe {
+        if out.is_null() {
+            return;
+        }
+        FS_ERROR.take_into(
+            std::ptr::addr_of_mut!((*out).code),
+            std::ptr::addr_of_mut!((*out).message),
+        );
     }
-    FS_ERROR.take_into(
-        std::ptr::addr_of_mut!((*out).code),
-        std::ptr::addr_of_mut!((*out).message),
-    );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fs_read_file_stream(
     _path: TyrusString,
 ) -> *const TyrusReadableStream {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_fs_write_file_stream(
     _path: TyrusString,
 ) -> *const TyrusWritableStream {
     unsafe { stream_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_own_response_body(body: *const c_char) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -477,7 +479,7 @@ pub unsafe extern "C" fn tyrus_http_own_response_body(body: *const c_char) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     _response: *mut HttpResponse,
     _name: TyrusString,
@@ -496,7 +498,7 @@ pub struct DocsOptions {
     _opaque: [u8; 0],
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_clear_cookies(_response: *mut HttpResponse) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -507,7 +509,7 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookies(_response: *mut HttpResp
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_set_cookies(
     _response: *mut HttpResponse,
     _cookies: *const TyrusArray,
@@ -521,7 +523,7 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookies(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
     _response: *mut HttpResponse,
     _name: TyrusString,
@@ -536,7 +538,7 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
     router: *mut HttpRouter,
     proxies: *const TyrusStringArray,
@@ -551,7 +553,7 @@ pub unsafe extern "C" fn tyrus_http_router_trusted_proxies(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_cors(
     router: *mut HttpRouter,
     options: *const CorsOptions,
@@ -565,7 +567,7 @@ pub unsafe extern "C" fn tyrus_http_router_cors(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_fallback(
     router: *mut HttpRouter,
     handler: Option<HttpHandler>,
@@ -581,7 +583,7 @@ pub unsafe extern "C" fn tyrus_http_router_fallback(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_free(router: *mut HttpRouter) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -592,7 +594,7 @@ pub unsafe extern "C" fn tyrus_http_router_free(router: *mut HttpRouter) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_listen(
     router: *mut HttpRouter,
     port: i32,
@@ -607,7 +609,7 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -618,7 +620,7 @@ pub extern "C" fn tyrus_http_router_new() -> *mut HttpRouter {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_set_validation_error(
     _response: *mut HttpResponse,
     _status: i32,
@@ -633,7 +635,7 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_ping(
     _address: TyrusString,
     _timeout_ms: *const u64,
@@ -647,7 +649,7 @@ pub unsafe extern "C" fn tyrus_net_ping(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_resolve(
     _host: TyrusString,
     _timeout_ms: *const u64,
@@ -661,7 +663,7 @@ pub unsafe extern "C" fn tyrus_net_resolve(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_reverse_lookup(
     _address: TyrusString,
     _timeout_ms: *const u64,
@@ -675,12 +677,12 @@ pub unsafe extern "C" fn tyrus_net_reverse_lookup(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_net_supports_icmp() -> bool {
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_traceroute(
     _address: TyrusString,
     _timeout_ms: *const u64,
@@ -694,7 +696,7 @@ pub unsafe extern "C" fn tyrus_net_traceroute(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(
     fg: *const ColorFfi,
     bg: *const ColorFfi,
@@ -703,83 +705,89 @@ pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_allow_sleep() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "allowSleep");
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_arch() -> i32 {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "arch");
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_clipboard_write(_text: TyrusString) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "clipboardWrite");
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_cpu_temp(_unit: TyrusString) -> BoxedPayload {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "cpuTemp");
     std::ptr::null_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_cpus(out_array: *mut TyrusArray) {
-    unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "cpus");
-    if let Some(out) = out_array.as_mut() {
-        out.data = std::ptr::null_mut();
-        out.length = 0;
-        out.capacity = 0;
+    unsafe {
+        unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "cpus");
+        if let Some(out) = out_array.as_mut() {
+            out.data = std::ptr::null_mut();
+            out.length = 0;
+            out.capacity = 0;
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_has_capability(capability: i32) -> bool {
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_is_dark_mode() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "isDarkMode");
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_is_screen_locked() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "isScreenLocked");
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_is_session_locked() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "isSessionLocked");
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_load_avg(out_array: *mut TyrusArray) {
-    unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "loadAvg");
-    if let Some(out) = out_array.as_mut() {
-        out.data = std::ptr::null_mut();
-        out.length = 0;
-        out.capacity = 0;
+    unsafe {
+        unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "loadAvg");
+        if let Some(out) = out_array.as_mut() {
+            out.data = std::ptr::null_mut();
+            out.length = 0;
+            out.capacity = 0;
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_network_interfaces(out_array: *mut TyrusArray) {
-    unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "networkInterfaces");
-    if let Some(out) = out_array.as_mut() {
-        out.data = std::ptr::null_mut();
-        out.length = 0;
-        out.capacity = 0;
+    unsafe {
+        unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "networkInterfaces");
+        if let Some(out) = out_array.as_mut() {
+            out.data = std::ptr::null_mut();
+            out.length = 0;
+            out.capacity = 0;
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_notify(
     _title: TyrusString,
     _body: TyrusString,
@@ -788,67 +796,71 @@ pub unsafe extern "C" fn tyrus_os_notify(
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "notify");
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_open_url(_url: TyrusString) -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "openUrl");
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_platform() -> i32 {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "platform");
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_prevent_sleep() -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "preventSleep");
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_os_request_attention(critical: bool) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "requestAttention");
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_reveal_in_folder(_path: TyrusString) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "revealInFolder");
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_system_fonts(out_array: *mut TyrusArray) {
-    unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "systemFonts");
-    if let Some(out) = out_array.as_mut() {
-        out.data = std::ptr::null_mut();
-        out.length = 0;
-        out.capacity = 0;
+    unsafe {
+        unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "systemFonts");
+        if let Some(out) = out_array.as_mut() {
+            out.data = std::ptr::null_mut();
+            out.length = 0;
+            out.capacity = 0;
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
-    if out.is_null() {
-        return;
+    unsafe {
+        if out.is_null() {
+            return;
+        }
+        OS_ERROR.take_into(
+            std::ptr::addr_of_mut!((*out).code),
+            std::ptr::addr_of_mut!((*out).message),
+        );
     }
-    OS_ERROR.take_into(
-        std::ptr::addr_of_mut!((*out).code),
-        std::ptr::addr_of_mut!((*out).message),
-    );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_trash(_path: TyrusString) -> bool {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "trash");
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_user_info(out: *mut UserInfo) {
     unavailable!(OS_ERROR, "ERR_OS_UNAVAILABLE", "userInfo");
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_argv(out_array: *mut TyrusArray) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -859,7 +871,7 @@ pub unsafe extern "C" fn tyrus_process_argv(out_array: *mut TyrusArray) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_cpu_usage(out: *mut CpuUsage) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -870,7 +882,7 @@ pub unsafe extern "C" fn tyrus_process_cpu_usage(out: *mut CpuUsage) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_memory_usage(out: *mut MemoryUsage) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -881,7 +893,7 @@ pub unsafe extern "C" fn tyrus_process_memory_usage(out: *mut MemoryUsage) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_process_pid() -> u32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -892,7 +904,7 @@ pub extern "C" fn tyrus_process_pid() -> u32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_process_ppid() -> u32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -903,7 +915,7 @@ pub extern "C" fn tyrus_process_ppid() -> u32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_process_uptime() -> u64 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -914,7 +926,7 @@ pub extern "C" fn tyrus_process_uptime() -> u64 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_aggregate_error_at(
     _promise: *const TyrusPromise,
     _index: usize,
@@ -928,7 +940,7 @@ pub unsafe extern "C" fn tyrus_promise_aggregate_error_at(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_aggregate_error_count(
     promise: *const TyrusPromise,
 ) -> usize {
@@ -941,7 +953,7 @@ pub unsafe extern "C" fn tyrus_promise_aggregate_error_count(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_clone_aggregate_error(
     promise: *const TyrusPromise,
 ) -> *mut TyrusAsyncAggregateError {
@@ -954,7 +966,7 @@ pub unsafe extern "C" fn tyrus_promise_clone_aggregate_error(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_attach_thrown(
     _promise: *mut TyrusPromise,
     _tag: u64,
@@ -970,7 +982,7 @@ pub unsafe extern "C" fn tyrus_promise_attach_thrown(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_error_thrown_tag(_promise: *const TyrusPromise) -> u64 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -981,7 +993,7 @@ pub unsafe extern "C" fn tyrus_promise_error_thrown_tag(_promise: *const TyrusPr
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_error_thrown_data(
     _promise: *const TyrusPromise,
 ) -> *const c_void {
@@ -994,7 +1006,7 @@ pub unsafe extern "C" fn tyrus_promise_error_thrown_data(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_error_code(_promise: *const TyrusPromise) -> TyrusString {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1005,7 +1017,7 @@ pub unsafe extern "C" fn tyrus_promise_error_code(_promise: *const TyrusPromise)
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_error_message(_promise: *const TyrusPromise) -> TyrusString {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1016,7 +1028,7 @@ pub unsafe extern "C" fn tyrus_promise_error_message(_promise: *const TyrusPromi
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_free(promise: *mut TyrusPromise) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1027,7 +1039,7 @@ pub unsafe extern "C" fn tyrus_promise_free(promise: *mut TyrusPromise) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_fulfill(
     promise: *mut TyrusPromise,
     value: *mut c_void,
@@ -1042,7 +1054,7 @@ pub unsafe extern "C" fn tyrus_promise_fulfill(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_fulfill_owned(
     promise: *mut TyrusPromise,
     value: *mut c_void,
@@ -1057,7 +1069,7 @@ pub unsafe extern "C" fn tyrus_promise_fulfill_owned(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_promise_pending() -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1068,7 +1080,7 @@ pub extern "C" fn tyrus_promise_pending() -> *mut TyrusPromise {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_propagate_failure(
     source: *const TyrusPromise,
     target: *mut TyrusPromise,
@@ -1082,7 +1094,7 @@ pub unsafe extern "C" fn tyrus_promise_propagate_failure(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_reject(_message: TyrusString) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1093,7 +1105,7 @@ pub unsafe extern "C" fn tyrus_promise_reject(_message: TyrusString) -> *mut Tyr
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_reject_pending(
     _promise: *mut TyrusPromise,
     _message: TyrusString,
@@ -1107,7 +1119,7 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_promise_resolve(
     value: *mut c_void,
     drop_value: TyrusPromiseDrop,
@@ -1121,7 +1133,7 @@ pub extern "C" fn tyrus_promise_resolve(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_promise_resolve_void() -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1132,7 +1144,7 @@ pub extern "C" fn tyrus_promise_resolve_void() -> *mut TyrusPromise {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_retain(promise: *mut TyrusPromise) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1143,7 +1155,7 @@ pub unsafe extern "C" fn tyrus_promise_retain(promise: *mut TyrusPromise) -> *mu
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_state(promise: *const TyrusPromise) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1154,7 +1166,7 @@ pub unsafe extern "C" fn tyrus_promise_state(promise: *const TyrusPromise) -> i3
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_cancel_requested(promise: *const TyrusPromise) -> i32 {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1165,7 +1177,7 @@ pub unsafe extern "C" fn tyrus_promise_cancel_requested(promise: *const TyrusPro
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_request_cancel(
     promise: *mut TyrusPromise,
     reason: TyrusString,
@@ -1179,7 +1191,7 @@ pub unsafe extern "C" fn tyrus_promise_request_cancel(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_on_cancel_request(
     promise: *mut TyrusPromise,
     hook: TyrusPromiseCancelHook,
@@ -1195,7 +1207,7 @@ pub unsafe extern "C" fn tyrus_promise_on_cancel_request(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_take_value(promise: *mut TyrusPromise) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1206,7 +1218,7 @@ pub unsafe extern "C" fn tyrus_promise_take_value(promise: *mut TyrusPromise) ->
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_value_ptr(promise: *const TyrusPromise) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1217,12 +1229,12 @@ pub unsafe extern "C" fn tyrus_promise_value_ptr(promise: *const TyrusPromise) -
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_stdout_is_terminal() -> bool {
     false
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_style(
     _open: TyrusString,
     _text: TyrusString,
@@ -1237,7 +1249,7 @@ pub unsafe extern "C" fn tyrus_style(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_task_cancel(
     _promise: *mut TyrusPromise,
     _reason: TyrusString,
@@ -1252,7 +1264,7 @@ pub unsafe extern "C" fn tyrus_task_cancel(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_task_sleep_async(milliseconds: u64) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1263,7 +1275,7 @@ pub extern "C" fn tyrus_task_sleep_async(milliseconds: u64) -> *mut TyrusPromise
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_sleep(_milliseconds: u64) {
     unsafe {
         tyrus_panic(
@@ -1285,7 +1297,7 @@ pub struct TyrusChannelPair {
     pub receiver: *const TyrusChannelReceiver,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_new(_capacity: *const usize, _out: *mut TyrusChannelPair) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1296,7 +1308,7 @@ pub unsafe extern "C" fn tyrus_channel_new(_capacity: *const usize, _out: *mut T
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_sender_retain(
     _sender: *const TyrusChannelSender,
 ) -> *const TyrusChannelSender {
@@ -1309,7 +1321,7 @@ pub unsafe extern "C" fn tyrus_channel_sender_retain(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_sender_free(_sender: *const TyrusChannelSender) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1320,7 +1332,7 @@ pub unsafe extern "C" fn tyrus_channel_sender_free(_sender: *const TyrusChannelS
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_receiver_retain(
     _receiver: *const TyrusChannelReceiver,
 ) -> *const TyrusChannelReceiver {
@@ -1333,7 +1345,7 @@ pub unsafe extern "C" fn tyrus_channel_receiver_retain(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_receiver_free(_receiver: *const TyrusChannelReceiver) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1344,7 +1356,7 @@ pub unsafe extern "C" fn tyrus_channel_receiver_free(_receiver: *const TyrusChan
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_send(
     _sender: *const TyrusChannelSender,
     _value: *mut c_void,
@@ -1359,7 +1371,7 @@ pub unsafe extern "C" fn tyrus_channel_send(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_try_send(
     _sender: *const TyrusChannelSender,
     _value: *mut c_void,
@@ -1374,7 +1386,7 @@ pub unsafe extern "C" fn tyrus_channel_try_send(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_recv(
     _receiver: *const TyrusChannelReceiver,
 ) -> *mut TyrusPromise {
@@ -1387,7 +1399,7 @@ pub unsafe extern "C" fn tyrus_channel_recv(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_try_recv(
     _receiver: *const TyrusChannelReceiver,
 ) -> *mut c_void {
@@ -1400,7 +1412,7 @@ pub unsafe extern "C" fn tyrus_channel_try_recv(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_channel_close(_receiver: *const TyrusChannelReceiver) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1418,7 +1430,7 @@ pub struct TyrusMutexGuard {
     _private: (),
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_mutex_new(
     _value: *mut c_void,
     _drop_value: TyrusPromiseDrop,
@@ -1432,7 +1444,7 @@ pub unsafe extern "C" fn tyrus_mutex_new(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_mutex_retain(_mutex: *const TyrusMutex) -> *const TyrusMutex {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1443,7 +1455,7 @@ pub unsafe extern "C" fn tyrus_mutex_retain(_mutex: *const TyrusMutex) -> *const
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_mutex_free(_mutex: *const TyrusMutex) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1454,7 +1466,7 @@ pub unsafe extern "C" fn tyrus_mutex_free(_mutex: *const TyrusMutex) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_mutex_lock(_mutex: *const TyrusMutex) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1465,7 +1477,7 @@ pub unsafe extern "C" fn tyrus_mutex_lock(_mutex: *const TyrusMutex) -> *mut Tyr
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_mutex_try_lock(_mutex: *const TyrusMutex) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1476,7 +1488,7 @@ pub unsafe extern "C" fn tyrus_mutex_try_lock(_mutex: *const TyrusMutex) -> *mut
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_mutex_guard_storage(_guard: *const TyrusMutexGuard) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1487,7 +1499,7 @@ pub unsafe extern "C" fn tyrus_mutex_guard_storage(_guard: *const TyrusMutexGuar
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_mutex_guard_unlock(_guard: *mut TyrusMutexGuard) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1508,7 +1520,7 @@ pub struct TyrusRwLockWriteGuard {
     _private: (),
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_new(
     _value: *mut c_void,
     _drop_value: TyrusPromiseDrop,
@@ -1522,7 +1534,7 @@ pub unsafe extern "C" fn tyrus_rwlock_new(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_retain(_rwlock: *const TyrusRwLock) -> *const TyrusRwLock {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1533,7 +1545,7 @@ pub unsafe extern "C" fn tyrus_rwlock_retain(_rwlock: *const TyrusRwLock) -> *co
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_free(_rwlock: *const TyrusRwLock) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1544,7 +1556,7 @@ pub unsafe extern "C" fn tyrus_rwlock_free(_rwlock: *const TyrusRwLock) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_read(_rwlock: *const TyrusRwLock) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1555,7 +1567,7 @@ pub unsafe extern "C" fn tyrus_rwlock_read(_rwlock: *const TyrusRwLock) -> *mut 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_write(_rwlock: *const TyrusRwLock) -> *mut TyrusPromise {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1566,7 +1578,7 @@ pub unsafe extern "C" fn tyrus_rwlock_write(_rwlock: *const TyrusRwLock) -> *mut
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_try_read(_rwlock: *const TyrusRwLock) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1577,7 +1589,7 @@ pub unsafe extern "C" fn tyrus_rwlock_try_read(_rwlock: *const TyrusRwLock) -> *
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_try_write(_rwlock: *const TyrusRwLock) -> *mut c_void {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1588,7 +1600,7 @@ pub unsafe extern "C" fn tyrus_rwlock_try_write(_rwlock: *const TyrusRwLock) -> 
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_read_guard_storage(
     _guard: *const TyrusRwLockReadGuard,
 ) -> *mut c_void {
@@ -1601,7 +1613,7 @@ pub unsafe extern "C" fn tyrus_rwlock_read_guard_storage(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_write_guard_storage(
     _guard: *const TyrusRwLockWriteGuard,
 ) -> *mut c_void {
@@ -1614,7 +1626,7 @@ pub unsafe extern "C" fn tyrus_rwlock_write_guard_storage(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_read_guard_unlock(_guard: *mut TyrusRwLockReadGuard) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1625,7 +1637,7 @@ pub unsafe extern "C" fn tyrus_rwlock_read_guard_unlock(_guard: *mut TyrusRwLock
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_rwlock_write_guard_unlock(_guard: *mut TyrusRwLockWriteGuard) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1643,7 +1655,7 @@ pub struct TyrusSemaphorePermit {
     _private: (),
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_semaphore_new(_permits: usize) -> *const TyrusSemaphore {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1654,7 +1666,7 @@ pub unsafe extern "C" fn tyrus_semaphore_new(_permits: usize) -> *const TyrusSem
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_semaphore_retain(
     _semaphore: *const TyrusSemaphore,
 ) -> *const TyrusSemaphore {
@@ -1667,7 +1679,7 @@ pub unsafe extern "C" fn tyrus_semaphore_retain(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_semaphore_free(_semaphore: *const TyrusSemaphore) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1678,7 +1690,7 @@ pub unsafe extern "C" fn tyrus_semaphore_free(_semaphore: *const TyrusSemaphore)
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_semaphore_acquire(
     _semaphore: *const TyrusSemaphore,
 ) -> *mut TyrusPromise {
@@ -1691,7 +1703,7 @@ pub unsafe extern "C" fn tyrus_semaphore_acquire(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_semaphore_try_acquire(
     _semaphore: *const TyrusSemaphore,
 ) -> *mut c_void {
@@ -1704,7 +1716,7 @@ pub unsafe extern "C" fn tyrus_semaphore_try_acquire(
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_semaphore_permit_release(_permit: *mut TyrusSemaphorePermit) {
     // SAFETY: the message is a static C string literal.
     unsafe {
@@ -1725,7 +1737,7 @@ unsafe fn websocket_unavailable() -> ! {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_ws(
     router: *mut HttpRouter,
     path: TyrusString,
@@ -1744,7 +1756,7 @@ pub unsafe extern "C" fn tyrus_http_router_ws(
     unsafe { websocket_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_websocket_connect(
     url: TyrusString,
     protocols: *const TyrusStringArray,
@@ -1752,21 +1764,21 @@ pub unsafe extern "C" fn tyrus_http_websocket_connect(
     unsafe { websocket_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_receive(
     handle: *const WebSocketHandle,
 ) -> *mut TyrusPromise {
     unsafe { websocket_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_stream_duplex(
     handle: *const WebSocketHandle,
 ) -> *mut TyrusPromise {
     unsafe { websocket_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_send_text(
     handle: *const WebSocketHandle,
     message: TyrusString,
@@ -1774,7 +1786,7 @@ pub unsafe extern "C" fn tyrus_websocket_send_text(
     unsafe { websocket_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_send_bytes(
     handle: *const WebSocketHandle,
     data: *const TyrusArray,
@@ -1782,7 +1794,7 @@ pub unsafe extern "C" fn tyrus_websocket_send_bytes(
     unsafe { websocket_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_close(
     handle: *const WebSocketHandle,
     code: i32,
@@ -1791,19 +1803,19 @@ pub unsafe extern "C" fn tyrus_websocket_close(
     unsafe { websocket_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_protocol(handle: *const WebSocketHandle) -> TyrusString {
     unsafe { websocket_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_retain(
     handle: *const WebSocketHandle,
 ) -> *const WebSocketHandle {
     handle
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_websocket_free(handle: *const WebSocketHandle) {}
 
 unsafe fn docs_unavailable() -> ! {
@@ -1816,7 +1828,7 @@ unsafe fn docs_unavailable() -> ! {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_describe(
     router: *mut HttpRouter,
     fragment: TyrusString,
@@ -1824,7 +1836,7 @@ pub unsafe extern "C" fn tyrus_http_router_describe(
     unsafe { docs_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_docs(
     router: *mut HttpRouter,
     options: *const DocsOptions,
@@ -1834,5 +1846,5 @@ pub unsafe extern "C" fn tyrus_http_router_docs(
     unsafe { docs_unavailable() }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_runtime_configure_development_https(enabled: i32) {}

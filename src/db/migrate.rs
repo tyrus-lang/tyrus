@@ -445,7 +445,10 @@ fn generate_incremental_schema(
                     && !(model.timestamps
                         && matches!(field.field.as_str(), "createdAt" | "updatedAt"))
             }) {
-                return Err(format!("model `{name}` combines a column change with a primary-key or unique-constraint change in table `{}`; split this into separate reviewed migrations", model.table));
+                return Err(format!(
+                    "model `{name}` combines a column change with a primary-key or unique-constraint change in table `{}`; split this into separate reviewed migrations",
+                    model.table
+                ));
             }
             for metadata in &model.fields {
                 let field = fields
@@ -488,7 +491,10 @@ fn generate_incremental_schema(
                     || column.nullable != nullable
                     || column.default != expected_default
                 {
-                    return Err(format!("model `{name}` also changes existing column `{}.{}`; split destructive changes into separate reviewed migrations", model.table, metadata.column));
+                    return Err(format!(
+                        "model `{name}` also changes existing column `{}.{}`; split destructive changes into separate reviewed migrations",
+                        model.table, metadata.column
+                    ));
                 }
             }
             if lookup_sqlite_identifier(trigger_sql_by_table, &model.table)
@@ -496,7 +502,10 @@ fn generate_incremental_schema(
                 .flatten()
                 .any(|sql| trigger_references_removed_column(sql, &removed_columns))
             {
-                return Err(format!("model `{name}` removes a column referenced by a trigger on table `{}`; revise the trigger or create a manual migration", model.table));
+                return Err(format!(
+                    "model `{name}` removes a column referenced by a trigger on table `{}`; revise the trigger or create a manual migration",
+                    model.table
+                ));
             }
             if !view_sql.is_empty() && !views_dropped {
                 changes.extend(
@@ -512,7 +521,10 @@ fn generate_incremental_schema(
                         sqlite_identifier_eq(&foreign_key.referenced_table, &model.table)
                     })
             }) {
-                return Err(format!("model `{name}` changes table `{}` while another table references it; create a manual migration", model.table));
+                return Err(format!(
+                    "model `{name}` changes table `{}` while another table references it; create a manual migration",
+                    model.table
+                ));
             }
             let custom_indexes = existing
                 .indexes
@@ -534,13 +546,19 @@ fn generate_incremental_schema(
                                 .any(|removed| sqlite_identifier_eq(column, removed))
                         }))
             }) {
-                return Err(format!("model `{name}` removes columns referenced by custom indexes on table `{}`; create a manual migration", model.table));
+                return Err(format!(
+                    "model `{name}` removes columns referenced by custom indexes on table `{}`; create a manual migration",
+                    model.table
+                ));
             }
             let index_sql = lookup_sqlite_identifier(index_sql_by_table, &model.table)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             if custom_indexes.len() != index_sql.len() {
-                return Err(format!("model `{name}` cannot safely recover all custom index definitions for table `{}`; create a manual migration", model.table));
+                return Err(format!(
+                    "model `{name}` cannot safely recover all custom index definitions for table `{}`; create a manual migration",
+                    model.table
+                ));
             }
             let retained = model_columns
                 .iter()
@@ -552,7 +570,10 @@ fn generate_incremental_schema(
                 .copied()
                 .collect::<Vec<_>>();
             if retained.is_empty() {
-                return Err(format!("model `{name}` removes every existing column from table `{}`; row preservation cannot be guaranteed", model.table));
+                return Err(format!(
+                    "model `{name}` removes every existing column from table `{}`; row preservation cannot be guaranteed",
+                    model.table
+                ));
             }
             let generated = generate_model_schema(std::slice::from_ref(item))?;
             let generated_table = if model.timestamps {
@@ -673,7 +694,10 @@ fn generate_incremental_schema(
                 && !(model.timestamps
                     && matches!(metadata.field.as_str(), "createdAt" | "updatedAt"))
             {
-                return Err(format!("model `{name}` adds required column `{}.{}` without a default; existing rows would be invalid", model.table, metadata.column));
+                return Err(format!(
+                    "model `{name}` adds required column `{}.{}` without a default; existing rows would be invalid",
+                    model.table, metadata.column
+                ));
             }
             if metadata.id || metadata.unique || metadata.foreign_key.is_some() {
                 return Err(format!(
@@ -1344,7 +1368,7 @@ fn sqlite_default(kind: &tyrus_core::ast::ExprKind) -> String {
 
 #[cfg(test)]
 mod model_migration_tests {
-    use super::{generate_model_schema, write_new_file_atomically, NEXT_ARTIFACT_TEMP};
+    use super::{NEXT_ARTIFACT_TEMP, generate_model_schema, write_new_file_atomically};
     use std::sync::atomic::Ordering;
 
     fn parse_items(source: &str) -> Vec<tyrus_core::ast::Item> {
@@ -1396,23 +1420,29 @@ export interface Asset {
     #[test]
     fn rejects_empty_and_duplicate_model_tables() {
         let empty = parse_items("@model(\"empty\") export interface Empty {}");
-        assert!(generate_model_schema(&empty)
-            .unwrap_err()
-            .contains("no fields"));
+        assert!(
+            generate_model_schema(&empty)
+                .unwrap_err()
+                .contains("no fields")
+        );
         let duplicate = parse_items(
             "@model(\"same\") interface First { id: i64; } @model(\"same\") interface Second { id: i64; }",
         );
-        assert!(generate_model_schema(&duplicate)
-            .unwrap_err()
-            .contains("multiple models"));
+        assert!(
+            generate_model_schema(&duplicate)
+                .unwrap_err()
+                .contains("multiple models")
+        );
     }
 
     #[test]
     fn rejects_integer_types_that_exceed_sqlite_integer_range() {
         let items = parse_items("@model(\"counters\") interface Counter { value: u64; }");
-        assert!(generate_model_schema(&items)
-            .unwrap_err()
-            .contains("cannot be represented"));
+        assert!(
+            generate_model_schema(&items)
+                .unwrap_err()
+                .contains("cannot be represented")
+        );
     }
 
     #[test]

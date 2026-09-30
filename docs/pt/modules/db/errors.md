@@ -28,6 +28,7 @@ Operações de banco retornam `Promise<Result<T, DbError>>`. Aguarde cada chamad
 | `ERR_DB_INVALID_CONNECTION` | A URL de conexão não corresponde ao backend configurado. |
 | `ERR_DB_BACKEND_UNAVAILABLE` | O backend configurado ainda não tem driver de runtime nesta build. |
 | `ERR_DB_INVALID_SQL` | Não foi possível preparar o SQL para o backend configurado. |
+| `ERR_DB_FEATURE_UNSUPPORTED` | O backend configurado não oferece suporte ao recurso de banco solicitado. |
 | `ERR_DB_SQLITE_BUSY` | SQLite não obteve o bloqueio necessário antes do timeout. |
 | `ERR_DB_SQLITE_CONSTRAINT` | Uma restrição do banco recusou a alteração. |
 | `ERR_DB_EXECUTE_FAILED` | O backend de banco configurado recusou ou não conseguiu executar o comando. |

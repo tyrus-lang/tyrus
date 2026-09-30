@@ -667,10 +667,12 @@ pub(super) fn prefer_const_quick_fix_rewrites_let_to_const() {
     assert_eq!(action.title, "replace `let` with `const`");
     assert_eq!(action.kind, Some(CodeActionKind::QUICKFIX));
     assert_eq!(action.is_preferred, Some(true));
-    assert!(action
-        .diagnostics
-        .as_ref()
-        .is_some_and(|diagnostics| diagnostics.iter().any(|d| d == &lsp)));
+    assert!(
+        action
+            .diagnostics
+            .as_ref()
+            .is_some_and(|diagnostics| diagnostics.iter().any(|d| d == &lsp))
+    );
     let edit = action
         .edit
         .as_ref()
@@ -1111,7 +1113,9 @@ pub(super) fn an_unimported_stream_error_offers_its_import_as_a_quick_fix() {
         .and_then(|changes| changes.get(&uri))
         .expect("the fix edits this file");
     assert_eq!(edit.len(), 1);
-    assert!(edit[0]
-        .new_text
-        .contains("import { StreamError } from \"tyrus:stream\";"));
+    assert!(
+        edit[0]
+            .new_text
+            .contains("import { StreamError } from \"tyrus:stream\";")
+    );
 }

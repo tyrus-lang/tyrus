@@ -1,10 +1,10 @@
-use super::config::{validate_project_relative_path, DatabaseBackend, DatabaseConfig};
+use super::config::{DatabaseBackend, DatabaseConfig, validate_project_relative_path};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const DB_SCHEMA_FORMAT_VERSION: u32 = 1;
 
@@ -445,9 +445,11 @@ mod tests {
     fn rejects_unknown_and_future_snapshot_versions_explicitly() {
         let path = temp_file();
         fs::write(&path, r#"{"formatVersion":2}"#).unwrap();
-        assert!(DbSchemaSnapshot::load(&path)
-            .unwrap_err()
-            .contains("supports 1"));
+        assert!(
+            DbSchemaSnapshot::load(&path)
+                .unwrap_err()
+                .contains("supports 1")
+        );
         fs::write(&path, r#"{"formatVersion":1,"backend":"sqlite","source":"./db.sqlite","schemaVersion":1,"schemaHash":"sha256:bad","tables":[],"password":"secret"}"#).unwrap();
         let error = DbSchemaSnapshot::load(&path).unwrap_err();
         assert!(error.contains("invalid shape"));
@@ -486,10 +488,12 @@ mod tests {
             1,
             vec![table("users", "id"), table("USERS", "other")],
         );
-        assert!(duplicate_table
-            .validate()
-            .unwrap_err()
-            .contains("duplicate table name"));
+        assert!(
+            duplicate_table
+                .validate()
+                .unwrap_err()
+                .contains("duplicate table name")
+        );
 
         let mut duplicate_column = table("users", "id");
         duplicate_column.columns.push(DbColumnSchema {
@@ -501,10 +505,12 @@ mod tests {
         });
         let duplicate_column =
             DbSchemaSnapshot::new("./app.db".to_string(), 1, vec![duplicate_column]);
-        assert!(duplicate_column
-            .validate()
-            .unwrap_err()
-            .contains("duplicate column name"));
+        assert!(
+            duplicate_column
+                .validate()
+                .unwrap_err()
+                .contains("duplicate column name")
+        );
     }
 
     #[test]
@@ -513,10 +519,12 @@ mod tests {
             DbSchemaSnapshot::new("./app.db".to_string(), 1, vec![table("users", "id")]);
         snapshot.tables[0].columns[0].logical_type = "jsonb".to_string();
         snapshot.schema_hash = snapshot.computed_hash();
-        assert!(snapshot
-            .validate()
-            .unwrap_err()
-            .contains("unsupported logical type `jsonb`"));
+        assert!(
+            snapshot
+                .validate()
+                .unwrap_err()
+                .contains("unsupported logical type `jsonb`")
+        );
     }
 
     #[test]

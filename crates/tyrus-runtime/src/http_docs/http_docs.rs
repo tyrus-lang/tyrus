@@ -1,7 +1,7 @@
 use crate::types::{HttpPreHandler, HttpRouter};
-use axum::http::{header, HeaderMap, Uri};
+use axum::http::{HeaderMap, Uri, header};
 use axum::response::{IntoResponse, Response};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 use std::sync::{Arc, Mutex};
 use tyrus_string::TyrusString;
 
@@ -94,9 +94,11 @@ fn example_for(schema: &Value, schemas: &Map<String, Value>, depth: usize) -> Op
             };
             Some(json!(value as i64))
         }
-        Some("number") => Some(json!(number("minimum")
-            .or(number("exclusiveMinimum"))
-            .unwrap_or(0.0))),
+        Some("number") => Some(json!(
+            number("minimum")
+                .or(number("exclusiveMinimum"))
+                .unwrap_or(0.0)
+        )),
         Some("boolean") => Some(Value::Bool(true)),
         Some("array") => {
             if let Some(items) = schema.get("prefixItems").and_then(Value::as_array) {
@@ -477,7 +479,7 @@ fn text_or(value: &TyrusString, default: &str) -> Result<String, ()> {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_describe(
     router: *mut HttpRouter,
     fragment: TyrusString,
@@ -511,7 +513,7 @@ pub struct DocsOptions {
     pub css: TyrusString,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_router_docs(
     router: *mut HttpRouter,
     options: *const DocsOptions,
@@ -697,13 +699,13 @@ mod tests {
         assert!(schemas["User"]["properties"].get("name").is_some());
         assert!(schemas["User2"]["properties"].get("id").is_some());
         assert_eq!(
-            document["paths"]["/b"]["get"]["responses"]["200"]["content"]["application/json"]
-                ["schema"]["$ref"],
+            document["paths"]["/b"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+                ["$ref"],
             "#/components/schemas/User2"
         );
         assert_eq!(
-            document["paths"]["/a"]["get"]["responses"]["200"]["content"]["application/json"]
-                ["schema"]["$ref"],
+            document["paths"]["/a"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+                ["$ref"],
             "#/components/schemas/User"
         );
     }
@@ -724,14 +726,14 @@ mod tests {
             } } },
         }).to_string();
         let document = build_document(&[fragment], &info());
-        let request = &document["paths"]["/users"]["post"]["requestBody"]["content"]
-            ["application/json"]["example"];
+        let request = &document["paths"]["/users"]["post"]["requestBody"]["content"]["application/json"]
+            ["example"];
         assert_eq!(request["email"], "user@example.com");
         assert_eq!(request["name"].as_str().unwrap().len(), 10);
         assert_eq!(request["role"], "admin");
         assert_eq!(request["age"], 18);
-        let response = &document["paths"]["/users"]["post"]["responses"]["201"]["content"]
-            ["application/json"]["example"];
+        let response = &document["paths"]["/users"]["post"]["responses"]["201"]["content"]["application/json"]
+            ["example"];
         assert_eq!(response, &json!([5, 5]));
     }
 

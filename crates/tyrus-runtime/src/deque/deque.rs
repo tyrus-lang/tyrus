@@ -2,7 +2,7 @@ use crate::tyrus_panic;
 use std::ffi::c_void;
 use std::ptr;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
 }
@@ -23,43 +23,47 @@ pub struct TyrusDeque {
 
 impl TyrusDeque {
     unsafe fn slot(&self, logical_index: usize) -> *mut u8 {
-        debug_assert!(logical_index < self.len);
-        self.data
-            .add(((self.head + logical_index) % self.capacity) * self.element_size)
+        unsafe {
+            debug_assert!(logical_index < self.len);
+            self.data
+                .add(((self.head + logical_index) % self.capacity) * self.element_size)
+        }
     }
 
     unsafe fn grow(&mut self) {
-        let new_capacity = if self.capacity == 0 {
-            4
-        } else {
-            self.capacity
-                .checked_mul(2)
-                .unwrap_or_else(|| allocation_failed())
-        };
-        let bytes = new_capacity
-            .checked_mul(self.element_size)
-            .unwrap_or_else(|| allocation_failed());
-        let new_data = malloc(bytes).cast::<u8>();
-        if new_data.is_null() {
-            allocation_failed();
+        unsafe {
+            let new_capacity = if self.capacity == 0 {
+                4
+            } else {
+                self.capacity
+                    .checked_mul(2)
+                    .unwrap_or_else(|| allocation_failed())
+            };
+            let bytes = new_capacity
+                .checked_mul(self.element_size)
+                .unwrap_or_else(|| allocation_failed());
+            let new_data = malloc(bytes).cast::<u8>();
+            if new_data.is_null() {
+                allocation_failed();
+            }
+            for index in 0..self.len {
+                ptr::copy_nonoverlapping(
+                    self.slot(index),
+                    new_data.add(index * self.element_size),
+                    self.element_size,
+                );
+            }
+            if !self.data.is_null() {
+                free(self.data.cast());
+            }
+            self.data = new_data;
+            self.capacity = new_capacity;
+            self.head = 0;
         }
-        for index in 0..self.len {
-            ptr::copy_nonoverlapping(
-                self.slot(index),
-                new_data.add(index * self.element_size),
-                self.element_size,
-            );
-        }
-        if !self.data.is_null() {
-            free(self.data.cast());
-        }
-        self.data = new_data;
-        self.capacity = new_capacity;
-        self.head = 0;
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_new(element_size: usize) -> *mut TyrusDeque {
     if element_size == 0 {
         allocation_failed();
@@ -73,162 +77,180 @@ pub unsafe extern "C" fn tyrus_deque_new(element_size: usize) -> *mut TyrusDeque
     }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_len(deque: *const TyrusDeque) -> usize {
-    (*deque).len
+    unsafe { (*deque).len }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_is_empty(deque: *const TyrusDeque) -> bool {
-    (*deque).len == 0
+    unsafe { (*deque).len == 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_push_front(deque: *mut TyrusDeque, element: *const u8) {
-    let deque = &mut *deque;
-    if deque.len == deque.capacity {
-        deque.grow();
+    unsafe {
+        let deque = &mut *deque;
+        if deque.len == deque.capacity {
+            deque.grow();
+        }
+        deque.head = (deque.head + deque.capacity - 1) % deque.capacity;
+        ptr::copy_nonoverlapping(
+            element,
+            deque.data.add(deque.head * deque.element_size),
+            deque.element_size,
+        );
+        deque.len += 1;
     }
-    deque.head = (deque.head + deque.capacity - 1) % deque.capacity;
-    ptr::copy_nonoverlapping(
-        element,
-        deque.data.add(deque.head * deque.element_size),
-        deque.element_size,
-    );
-    deque.len += 1;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_push_back(deque: *mut TyrusDeque, element: *const u8) {
-    let deque = &mut *deque;
-    if deque.len == deque.capacity {
-        deque.grow();
+    unsafe {
+        let deque = &mut *deque;
+        if deque.len == deque.capacity {
+            deque.grow();
+        }
+        let tail = (deque.head + deque.len) % deque.capacity;
+        ptr::copy_nonoverlapping(
+            element,
+            deque.data.add(tail * deque.element_size),
+            deque.element_size,
+        );
+        deque.len += 1;
     }
-    let tail = (deque.head + deque.len) % deque.capacity;
-    ptr::copy_nonoverlapping(
-        element,
-        deque.data.add(tail * deque.element_size),
-        deque.element_size,
-    );
-    deque.len += 1;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_pop_front(deque: *mut TyrusDeque, output: *mut u8) -> bool {
-    let deque = &mut *deque;
-    if deque.len == 0 {
-        return false;
+    unsafe {
+        let deque = &mut *deque;
+        if deque.len == 0 {
+            return false;
+        }
+        ptr::copy_nonoverlapping(
+            deque.data.add(deque.head * deque.element_size),
+            output,
+            deque.element_size,
+        );
+        deque.head = (deque.head + 1) % deque.capacity;
+        deque.len -= 1;
+        true
     }
-    ptr::copy_nonoverlapping(
-        deque.data.add(deque.head * deque.element_size),
-        output,
-        deque.element_size,
-    );
-    deque.head = (deque.head + 1) % deque.capacity;
-    deque.len -= 1;
-    true
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_pop_back(deque: *mut TyrusDeque, output: *mut u8) -> bool {
-    let deque = &mut *deque;
-    if deque.len == 0 {
-        return false;
+    unsafe {
+        let deque = &mut *deque;
+        if deque.len == 0 {
+            return false;
+        }
+        let tail = (deque.head + deque.len - 1) % deque.capacity;
+        ptr::copy_nonoverlapping(
+            deque.data.add(tail * deque.element_size),
+            output,
+            deque.element_size,
+        );
+        deque.len -= 1;
+        true
     }
-    let tail = (deque.head + deque.len - 1) % deque.capacity;
-    ptr::copy_nonoverlapping(
-        deque.data.add(tail * deque.element_size),
-        output,
-        deque.element_size,
-    );
-    deque.len -= 1;
-    true
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_peek_front(deque: *const TyrusDeque, output: *mut u8) -> bool {
-    let deque = &*deque;
-    if deque.len == 0 {
-        return false;
+    unsafe {
+        let deque = &*deque;
+        if deque.len == 0 {
+            return false;
+        }
+        ptr::copy_nonoverlapping(
+            deque.data.add(deque.head * deque.element_size),
+            output,
+            deque.element_size,
+        );
+        true
     }
-    ptr::copy_nonoverlapping(
-        deque.data.add(deque.head * deque.element_size),
-        output,
-        deque.element_size,
-    );
-    true
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_peek_back(deque: *const TyrusDeque, output: *mut u8) -> bool {
-    let deque = &*deque;
-    if deque.len == 0 {
-        return false;
+    unsafe {
+        let deque = &*deque;
+        if deque.len == 0 {
+            return false;
+        }
+        let tail = (deque.head + deque.len - 1) % deque.capacity;
+        ptr::copy_nonoverlapping(
+            deque.data.add(tail * deque.element_size),
+            output,
+            deque.element_size,
+        );
+        true
     }
-    let tail = (deque.head + deque.len - 1) % deque.capacity;
-    ptr::copy_nonoverlapping(
-        deque.data.add(tail * deque.element_size),
-        output,
-        deque.element_size,
-    );
-    true
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_clear(deque: *mut TyrusDeque) {
-    let deque = &mut *deque;
-    deque.len = 0;
-    deque.head = 0;
+    unsafe {
+        let deque = &mut *deque;
+        deque.len = 0;
+        deque.head = 0;
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_keys(
     deque: *const TyrusDeque,
     output: *mut crate::TyrusArray,
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let Some(deque) = deque.as_ref() else {
-        *output = crate::TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
         };
-        return;
-    };
-    let bytes = deque
-        .len
-        .checked_mul(deque.element_size)
-        .unwrap_or_else(|| allocation_failed());
-    let data = if bytes == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(bytes).cast::<u8>()
-    };
-    if bytes != 0 && data.is_null() {
-        allocation_failed();
+        let Some(deque) = deque.as_ref() else {
+            *output = crate::TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return;
+        };
+        let bytes = deque
+            .len
+            .checked_mul(deque.element_size)
+            .unwrap_or_else(|| allocation_failed());
+        let data = if bytes == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(bytes).cast::<u8>()
+        };
+        if bytes != 0 && data.is_null() {
+            allocation_failed();
+        }
+        for index in 0..deque.len {
+            ptr::copy_nonoverlapping(
+                deque.slot(index),
+                data.add(index * deque.element_size),
+                deque.element_size,
+            );
+        }
+        *output = crate::TyrusArray {
+            data,
+            length: deque.len,
+            capacity: deque.len,
+        };
     }
-    for index in 0..deque.len {
-        ptr::copy_nonoverlapping(
-            deque.slot(index),
-            data.add(index * deque.element_size),
-            deque.element_size,
-        );
-    }
-    *output = crate::TyrusArray {
-        data,
-        length: deque.len,
-        capacity: deque.len,
-    };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_deque_free(deque: *mut TyrusDeque) {
-    if !deque.is_null() {
-        let deque = Box::from_raw(deque);
-        if !deque.data.is_null() {
-            free(deque.data.cast());
+    unsafe {
+        if !deque.is_null() {
+            let deque = Box::from_raw(deque);
+            if !deque.data.is_null() {
+                free(deque.data.cast());
+            }
         }
     }
 }

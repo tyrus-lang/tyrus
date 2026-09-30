@@ -195,7 +195,7 @@ pub fn tokenize_sql(source: &str) -> Result<Vec<SqlToken>, SqlParseError> {
                 return Err(sql_error(
                     "only one SQL statement is allowed",
                     start..start + 1,
-                ))
+                ));
             }
             b'\'' => {
                 cursor += 1;
@@ -269,7 +269,7 @@ pub fn tokenize_sql(source: &str) -> Result<Vec<SqlToken>, SqlParseError> {
                 return Err(sql_error(
                     "unsupported character in SQL statement",
                     start..start + 1,
-                ))
+                ));
             }
         };
         tokens.push(SqlToken {
@@ -935,7 +935,10 @@ pub fn validate_select_against_snapshot_with_mappings(
         })?;
         if left_type != right_type {
             return Err(sql_error(
-                &format!("JOIN columns `{}` and `{}` have incompatible types `{left_type}` and `{right_type}`", join.left_column, join.right_column),
+                &format!(
+                    "JOIN columns `{}` and `{}` have incompatible types `{left_type}` and `{right_type}`",
+                    join.left_column, join.right_column
+                ),
                 join.span.clone(),
             ));
         }
@@ -1003,7 +1006,7 @@ pub fn validate_select_against_snapshot_with_mappings(
                         return Err(sql_error(
                             "unsupported aggregate result type",
                             projection.span.clone(),
-                        ))
+                        ));
                     }
                 };
                 selected.push((
@@ -1783,9 +1786,11 @@ mod tests {
             &[Type::I64],
         )
         .unwrap_err();
-        assert!(unsupported_error
-            .message
-            .contains("unsupported logical type `jsonb`"));
+        assert!(
+            unsupported_error
+                .message
+                .contains("unsupported logical type `jsonb`")
+        );
         assert_eq!(
             &"SELECT id, name FROM users WHERE id = ?"[unsupported_error.span],
             "id"

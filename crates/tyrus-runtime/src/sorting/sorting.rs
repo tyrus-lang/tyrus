@@ -2,7 +2,7 @@ use crate::TyrusArray;
 use std::ffi::c_void;
 use std::ptr;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
 }
@@ -20,38 +20,42 @@ pub struct TyrusBubbleSortInfo {
 }
 
 unsafe fn read_i32(source: *const TyrusArray) -> Option<Vec<i32>> {
-    let source = source.as_ref()?;
-    if source.length == 0 {
-        return Some(Vec::new());
+    unsafe {
+        let source = source.as_ref()?;
+        if source.length == 0 {
+            return Some(Vec::new());
+        }
+        if source.data.is_null() {
+            return None;
+        }
+        Some(std::slice::from_raw_parts(source.data.cast::<i32>(), source.length).to_vec())
     }
-    if source.data.is_null() {
-        return None;
-    }
-    Some(std::slice::from_raw_parts(source.data.cast::<i32>(), source.length).to_vec())
 }
 
 unsafe fn write_i32(output: *mut TyrusArray, values: Vec<i32>) -> i32 {
-    let Some(output) = output.as_mut() else {
-        return -1;
-    };
-    let bytes = values.len().saturating_mul(std::mem::size_of::<i32>());
-    let data = if bytes == 0 {
-        ptr::null_mut()
-    } else {
-        malloc(bytes).cast::<i32>()
-    };
-    if bytes != 0 && data.is_null() {
-        return -1;
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return -1;
+        };
+        let bytes = values.len().saturating_mul(std::mem::size_of::<i32>());
+        let data = if bytes == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(bytes).cast::<i32>()
+        };
+        if bytes != 0 && data.is_null() {
+            return -1;
+        }
+        if !values.is_empty() {
+            ptr::copy_nonoverlapping(values.as_ptr(), data, values.len());
+        }
+        *output = TyrusArray {
+            data: data.cast(),
+            length: values.len(),
+            capacity: values.len(),
+        };
+        0
     }
-    if !values.is_empty() {
-        ptr::copy_nonoverlapping(values.as_ptr(), data, values.len());
-    }
-    *output = TyrusArray {
-        data: data.cast(),
-        length: values.len(),
-        capacity: values.len(),
-    };
-    0
 }
 
 fn merge_sort(values: &[i32]) -> Vec<i32> {
@@ -312,149 +316,159 @@ unsafe fn sort_with(
     output: *mut TyrusArray,
     algorithm: fn(&mut [i32]),
 ) -> i32 {
-    let Some(mut values) = read_i32(source) else {
-        return -1;
-    };
-    algorithm(&mut values);
-    write_i32(output, values)
+    unsafe {
+        let Some(mut values) = read_i32(source) else {
+            return -1;
+        };
+        algorithm(&mut values);
+        write_i32(output, values)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_merge_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    let Some(values) = read_i32(source) else {
-        return -1;
-    };
-    write_i32(output, merge_sort(&values))
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return -1;
+        };
+        write_i32(output, merge_sort(&values))
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_quick_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    sort_with(source, output, quick_sort)
+    unsafe { sort_with(source, output, quick_sort) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_heap_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    sort_with(source, output, heap_sort)
+    unsafe { sort_with(source, output, heap_sort) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_radix_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    sort_with(source, output, radix_sort)
+    unsafe { sort_with(source, output, radix_sort) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bucket_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    let Some(values) = read_i32(source) else {
-        return -1;
-    };
-    write_i32(output, bucket_sort(&values))
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return -1;
+        };
+        write_i32(output, bucket_sort(&values))
+    }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_tim_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    sort_with(source, output, <[i32]>::sort)
+    unsafe { sort_with(source, output, <[i32]>::sort) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_insertion_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    sort_with(source, output, insertion_sort)
+    unsafe { sort_with(source, output, insertion_sort) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_shell_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    sort_with(source, output, shell_sort)
+    unsafe { sort_with(source, output, shell_sort) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_selection_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    sort_with(source, output, selection_sort)
+    unsafe { sort_with(source, output, selection_sort) }
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bubble_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    sort_with(source, output, bubble_sort)
+    unsafe { sort_with(source, output, bubble_sort) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_bubble_sort_info(
     source: *const TyrusArray,
     output: *mut TyrusBubbleSortInfo,
 ) -> i32 {
-    let Some(values) = read_i32(source) else {
-        return -1;
-    };
-    let (sorted, comparisons, swaps, passes) = bubble_sort_info(&values);
-    let mut original_values = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if write_i32(&mut original_values, values) != 0 {
-        return -1;
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return -1;
+        };
+        let (sorted, comparisons, swaps, passes) = bubble_sort_info(&values);
+        let mut original_values = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if write_i32(&mut original_values, values) != 0 {
+            return -1;
+        }
+        let mut sorted_values = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if write_i32(&mut sorted_values, sorted) != 0 {
+            free(original_values.data.cast());
+            return -1;
+        }
+        let Some(output) = output.as_mut() else {
+            free(original_values.data.cast());
+            free(sorted_values.data.cast());
+            return -1;
+        };
+        *output = TyrusBubbleSortInfo {
+            original_values,
+            sorted_values,
+            comparisons,
+            swaps,
+            passes,
+        };
+        0
     }
-    let mut sorted_values = TyrusArray {
-        data: ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if write_i32(&mut sorted_values, sorted) != 0 {
-        free(original_values.data.cast());
-        return -1;
-    }
-    let Some(output) = output.as_mut() else {
-        free(original_values.data.cast());
-        free(sorted_values.data.cast());
-        return -1;
-    };
-    *output = TyrusBubbleSortInfo {
-        original_values,
-        sorted_values,
-        comparisons,
-        swaps,
-        passes,
-    };
-    0
 }
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_shaker_sort(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    sort_with(source, output, shaker_sort)
+    unsafe { sort_with(source, output, shaker_sort) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_algorithm_counting_sort(
     source: *const TyrusArray,
     max_value: i32,
     output: *mut TyrusArray,
 ) -> i32 {
-    let Some(values) = read_i32(source) else {
-        return -1;
-    };
-    write_i32(output, counting_sort(&values, max_value))
+    unsafe {
+        let Some(values) = read_i32(source) else {
+            return -1;
+        };
+        write_i32(output, counting_sort(&values, max_value))
+    }
 }
 
 #[cfg(test)]

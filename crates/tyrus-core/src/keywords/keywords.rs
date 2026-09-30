@@ -163,7 +163,7 @@ pub fn is_ambient_builtin(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lexer::{lex, Token};
+    use crate::lexer::{Token, lex};
 
     fn is_sorted(list: &[&str]) -> bool {
         list.windows(2).all(|pair| pair[0] < pair[1])

@@ -240,9 +240,7 @@ fn decode_count(row: &sqlx::any::AnyRow) -> Result<u64, DbRuntimeError> {
 }
 
 fn prepare_sql(sql: &str, backend: ServerBackend) -> Result<String, DbRuntimeError> {
-    let ServerBackend::Postgresql = backend else {
-        return Ok(sql.to_string());
-    };
+    reject_sqlite_relation_include(sql)?;
     let bytes = sql.as_bytes();
     let mut output = Vec::with_capacity(sql.len() + 8);
     let (mut index, mut parameter) = (0, 0usize);
@@ -285,18 +283,28 @@ fn prepare_sql(sql: &str, backend: ServerBackend) -> Result<String, DbRuntimeErr
                     index += 1;
                 }
                 b'$' => {
-                    if let Some((tag, length)) = dollar_quote_tag(&bytes[index..]) {
-                        output.extend_from_slice(tag);
-                        dollar_tag.clear();
-                        dollar_tag.extend_from_slice(tag);
-                        state = SqlLexState::DollarQuote;
-                        index += length;
+                    if backend == ServerBackend::Postgresql {
+                        if let Some((tag, length)) = dollar_quote_tag(&bytes[index..]) {
+                            output.extend_from_slice(tag);
+                            dollar_tag.clear();
+                            dollar_tag.extend_from_slice(tag);
+                            state = SqlLexState::DollarQuote;
+                            index += length;
+                        } else {
+                            output.push(byte);
+                            index += 1;
+                        }
                     } else {
                         output.push(byte);
                         index += 1;
                     }
                 }
-                b'-' if bytes.get(index + 1) == Some(&b'-') => {
+                b'-' if bytes.get(index + 1) == Some(&b'-')
+                    && (backend == ServerBackend::Postgresql
+                        || bytes.get(index + 2).is_some_and(|byte| {
+                            byte.is_ascii_whitespace() || byte.is_ascii_control()
+                        })) =>
+                {
                     output.extend_from_slice(b"--");
                     state = SqlLexState::LineComment;
                     index += 2;
@@ -306,7 +314,7 @@ fn prepare_sql(sql: &str, backend: ServerBackend) -> Result<String, DbRuntimeErr
                     state = SqlLexState::BlockComment;
                     index += 2;
                 }
-                b'?' => {
+                b'?' if backend == ServerBackend::Postgresql => {
                     parameter += 1;
                     output.push(b'$');
                     output.extend_from_slice(parameter.to_string().as_bytes());
@@ -428,6 +436,16 @@ fn prepare_sql(sql: &str, backend: ServerBackend) -> Result<String, DbRuntimeErr
         code: "ERR_DB_INVALID_SQL",
         message: "SQL could not be encoded for the configured server backend",
     })
+}
+
+fn reject_sqlite_relation_include(sql: &str) -> Result<(), DbRuntimeError> {
+    if sql.contains("\"__tyrus_json__") {
+        return Err(DbRuntimeError {
+            code: "ERR_DB_FEATURE_UNSUPPORTED",
+            message: "relation includes are currently supported only by the SQLite backend",
+        });
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

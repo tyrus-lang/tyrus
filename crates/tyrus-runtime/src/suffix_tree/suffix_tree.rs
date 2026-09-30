@@ -5,7 +5,7 @@ use std::slice;
 
 use crate::TyrusArray;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -170,60 +170,66 @@ pub struct TyrusSuffixTree {
     suffix_array: Vec<usize>,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_suffix_tree_new(
     data: *const c_char,
     length: usize,
 ) -> *mut TyrusSuffixTree {
-    if data.is_null() || length == 0 {
-        return Box::into_raw(Box::new(TyrusSuffixTree {
-            suffix_array: Vec::new(),
-        }));
+    unsafe {
+        if data.is_null() || length == 0 {
+            return Box::into_raw(Box::new(TyrusSuffixTree {
+                suffix_array: Vec::new(),
+            }));
+        }
+        let bytes = slice::from_raw_parts(data.cast::<u8>(), length).to_vec();
+        let suffix_array = ukkonen_suffix_array(&bytes);
+        Box::into_raw(Box::new(TyrusSuffixTree { suffix_array }))
     }
-    let bytes = slice::from_raw_parts(data.cast::<u8>(), length).to_vec();
-    let suffix_array = ukkonen_suffix_array(&bytes);
-    Box::into_raw(Box::new(TyrusSuffixTree { suffix_array }))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_suffix_tree_get_suffix_array(
     tree: *const TyrusSuffixTree,
     output: *mut TyrusArray,
 ) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let tree = &*tree;
-    let length = tree.suffix_array.len();
-    if length == 0 {
-        *output = TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
         };
-        return;
-    }
-    let allocation = malloc(length * std::mem::size_of::<usize>()).cast::<usize>();
-    if allocation.is_null() {
+        let tree = &*tree;
+        let length = tree.suffix_array.len();
+        if length == 0 {
+            *output = TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return;
+        }
+        let allocation = malloc(length * std::mem::size_of::<usize>()).cast::<usize>();
+        if allocation.is_null() {
+            *output = TyrusArray {
+                data: ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return;
+        }
+        ptr::copy_nonoverlapping(tree.suffix_array.as_ptr(), allocation, length);
         *output = TyrusArray {
-            data: ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+            data: allocation.cast::<u8>(),
+            length,
+            capacity: length,
         };
-        return;
     }
-    ptr::copy_nonoverlapping(tree.suffix_array.as_ptr(), allocation, length);
-    *output = TyrusArray {
-        data: allocation.cast::<u8>(),
-        length,
-        capacity: length,
-    };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_suffix_tree_free(tree: *mut TyrusSuffixTree) {
-    if !tree.is_null() {
-        drop(Box::from_raw(tree));
+    unsafe {
+        if !tree.is_null() {
+            drop(Box::from_raw(tree));
+        }
     }
 }
 

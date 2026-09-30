@@ -1,6 +1,6 @@
 use super::*;
 use std::ops::Range;
-use tyrus_core::db::{tokenize_sql, DbSchemaSnapshot, SqlToken, SqlTokenKind};
+use tyrus_core::db::{DbSchemaSnapshot, SqlToken, SqlTokenKind, tokenize_sql};
 use tyrus_core::lexer::Token;
 
 pub(super) struct SqlLiteral<'a> {
@@ -315,11 +315,26 @@ pub(super) fn sql_hover_at(
         .is_some_and(|next| next.kind == SqlTokenKind::LeftParen)
     {
         let aggregate = match token.text.to_ascii_uppercase().as_str() {
-            "COUNT" => Some(("COUNT(*) AS alias", "Counts matching rows, or nonempty values when given a column. The result is `i64` and is `0` when no rows match.")),
-            "SUM" => Some(("SUM(column) AS alias", "Adds an `i64` or `f64` column. The result is optional because an empty input has no sum.")),
-            "AVG" => Some(("AVG(column) AS alias", "Averages an `i64` or `f64` column. The result is optional because an empty input has no average.")),
-            "MIN" => Some(("MIN(column) AS alias", "Returns the minimum `i64`, `f64`, or `string` value, or an empty optional for no matching rows.")),
-            "MAX" => Some(("MAX(column) AS alias", "Returns the maximum `i64`, `f64`, or `string` value, or an empty optional for no matching rows.")),
+            "COUNT" => Some((
+                "COUNT(*) AS alias",
+                "Counts matching rows, or nonempty values when given a column. The result is `i64` and is `0` when no rows match.",
+            )),
+            "SUM" => Some((
+                "SUM(column) AS alias",
+                "Adds an `i64` or `f64` column. The result is optional because an empty input has no sum.",
+            )),
+            "AVG" => Some((
+                "AVG(column) AS alias",
+                "Averages an `i64` or `f64` column. The result is optional because an empty input has no average.",
+            )),
+            "MIN" => Some((
+                "MIN(column) AS alias",
+                "Returns the minimum `i64`, `f64`, or `string` value, or an empty optional for no matching rows.",
+            )),
+            "MAX" => Some((
+                "MAX(column) AS alias",
+                "Returns the maximum `i64`, `f64`, or `string` value, or an empty optional for no matching rows.",
+            )),
             _ => None,
         };
         if let Some((signature, detail)) = aggregate {

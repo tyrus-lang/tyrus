@@ -64,7 +64,7 @@ impl TypeChecker {
                         ),
                         statement.span,
                         vec![
-                            "handle the cleanup failure before the finalizer completes".to_string()
+                            "handle the cleanup failure before the finalizer completes".to_string(),
                         ],
                     );
                 }

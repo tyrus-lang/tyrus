@@ -205,9 +205,7 @@ fn render_grammar(content: &str) -> Result<String, String> {
             insert_after_anchor: r#""name": "keyword.other.reserved.tyr", "match": ""#,
             words: ACTIVE_KEYWORDS
                 .iter()
-                .filter(|word| {
-                    !PRIMITIVE_TYPES.contains(word) && !LITERAL_KEYWORDS.contains(word)
-                })
+                .filter(|word| !PRIMITIVE_TYPES.contains(word) && !LITERAL_KEYWORDS.contains(word))
                 .copied()
                 .collect(),
             comment: "GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask`, catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.",

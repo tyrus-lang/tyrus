@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use tyrus_core::ast::*;
-use tyrus_core::lexer::{lex_spanned, Token};
+use tyrus_core::lexer::{Token, lex_spanned};
 use tyrus_core::span::Span;
 
 use crate::config::{Config, PipelineChainLayout};
@@ -1963,8 +1963,9 @@ mod tests {
 
     #[test]
     fn collapses_a_spelled_out_field_into_shorthand_when_it_matches_its_key() {
-        let result =
-            fmt("const main=():void=>{const name:string=\"Neo\";const age:i32=34;const user={name:name,age:age};};");
+        let result = fmt(
+            "const main=():void=>{const name:string=\"Neo\";const age:i32=34;const user={name:name,age:age};};",
+        );
         assert_eq!(
             result,
             "const main = (): void => {\n    const name: string = \"Neo\";\n    const age: i32 = 34;\n    const user = { name, age };\n};\n"
@@ -2076,7 +2077,9 @@ mod tests {
 
     #[test]
     fn formats_comptime_declarations_and_expressions() {
-        let result = fmt("comptime function double(value:i32):i32{return value*2;} comptime const mask=():i32=>3; const result=comptime(double(mask()));");
+        let result = fmt(
+            "comptime function double(value:i32):i32{return value*2;} comptime const mask=():i32=>3; const result=comptime(double(mask()));",
+        );
         assert_eq!(
             result,
             "comptime function double(value: i32): i32 {\n    return value * 2;\n}\n\ncomptime const mask = (): i32 => {\n    return 3;\n};\n\nconst result = comptime(double(mask()));\n"
@@ -2581,8 +2584,7 @@ const printUser = (user: User): void => {
 
     #[test]
     fn type_assert_parenthesizes_a_lower_precedence_binop_operand() {
-        let source =
-            "const main = (): void => {\n    const seconds: u64 = (10 * 365 * 24 * 60 * 60) as u64;\n    console.log(seconds);\n};\n";
+        let source = "const main = (): void => {\n    const seconds: u64 = (10 * 365 * 24 * 60 * 60) as u64;\n    console.log(seconds);\n};\n";
         let result = crate::format_source(source, &Config::default());
         assert!(
             result.contains(") as u64"),

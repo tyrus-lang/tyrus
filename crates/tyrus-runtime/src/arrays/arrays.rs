@@ -4,179 +4,191 @@ use super::*;
 use std::collections::{HashMap, HashSet};
 use tyrus_string::TyrusString;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
 }
 
 unsafe fn drop_string_elements(array: &mut TyrusArray) {
-    if !array.data.is_null() {
-        let strings =
-            std::slice::from_raw_parts_mut(array.data.cast::<TyrusString>(), array.length);
-        for string in strings {
-            std::mem::replace(string, TyrusString::null()).release();
+    unsafe {
+        if !array.data.is_null() {
+            let strings =
+                std::slice::from_raw_parts_mut(array.data.cast::<TyrusString>(), array.length);
+            for string in strings {
+                std::mem::replace(string, TyrusString::null()).release();
+            }
+            free(array.data.cast());
         }
-        free(array.data.cast());
+        array.data = std::ptr::null_mut();
+        array.length = 0;
+        array.capacity = 0;
     }
-    array.data = std::ptr::null_mut();
-    array.length = 0;
-    array.capacity = 0;
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_clone_strings(
     source: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    let (Some(source), Some(output)) = (source.as_ref(), output.as_mut()) else {
-        return -1;
-    };
-    *output = TyrusArray {
-        data: std::ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if validate_array(source, std::mem::size_of::<TyrusString>()).is_err() {
-        return -1;
-    }
-    if source.length == 0 {
-        return 0;
-    }
-    let bytes = match source
-        .length
-        .checked_mul(std::mem::size_of::<TyrusString>())
-    {
-        Some(bytes) => bytes,
-        None => return -1,
-    };
-    let data = realloc(std::ptr::null_mut(), bytes).cast::<TyrusString>();
-    if data.is_null() {
-        return -1;
-    }
-    let source_strings =
-        std::slice::from_raw_parts(source.data.cast::<TyrusString>(), source.length);
-    for (index, source_string) in source_strings.iter().enumerate() {
-        let cloned = if source_string.is_null() {
-            TyrusString::null()
-        } else {
-            source_string
-                .clone_owned()
-                .unwrap_or_else(TyrusString::null)
+    unsafe {
+        let (Some(source), Some(output)) = (source.as_ref(), output.as_mut()) else {
+            return -1;
         };
-        if !source_string.is_null() && cloned.is_null() {
-            let initialized = std::slice::from_raw_parts_mut(data, index);
-            for string in initialized {
-                std::mem::replace(string, TyrusString::null()).release();
-            }
-            free(data.cast());
+        *output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if validate_array(source, std::mem::size_of::<TyrusString>()).is_err() {
             return -1;
         }
-        data.add(index).write(cloned);
+        if source.length == 0 {
+            return 0;
+        }
+        let bytes = match source
+            .length
+            .checked_mul(std::mem::size_of::<TyrusString>())
+        {
+            Some(bytes) => bytes,
+            None => return -1,
+        };
+        let data = realloc(std::ptr::null_mut(), bytes).cast::<TyrusString>();
+        if data.is_null() {
+            return -1;
+        }
+        let source_strings =
+            std::slice::from_raw_parts(source.data.cast::<TyrusString>(), source.length);
+        for (index, source_string) in source_strings.iter().enumerate() {
+            let cloned = if source_string.is_null() {
+                TyrusString::null()
+            } else {
+                source_string
+                    .clone_owned()
+                    .unwrap_or_else(TyrusString::null)
+            };
+            if !source_string.is_null() && cloned.is_null() {
+                let initialized = std::slice::from_raw_parts_mut(data, index);
+                for string in initialized {
+                    std::mem::replace(string, TyrusString::null()).release();
+                }
+                free(data.cast());
+                return -1;
+            }
+            data.add(index).write(cloned);
+        }
+        output.data = data.cast();
+        output.length = source.length;
+        output.capacity = source.length;
+        0
     }
-    output.data = data.cast();
-    output.length = source.length;
-    output.capacity = source.length;
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_drop_string_contents(array: *mut TyrusArray) {
-    if let Some(array) = array.as_mut() {
-        drop_string_elements(array);
+    unsafe {
+        if let Some(array) = array.as_mut() {
+            drop_string_elements(array);
+        }
     }
 }
 
 pub type TyrusArrayCloneElement = Option<unsafe extern "C" fn(*mut c_void, *const c_void)>;
 pub type TyrusArrayDropElement = Option<unsafe extern "C" fn(*mut c_void)>;
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_clone_owned(
     source: *const TyrusArray,
     output: *mut TyrusArray,
     element_size: u64,
     clone_element: TyrusArrayCloneElement,
 ) -> i32 {
-    let element_size = element_size as usize;
-    let (Some(source), Some(output), Some(clone_element)) =
-        (source.as_ref(), output.as_mut(), clone_element)
-    else {
-        return -1;
-    };
-    *output = TyrusArray {
-        data: std::ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if element_size == 0 || validate_array(source, element_size).is_err() {
-        return -1;
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(source), Some(output), Some(clone_element)) =
+            (source.as_ref(), output.as_mut(), clone_element)
+        else {
+            return -1;
+        };
+        *output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if element_size == 0 || validate_array(source, element_size).is_err() {
+            return -1;
+        }
+        let Some(byte_len) = source.length.checked_mul(element_size) else {
+            return -1;
+        };
+        let data = if byte_len == 0 {
+            std::ptr::null_mut()
+        } else {
+            malloc(byte_len)
+        };
+        if byte_len != 0 && data.is_null() {
+            return -1;
+        }
+        for index in 0..source.length {
+            clone_element(
+                data.cast::<u8>().add(index * element_size).cast(),
+                source.data.cast::<u8>().add(index * element_size).cast(),
+            );
+        }
+        output.data = data.cast();
+        output.length = source.length;
+        output.capacity = source.length;
+        0
     }
-    let Some(byte_len) = source.length.checked_mul(element_size) else {
-        return -1;
-    };
-    let data = if byte_len == 0 {
-        std::ptr::null_mut()
-    } else {
-        malloc(byte_len)
-    };
-    if byte_len != 0 && data.is_null() {
-        return -1;
-    }
-    for index in 0..source.length {
-        clone_element(
-            data.cast::<u8>().add(index * element_size).cast(),
-            source.data.cast::<u8>().add(index * element_size).cast(),
-        );
-    }
-    output.data = data.cast();
-    output.length = source.length;
-    output.capacity = source.length;
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_own_elements(
     array: *mut TyrusArray,
     element_size: u64,
     clone_element: TyrusArrayCloneElement,
 ) -> i32 {
-    let element_size = element_size as usize;
-    let (Some(array), Some(clone_element)) = (array.as_mut(), clone_element) else {
-        return -1;
-    };
-    if element_size == 0 || validate_array(array, element_size).is_err() {
-        return -1;
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(array), Some(clone_element)) = (array.as_mut(), clone_element) else {
+            return -1;
+        };
+        if element_size == 0 || validate_array(array, element_size).is_err() {
+            return -1;
+        }
+        for index in 0..array.length {
+            let slot = array
+                .data
+                .cast::<u8>()
+                .add(index * element_size)
+                .cast::<c_void>();
+            clone_element(slot, slot);
+        }
+        0
     }
-    for index in 0..array.length {
-        let slot = array
-            .data
-            .cast::<u8>()
-            .add(index * element_size)
-            .cast::<c_void>();
-        clone_element(slot, slot);
-    }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_drop_owned_contents(
     array: *mut TyrusArray,
     element_size: u64,
     drop_element: TyrusArrayDropElement,
 ) {
-    let element_size = element_size as usize;
-    let (Some(array), Some(drop_element)) = (array.as_mut(), drop_element) else {
-        return;
-    };
-    if !array.data.is_null() {
-        for index in 0..array.length {
-            drop_element(array.data.cast::<u8>().add(index * element_size).cast());
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(array), Some(drop_element)) = (array.as_mut(), drop_element) else {
+            return;
+        };
+        if !array.data.is_null() {
+            for index in 0..array.length {
+                drop_element(array.data.cast::<u8>().add(index * element_size).cast());
+            }
+            free(array.data.cast());
         }
-        free(array.data.cast());
+        array.data = std::ptr::null_mut();
+        array.length = 0;
+        array.capacity = 0;
     }
-    array.data = std::ptr::null_mut();
-    array.length = 0;
-    array.capacity = 0;
 }
 
 const STRING_ELEMENT: i32 = 1;
@@ -184,13 +196,15 @@ const F32_ELEMENT: i32 = 2;
 const F64_ELEMENT: i32 = 3;
 
 unsafe fn validate_array(array: *const TyrusArray, element_size: usize) -> Result<(), ()> {
-    let array = array.as_ref().ok_or(())?;
-    let length = array.length;
-    let byte_length = length.checked_mul(element_size).ok_or(())?;
-    if byte_length > 0 && array.data.is_null() {
-        return Err(());
+    unsafe {
+        let array = array.as_ref().ok_or(())?;
+        let length = array.length;
+        let byte_length = length.checked_mul(element_size).ok_or(())?;
+        if byte_length > 0 && array.data.is_null() {
+            return Err(());
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 unsafe fn ensure_array_capacity(
@@ -198,19 +212,21 @@ unsafe fn ensure_array_capacity(
     required: usize,
     element_size: usize,
 ) -> Result<(), ()> {
-    let capacity = array.capacity;
-    if required <= capacity {
-        return Ok(());
+    unsafe {
+        let capacity = array.capacity;
+        if required <= capacity {
+            return Ok(());
+        }
+        let capacity = capacity.max(4).checked_mul(2).ok_or(())?.max(required);
+        let bytes = capacity.checked_mul(element_size).ok_or(())?;
+        let data = realloc(array.data.cast(), bytes).cast::<u8>();
+        if data.is_null() {
+            return Err(());
+        }
+        array.data = data;
+        array.capacity = capacity;
+        Ok(())
     }
-    let capacity = capacity.max(4).checked_mul(2).ok_or(())?.max(required);
-    let bytes = capacity.checked_mul(element_size).ok_or(())?;
-    let data = realloc(array.data.cast(), bytes).cast::<u8>();
-    if data.is_null() {
-        return Err(());
-    }
-    array.data = data;
-    array.capacity = capacity;
-    Ok(())
 }
 
 #[cfg(feature = "os-entropy")]
@@ -246,61 +262,74 @@ fn random_array_index(upper: usize) -> usize {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_reserve(
     array: *mut TyrusArray,
     required: i64,
     element_size: i64,
 ) -> i32 {
-    let (Some(array), Ok(required), Ok(element_size)) = (
-        array.as_mut(),
-        usize::try_from(required),
-        usize::try_from(element_size),
-    ) else {
-        return -1;
-    };
-    if element_size == 0 || ensure_array_capacity(array, required, element_size).is_err() {
-        return -1;
+    unsafe {
+        let (Some(array), Ok(required), Ok(element_size)) = (
+            array.as_mut(),
+            usize::try_from(required),
+            usize::try_from(element_size),
+        ) else {
+            return -1;
+        };
+        if element_size == 0 || ensure_array_capacity(array, required, element_size).is_err() {
+            return -1;
+        }
+        0
     }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_with_capacity(
     capacity: i64,
     element_size: i64,
     output: *mut TyrusArray,
 ) -> i32 {
-    let Some(output) = output.as_mut() else {
-        return -1;
-    };
-    let Ok(capacity) = usize::try_from(capacity) else {
-        *output = TyrusArray {
-            data: std::ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return -1;
         };
-        return -1;
-    };
-    let Ok(element_size) = usize::try_from(element_size) else {
-        *output = TyrusArray {
-            data: std::ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+        let Ok(capacity) = usize::try_from(capacity) else {
+            *output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return -1;
         };
-        return -1;
-    };
-    if element_size == 0 || capacity == 0 {
-        *output = TyrusArray {
-            data: std::ptr::null_mut(),
-            length: 0,
-            capacity: 0,
+        let Ok(element_size) = usize::try_from(element_size) else {
+            *output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return -1;
         };
-        return 0;
-    }
-    let bytes = match capacity.checked_mul(element_size) {
-        Some(b) => b,
-        None => {
+        if element_size == 0 || capacity == 0 {
+            *output = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            return 0;
+        }
+        let bytes = match capacity.checked_mul(element_size) {
+            Some(b) => b,
+            None => {
+                *output = TyrusArray {
+                    data: std::ptr::null_mut(),
+                    length: 0,
+                    capacity: 0,
+                };
+                return -1;
+            }
+        };
+        let data = malloc(bytes).cast::<u8>();
+        if data.is_null() {
             *output = TyrusArray {
                 data: std::ptr::null_mut(),
                 length: 0,
@@ -308,164 +337,168 @@ pub unsafe extern "C" fn tyrus_array_with_capacity(
             };
             return -1;
         }
-    };
-    let data = malloc(bytes).cast::<u8>();
-    if data.is_null() {
         *output = TyrusArray {
-            data: std::ptr::null_mut(),
+            data,
             length: 0,
-            capacity: 0,
+            capacity,
         };
-        return -1;
+        0
     }
-    *output = TyrusArray {
-        data,
-        length: 0,
-        capacity,
-    };
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_push(
     array: *mut TyrusArray,
     value: *const u8,
     element_size: u64,
 ) -> i64 {
-    let element_size = element_size as usize;
-    let (Some(array), Some(length)) = (array.as_mut(), array.as_ref().map(|array| array.length))
-    else {
-        return -1;
-    };
-    if value.is_null() || ensure_array_capacity(array, length + 1, element_size).is_err() {
-        return -1;
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(array), Some(length)) =
+            (array.as_mut(), array.as_ref().map(|array| array.length))
+        else {
+            return -1;
+        };
+        if value.is_null() || ensure_array_capacity(array, length + 1, element_size).is_err() {
+            return -1;
+        }
+        std::ptr::copy_nonoverlapping(value, array.data.add(length * element_size), element_size);
+        array.length += 1;
+        array.length as i64
     }
-    std::ptr::copy_nonoverlapping(value, array.data.add(length * element_size), element_size);
-    array.length += 1;
-    array.length as i64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_unshift(
     array: *mut TyrusArray,
     value: *const u8,
     element_size: u64,
 ) -> i64 {
-    let element_size = element_size as usize;
-    let Some(array) = array.as_mut() else {
-        return -1;
-    };
-    let length = array.length;
-    if value.is_null() || ensure_array_capacity(array, length + 1, element_size).is_err() {
-        return -1;
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array) = array.as_mut() else {
+            return -1;
+        };
+        let length = array.length;
+        if value.is_null() || ensure_array_capacity(array, length + 1, element_size).is_err() {
+            return -1;
+        }
+        std::ptr::copy(
+            array.data,
+            array.data.add(element_size),
+            length * element_size,
+        );
+        std::ptr::copy_nonoverlapping(value, array.data, element_size);
+        array.length += 1;
+        array.length as i64
     }
-    std::ptr::copy(
-        array.data,
-        array.data.add(element_size),
-        length * element_size,
-    );
-    std::ptr::copy_nonoverlapping(value, array.data, element_size);
-    array.length += 1;
-    array.length as i64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_push_owned_string(
     array: *mut TyrusArray,
     value: TyrusString,
 ) -> i64 {
-    let Some(array) = array.as_mut() else {
-        return -1;
-    };
-    let Some(required) = array.length.checked_add(1) else {
-        return -1;
-    };
-    if value.is_null()
-        || ensure_array_capacity(array, required, std::mem::size_of::<TyrusString>()).is_err()
-    {
-        return -1;
+    unsafe {
+        let Some(array) = array.as_mut() else {
+            return -1;
+        };
+        let Some(required) = array.length.checked_add(1) else {
+            return -1;
+        };
+        if value.is_null()
+            || ensure_array_capacity(array, required, std::mem::size_of::<TyrusString>()).is_err()
+        {
+            return -1;
+        }
+        let cloned = value.clone_owned().unwrap_or_else(TyrusString::null);
+        if cloned.is_null() {
+            return -1;
+        }
+        array
+            .data
+            .cast::<TyrusString>()
+            .add(array.length)
+            .write(cloned);
+        array.length = required;
+        array.length as i64
     }
-    let cloned = value.clone_owned().unwrap_or_else(TyrusString::null);
-    if cloned.is_null() {
-        return -1;
-    }
-    array
-        .data
-        .cast::<TyrusString>()
-        .add(array.length)
-        .write(cloned);
-    array.length = required;
-    array.length as i64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_unshift_owned_string(
     array: *mut TyrusArray,
     value: TyrusString,
 ) -> i64 {
-    let Some(array) = array.as_mut() else {
-        return -1;
-    };
-    let Some(required) = array.length.checked_add(1) else {
-        return -1;
-    };
-    if value.is_null()
-        || ensure_array_capacity(array, required, std::mem::size_of::<TyrusString>()).is_err()
-    {
-        return -1;
+    unsafe {
+        let Some(array) = array.as_mut() else {
+            return -1;
+        };
+        let Some(required) = array.length.checked_add(1) else {
+            return -1;
+        };
+        if value.is_null()
+            || ensure_array_capacity(array, required, std::mem::size_of::<TyrusString>()).is_err()
+        {
+            return -1;
+        }
+        let cloned = value.clone_owned().unwrap_or_else(TyrusString::null);
+        if cloned.is_null() {
+            return -1;
+        }
+        let elements = array.data.cast::<TyrusString>();
+        std::ptr::copy(elements, elements.add(1), array.length);
+        elements.write(cloned);
+        array.length = required;
+        array.length as i64
     }
-    let cloned = value.clone_owned().unwrap_or_else(TyrusString::null);
-    if cloned.is_null() {
-        return -1;
-    }
-    let elements = array.data.cast::<TyrusString>();
-    std::ptr::copy(elements, elements.add(1), array.length);
-    elements.write(cloned);
-    array.length = required;
-    array.length as i64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_pop(array: *mut TyrusArray, element_size: u64) -> *mut u8 {
-    let element_size = element_size as usize;
-    let Some(array) = array.as_mut() else {
-        return std::ptr::null_mut();
-    };
-    if array.length == 0 || validate_array(array, element_size).is_err() {
-        return std::ptr::null_mut();
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array) = array.as_mut() else {
+            return std::ptr::null_mut();
+        };
+        if array.length == 0 || validate_array(array, element_size).is_err() {
+            return std::ptr::null_mut();
+        }
+        let storage = malloc(element_size.max(1)).cast::<u8>();
+        if storage.is_null() {
+            return std::ptr::null_mut();
+        }
+        let last = array.length - 1;
+        std::ptr::copy_nonoverlapping(array.data.add(last * element_size), storage, element_size);
+        array.length = last;
+        storage
     }
-    let storage = malloc(element_size.max(1)).cast::<u8>();
-    if storage.is_null() {
-        return std::ptr::null_mut();
-    }
-    let last = array.length - 1;
-    std::ptr::copy_nonoverlapping(array.data.add(last * element_size), storage, element_size);
-    array.length = last;
-    storage
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_shift(array: *mut TyrusArray, element_size: u64) -> *mut u8 {
-    let element_size = element_size as usize;
-    let Some(array) = array.as_mut() else {
-        return std::ptr::null_mut();
-    };
-    if array.length == 0 || validate_array(array, element_size).is_err() {
-        return std::ptr::null_mut();
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array) = array.as_mut() else {
+            return std::ptr::null_mut();
+        };
+        if array.length == 0 || validate_array(array, element_size).is_err() {
+            return std::ptr::null_mut();
+        }
+        let storage = malloc(element_size.max(1)).cast::<u8>();
+        if storage.is_null() {
+            return std::ptr::null_mut();
+        }
+        std::ptr::copy_nonoverlapping(array.data, storage, element_size);
+        let remaining = array.length - 1;
+        std::ptr::copy(
+            array.data.add(element_size),
+            array.data,
+            remaining * element_size,
+        );
+        array.length = remaining;
+        storage
     }
-    let storage = malloc(element_size.max(1)).cast::<u8>();
-    if storage.is_null() {
-        return std::ptr::null_mut();
-    }
-    std::ptr::copy_nonoverlapping(array.data, storage, element_size);
-    let remaining = array.length - 1;
-    std::ptr::copy(
-        array.data.add(element_size),
-        array.data,
-        remaining * element_size,
-    );
-    array.length = remaining;
-    storage
 }
 
 fn normalize_index(index: i64, length: usize) -> usize {
@@ -477,63 +510,71 @@ fn normalize_index(index: i64, length: usize) -> usize {
 }
 
 unsafe fn array_values_equal(left: *const u8, right: *const u8, size: usize, kind: i32) -> bool {
-    match kind {
-        STRING_ELEMENT => {
-            let left = &*(left.cast::<TyrusString>());
-            let right = &*(right.cast::<TyrusString>());
-            !left.is_null() && !right.is_null() && left.as_bytes() == right.as_bytes()
+    unsafe {
+        match kind {
+            STRING_ELEMENT => {
+                let left = &*(left.cast::<TyrusString>());
+                let right = &*(right.cast::<TyrusString>());
+                !left.is_null() && !right.is_null() && left.as_bytes() == right.as_bytes()
+            }
+            F32_ELEMENT => *(left.cast::<f32>()) == *(right.cast::<f32>()),
+            F64_ELEMENT => *(left.cast::<f64>()) == *(right.cast::<f64>()),
+            _ => std::slice::from_raw_parts(left, size) == std::slice::from_raw_parts(right, size),
         }
-        F32_ELEMENT => *(left.cast::<f32>()) == *(right.cast::<f32>()),
-        F64_ELEMENT => *(left.cast::<f64>()) == *(right.cast::<f64>()),
-        _ => std::slice::from_raw_parts(left, size) == std::slice::from_raw_parts(right, size),
     }
 }
 
 unsafe fn float_unique_key(element: *const u8, kind: i32) -> Option<u64> {
-    if kind == F32_ELEMENT {
-        let value = *(element.cast::<f32>());
+    unsafe {
+        if kind == F32_ELEMENT {
+            let value = *(element.cast::<f32>());
+            if value.is_nan() {
+                return None;
+            }
+            let value = if value == 0.0 { 0.0 } else { value };
+            return Some(u64::from(value.to_bits()));
+        }
+        let value = *(element.cast::<f64>());
         if value.is_nan() {
             return None;
         }
         let value = if value == 0.0 { 0.0 } else { value };
-        return Some(u64::from(value.to_bits()));
+        Some(value.to_bits())
     }
-    let value = *(element.cast::<f64>());
-    if value.is_nan() {
-        return None;
-    }
-    let value = if value == 0.0 { 0.0 } else { value };
-    Some(value.to_bits())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_equals(
     left: *const TyrusArray,
     right: *const TyrusArray,
     element_size: u64,
     kind: i32,
 ) -> bool {
-    let element_size = element_size as usize;
-    let (Some(left), Some(right)) = (left.as_ref(), right.as_ref()) else {
-        return false;
-    };
-    if validate_array(left, element_size).is_err() || validate_array(right, element_size).is_err() {
-        return false;
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(left), Some(right)) = (left.as_ref(), right.as_ref()) else {
+            return false;
+        };
+        if validate_array(left, element_size).is_err()
+            || validate_array(right, element_size).is_err()
+        {
+            return false;
+        }
+        if left.length != right.length {
+            return false;
+        }
+        (0..left.length).all(|index| {
+            array_values_equal(
+                left.data.add(index * element_size),
+                right.data.add(index * element_size),
+                element_size,
+                kind,
+            )
+        })
     }
-    if left.length != right.length {
-        return false;
-    }
-    (0..left.length).all(|index| {
-        array_values_equal(
-            left.data.add(index * element_size),
-            right.data.add(index * element_size),
-            element_size,
-            kind,
-        )
-    })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_index_of(
     array: *const TyrusArray,
     value: *const u8,
@@ -541,189 +582,199 @@ pub unsafe extern "C" fn tyrus_array_index_of(
     kind: i32,
     reverse: bool,
 ) -> i64 {
-    let element_size = element_size as usize;
-    let Some(array) = array.as_ref() else {
-        return -1;
-    };
-    let length = array.length;
-    if value.is_null() || validate_array(array, element_size).is_err() {
-        return -1;
-    }
-    let indices: Box<dyn Iterator<Item = usize>> = if reverse {
-        Box::new((0..length).rev())
-    } else {
-        Box::new(0..length)
-    };
-    for index in indices {
-        if array_values_equal(
-            array.data.add(index * element_size),
-            value,
-            element_size,
-            kind,
-        ) {
-            return index as i64;
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array) = array.as_ref() else {
+            return -1;
+        };
+        let length = array.length;
+        if value.is_null() || validate_array(array, element_size).is_err() {
+            return -1;
         }
+        let indices: Box<dyn Iterator<Item = usize>> = if reverse {
+            Box::new((0..length).rev())
+        } else {
+            Box::new(0..length)
+        };
+        for index in indices {
+            if array_values_equal(
+                array.data.add(index * element_size),
+                value,
+                element_size,
+                kind,
+            ) {
+                return index as i64;
+            }
+        }
+        -1
     }
-    -1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_count_equal(
     array: *const TyrusArray,
     value: *const u8,
     element_size: u64,
     kind: i32,
 ) -> i64 {
-    let element_size = element_size as usize;
-    let Some(array) = array.as_ref() else {
-        return -1;
-    };
-    if value.is_null() || validate_array(array, element_size).is_err() {
-        return -1;
-    }
-    let mut count: i64 = 0;
-    for index in 0..array.length {
-        if array_values_equal(
-            array.data.add(index * element_size),
-            value,
-            element_size,
-            kind,
-        ) {
-            count += 1;
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array) = array.as_ref() else {
+            return -1;
+        };
+        if value.is_null() || validate_array(array, element_size).is_err() {
+            return -1;
         }
+        let mut count: i64 = 0;
+        for index in 0..array.length {
+            if array_values_equal(
+                array.data.add(index * element_size),
+                value,
+                element_size,
+                kind,
+            ) {
+                count += 1;
+            }
+        }
+        count
     }
-    count
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_unique(
     array: *const TyrusArray,
     element_size: u64,
     kind: i32,
 ) -> i64 {
-    let element_size = element_size as usize;
-    let Some(array) = array.as_ref() else {
-        return 0;
-    };
-    let length = array.length;
-    if validate_array(array, element_size).is_err() {
-        return 0;
-    }
-    if matches!(kind, F32_ELEMENT | F64_ELEMENT) {
-        let mut seen: HashSet<u64> = HashSet::with_capacity(length);
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array) = array.as_ref() else {
+            return 0;
+        };
+        let length = array.length;
+        if validate_array(array, element_size).is_err() {
+            return 0;
+        }
+        if matches!(kind, F32_ELEMENT | F64_ELEMENT) {
+            let mut seen: HashSet<u64> = HashSet::with_capacity(length);
+            for index in 0..length {
+                let Some(key) = float_unique_key(array.data.add(index * element_size), kind) else {
+                    continue;
+                };
+                if !seen.insert(key) {
+                    return 0;
+                }
+            }
+            return 1;
+        }
+        let mut seen: HashSet<&[u8]> = HashSet::with_capacity(length);
         for index in 0..length {
-            let Some(key) = float_unique_key(array.data.add(index * element_size), kind) else {
-                continue;
+            let element = array.data.add(index * element_size);
+            let key: &[u8] = if kind == STRING_ELEMENT {
+                let text = &*(element.cast::<TyrusString>());
+                if text.is_null() {
+                    continue;
+                }
+                text.as_bytes()
+            } else {
+                std::slice::from_raw_parts(element, element_size)
             };
             if !seen.insert(key) {
                 return 0;
             }
         }
-        return 1;
+        1
     }
-    let mut seen: HashSet<&[u8]> = HashSet::with_capacity(length);
-    for index in 0..length {
-        let element = array.data.add(index * element_size);
-        let key: &[u8] = if kind == STRING_ELEMENT {
-            let text = &*(element.cast::<TyrusString>());
-            if text.is_null() {
-                continue;
-            }
-            text.as_bytes()
-        } else {
-            std::slice::from_raw_parts(element, element_size)
-        };
-        if !seen.insert(key) {
-            return 0;
-        }
-    }
-    1
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_unique_values(
     array: *const TyrusArray,
     output: *mut TyrusArray,
     element_size: u64,
     kind: i32,
 ) -> i32 {
-    let element_size = element_size as usize;
-    let (Some(array), Some(output)) = (array.as_ref(), output.as_mut()) else {
-        return -1;
-    };
-    *output = TyrusArray {
-        data: std::ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if element_size == 0 || validate_array(array, element_size).is_err() {
-        return -1;
-    }
-    let mut seen_bytes: HashSet<Vec<u8>> = HashSet::with_capacity(array.length);
-    let mut seen_floats: HashSet<u64> = HashSet::with_capacity(array.length);
-    for index in 0..array.length {
-        let source = array.data.add(index * element_size);
-        let is_new = if matches!(kind, F32_ELEMENT | F64_ELEMENT) {
-            let Some(key) = float_unique_key(source, kind) else {
-                continue;
-            };
-            seen_floats.insert(key)
-        } else if kind == STRING_ELEMENT {
-            let stored = &*(source.cast::<TyrusString>());
-            let key = if stored.is_null() {
-                Vec::new()
-            } else {
-                stored.as_str().as_bytes().to_vec()
-            };
-            seen_bytes.insert(key)
-        } else {
-            seen_bytes.insert(std::slice::from_raw_parts(source, element_size).to_vec())
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(array), Some(output)) = (array.as_ref(), output.as_mut()) else {
+            return -1;
         };
-        if !is_new {
-            continue;
-        }
-        let status = if kind == STRING_ELEMENT {
-            let stored = &*(source.cast::<TyrusString>());
-            if stored.is_null() {
-                -1
-            } else {
-                tyrus_array_push_owned_string(output, stored.borrow())
-            }
-        } else {
-            tyrus_array_push(output, source, element_size as u64)
+        *output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
         };
-        if status < 0 {
-            if kind == STRING_ELEMENT {
-                drop_string_elements(output);
-            } else if !output.data.is_null() {
-                free(output.data.cast());
-            }
+        if element_size == 0 || validate_array(array, element_size).is_err() {
             return -1;
         }
+        let mut seen_bytes: HashSet<Vec<u8>> = HashSet::with_capacity(array.length);
+        let mut seen_floats: HashSet<u64> = HashSet::with_capacity(array.length);
+        for index in 0..array.length {
+            let source = array.data.add(index * element_size);
+            let is_new = if matches!(kind, F32_ELEMENT | F64_ELEMENT) {
+                let Some(key) = float_unique_key(source, kind) else {
+                    continue;
+                };
+                seen_floats.insert(key)
+            } else if kind == STRING_ELEMENT {
+                let stored = &*(source.cast::<TyrusString>());
+                let key = if stored.is_null() {
+                    Vec::new()
+                } else {
+                    stored.as_str().as_bytes().to_vec()
+                };
+                seen_bytes.insert(key)
+            } else {
+                seen_bytes.insert(std::slice::from_raw_parts(source, element_size).to_vec())
+            };
+            if !is_new {
+                continue;
+            }
+            let status = if kind == STRING_ELEMENT {
+                let stored = &*(source.cast::<TyrusString>());
+                if stored.is_null() {
+                    -1
+                } else {
+                    tyrus_array_push_owned_string(output, stored.borrow())
+                }
+            } else {
+                tyrus_array_push(output, source, element_size as u64)
+            };
+            if status < 0 {
+                if kind == STRING_ELEMENT {
+                    drop_string_elements(output);
+                } else if !output.data.is_null() {
+                    free(output.data.cast());
+                }
+                return -1;
+            }
+        }
+        0
     }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_reverse(array: *mut TyrusArray, element_size: u64) -> i32 {
-    let element_size = element_size as usize;
-    let Some(array) = array.as_mut() else {
-        return -1;
-    };
-    let length = array.length;
-    if validate_array(array, element_size).is_err() {
-        return -1;
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array) = array.as_mut() else {
+            return -1;
+        };
+        let length = array.length;
+        if validate_array(array, element_size).is_err() {
+            return -1;
+        }
+        let mut temporary = vec![0_u8; element_size];
+        for left in 0..length / 2 {
+            let right = length - left - 1;
+            let left_pointer = array.data.add(left * element_size);
+            let right_pointer = array.data.add(right * element_size);
+            std::ptr::copy_nonoverlapping(left_pointer, temporary.as_mut_ptr(), element_size);
+            std::ptr::copy_nonoverlapping(right_pointer, left_pointer, element_size);
+            std::ptr::copy_nonoverlapping(temporary.as_ptr(), right_pointer, element_size);
+        }
+        0
     }
-    let mut temporary = vec![0_u8; element_size];
-    for left in 0..length / 2 {
-        let right = length - left - 1;
-        let left_pointer = array.data.add(left * element_size);
-        let right_pointer = array.data.add(right * element_size);
-        std::ptr::copy_nonoverlapping(left_pointer, temporary.as_mut_ptr(), element_size);
-        std::ptr::copy_nonoverlapping(right_pointer, left_pointer, element_size);
-        std::ptr::copy_nonoverlapping(temporary.as_ptr(), right_pointer, element_size);
-    }
-    0
 }
 
 unsafe fn copy_array_range(
@@ -733,37 +784,39 @@ unsafe fn copy_array_range(
     element_size: usize,
     output: *mut TyrusArray,
 ) -> i32 {
-    let (Some(array), Some(output)) = (array.as_ref(), output.as_mut()) else {
-        return -1;
-    };
-    let length = array.length;
-    if validate_array(array, element_size).is_err() {
-        return -1;
-    }
-    let start = normalize_index(start, length);
-    let end = normalize_index(end, length).max(start);
-    let count = end - start;
-    let mut data: *mut u8 = std::ptr::null_mut();
-    if count > 0 {
-        data = realloc(std::ptr::null_mut(), count * element_size).cast();
-        if data.is_null() {
+    unsafe {
+        let (Some(array), Some(output)) = (array.as_ref(), output.as_mut()) else {
+            return -1;
+        };
+        let length = array.length;
+        if validate_array(array, element_size).is_err() {
             return -1;
         }
-        std::ptr::copy_nonoverlapping(
-            array.data.add(start * element_size),
+        let start = normalize_index(start, length);
+        let end = normalize_index(end, length).max(start);
+        let count = end - start;
+        let mut data: *mut u8 = std::ptr::null_mut();
+        if count > 0 {
+            data = realloc(std::ptr::null_mut(), count * element_size).cast();
+            if data.is_null() {
+                return -1;
+            }
+            std::ptr::copy_nonoverlapping(
+                array.data.add(start * element_size),
+                data,
+                count * element_size,
+            );
+        }
+        *output = TyrusArray {
             data,
-            count * element_size,
-        );
+            length: count,
+            capacity: count,
+        };
+        0
     }
-    *output = TyrusArray {
-        data,
-        length: count,
-        capacity: count,
-    };
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_slice(
     array: *const TyrusArray,
     start: i64,
@@ -771,11 +824,13 @@ pub unsafe extern "C" fn tyrus_array_slice(
     element_size: u64,
     output: *mut TyrusArray,
 ) -> i32 {
-    let element_size = element_size as usize;
-    copy_array_range(array, start, end, element_size, output)
+    unsafe {
+        let element_size = element_size as usize;
+        copy_array_range(array, start, end, element_size, output)
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_array_random_index(length: i64) -> i64 {
     let Ok(length) = usize::try_from(length) else {
         return -1;
@@ -786,38 +841,40 @@ pub extern "C" fn tyrus_array_random_index(length: i64) -> i64 {
     random_array_index(length) as i64
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_shuffle(
     source: *const TyrusArray,
     element_size: u64,
     output: *mut TyrusArray,
 ) -> i32 {
-    let element_size = element_size as usize;
-    if source.as_ref().is_none_or(|source| source.length < 2) {
-        return -1;
-    }
-    if element_size == 0 || copy_array_range(source, 0, i64::MAX, element_size, output) != 0 {
-        return -1;
-    }
-    let Some(output) = output.as_mut() else {
-        return -1;
-    };
-    let mut temporary = vec![0_u8; element_size];
-    for index in (1..output.length).rev() {
-        let selected = random_array_index(index + 1);
-        if selected == index {
-            continue;
+    unsafe {
+        let element_size = element_size as usize;
+        if source.as_ref().is_none_or(|source| source.length < 2) {
+            return -1;
         }
-        let left = output.data.cast::<u8>().add(index * element_size);
-        let right = output.data.cast::<u8>().add(selected * element_size);
-        std::ptr::copy_nonoverlapping(left, temporary.as_mut_ptr(), element_size);
-        std::ptr::copy_nonoverlapping(right, left, element_size);
-        std::ptr::copy_nonoverlapping(temporary.as_ptr(), right, element_size);
+        if element_size == 0 || copy_array_range(source, 0, i64::MAX, element_size, output) != 0 {
+            return -1;
+        }
+        let Some(output) = output.as_mut() else {
+            return -1;
+        };
+        let mut temporary = vec![0_u8; element_size];
+        for index in (1..output.length).rev() {
+            let selected = random_array_index(index + 1);
+            if selected == index {
+                continue;
+            }
+            let left = output.data.cast::<u8>().add(index * element_size);
+            let right = output.data.cast::<u8>().add(selected * element_size);
+            std::ptr::copy_nonoverlapping(left, temporary.as_mut_ptr(), element_size);
+            std::ptr::copy_nonoverlapping(right, left, element_size);
+            std::ptr::copy_nonoverlapping(temporary.as_ptr(), right, element_size);
+        }
+        0
     }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_sample(
     source: *const TyrusArray,
     count: i64,
@@ -825,188 +882,199 @@ pub unsafe extern "C" fn tyrus_array_sample(
     element_size: u64,
     output: *mut TyrusArray,
 ) -> i32 {
-    let element_size = element_size as usize;
-    let (Some(source), Some(output), Ok(count)) =
-        (source.as_ref(), output.as_mut(), usize::try_from(count))
-    else {
-        return -1;
-    };
-    *output = TyrusArray {
-        data: std::ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if count == 0
-        || count > source.length
-        || element_size == 0
-        || validate_array(source, element_size).is_err()
-    {
-        return -1;
-    }
-    let Some(bytes) = count.checked_mul(element_size) else {
-        return -1;
-    };
-    let data = malloc(bytes).cast::<u8>();
-    if data.is_null() {
-        return -1;
-    }
-    let mut remapped = HashMap::with_capacity(count.saturating_mul(2));
-    for index in 0..count {
-        let source_index = if repeat != 0 {
-            random_array_index(source.length)
-        } else {
-            let selected = index + random_array_index(source.length - index);
-            let chosen = *remapped.get(&selected).unwrap_or(&selected);
-            let replacement = *remapped.get(&index).unwrap_or(&index);
-            remapped.insert(selected, replacement);
-            chosen
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(source), Some(output), Ok(count)) =
+            (source.as_ref(), output.as_mut(), usize::try_from(count))
+        else {
+            return -1;
         };
-        std::ptr::copy_nonoverlapping(
-            source.data.cast::<u8>().add(source_index * element_size),
-            data.add(index * element_size),
-            element_size,
-        );
+        *output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if count == 0
+            || count > source.length
+            || element_size == 0
+            || validate_array(source, element_size).is_err()
+        {
+            return -1;
+        }
+        let Some(bytes) = count.checked_mul(element_size) else {
+            return -1;
+        };
+        let data = malloc(bytes).cast::<u8>();
+        if data.is_null() {
+            return -1;
+        }
+        let mut remapped = HashMap::with_capacity(count.saturating_mul(2));
+        for index in 0..count {
+            let source_index = if repeat != 0 {
+                random_array_index(source.length)
+            } else {
+                let selected = index + random_array_index(source.length - index);
+                let chosen = *remapped.get(&selected).unwrap_or(&selected);
+                let replacement = *remapped.get(&index).unwrap_or(&index);
+                remapped.insert(selected, replacement);
+                chosen
+            };
+            std::ptr::copy_nonoverlapping(
+                source.data.cast::<u8>().add(source_index * element_size),
+                data.add(index * element_size),
+                element_size,
+            );
+        }
+        output.data = data.cast();
+        output.length = count;
+        output.capacity = count;
+        0
     }
-    output.data = data.cast();
-    output.length = count;
-    output.capacity = count;
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_slice_owned_strings(
     array: *const TyrusArray,
     start: i64,
     end: i64,
     output: *mut TyrusArray,
 ) -> i32 {
-    let Some(source) = array.as_ref() else {
-        return -1;
-    };
-    if validate_array(source, std::mem::size_of::<TyrusString>()).is_err() {
-        return -1;
+    unsafe {
+        let Some(source) = array.as_ref() else {
+            return -1;
+        };
+        if validate_array(source, std::mem::size_of::<TyrusString>()).is_err() {
+            return -1;
+        }
+        let start = normalize_index(start, source.length);
+        let end = normalize_index(end, source.length).max(start);
+        let view = TyrusArray {
+            data: if source.data.is_null() {
+                source.data
+            } else {
+                source.data.add(start * std::mem::size_of::<TyrusString>())
+            },
+            length: end - start,
+            capacity: end - start,
+        };
+        tyrus_array_clone_strings(&view, output)
     }
-    let start = normalize_index(start, source.length);
-    let end = normalize_index(end, source.length).max(start);
-    let view = TyrusArray {
-        data: if source.data.is_null() {
-            source.data
-        } else {
-            source.data.add(start * std::mem::size_of::<TyrusString>())
-        },
-        length: end - start,
-        capacity: end - start,
-    };
-    tyrus_array_clone_strings(&view, output)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_concat(
     left: *const TyrusArray,
     right: *const TyrusArray,
     element_size: u64,
     output: *mut TyrusArray,
 ) -> i32 {
-    let element_size = element_size as usize;
-    let (Some(left), Some(right), Some(output)) = (left.as_ref(), right.as_ref(), output.as_mut())
-    else {
-        return -1;
-    };
-    let (left_length, right_length) = (left.length, right.length);
-    if validate_array(left, element_size).is_err() || validate_array(right, element_size).is_err() {
-        return -1;
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(left), Some(right), Some(output)) =
+            (left.as_ref(), right.as_ref(), output.as_mut())
+        else {
+            return -1;
+        };
+        let (left_length, right_length) = (left.length, right.length);
+        if validate_array(left, element_size).is_err()
+            || validate_array(right, element_size).is_err()
+        {
+            return -1;
+        }
+        let length = left_length + right_length;
+        let data = if length == 0 {
+            std::ptr::null_mut()
+        } else {
+            realloc(std::ptr::null_mut(), length * element_size).cast::<u8>()
+        };
+        if length > 0 && data.is_null() {
+            return -1;
+        }
+        if left_length > 0 {
+            std::ptr::copy_nonoverlapping(left.data, data, left_length * element_size);
+        }
+        if right_length > 0 {
+            std::ptr::copy_nonoverlapping(
+                right.data,
+                data.add(left_length * element_size),
+                right_length * element_size,
+            );
+        }
+        *output = TyrusArray {
+            data,
+            length,
+            capacity: length,
+        };
+        0
     }
-    let length = left_length + right_length;
-    let data = if length == 0 {
-        std::ptr::null_mut()
-    } else {
-        realloc(std::ptr::null_mut(), length * element_size).cast::<u8>()
-    };
-    if length > 0 && data.is_null() {
-        return -1;
-    }
-    if left_length > 0 {
-        std::ptr::copy_nonoverlapping(left.data, data, left_length * element_size);
-    }
-    if right_length > 0 {
-        std::ptr::copy_nonoverlapping(
-            right.data,
-            data.add(left_length * element_size),
-            right_length * element_size,
-        );
-    }
-    *output = TyrusArray {
-        data,
-        length,
-        capacity: length,
-    };
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_concat_owned_strings(
     left: *const TyrusArray,
     right: *const TyrusArray,
     output: *mut TyrusArray,
 ) -> i32 {
-    let (Some(left), Some(right)) = (left.as_ref(), right.as_ref()) else {
-        return -1;
-    };
-    if validate_array(left, std::mem::size_of::<TyrusString>()).is_err()
-        || validate_array(right, std::mem::size_of::<TyrusString>()).is_err()
-    {
-        return -1;
-    }
-    let length = left.length + right.length;
-    let data = if length == 0 {
-        std::ptr::null_mut()
-    } else {
-        realloc(
-            std::ptr::null_mut(),
-            length * std::mem::size_of::<TyrusString>(),
-        )
-        .cast::<TyrusString>()
-    };
-    if length > 0 && data.is_null() {
-        return -1;
-    }
-    let mut written = 0;
-    for source in [left, right] {
-        let source_strings =
-            std::slice::from_raw_parts(source.data.cast::<TyrusString>(), source.length);
-        for source_string in source_strings {
-            let cloned = if source_string.is_null() {
-                TyrusString::null()
-            } else {
-                source_string
-                    .clone_owned()
-                    .unwrap_or_else(TyrusString::null)
-            };
-            if !source_string.is_null() && cloned.is_null() {
-                let initialized = std::slice::from_raw_parts_mut(data, written);
-                for string in initialized {
-                    if !string.is_null() {
-                        std::mem::replace(string, TyrusString::null()).release();
-                    }
-                }
-                if !data.is_null() {
-                    free(data.cast());
-                }
-                return -1;
-            }
-            data.add(written).write(cloned);
-            written += 1;
+    unsafe {
+        let (Some(left), Some(right)) = (left.as_ref(), right.as_ref()) else {
+            return -1;
+        };
+        if validate_array(left, std::mem::size_of::<TyrusString>()).is_err()
+            || validate_array(right, std::mem::size_of::<TyrusString>()).is_err()
+        {
+            return -1;
         }
+        let length = left.length + right.length;
+        let data = if length == 0 {
+            std::ptr::null_mut()
+        } else {
+            realloc(
+                std::ptr::null_mut(),
+                length * std::mem::size_of::<TyrusString>(),
+            )
+            .cast::<TyrusString>()
+        };
+        if length > 0 && data.is_null() {
+            return -1;
+        }
+        let mut written = 0;
+        for source in [left, right] {
+            let source_strings =
+                std::slice::from_raw_parts(source.data.cast::<TyrusString>(), source.length);
+            for source_string in source_strings {
+                let cloned = if source_string.is_null() {
+                    TyrusString::null()
+                } else {
+                    source_string
+                        .clone_owned()
+                        .unwrap_or_else(TyrusString::null)
+                };
+                if !source_string.is_null() && cloned.is_null() {
+                    let initialized = std::slice::from_raw_parts_mut(data, written);
+                    for string in initialized {
+                        if !string.is_null() {
+                            std::mem::replace(string, TyrusString::null()).release();
+                        }
+                    }
+                    if !data.is_null() {
+                        free(data.cast());
+                    }
+                    return -1;
+                }
+                data.add(written).write(cloned);
+                written += 1;
+            }
+        }
+        *output = TyrusArray {
+            data: data.cast(),
+            length,
+            capacity: length,
+        };
+        0
     }
-    *output = TyrusArray {
-        data: data.cast(),
-        length,
-        capacity: length,
-    };
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_fill(
     array: *mut TyrusArray,
     value: *const u8,
@@ -1014,58 +1082,66 @@ pub unsafe extern "C" fn tyrus_array_fill(
     end: i64,
     element_size: u64,
 ) -> i32 {
-    let element_size = element_size as usize;
-    let Some(array) = array.as_mut() else {
-        return -1;
-    };
-    let length = array.length;
-    if value.is_null() || validate_array(array, element_size).is_err() {
-        return -1;
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array) = array.as_mut() else {
+            return -1;
+        };
+        let length = array.length;
+        if value.is_null() || validate_array(array, element_size).is_err() {
+            return -1;
+        }
+        for index in normalize_index(start, length)..normalize_index(end, length) {
+            std::ptr::copy_nonoverlapping(
+                value,
+                array.data.add(index * element_size),
+                element_size,
+            );
+        }
+        0
     }
-    for index in normalize_index(start, length)..normalize_index(end, length) {
-        std::ptr::copy_nonoverlapping(value, array.data.add(index * element_size), element_size);
-    }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_fill_owned_string(
     array: *mut TyrusArray,
     value: TyrusString,
     start: i64,
     end: i64,
 ) -> i32 {
-    let Some(array) = array.as_mut() else {
-        return -1;
-    };
-    if value.is_null() || validate_array(array, std::mem::size_of::<TyrusString>()).is_err() {
-        return -1;
-    }
-    let start = normalize_index(start, array.length);
-    let end = normalize_index(end, array.length).max(start);
-    let mut replacements: Vec<TyrusString> = Vec::with_capacity(end - start);
-    for _ in start..end {
-        let cloned = value.clone_owned().unwrap_or_else(TyrusString::null);
-        if cloned.is_null() {
-            for replacement in replacements {
-                replacement.release();
-            }
+    unsafe {
+        let Some(array) = array.as_mut() else {
+            return -1;
+        };
+        if value.is_null() || validate_array(array, std::mem::size_of::<TyrusString>()).is_err() {
             return -1;
         }
-        replacements.push(cloned);
-    }
-    let elements = array.data.cast::<TyrusString>();
-    for (index, replacement) in (start..end).zip(replacements) {
-        let previous = elements.add(index).read();
-        if !previous.is_null() {
-            previous.release();
+        let start = normalize_index(start, array.length);
+        let end = normalize_index(end, array.length).max(start);
+        let mut replacements: Vec<TyrusString> = Vec::with_capacity(end - start);
+        for _ in start..end {
+            let cloned = value.clone_owned().unwrap_or_else(TyrusString::null);
+            if cloned.is_null() {
+                for replacement in replacements {
+                    replacement.release();
+                }
+                return -1;
+            }
+            replacements.push(cloned);
         }
-        elements.add(index).write(replacement);
+        let elements = array.data.cast::<TyrusString>();
+        for (index, replacement) in (start..end).zip(replacements) {
+            let previous = elements.add(index).read();
+            if !previous.is_null() {
+                previous.release();
+            }
+            elements.add(index).write(replacement);
+        }
+        0
     }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_copy_within(
     array: *mut TyrusArray,
     target: i64,
@@ -1073,76 +1149,80 @@ pub unsafe extern "C" fn tyrus_array_copy_within(
     end: i64,
     element_size: u64,
 ) -> i32 {
-    let element_size = element_size as usize;
-    let Some(array) = array.as_mut() else {
-        return -1;
-    };
-    let length = array.length;
-    if validate_array(array, element_size).is_err() {
-        return -1;
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array) = array.as_mut() else {
+            return -1;
+        };
+        let length = array.length;
+        if validate_array(array, element_size).is_err() {
+            return -1;
+        }
+        let target = normalize_index(target, length);
+        let start = normalize_index(start, length);
+        let count =
+            (normalize_index(end, length).saturating_sub(start)).min(length.saturating_sub(target));
+        if count > 0 {
+            std::ptr::copy(
+                array.data.add(start * element_size),
+                array.data.add(target * element_size),
+                count * element_size,
+            );
+        }
+        0
     }
-    let target = normalize_index(target, length);
-    let start = normalize_index(start, length);
-    let count =
-        (normalize_index(end, length).saturating_sub(start)).min(length.saturating_sub(target));
-    if count > 0 {
-        std::ptr::copy(
-            array.data.add(start * element_size),
-            array.data.add(target * element_size),
-            count * element_size,
-        );
-    }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_copy_within_owned_strings(
     array: *mut TyrusArray,
     target: i64,
     start: i64,
     end: i64,
 ) -> i32 {
-    let Some(array) = array.as_mut() else {
-        return -1;
-    };
-    if validate_array(array, std::mem::size_of::<TyrusString>()).is_err() {
-        return -1;
-    }
-    let target = normalize_index(target, array.length);
-    let start = normalize_index(start, array.length);
-    let count = (normalize_index(end, array.length).saturating_sub(start))
-        .min(array.length.saturating_sub(target));
-    let elements = array.data.cast::<TyrusString>();
-    let mut replacements: Vec<TyrusString> = Vec::with_capacity(count);
-    for offset in 0..count {
-        let source = elements.add(start + offset).read();
-        let cloned = if source.is_null() {
-            TyrusString::null()
-        } else {
-            source.clone_owned().unwrap_or_else(TyrusString::null)
+    unsafe {
+        let Some(array) = array.as_mut() else {
+            return -1;
         };
-        if !source.is_null() && cloned.is_null() {
-            for replacement in replacements {
-                if !replacement.is_null() {
-                    replacement.release();
-                }
-            }
+        if validate_array(array, std::mem::size_of::<TyrusString>()).is_err() {
             return -1;
         }
-        replacements.push(cloned);
-    }
-    for (offset, replacement) in replacements.into_iter().enumerate() {
-        let destination = elements.add(target + offset);
-        let previous = destination.read();
-        if !previous.is_null() {
-            previous.release();
+        let target = normalize_index(target, array.length);
+        let start = normalize_index(start, array.length);
+        let count = (normalize_index(end, array.length).saturating_sub(start))
+            .min(array.length.saturating_sub(target));
+        let elements = array.data.cast::<TyrusString>();
+        let mut replacements: Vec<TyrusString> = Vec::with_capacity(count);
+        for offset in 0..count {
+            let source = elements.add(start + offset).read();
+            let cloned = if source.is_null() {
+                TyrusString::null()
+            } else {
+                source.clone_owned().unwrap_or_else(TyrusString::null)
+            };
+            if !source.is_null() && cloned.is_null() {
+                for replacement in replacements {
+                    if !replacement.is_null() {
+                        replacement.release();
+                    }
+                }
+                return -1;
+            }
+            replacements.push(cloned);
         }
-        destination.write(replacement);
+        for (offset, replacement) in replacements.into_iter().enumerate() {
+            let destination = elements.add(target + offset);
+            let previous = destination.read();
+            if !previous.is_null() {
+                previous.release();
+            }
+            destination.write(replacement);
+        }
+        0
     }
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_splice(
     array: *mut TyrusArray,
     start: i64,
@@ -1152,79 +1232,82 @@ pub unsafe extern "C" fn tyrus_array_splice(
     element_size: u64,
     removed: *mut TyrusArray,
 ) -> i32 {
-    let insert_count = insert_count as usize;
-    let element_size = element_size as usize;
-    let (Some(array), Some(removed)) = (array.as_mut(), removed.as_mut()) else {
-        return -1;
-    };
-    *removed = TyrusArray {
-        data: std::ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if validate_array(array, element_size).is_err() || (insert_count > 0 && inserted.is_null()) {
-        return -1;
+    unsafe {
+        let insert_count = insert_count as usize;
+        let element_size = element_size as usize;
+        let (Some(array), Some(removed)) = (array.as_mut(), removed.as_mut()) else {
+            return -1;
+        };
+        *removed = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if validate_array(array, element_size).is_err() || (insert_count > 0 && inserted.is_null())
+        {
+            return -1;
+        }
+        let start = normalize_index(start, array.length);
+        let delete_count = usize::try_from(delete_count.max(0))
+            .unwrap_or(usize::MAX)
+            .min(array.length - start);
+        let Some(new_length) = array
+            .length
+            .checked_sub(delete_count)
+            .and_then(|length| length.checked_add(insert_count))
+        else {
+            return -1;
+        };
+        let removed_bytes = match delete_count.checked_mul(element_size) {
+            Some(bytes) => bytes,
+            None => return -1,
+        };
+        let removed_data = if removed_bytes == 0 {
+            std::ptr::null_mut()
+        } else {
+            malloc(removed_bytes).cast::<u8>()
+        };
+        if removed_bytes > 0 && removed_data.is_null() {
+            return -1;
+        }
+        if ensure_array_capacity(array, new_length, element_size).is_err() {
+            free(removed_data.cast());
+            return -1;
+        }
+        if delete_count > 0 {
+            std::ptr::copy_nonoverlapping(
+                array.data.add(start * element_size),
+                removed_data,
+                removed_bytes,
+            );
+        }
+        let tail_start = start + delete_count;
+        let tail_count = array.length - tail_start;
+        if tail_count > 0 && insert_count != delete_count {
+            std::ptr::copy(
+                array.data.add(tail_start * element_size),
+                array.data.add((start + insert_count) * element_size),
+                tail_count * element_size,
+            );
+        }
+        if insert_count > 0 {
+            std::ptr::copy_nonoverlapping(
+                inserted,
+                array.data.add(start * element_size),
+                insert_count * element_size,
+            );
+        }
+        array.length = new_length;
+        *removed = TyrusArray {
+            data: removed_data,
+            length: delete_count,
+            capacity: delete_count,
+        };
+        0
     }
-    let start = normalize_index(start, array.length);
-    let delete_count = usize::try_from(delete_count.max(0))
-        .unwrap_or(usize::MAX)
-        .min(array.length - start);
-    let Some(new_length) = array
-        .length
-        .checked_sub(delete_count)
-        .and_then(|length| length.checked_add(insert_count))
-    else {
-        return -1;
-    };
-    let removed_bytes = match delete_count.checked_mul(element_size) {
-        Some(bytes) => bytes,
-        None => return -1,
-    };
-    let removed_data = if removed_bytes == 0 {
-        std::ptr::null_mut()
-    } else {
-        malloc(removed_bytes).cast::<u8>()
-    };
-    if removed_bytes > 0 && removed_data.is_null() {
-        return -1;
-    }
-    if ensure_array_capacity(array, new_length, element_size).is_err() {
-        free(removed_data.cast());
-        return -1;
-    }
-    if delete_count > 0 {
-        std::ptr::copy_nonoverlapping(
-            array.data.add(start * element_size),
-            removed_data,
-            removed_bytes,
-        );
-    }
-    let tail_start = start + delete_count;
-    let tail_count = array.length - tail_start;
-    if tail_count > 0 && insert_count != delete_count {
-        std::ptr::copy(
-            array.data.add(tail_start * element_size),
-            array.data.add((start + insert_count) * element_size),
-            tail_count * element_size,
-        );
-    }
-    if insert_count > 0 {
-        std::ptr::copy_nonoverlapping(
-            inserted,
-            array.data.add(start * element_size),
-            insert_count * element_size,
-        );
-    }
-    array.length = new_length;
-    *removed = TyrusArray {
-        data: removed_data,
-        length: delete_count,
-        capacity: delete_count,
-    };
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_splice_owned_strings(
     array: *mut TyrusArray,
     start: i64,
@@ -1233,106 +1316,108 @@ pub unsafe extern "C" fn tyrus_array_splice_owned_strings(
     insert_count: u64,
     removed: *mut TyrusArray,
 ) -> i32 {
-    let insert_count = insert_count as usize;
-    let (Some(array), Some(removed)) = (array.as_mut(), removed.as_mut()) else {
-        return -1;
-    };
-    *removed = TyrusArray {
-        data: std::ptr::null_mut(),
-        length: 0,
-        capacity: 0,
-    };
-    if validate_array(array, std::mem::size_of::<TyrusString>()).is_err()
-        || (insert_count > 0 && inserted.is_null())
-    {
-        return -1;
-    }
-    let start = normalize_index(start, array.length);
-    let delete_count = usize::try_from(delete_count.max(0))
-        .unwrap_or(usize::MAX)
-        .min(array.length - start);
-    let Some(new_length) = array
-        .length
-        .checked_sub(delete_count)
-        .and_then(|length| length.checked_add(insert_count))
-    else {
-        return -1;
-    };
-    let mut replacements: Vec<TyrusString> = Vec::with_capacity(insert_count);
-    for index in 0..insert_count {
-        let source = inserted.add(index).read();
-        if source.is_null() {
+    unsafe {
+        let insert_count = insert_count as usize;
+        let (Some(array), Some(removed)) = (array.as_mut(), removed.as_mut()) else {
+            return -1;
+        };
+        *removed = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        if validate_array(array, std::mem::size_of::<TyrusString>()).is_err()
+            || (insert_count > 0 && inserted.is_null())
+        {
+            return -1;
+        }
+        let start = normalize_index(start, array.length);
+        let delete_count = usize::try_from(delete_count.max(0))
+            .unwrap_or(usize::MAX)
+            .min(array.length - start);
+        let Some(new_length) = array
+            .length
+            .checked_sub(delete_count)
+            .and_then(|length| length.checked_add(insert_count))
+        else {
+            return -1;
+        };
+        let mut replacements: Vec<TyrusString> = Vec::with_capacity(insert_count);
+        for index in 0..insert_count {
+            let source = inserted.add(index).read();
+            if source.is_null() {
+                for replacement in replacements {
+                    replacement.release();
+                }
+                return -1;
+            }
+            let replacement = source.clone_owned().unwrap_or_else(TyrusString::null);
+            if replacement.is_null() {
+                for replacement in replacements {
+                    replacement.release();
+                }
+                return -1;
+            }
+            replacements.push(replacement);
+        }
+        let removed_bytes = match delete_count.checked_mul(std::mem::size_of::<TyrusString>()) {
+            Some(bytes) => bytes,
+            None => {
+                for replacement in replacements {
+                    replacement.release();
+                }
+                return -1;
+            }
+        };
+        let removed_data = if removed_bytes == 0 {
+            std::ptr::null_mut()
+        } else {
+            malloc(removed_bytes).cast::<u8>()
+        };
+        if removed_bytes > 0 && removed_data.is_null() {
             for replacement in replacements {
                 replacement.release();
             }
             return -1;
         }
-        let replacement = source.clone_owned().unwrap_or_else(TyrusString::null);
-        if replacement.is_null() {
+        if ensure_array_capacity(array, new_length, std::mem::size_of::<TyrusString>()).is_err() {
             for replacement in replacements {
                 replacement.release();
             }
+            free(removed_data.cast());
             return -1;
         }
-        replacements.push(replacement);
-    }
-    let removed_bytes = match delete_count.checked_mul(std::mem::size_of::<TyrusString>()) {
-        Some(bytes) => bytes,
-        None => {
-            for replacement in replacements {
-                replacement.release();
-            }
-            return -1;
+        let elements = array.data.cast::<TyrusString>();
+        if delete_count > 0 {
+            std::ptr::copy_nonoverlapping(
+                elements.add(start),
+                removed_data.cast::<TyrusString>(),
+                delete_count,
+            );
         }
-    };
-    let removed_data = if removed_bytes == 0 {
-        std::ptr::null_mut()
-    } else {
-        malloc(removed_bytes).cast::<u8>()
-    };
-    if removed_bytes > 0 && removed_data.is_null() {
-        for replacement in replacements {
-            replacement.release();
+        let tail_start = start + delete_count;
+        let tail_count = array.length - tail_start;
+        if tail_count > 0 && insert_count != delete_count {
+            std::ptr::copy(
+                elements.add(tail_start),
+                elements.add(start + insert_count),
+                tail_count,
+            );
         }
-        return -1;
-    }
-    if ensure_array_capacity(array, new_length, std::mem::size_of::<TyrusString>()).is_err() {
-        for replacement in replacements {
-            replacement.release();
+        for (offset, replacement) in replacements.into_iter().enumerate() {
+            elements.add(start + offset).write(replacement);
         }
-        free(removed_data.cast());
-        return -1;
+        array.length = new_length;
+        *removed = TyrusArray {
+            data: removed_data,
+            length: delete_count,
+            capacity: delete_count,
+        };
+        0
     }
-    let elements = array.data.cast::<TyrusString>();
-    if delete_count > 0 {
-        std::ptr::copy_nonoverlapping(
-            elements.add(start),
-            removed_data.cast::<TyrusString>(),
-            delete_count,
-        );
-    }
-    let tail_start = start + delete_count;
-    let tail_count = array.length - tail_start;
-    if tail_count > 0 && insert_count != delete_count {
-        std::ptr::copy(
-            elements.add(tail_start),
-            elements.add(start + insert_count),
-            tail_count,
-        );
-    }
-    for (offset, replacement) in replacements.into_iter().enumerate() {
-        elements.add(start + offset).write(replacement);
-    }
-    array.length = new_length;
-    *removed = TyrusArray {
-        data: removed_data,
-        length: delete_count,
-        capacity: delete_count,
-    };
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_with(
     array: *const TyrusArray,
     index: i64,
@@ -1340,161 +1425,171 @@ pub unsafe extern "C" fn tyrus_array_with(
     element_size: u64,
     output: *mut TyrusArray,
 ) -> i32 {
-    let element_size = element_size as usize;
-    let Some(array_ref) = array.as_ref() else {
-        return -1;
-    };
-    let length = array_ref.length;
-    let normalized = if index < 0 {
-        (length as i64 + index) as usize
-    } else {
-        index as usize
-    };
-    if (index < 0 && length as i64 + index < 0)
-        || normalized >= length
-        || copy_array_range(array, 0, length as i64, element_size, output) != 0
-    {
-        return -1;
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array_ref) = array.as_ref() else {
+            return -1;
+        };
+        let length = array_ref.length;
+        let normalized = if index < 0 {
+            (length as i64 + index) as usize
+        } else {
+            index as usize
+        };
+        if (index < 0 && length as i64 + index < 0)
+            || normalized >= length
+            || copy_array_range(array, 0, length as i64, element_size, output) != 0
+        {
+            return -1;
+        }
+        let Some(output) = output.as_mut() else {
+            return -1;
+        };
+        std::ptr::copy_nonoverlapping(
+            value,
+            output.data.add(normalized * element_size),
+            element_size,
+        );
+        0
     }
-    let Some(output) = output.as_mut() else {
-        return -1;
-    };
-    std::ptr::copy_nonoverlapping(
-        value,
-        output.data.add(normalized * element_size),
-        element_size,
-    );
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_with_owned_strings(
     array: *const TyrusArray,
     index: i64,
     value: TyrusString,
     output: *mut TyrusArray,
 ) -> i32 {
-    let Some(array_ref) = array.as_ref() else {
-        return -1;
-    };
-    let length = array_ref.length;
-    let normalized = if index < 0 {
-        (length as i64 + index) as usize
-    } else {
-        index as usize
-    };
-    if (index < 0 && length as i64 + index < 0)
-        || normalized >= length
-        || tyrus_array_clone_strings(array, output) != 0
-    {
-        return -1;
+    unsafe {
+        let Some(array_ref) = array.as_ref() else {
+            return -1;
+        };
+        let length = array_ref.length;
+        let normalized = if index < 0 {
+            (length as i64 + index) as usize
+        } else {
+            index as usize
+        };
+        if (index < 0 && length as i64 + index < 0)
+            || normalized >= length
+            || tyrus_array_clone_strings(array, output) != 0
+        {
+            return -1;
+        }
+        let Some(output) = output.as_mut() else {
+            return -1;
+        };
+        let cloned_value = if value.is_null() {
+            TyrusString::null()
+        } else {
+            value.clone_owned().unwrap_or_else(TyrusString::null)
+        };
+        if !value.is_null() && cloned_value.is_null() {
+            drop_string_elements(output);
+            return -1;
+        }
+        let elements = output.data.cast::<TyrusString>();
+        let previous = elements.add(normalized).read();
+        if !previous.is_null() {
+            previous.release();
+        }
+        elements.add(normalized).write(cloned_value);
+        0
     }
-    let Some(output) = output.as_mut() else {
-        return -1;
-    };
-    let cloned_value = if value.is_null() {
-        TyrusString::null()
-    } else {
-        value.clone_owned().unwrap_or_else(TyrusString::null)
-    };
-    if !value.is_null() && cloned_value.is_null() {
-        drop_string_elements(output);
-        return -1;
-    }
-    let elements = output.data.cast::<TyrusString>();
-    let previous = elements.add(normalized).read();
-    if !previous.is_null() {
-        previous.release();
-    }
-    elements.add(normalized).write(cloned_value);
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_at(
     array: *const TyrusArray,
     index: i64,
     element_size: u64,
 ) -> *mut u8 {
-    let element_size = element_size as usize;
-    let Some(array) = array.as_ref() else {
-        return std::ptr::null_mut();
-    };
-    let length = array.length as i64;
-    let resolved = if index < 0 { length + index } else { index };
-    if resolved < 0 || resolved >= length || validate_array(array, element_size).is_err() {
-        return std::ptr::null_mut();
-    }
-    let storage = realloc(std::ptr::null_mut(), element_size.max(1)).cast::<u8>();
-    if storage.is_null() {
-        return std::ptr::null_mut();
-    }
-    std::ptr::copy_nonoverlapping(
-        array.data.add(resolved as usize * element_size),
-        storage,
-        element_size,
-    );
-    storage
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_array_keys(array: *const TyrusArray, output: *mut TyrusArray) {
-    let Some(output) = output.as_mut() else {
-        return;
-    };
-    let length = array.as_ref().map_or(0, |array| array.length);
-    let element_size = std::mem::size_of::<usize>();
-    let data = if length == 0 {
-        std::ptr::null_mut()
-    } else {
-        realloc(std::ptr::null_mut(), length * element_size).cast::<u8>()
-    };
-    if length > 0 && !data.is_null() {
-        let slots = data.cast::<usize>();
-        for index in 0..length {
-            *slots.add(index) = index;
+    unsafe {
+        let element_size = element_size as usize;
+        let Some(array) = array.as_ref() else {
+            return std::ptr::null_mut();
+        };
+        let length = array.length as i64;
+        let resolved = if index < 0 { length + index } else { index };
+        if resolved < 0 || resolved >= length || validate_array(array, element_size).is_err() {
+            return std::ptr::null_mut();
         }
+        let storage = realloc(std::ptr::null_mut(), element_size.max(1)).cast::<u8>();
+        if storage.is_null() {
+            return std::ptr::null_mut();
+        }
+        std::ptr::copy_nonoverlapping(
+            array.data.add(resolved as usize * element_size),
+            storage,
+            element_size,
+        );
+        storage
     }
-    *output = TyrusArray {
-        data,
-        length,
-        capacity: length,
-    };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_array_keys(array: *const TyrusArray, output: *mut TyrusArray) {
+    unsafe {
+        let Some(output) = output.as_mut() else {
+            return;
+        };
+        let length = array.as_ref().map_or(0, |array| array.length);
+        let element_size = std::mem::size_of::<usize>();
+        let data = if length == 0 {
+            std::ptr::null_mut()
+        } else {
+            realloc(std::ptr::null_mut(), length * element_size).cast::<u8>()
+        };
+        if length > 0 && !data.is_null() {
+            let slots = data.cast::<usize>();
+            for index in 0..length {
+                *slots.add(index) = index;
+            }
+        }
+        *output = TyrusArray {
+            data,
+            length,
+            capacity: length,
+        };
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_join(
     array: *const TyrusArray,
     separator: TyrusString,
 ) -> TyrusString {
-    let Some(array) = array.as_ref() else {
-        return TyrusString::null();
-    };
-    let length = array.length;
-    let Ok(separator) = text(&separator) else {
-        return TyrusString::null();
-    };
-    if validate_array(array, std::mem::size_of::<TyrusString>()).is_err() {
-        return TyrusString::null();
-    }
-    if length == 0 {
-        return crate::strings::alloc_string("");
-    }
-    let values = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), length);
-    let mut joined = String::new();
-    for (index, value) in values.iter().enumerate() {
-        if index > 0 {
-            joined.push_str(&separator);
-        }
-        let Ok(value) = text(value) else {
+    unsafe {
+        let Some(array) = array.as_ref() else {
             return TyrusString::null();
         };
-        joined.push_str(&value);
+        let length = array.length;
+        let Ok(separator) = text(&separator) else {
+            return TyrusString::null();
+        };
+        if validate_array(array, std::mem::size_of::<TyrusString>()).is_err() {
+            return TyrusString::null();
+        }
+        if length == 0 {
+            return crate::strings::alloc_string("");
+        }
+        let values = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), length);
+        let mut joined = String::new();
+        for (index, value) in values.iter().enumerate() {
+            if index > 0 {
+                joined.push_str(&separator);
+            }
+            let Ok(value) = text(value) else {
+                return TyrusString::null();
+            };
+            joined.push_str(&value);
+        }
+        crate::strings::alloc_string(&joined)
     }
-    crate::strings::alloc_string(&joined)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_toggle(
     array: *const TyrusArray,
     item: *const u8,
@@ -1504,82 +1599,84 @@ pub unsafe extern "C" fn tyrus_array_toggle(
     key_size: u64,
     output: *mut TyrusArray,
 ) -> i32 {
-    let element_size = element_size as usize;
-    let (Some(array_ref), Some(output)) = (array.as_ref(), output.as_mut()) else {
-        return -1;
-    };
-    if item.is_null() || validate_array(array_ref, element_size).is_err() {
-        return -1;
-    }
-    let length = array_ref.length;
-    let has_key = key_size > 0;
-    let key_offset = key_offset as usize;
-    let key_size = key_size as usize;
-    let mut found_index: Option<usize> = None;
-    if has_key {
-        for index in 0..length {
-            let elem = array_ref.data.add(index * element_size);
-            let left = elem.add(key_offset);
-            let right = item.add(key_offset);
-            if std::slice::from_raw_parts(left, key_size)
-                == std::slice::from_raw_parts(right, key_size)
-            {
-                found_index = Some(index);
-                break;
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(array_ref), Some(output)) = (array.as_ref(), output.as_mut()) else {
+            return -1;
+        };
+        if item.is_null() || validate_array(array_ref, element_size).is_err() {
+            return -1;
+        }
+        let length = array_ref.length;
+        let has_key = key_size > 0;
+        let key_offset = key_offset as usize;
+        let key_size = key_size as usize;
+        let mut found_index: Option<usize> = None;
+        if has_key {
+            for index in 0..length {
+                let elem = array_ref.data.add(index * element_size);
+                let left = elem.add(key_offset);
+                let right = item.add(key_offset);
+                if std::slice::from_raw_parts(left, key_size)
+                    == std::slice::from_raw_parts(right, key_size)
+                {
+                    found_index = Some(index);
+                    break;
+                }
+            }
+        } else {
+            for index in 0..length {
+                if array_values_equal(
+                    array_ref.data.add(index * element_size),
+                    item,
+                    element_size,
+                    kind,
+                ) {
+                    found_index = Some(index);
+                    break;
+                }
             }
         }
-    } else {
-        for index in 0..length {
-            if array_values_equal(
-                array_ref.data.add(index * element_size),
-                item,
-                element_size,
-                kind,
-            ) {
-                found_index = Some(index);
-                break;
+        let new_length = if found_index.is_some() {
+            length - 1
+        } else {
+            length + 1
+        };
+        let data = if new_length == 0 {
+            std::ptr::null_mut()
+        } else {
+            realloc(std::ptr::null_mut(), new_length * element_size).cast::<u8>()
+        };
+        if new_length > 0 && data.is_null() {
+            return -1;
+        }
+        if let Some(found) = found_index {
+            if found > 0 {
+                std::ptr::copy_nonoverlapping(array_ref.data, data, found * element_size);
             }
+            if found < length - 1 {
+                std::ptr::copy_nonoverlapping(
+                    array_ref.data.add((found + 1) * element_size),
+                    data.add(found * element_size),
+                    (length - found - 1) * element_size,
+                );
+            }
+        } else {
+            if length > 0 {
+                std::ptr::copy_nonoverlapping(array_ref.data, data, length * element_size);
+            }
+            std::ptr::copy_nonoverlapping(item, data.add(length * element_size), element_size);
         }
+        *output = TyrusArray {
+            data,
+            length: new_length,
+            capacity: new_length,
+        };
+        0
     }
-    let new_length = if found_index.is_some() {
-        length - 1
-    } else {
-        length + 1
-    };
-    let data = if new_length == 0 {
-        std::ptr::null_mut()
-    } else {
-        realloc(std::ptr::null_mut(), new_length * element_size).cast::<u8>()
-    };
-    if new_length > 0 && data.is_null() {
-        return -1;
-    }
-    if let Some(found) = found_index {
-        if found > 0 {
-            std::ptr::copy_nonoverlapping(array_ref.data, data, found * element_size);
-        }
-        if found < length - 1 {
-            std::ptr::copy_nonoverlapping(
-                array_ref.data.add((found + 1) * element_size),
-                data.add(found * element_size),
-                (length - found - 1) * element_size,
-            );
-        }
-    } else {
-        if length > 0 {
-            std::ptr::copy_nonoverlapping(array_ref.data, data, length * element_size);
-        }
-        std::ptr::copy_nonoverlapping(item, data.add(length * element_size), element_size);
-    }
-    *output = TyrusArray {
-        data,
-        length: new_length,
-        capacity: new_length,
-    };
-    0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_array_toggle_all(
     array: *const TyrusArray,
     items: *const TyrusArray,
@@ -1587,61 +1684,67 @@ pub unsafe extern "C" fn tyrus_array_toggle_all(
     kind: i32,
     output: *mut TyrusArray,
 ) -> i32 {
-    let element_size = element_size as usize;
-    let (Some(array_ref), Some(items_ref), Some(output)) =
-        (array.as_ref(), items.as_ref(), output.as_mut())
-    else {
-        return -1;
-    };
-    if validate_array(array_ref, element_size).is_err()
-        || validate_array(items_ref, element_size).is_err()
-    {
-        return -1;
-    }
-    let array_len = array_ref.length;
-    let items_len = items_ref.length;
-    let total = array_len + items_len;
-    let data = if total == 0 {
-        std::ptr::null_mut()
-    } else {
-        realloc(std::ptr::null_mut(), total * element_size).cast::<u8>()
-    };
-    if total > 0 && data.is_null() {
-        return -1;
-    }
-    if array_len > 0 {
-        std::ptr::copy_nonoverlapping(array_ref.data, data, array_len * element_size);
-    }
-    let mut current_len = array_len;
-    for item_index in 0..items_len {
-        let item = items_ref.data.add(item_index * element_size);
-        let mut found_index: Option<usize> = None;
-        for index in 0..current_len {
-            if array_values_equal(data.add(index * element_size), item, element_size, kind) {
-                found_index = Some(index);
-                break;
-            }
+    unsafe {
+        let element_size = element_size as usize;
+        let (Some(array_ref), Some(items_ref), Some(output)) =
+            (array.as_ref(), items.as_ref(), output.as_mut())
+        else {
+            return -1;
+        };
+        if validate_array(array_ref, element_size).is_err()
+            || validate_array(items_ref, element_size).is_err()
+        {
+            return -1;
         }
-        if let Some(found) = found_index {
-            if found < current_len - 1 {
-                std::ptr::copy(
-                    data.add((found + 1) * element_size),
-                    data.add(found * element_size),
-                    (current_len - found - 1) * element_size,
-                );
-            }
-            current_len -= 1;
+        let array_len = array_ref.length;
+        let items_len = items_ref.length;
+        let total = array_len + items_len;
+        let data = if total == 0 {
+            std::ptr::null_mut()
         } else {
-            std::ptr::copy_nonoverlapping(item, data.add(current_len * element_size), element_size);
-            current_len += 1;
+            realloc(std::ptr::null_mut(), total * element_size).cast::<u8>()
+        };
+        if total > 0 && data.is_null() {
+            return -1;
         }
+        if array_len > 0 {
+            std::ptr::copy_nonoverlapping(array_ref.data, data, array_len * element_size);
+        }
+        let mut current_len = array_len;
+        for item_index in 0..items_len {
+            let item = items_ref.data.add(item_index * element_size);
+            let mut found_index: Option<usize> = None;
+            for index in 0..current_len {
+                if array_values_equal(data.add(index * element_size), item, element_size, kind) {
+                    found_index = Some(index);
+                    break;
+                }
+            }
+            if let Some(found) = found_index {
+                if found < current_len - 1 {
+                    std::ptr::copy(
+                        data.add((found + 1) * element_size),
+                        data.add(found * element_size),
+                        (current_len - found - 1) * element_size,
+                    );
+                }
+                current_len -= 1;
+            } else {
+                std::ptr::copy_nonoverlapping(
+                    item,
+                    data.add(current_len * element_size),
+                    element_size,
+                );
+                current_len += 1;
+            }
+        }
+        *output = TyrusArray {
+            data,
+            length: current_len,
+            capacity: current_len,
+        };
+        0
     }
-    *output = TyrusArray {
-        data,
-        length: current_len,
-        capacity: current_len,
-    };
-    0
 }
 
 #[cfg(test)]
@@ -2129,9 +2232,11 @@ mod tests {
             assert_eq!(values[2].as_bytes(), b"last");
             assert_ne!(values[1].as_raw_ptr(), inserted.as_raw_ptr());
             assert_eq!(removed_values[0].as_bytes(), b"middle");
-            assert!(values
-                .iter()
-                .all(|value| value.as_raw_ptr() != removed_values[0].as_raw_ptr()));
+            assert!(
+                values
+                    .iter()
+                    .all(|value| value.as_raw_ptr() != removed_values[0].as_raw_ptr())
+            );
             tyrus_array_drop_string_contents(&mut removed);
             tyrus_array_drop_string_contents(&mut array);
         }

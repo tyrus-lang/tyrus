@@ -361,10 +361,12 @@ impl Printer {
                     }
                     self.push(" =>");
                     if arm.compact {
-                        let [Stmt {
-                            kind: StmtKind::Return(Some(expression)),
-                            ..
-                        }] = arm.body.as_slice()
+                        let [
+                            Stmt {
+                                kind: StmtKind::Return(Some(expression)),
+                                ..
+                            },
+                        ] = arm.body.as_slice()
                         else {
                             unreachable!("compact match arm must contain its implicit return");
                         };

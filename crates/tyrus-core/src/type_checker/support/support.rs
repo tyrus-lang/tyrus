@@ -1299,16 +1299,20 @@ pub(super) fn is_spawn_shaped(
     params: &[Type],
     ret: &Type,
 ) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
-    let [Type::Function {
-        params: task_params,
-        ret: task_ret,
-    }] = params
+    let [
+        Type::Function {
+            params: task_params,
+            ret: task_ret,
+        },
+    ] = params
     else {
         return false;
     };
@@ -1337,9 +1341,11 @@ pub(super) fn is_channel_shaped(
     params: &[Type],
     ret: &Type,
 ) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -1373,9 +1379,11 @@ pub(super) fn is_mutex_shaped(
     params: &[Type],
     ret: &Type,
 ) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -1402,9 +1410,11 @@ pub(super) fn is_rwlock_shaped(
     params: &[Type],
     ret: &Type,
 ) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };
@@ -1430,9 +1440,11 @@ pub(super) fn is_join_handle_array_consuming_shaped(
     type_params: &[crate::ast::TypeParam],
     params: &[Type],
 ) -> bool {
-    let [crate::ast::TypeParam {
-        name: type_param, ..
-    }] = type_params
+    let [
+        crate::ast::TypeParam {
+            name: type_param, ..
+        },
+    ] = type_params
     else {
         return false;
     };

@@ -170,7 +170,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 _ => {
                     return (Err(format!("error: unsupported WebSocket method `{method}`")))
-                        .map(Some)
+                        .map(Some);
                 }
             }
         }
@@ -188,7 +188,7 @@ impl<'ctx> Codegen<'ctx> {
                 "kill" => "tyrus_child_process_kill",
                 _ => {
                     return (Err(format!("error: unsupported ChildProcess method `{method}`")))
-                        .map(Some)
+                        .map(Some);
                 }
             };
             let function = self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));

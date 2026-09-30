@@ -3015,7 +3015,7 @@ pub fn name(ordinal: i32) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{name, ordinal, TIME_ZONES, TIME_ZONE_COUNT};
+    use super::{TIME_ZONE_COUNT, TIME_ZONES, name, ordinal};
 
     #[test]
     fn catalog_is_dense_and_round_trips() {

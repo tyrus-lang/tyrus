@@ -1,5 +1,5 @@
-use crate::config::{Category, Severity, RULES};
-use crate::{lint_paths, lint_source, LintConfig};
+use crate::config::{Category, RULES, Severity};
+use crate::{LintConfig, lint_paths, lint_source};
 
 #[test]
 fn default_config_includes_all_rules() {
@@ -368,11 +368,13 @@ const getUserController = (reply: HttpReply<UserResponse>): void => {
     let hits = codes(&diagnostics, "http-no-raw-status-code");
     assert_eq!(hits.len(), 1);
     assert_eq!(&source[hits[0].range.clone()], "200");
-    assert!(hits[0]
-        .help
-        .as_deref()
-        .unwrap_or("")
-        .contains("HttpStatus.Ok"));
+    assert!(
+        hits[0]
+            .help
+            .as_deref()
+            .unwrap_or("")
+            .contains("HttpStatus.Ok")
+    );
 }
 
 #[test]
@@ -387,12 +389,14 @@ const registerRoutes = (app: HttpRouter): void => {
     let diagnostics = lint_source(source, &LintConfig::default());
     let hits = codes(&diagnostics, "api-no-verb-in-path");
     assert_eq!(hits.len(), 2, "diagnostics: {diagnostics:#?}");
-    assert!(hits
-        .iter()
-        .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/getUsers\""));
-    assert!(hits
-        .iter()
-        .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/users/create\""));
+    assert!(
+        hits.iter()
+            .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/getUsers\"")
+    );
+    assert!(
+        hits.iter()
+            .any(|diagnostic| &source[diagnostic.range.clone()] == "\"/users/create\"")
+    );
 }
 
 #[test]
@@ -548,9 +552,11 @@ export const getUserController = (): void => {
     let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
     let diagnostics = project_rule_diagnostics(&reports, "controller-no-try-catch");
     assert_eq!(diagnostics.len(), 2);
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| matches!(&source[diagnostic.range.clone()], "try" | "catch")));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| matches!(&source[diagnostic.range.clone()], "try" | "catch"))
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -579,9 +585,11 @@ export const findUserRepository = (reply: HttpReply<UserResponse>): void => {
     let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
     let diagnostics = project_rule_diagnostics(&reports, "repository-no-http-error");
     assert_eq!(diagnostics.len(), 2, "diagnostics: {diagnostics:#?}");
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| &source[diagnostic.range.clone()] == "HttpReply"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| &source[diagnostic.range.clone()] == "HttpReply")
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -622,9 +630,11 @@ const main = (): void => {
 };
 "#;
     let diagnostics = lint_source(used_before, &LintConfig::default());
-    assert!(diagnostics
-        .iter()
-        .any(|d| d.code == "no-uninitialized-variable" && d.message.contains("used before")));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "no-uninitialized-variable" && d.message.contains("used before"))
+    );
 }
 
 #[test]
@@ -667,9 +677,11 @@ const main = (value: string?): void => {
 };
 "#;
     let diagnostics = lint_source(source, &LintConfig::default());
-    assert!(diagnostics
-        .iter()
-        .all(|diagnostic| diagnostic.code != "no-force-unwrap"));
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "no-force-unwrap")
+    );
 }
 
 #[test]
@@ -1102,11 +1114,13 @@ const rows = db.query<JoinedUser>("SELECT * FROM users JOIN roles ON users.role_
     let hits = codes(&diagnostics, "db-explicit-select-columns");
     assert_eq!(hits.len(), 1);
     assert!(hits[0].fix.is_none());
-    assert!(hits[0]
-        .help
-        .as_deref()
-        .unwrap()
-        .contains("select only the fields"));
+    assert!(
+        hits[0]
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("select only the fields")
+    );
 }
 
 #[test]
@@ -1122,11 +1136,13 @@ const users = db.query<UserRow>("SELECT id, email, password_hash FROM users", []
     let hits = codes(&diagnostics, "db-no-extra-select-columns");
     assert_eq!(hits.len(), 1);
     assert_eq!(&source[hits[0].range.clone()], "password_hash");
-    assert!(hits[0]
-        .help
-        .as_deref()
-        .unwrap()
-        .contains("remove `password_hash`"));
+    assert!(
+        hits[0]
+            .help
+            .as_deref()
+            .unwrap()
+            .contains("remove `password_hash`")
+    );
 }
 
 #[test]

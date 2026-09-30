@@ -28,6 +28,7 @@ Database operations return `Promise<Result<T, DbError>>`. Await each call to rec
 | `ERR_DB_INVALID_CONNECTION` | The connection URL does not match the configured backend. |
 | `ERR_DB_BACKEND_UNAVAILABLE` | The configured backend does not have a runtime driver in this build. |
 | `ERR_DB_INVALID_SQL` | SQL could not be prepared for the configured backend. |
+| `ERR_DB_FEATURE_UNSUPPORTED` | The configured backend does not support the requested database feature. |
 | `ERR_DB_SQLITE_BUSY` | SQLite could not acquire the required lock before the timeout. |
 | `ERR_DB_SQLITE_CONSTRAINT` | A database constraint rejected the change. |
 | `ERR_DB_EXECUTE_FAILED` | The configured database backend rejected or could not execute the statement. |

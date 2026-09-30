@@ -23,57 +23,59 @@ pub struct TyrusValidationError {
     pub issue_count: usize,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_validation_error_has_issues(
     error: *const TyrusValidationError,
 ) -> bool {
-    !error.is_null() && (*error).issue_count > 0
+    unsafe { !error.is_null() && (*error).issue_count > 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_validation_error_describe(
     message: TyrusString,
     issues: *const TyrusValidationIssue,
     issue_count: usize,
 ) -> TyrusString {
-    let fallback = || crate::strings::alloc_string("ValidationError");
-    let read = |text: &TyrusString| -> Option<String> {
-        (!text.is_null()).then(|| unsafe { text.as_str() }.to_owned())
-    };
-    let issues = if issues.is_null() {
-        &[][..]
-    } else {
-        std::slice::from_raw_parts(issues, issue_count)
-    };
-    let Some(first) = issues.first() else {
-        let Some(message) = read(&message) else {
-            return fallback();
+    unsafe {
+        let fallback = || crate::strings::alloc_string("ValidationError");
+        let read = |text: &TyrusString| -> Option<String> {
+            (!text.is_null()).then(|| unsafe { text.as_str() }.to_owned())
         };
-        let allocated = crate::strings::alloc_string(&format!("ValidationError: {message}"));
-        return if allocated.is_null() {
+        let issues = if issues.is_null() {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(issues, issue_count)
+        };
+        let Some(first) = issues.first() else {
+            let Some(message) = read(&message) else {
+                return fallback();
+            };
+            let allocated = crate::strings::alloc_string(&format!("ValidationError: {message}"));
+            return if allocated.is_null() {
+                fallback()
+            } else {
+                allocated
+            };
+        };
+        let validator = read(&first.validator).unwrap_or_else(|| "validator".to_string());
+        let target = read(&first.target).unwrap_or_else(|| "value".to_string());
+        let message = read(&first.message).unwrap_or_else(|| "value is invalid".to_string());
+        let mut text = format!("ValidationError: `{validator}` failed for `{target}`: {message}");
+        if issues.len() > 1 {
+            let rest = issues.len() - 1;
+            let plural = if rest == 1 { "issue" } else { "issues" };
+            text.push_str(&format!(" (and {rest} more {plural})"));
+        }
+        let allocated = crate::strings::alloc_string(&text);
+        if allocated.is_null() {
             fallback()
         } else {
             allocated
-        };
-    };
-    let validator = read(&first.validator).unwrap_or_else(|| "validator".to_string());
-    let target = read(&first.target).unwrap_or_else(|| "value".to_string());
-    let message = read(&first.message).unwrap_or_else(|| "value is invalid".to_string());
-    let mut text = format!("ValidationError: `{validator}` failed for `{target}`: {message}");
-    if issues.len() > 1 {
-        let rest = issues.len() - 1;
-        let plural = if rest == 1 { "issue" } else { "issues" };
-        text.push_str(&format!(" (and {rest} more {plural})"));
-    }
-    let allocated = crate::strings::alloc_string(&text);
-    if allocated.is_null() {
-        fallback()
-    } else {
-        allocated
+        }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_validation_format_issue(
     target: TyrusString,
     validator: TyrusString,
@@ -94,12 +96,12 @@ pub unsafe extern "C" fn tyrus_validation_format_issue(
     crate::strings::alloc_string(&formatted)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_validation_issues_begin() {
     VALIDATION_ISSUES.with(|issues| issues.borrow_mut().clear());
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_validation_issue_add(
     target: TyrusString,
     validator: TyrusString,
@@ -129,12 +131,12 @@ pub(crate) fn take_validation_issues() -> Vec<(String, String, String)> {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_validation_issues_count() -> usize {
     VALIDATION_ISSUES.with(|issues| issues.borrow().len())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_validation_issues_take() -> *mut TyrusValidationIssue {
     VALIDATION_ISSUES.with(|issues| {
         let values = std::mem::take(&mut *issues.borrow_mut());
@@ -145,28 +147,30 @@ pub extern "C" fn tyrus_validation_issues_take() -> *mut TyrusValidationIssue {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_validation_issues_free(
     issues: *mut TyrusValidationIssue,
     count: usize,
 ) {
-    if issues.is_null() || count == 0 {
-        return;
-    }
-    let mut values = Box::from_raw(ptr::slice_from_raw_parts_mut(issues, count));
-    for issue in values.iter_mut() {
-        unsafe {
-            std::mem::replace(&mut issue.target, TyrusString::null()).release();
-            std::mem::replace(&mut issue.validator, TyrusString::null()).release();
-            std::mem::replace(&mut issue.message, TyrusString::null()).release();
+    unsafe {
+        if issues.is_null() || count == 0 {
+            return;
         }
+        let mut values = Box::from_raw(ptr::slice_from_raw_parts_mut(issues, count));
+        for issue in values.iter_mut() {
+            unsafe {
+                std::mem::replace(&mut issue.target, TyrusString::null()).release();
+                std::mem::replace(&mut issue.validator, TyrusString::null()).release();
+                std::mem::replace(&mut issue.message, TyrusString::null()).release();
+            }
+        }
+        drop(values);
     }
-    drop(values);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_panic_validation(message: TyrusString) -> ! {
-    abort_with(message, "tyrus validation error")
+    unsafe { abort_with(message, "tyrus validation error") }
 }
 
 #[cfg(test)]

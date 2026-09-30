@@ -62,7 +62,7 @@ impl HttpBody {
     }
 
     pub unsafe fn text(&self) -> Option<&TyrusString> {
-        (self.tag == 0).then(|| &*self.payload.as_ptr().cast::<TyrusString>())
+        unsafe { (self.tag == 0).then(|| &*self.payload.as_ptr().cast::<TyrusString>()) }
     }
 
     pub fn from_owned_bytes(data: *mut u8, length: usize) -> Self {
@@ -110,38 +110,42 @@ impl HttpBody {
     pub(crate) unsafe fn take_writable_stream(
         &mut self,
     ) -> Option<Box<crate::stream::ByteStreamConsumer>> {
-        if self.tag != 3 {
-            return None;
+        unsafe {
+            if self.tag != 3 {
+                return None;
+            }
+            let consumer = self.payload[0] as *mut crate::stream::ByteStreamConsumer;
+            *self = Self::empty_text();
+            (!consumer.is_null()).then(|| Box::from_raw(consumer))
         }
-        let consumer = self.payload[0] as *mut crate::stream::ByteStreamConsumer;
-        *self = Self::empty_text();
-        (!consumer.is_null()).then(|| Box::from_raw(consumer))
     }
 
     pub unsafe fn release(&mut self) {
-        match self.tag {
-            0 => {
-                let text = &mut *self.payload.as_mut_ptr().cast::<TyrusString>();
-                std::mem::replace(text, TyrusString::null()).release();
-            }
-            1 => {
-                let data = self.payload[0] as *mut c_void;
-                if !data.is_null() {
-                    libc::free(data);
+        unsafe {
+            match self.tag {
+                0 => {
+                    let text = &mut *self.payload.as_mut_ptr().cast::<TyrusString>();
+                    std::mem::replace(text, TyrusString::null()).release();
                 }
-            }
-            2 => crate::stream::tyrus_readable_stream_free(
-                self.payload[0] as *const crate::stream::TyrusReadableStream,
-            ),
-            3 => {
-                let consumer = self.payload[0] as *mut crate::stream::ByteStreamConsumer;
-                if !consumer.is_null() {
-                    drop(Box::from_raw(consumer));
+                1 => {
+                    let data = self.payload[0] as *mut c_void;
+                    if !data.is_null() {
+                        libc::free(data);
+                    }
                 }
+                2 => crate::stream::tyrus_readable_stream_free(
+                    self.payload[0] as *const crate::stream::TyrusReadableStream,
+                ),
+                3 => {
+                    let consumer = self.payload[0] as *mut crate::stream::ByteStreamConsumer;
+                    if !consumer.is_null() {
+                        drop(Box::from_raw(consumer));
+                    }
+                }
+                _ => {}
             }
-            _ => {}
+            *self = Self::empty_text();
         }
-        *self = Self::empty_text();
     }
 }
 
@@ -169,14 +173,16 @@ impl HttpResponse {
     ///
     /// No other writer may hold a pointer into this response.
     pub unsafe fn release(&mut self) {
-        self.body.release();
-        if !self.content_type.is_null() {
-            let content_type = &mut *(self.content_type as *mut TyrusString);
-            std::mem::replace(content_type, TyrusString::null()).release();
-            libc::free(self.content_type.cast_mut().cast());
-            self.content_type = std::ptr::null();
+        unsafe {
+            self.body.release();
+            if !self.content_type.is_null() {
+                let content_type = &mut *(self.content_type as *mut TyrusString);
+                std::mem::replace(content_type, TyrusString::null()).release();
+                libc::free(self.content_type.cast_mut().cast());
+                self.content_type = std::ptr::null();
+            }
+            std::mem::replace(&mut self.cookies, TyrusString::null()).release();
         }
-        std::mem::replace(&mut self.cookies, TyrusString::null()).release();
     }
 }
 

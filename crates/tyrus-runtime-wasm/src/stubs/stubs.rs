@@ -5,7 +5,7 @@ use tyrus_string::TyrusString;
 pub(crate) type BoxedPayload = *mut std::ffi::c_void;
 
 fn box_value_string(value: &str) -> BoxedPayload {
-    extern "C" {
+    unsafe extern "C" {
         fn malloc(size: usize) -> *mut c_void;
     }
     let storage = unsafe { malloc(std::mem::size_of::<TyrusString>()) } as *mut TyrusString;
@@ -321,7 +321,7 @@ pub unsafe extern "C" fn putchar(c: i32) -> i32 {
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
-    use std::alloc::{alloc, Layout};
+    use std::alloc::{Layout, alloc};
     let layout = Layout::from_size_align_unchecked(size.max(1), 1);
     alloc(layout).cast()
 }
@@ -333,7 +333,7 @@ pub unsafe extern "C" fn free(_ptr: *mut c_void) {}
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-    use std::alloc::{alloc, Layout};
+    use std::alloc::{Layout, alloc};
     if ptr.is_null() {
         let layout = Layout::from_size_align_unchecked(size.max(1), 1);
         alloc(layout).cast()
@@ -350,7 +350,7 @@ pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
 #[cfg(target_arch = "wasm32")]
 #[no_mangle]
 pub unsafe extern "C" fn calloc(nmemb: usize, size: usize) -> *mut c_void {
-    use std::alloc::{alloc_zeroed, Layout};
+    use std::alloc::{Layout, alloc_zeroed};
     let total = (nmemb as u64).saturating_mul(size as u64) as usize;
     let layout = Layout::from_size_align_unchecked(total.max(1), 1);
     alloc_zeroed(layout).cast()
@@ -586,8 +586,8 @@ pub unsafe extern "C" fn exit(_code: i32) -> ! {
 }
 
 macro_rules! fs_stub {
-    ($name:ident, $ret:ty, $default:expr) => {
-        #[no_mangle]
+    ($name:ident, $ret:ty, $default:expr_2021) => {
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name(_: *const c_char, _: *const c_char) -> $ret {
             $default
         }
@@ -626,103 +626,103 @@ fs_stub!(tyrus_fs_atomic_write, i32, -1);
 fs_stub!(tyrus_fs_watch, i32, -1);
 fs_stub!(tyrus_fs_watcher_close, i32, -1);
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_system_name() -> TyrusString {
     crate::types::alloc_value_string("WebAssembly")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_release() -> TyrusString {
     crate::types::alloc_value_string("unknown")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_hostname() -> TyrusString {
     crate::types::alloc_value_string("playground")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_user_name() -> TyrusString {
     crate::types::alloc_value_string("user")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_whoami() -> BoxedPayload {
     box_value_string("user")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_home_dir() -> TyrusString {
     crate::types::alloc_value_string("/home/user")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_temp_dir() -> TyrusString {
     crate::types::alloc_value_string("/tmp")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_language() -> TyrusString {
     crate::types::alloc_value_string("en")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_locale() -> TyrusString {
     crate::types::alloc_value_string("en-US")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_uptime() -> u64 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_total_mem() -> u64 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_free_mem() -> u64 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_battery() -> BoxedPayload {
     box_value_string("{}")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_clipboard_read() -> BoxedPayload {
     ptr::null_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_terminal_size() -> BoxedPayload {
     box_value_string("{\"width\":80,\"height\":24}")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_os_clear_error() {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_process_cwd() -> TyrusString {
     crate::types::alloc_value_string("/")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_init(_path: TyrusString) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_init_sealed(_project: TyrusString, _fingerprint: TyrusString) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_env_get_str(_: TyrusString) -> TyrusString {
     TyrusString::literal("")
 }
 
 macro_rules! crypto_stub_ret_null {
     ($name:ident) => {
-        #[no_mangle]
+        #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $name() -> *mut c_char {
             ptr::null_mut()
         }
@@ -732,27 +732,27 @@ macro_rules! crypto_stub_ret_null {
 crypto_stub_ret_null!(tyrus_crypto_take_error);
 crypto_stub_ret_null!(tyrus_crypto_clear_error);
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_crypto_rand_random_float() -> f64 {
     0.0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_crypto_rand_uuidv4() -> TyrusString {
     crate::types::alloc_value_string("00000000-0000-0000-0000-000000000000")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_crypto_rand_uuidv7() -> TyrusString {
     crate::types::alloc_value_string("00000000-0000-0000-0000-000000000000")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_crypto_rand_ulid() -> TyrusString {
     crate::types::alloc_value_string("00000000000000000000000000")
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_print_str(value: TyrusString, fd: i32) {
     let bytes = value.byte_len();
     if value.is_null() || bytes == 0 {
@@ -768,57 +768,57 @@ pub unsafe extern "C" fn tyrus_print_str(value: TyrusString, fd: i32) {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_stdout_lock_begin() {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_stdout_lock_end() {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_stderr_lock_begin() {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_stderr_lock_end() {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_promise_new() -> *mut c_void {
     ptr::null_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_task_wake(_: *mut c_void) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_drop_async_box(_: *mut c_void) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_drop_async_string(_: *mut c_void) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_drop_async_copy_array(_: *mut c_void) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_drop_async_string_array(_: *mut c_void) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_drop_promise_closure_context(_: *mut c_void) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_parse_ip_address(_: TyrusString) -> *mut c_char {
     ptr::null_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_net_parse_socket_address(_: TyrusString) -> *mut c_char {
     ptr::null_mut()
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn _setjmp(_buf: *mut c_void) -> i32 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn longjmp(_buf: *mut c_void, _val: i32) {
     #[cfg(target_arch = "wasm32")]
     core::arch::wasm32::unreachable();
@@ -826,13 +826,13 @@ pub unsafe extern "C" fn longjmp(_buf: *mut c_void, _val: i32) {
     std::process::abort();
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_runtime_configure_worker_threads(_threads: u64) {}
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
     0
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_runtime_shutdown() {}

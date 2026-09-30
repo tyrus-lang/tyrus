@@ -1,8 +1,8 @@
-use super::sorted_avl::{contains, delete, insert, max_key, min_key, AvlNode};
+use super::sorted_avl::{AvlNode, contains, delete, insert, max_key, min_key};
 use super::*;
 use std::ptr;
 
-extern "C" {
+unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
@@ -13,7 +13,7 @@ pub struct TyrusSortedSet {
     compare: Option<unsafe extern "C" fn(*const u8, *const u8) -> i32>,
 }
 
-fn with_compare(tree: &TyrusSortedSet) -> impl Fn(&[u8], &[u8]) -> i32 {
+fn with_compare(tree: &TyrusSortedSet) -> impl Fn(&[u8], &[u8]) -> i32 + use<> {
     let compare_fn = tree.compare;
     move |a: &[u8], b: &[u8]| match compare_fn {
         Some(f) => unsafe { f(a.as_ptr(), b.as_ptr()) },
@@ -21,7 +21,7 @@ fn with_compare(tree: &TyrusSortedSet) -> impl Fn(&[u8], &[u8]) -> i32 {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_set_new(
     element_size: usize,
     compare: Option<unsafe extern "C" fn(*const u8, *const u8) -> i32>,
@@ -35,44 +35,50 @@ pub unsafe extern "C" fn tyrus_sorted_set_new(
     Box::into_raw(set)
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_set_insert(
     set: *mut TyrusSortedSet,
     element: *const u8,
 ) -> bool {
-    let set = &mut *set;
-    let key = std::slice::from_raw_parts(element, set.element_size);
-    let (root, inserted) = insert(set.root.take(), key, None, false, &with_compare(set));
-    set.root = root;
-    if inserted {
-        set.len += 1;
+    unsafe {
+        let set = &mut *set;
+        let key = std::slice::from_raw_parts(element, set.element_size);
+        let (root, inserted) = insert(set.root.take(), key, None, false, &with_compare(set));
+        set.root = root;
+        if inserted {
+            set.len += 1;
+        }
+        inserted
     }
-    inserted
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_set_remove(
     set: *mut TyrusSortedSet,
     element: *const u8,
 ) -> bool {
-    let set = &mut *set;
-    let key = std::slice::from_raw_parts(element, set.element_size);
-    let result = delete(set.root.take(), key, &with_compare(set));
-    set.root = result.root;
-    if result.deleted {
-        set.len -= 1;
+    unsafe {
+        let set = &mut *set;
+        let key = std::slice::from_raw_parts(element, set.element_size);
+        let result = delete(set.root.take(), key, &with_compare(set));
+        set.root = result.root;
+        if result.deleted {
+            set.len -= 1;
+        }
+        result.deleted
     }
-    result.deleted
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_set_contains(
     set: *const TyrusSortedSet,
     element: *const u8,
 ) -> bool {
-    let set = &*set;
-    let key = std::slice::from_raw_parts(element, set.element_size);
-    contains(&set.root, key, &with_compare(set))
+    unsafe {
+        let set = &*set;
+        let key = std::slice::from_raw_parts(element, set.element_size);
+        contains(&set.root, key, &with_compare(set))
+    }
 }
 
 fn extreme(set: &TyrusSortedSet, key: Option<&[u8]>) -> *mut u8 {
@@ -89,38 +95,46 @@ fn extreme(set: &TyrusSortedSet, key: Option<&[u8]>) -> *mut u8 {
     storage
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_set_min(set: *const TyrusSortedSet) -> *mut u8 {
-    let set = &*set;
-    extreme(set, min_key(&set.root))
+    unsafe {
+        let set = &*set;
+        extreme(set, min_key(&set.root))
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_set_max(set: *const TyrusSortedSet) -> *mut u8 {
-    let set = &*set;
-    extreme(set, max_key(&set.root))
+    unsafe {
+        let set = &*set;
+        extreme(set, max_key(&set.root))
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_set_len(set: *const TyrusSortedSet) -> usize {
-    (*set).len
+    unsafe { (*set).len }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_set_is_empty(set: *const TyrusSortedSet) -> bool {
-    (*set).len == 0
+    unsafe { (*set).len == 0 }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_set_clear(set: *mut TyrusSortedSet) {
-    let set = &mut *set;
-    set.root = None;
-    set.len = 0;
+    unsafe {
+        let set = &mut *set;
+        set.root = None;
+        set.len = 0;
+    }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_sorted_set_free(set: *mut TyrusSortedSet) {
-    if !set.is_null() {
-        drop(Box::from_raw(set));
+    unsafe {
+        if !set.is_null() {
+            drop(Box::from_raw(set));
+        }
     }
 }

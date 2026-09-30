@@ -45,40 +45,42 @@ fn lock_end(slot: &'static std::thread::LocalKey<RefCell<Option<MutexGuard<'stat
     });
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_stdout_lock_begin() {
     lock_begin(&STDOUT_LOCK, &STDOUT_GUARD);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_stdout_lock_end() {
     lock_end(&STDOUT_GUARD);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_stderr_lock_begin() {
     lock_begin(&STDERR_LOCK, &STDERR_GUARD);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_stderr_lock_end() {
     lock_end(&STDERR_GUARD);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_stdout_is_terminal() -> bool {
     static IS_TERMINAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *IS_TERMINAL.get_or_init(|| std::io::IsTerminal::is_terminal(&std::io::stdout()))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_print_str(value: TyrusString, fd: i32) {
-    let bytes = value.byte_len();
-    if value.is_null() || bytes == 0 {
-        return;
+    unsafe {
+        let bytes = value.byte_len();
+        if value.is_null() || bytes == 0 {
+            return;
+        }
+        let stream = if fd == 2 { stderr } else { stdout };
+        libc::fwrite(value.as_raw_ptr().cast(), 1, bytes, stream);
     }
-    let stream = if fd == 2 { stderr } else { stdout };
-    libc::fwrite(value.as_raw_ptr().cast(), 1, bytes, stream);
 }
 
 pub(crate) fn write_stdout(text: &str) {
@@ -92,7 +94,7 @@ pub(crate) fn flush_stdout() {
     unsafe { libc::fflush(stdout) };
 }
 
-extern "C" {
+unsafe extern "C" {
     static stdout: *mut libc::FILE;
     static stderr: *mut libc::FILE;
 }
@@ -100,8 +102,8 @@ extern "C" {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn stdout_lock_serializes_concurrent_writers() {

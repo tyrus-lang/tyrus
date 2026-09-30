@@ -300,7 +300,9 @@ pub fn find_many_with_relations_query(
         append_model_ordering(&mut sql, model)?;
     }
     if parameters.len() > SQLITE_SAFE_PARAMETER_LIMIT {
-        return Err(format!("relationship query exceeds SQLite's safe limit of {SQLITE_SAFE_PARAMETER_LIMIT} parameters"));
+        return Err(format!(
+            "relationship query exceeds SQLite's safe limit of {SQLITE_SAFE_PARAMETER_LIMIT} parameters"
+        ));
     }
     Ok(OrmSelect { sql, parameters })
 }

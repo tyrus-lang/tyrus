@@ -2,9 +2,9 @@
 
 pub use crate::abi::{TyrusAsyncDropFrame, TyrusAsyncPoll};
 use crate::{
-    tyrus_promise_cancel_pending, tyrus_promise_free, tyrus_promise_on_settle,
-    tyrus_promise_retain, tyrus_promise_state, wait_until_settled, TyrusPromise,
-    TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
+    TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING, TyrusPromise, tyrus_promise_cancel_pending,
+    tyrus_promise_free, tyrus_promise_on_settle, tyrus_promise_retain, tyrus_promise_state,
+    wait_until_settled,
 };
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
@@ -44,7 +44,7 @@ impl Drop for ActivePoll {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_runtime_configure_worker_threads(threads: u64) {
     CONFIGURED_WORKER_THREADS.store(threads as usize, Ordering::Relaxed);
 }
@@ -90,7 +90,7 @@ pub(crate) fn executor() -> &'static Runtime {
     })
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
     LIVE_TASKS.load(Ordering::Acquire) as u64
 }
@@ -102,7 +102,7 @@ pub extern "C" fn tyrus_runtime_pending_tasks() -> u64 {
 /// `callback` must be a valid generated-code function for the process lifetime.
 /// `context` must remain valid until `drop_context` runs, and both callbacks
 /// must obey the native ABI and must not unwind across it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_spawn_blocking(
     callback: Option<TyrusBlockingCallback>,
     context: *mut c_void,
@@ -144,7 +144,7 @@ pub unsafe extern "C" fn tyrus_spawn_blocking(
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_runtime_shutdown() {
     let mut pending = LIVE_TASKS.load(Ordering::Acquire);
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(5);
@@ -235,18 +235,20 @@ pub struct TyrusAsyncTask {
 
 impl TyrusAsyncTask {
     unsafe fn set_dependency(&self, dependency: *mut TyrusPromise) {
-        let replaced = {
-            let mut slot = match self.dependency.lock() {
-                Ok(slot) => slot,
-                Err(poisoned) => poisoned.into_inner(),
+        unsafe {
+            let replaced = {
+                let mut slot = match self.dependency.lock() {
+                    Ok(slot) => slot,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+                if !dependency.is_null() {
+                    tyrus_promise_retain(dependency);
+                }
+                std::mem::replace(&mut *slot, dependency)
             };
-            if !dependency.is_null() {
-                tyrus_promise_retain(dependency);
+            if !replaced.is_null() {
+                tyrus_promise_free(replaced);
             }
-            std::mem::replace(&mut *slot, dependency)
-        };
-        if !replaced.is_null() {
-            tyrus_promise_free(replaced);
         }
     }
 
@@ -259,14 +261,16 @@ impl TyrusAsyncTask {
     }
 
     unsafe fn dependency_reference(&self) -> *mut TyrusPromise {
-        let slot = match self.dependency.lock() {
-            Ok(slot) => slot,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        if slot.is_null() {
-            return std::ptr::null_mut();
+        unsafe {
+            let slot = match self.dependency.lock() {
+                Ok(slot) => slot,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            if slot.is_null() {
+                return std::ptr::null_mut();
+            }
+            tyrus_promise_retain(*slot)
         }
-        tyrus_promise_retain(*slot)
     }
 }
 
@@ -296,10 +300,12 @@ impl Drop for TyrusAsyncTask {
 }
 
 unsafe fn task_ref<'a>(task: *const TyrusAsyncTask) -> &'a TyrusAsyncTask {
-    if task.is_null() {
-        crate::panic::abort_with(TyrusString::null(), "tyrus runtime error: null async task");
+    unsafe {
+        if task.is_null() {
+            crate::panic::abort_with(TyrusString::null(), "tyrus runtime error: null async task");
+        }
+        &*task
     }
-    &*task
 }
 
 fn enqueue(task: *mut TyrusAsyncTask) {
@@ -374,40 +380,42 @@ fn schedule(task: *mut TyrusAsyncTask) {
 /// # Safety
 ///
 /// All pointers and callbacks must follow the compiler/runtime async ABI.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_task_new(
     poll: TyrusAsyncPoll,
     drop_frame: TyrusAsyncDropFrame,
     frame: *mut c_void,
     result: *mut TyrusPromise,
 ) -> *mut TyrusAsyncTask {
-    tyrus_promise_retain(result);
-    LIVE_TASKS.fetch_add(1, Ordering::AcqRel);
-    let task = Arc::new(TyrusAsyncTask {
-        poll,
-        drop_frame,
-        frame,
-        result,
-        dependency: std::sync::Mutex::new(std::ptr::null_mut()),
-        state: AtomicU8::new(TASK_IDLE),
-        interrupted: AtomicBool::new(false),
-    });
-    let result_context = Arc::into_raw(task.clone()).cast_mut().cast();
-    tyrus_promise_on_settle(
-        result,
-        Some(tyrus_async_task_result_settled),
-        result_context,
-    );
-    let cancel_context = Box::new(TaskCancelRequest {
-        task: Arc::downgrade(&task),
-    });
-    crate::tyrus_promise_on_cancel_request(
-        result,
-        tyrus_async_task_cancel_requested,
-        Box::into_raw(cancel_context).cast(),
-        Some(drop_task_cancel_request),
-    );
-    Arc::into_raw(task).cast_mut()
+    unsafe {
+        tyrus_promise_retain(result);
+        LIVE_TASKS.fetch_add(1, Ordering::AcqRel);
+        let task = Arc::new(TyrusAsyncTask {
+            poll,
+            drop_frame,
+            frame,
+            result,
+            dependency: std::sync::Mutex::new(std::ptr::null_mut()),
+            state: AtomicU8::new(TASK_IDLE),
+            interrupted: AtomicBool::new(false),
+        });
+        let result_context = Arc::into_raw(task.clone()).cast_mut().cast();
+        tyrus_promise_on_settle(
+            result,
+            Some(tyrus_async_task_result_settled),
+            result_context,
+        );
+        let cancel_context = Box::new(TaskCancelRequest {
+            task: Arc::downgrade(&task),
+        });
+        crate::tyrus_promise_on_cancel_request(
+            result,
+            tyrus_async_task_cancel_requested,
+            Box::into_raw(cancel_context).cast(),
+            Some(drop_task_cancel_request),
+        );
+        Arc::into_raw(task).cast_mut()
+    }
 }
 
 struct TaskCancelRequest {
@@ -415,109 +423,123 @@ struct TaskCancelRequest {
 }
 
 unsafe extern "C" fn drop_task_cancel_request(context: *mut c_void) {
-    drop(Box::from_raw(context.cast::<TaskCancelRequest>()));
+    unsafe {
+        drop(Box::from_raw(context.cast::<TaskCancelRequest>()));
+    }
 }
 
 unsafe extern "C" fn tyrus_async_task_cancel_requested(context: *mut c_void) {
-    let context = &*context.cast::<TaskCancelRequest>();
-    let Some(task) = context.task.upgrade() else {
-        return;
-    };
-    let dependency = task.dependency_reference();
-    if !dependency.is_null() {
-        if !task.interrupted.swap(true, Ordering::AcqRel) {
-            crate::tyrus_promise_request_cancel(
-                dependency,
-                TyrusString::literal("the awaiting task was cancelled"),
-            );
+    unsafe {
+        let context = &*context.cast::<TaskCancelRequest>();
+        let Some(task) = context.task.upgrade() else {
+            return;
+        };
+        let dependency = task.dependency_reference();
+        if !dependency.is_null() {
+            if !task.interrupted.swap(true, Ordering::AcqRel) {
+                crate::tyrus_promise_request_cancel(
+                    dependency,
+                    TyrusString::literal("the awaiting task was cancelled"),
+                );
+            }
+            tyrus_promise_free(dependency);
         }
-        tyrus_promise_free(dependency);
+        schedule(Arc::as_ptr(&task).cast_mut());
     }
-    schedule(Arc::as_ptr(&task).cast_mut());
 }
 
 unsafe extern "C" fn tyrus_async_task_result_settled(context: *mut c_void) {
-    let task = Arc::from_raw(context.cast::<TyrusAsyncTask>());
-    schedule(Arc::as_ptr(&task).cast_mut());
+    unsafe {
+        let task = Arc::from_raw(context.cast::<TyrusAsyncTask>());
+        schedule(Arc::as_ptr(&task).cast_mut());
+    }
 }
 
 struct TaskDependencyWake {
     task: Weak<TyrusAsyncTask>,
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_task_await(
     task: *mut TyrusAsyncTask,
     dependency: *mut TyrusPromise,
 ) {
-    let task_ref = task_ref(task);
-    task_ref.set_dependency(dependency);
-    if crate::tyrus_promise_cancel_requested(task_ref.result) == 1
-        && !task_ref.interrupted.swap(true, Ordering::AcqRel)
-    {
-        crate::tyrus_promise_request_cancel(
+    unsafe {
+        let task_ref = task_ref(task);
+        task_ref.set_dependency(dependency);
+        if crate::tyrus_promise_cancel_requested(task_ref.result) == 1
+            && !task_ref.interrupted.swap(true, Ordering::AcqRel)
+        {
+            crate::tyrus_promise_request_cancel(
+                dependency,
+                TyrusString::literal("the awaiting task was cancelled"),
+            );
+        }
+        Arc::increment_strong_count(task);
+        let task_owner = Arc::from_raw(task);
+        let context = Box::new(TaskDependencyWake {
+            task: Arc::downgrade(&task_owner),
+        });
+        drop(task_owner);
+        tyrus_promise_on_settle(
             dependency,
-            TyrusString::literal("the awaiting task was cancelled"),
+            Some(tyrus_async_task_wake),
+            Box::into_raw(context).cast(),
         );
     }
-    Arc::increment_strong_count(task);
-    let task_owner = Arc::from_raw(task);
-    let context = Box::new(TaskDependencyWake {
-        task: Arc::downgrade(&task_owner),
-    });
-    drop(task_owner);
-    tyrus_promise_on_settle(
-        dependency,
-        Some(tyrus_async_task_wake),
-        Box::into_raw(context).cast(),
-    );
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_task_schedule(task: *mut TyrusAsyncTask) {
     schedule(task);
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_async_task_wake(context: *mut c_void) {
-    let context = Box::from_raw(context.cast::<TaskDependencyWake>());
-    let Some(task) = context.task.upgrade() else {
-        return;
-    };
-    let dependency = task.take_dependency();
-    if !dependency.is_null() {
-        tyrus_promise_free(dependency);
-    }
-    schedule(Arc::as_ptr(&task).cast_mut());
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_async_task_free(task: *mut TyrusAsyncTask) {
-    if !task.is_null() {
-        Arc::decrement_strong_count(task);
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32 {
-    let state = wait_until_settled(promise);
-    if state == TYRUS_PROMISE_FULFILLED {
-        0
-    } else {
-        let message = crate::tyrus_promise_error_message(promise);
-        let code = crate::tyrus_promise_error_code(promise);
-        match (message.is_null(), code.is_null()) {
-            (true, _) => eprintln!("tyrus asynchronous operation failed with state {state}"),
-            (false, true) => eprintln!("{}", unsafe { message.as_str() }),
-            (false, false) => eprintln!("{}: {}", unsafe { code.as_str() }, unsafe {
-                message.as_str()
-            }),
+    unsafe {
+        let context = Box::from_raw(context.cast::<TaskDependencyWake>());
+        let Some(task) = context.task.upgrade() else {
+            return;
+        };
+        let dependency = task.take_dependency();
+        if !dependency.is_null() {
+            tyrus_promise_free(dependency);
         }
-        state
+        schedule(Arc::as_ptr(&task).cast_mut());
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_async_task_free(task: *mut TyrusAsyncTask) {
+    unsafe {
+        if !task.is_null() {
+            Arc::decrement_strong_count(task);
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32 {
+    unsafe {
+        let state = wait_until_settled(promise);
+        if state == TYRUS_PROMISE_FULFILLED {
+            0
+        } else {
+            let message = crate::tyrus_promise_error_message(promise);
+            let code = crate::tyrus_promise_error_code(promise);
+            match (message.is_null(), code.is_null()) {
+                (true, _) => eprintln!("tyrus asynchronous operation failed with state {state}"),
+                (false, true) => eprintln!("{}", unsafe { message.as_str() }),
+                (false, false) => eprintln!("{}: {}", unsafe { code.as_str() }, unsafe {
+                    message.as_str()
+                }),
+            }
+            state
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_task_sleep_async(milliseconds: u64) -> *mut TyrusPromise {
     let promise = crate::tyrus_promise_pending();
     unsafe { crate::tyrus_promise_retain(promise) };
@@ -531,33 +553,35 @@ pub extern "C" fn tyrus_task_sleep_async(milliseconds: u64) -> *mut TyrusPromise
     promise
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn tyrus_sleep(milliseconds: u64) {
     std::thread::sleep(std::time::Duration::from_millis(milliseconds));
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_task_cancel(
     promise: *mut TyrusPromise,
     reason: TyrusString,
     grace_millis: u64,
 ) -> i32 {
-    let started = crate::tyrus_promise_request_cancel(promise, reason);
-    if started == 0 || grace_millis == u64::MAX {
-        return started;
+    unsafe {
+        let started = crate::tyrus_promise_request_cancel(promise, reason);
+        if started == 0 || grace_millis == u64::MAX {
+            return started;
+        }
+        crate::tyrus_promise_retain(promise);
+        let address = promise as usize;
+        executor().spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(grace_millis)).await;
+            let promise = address as *mut TyrusPromise;
+            crate::tyrus_promise_cancel_pending(
+                promise,
+                TyrusString::literal("cancellation cleanup exceeded its deadline"),
+            );
+            crate::tyrus_promise_free(promise);
+        });
+        started
     }
-    crate::tyrus_promise_retain(promise);
-    let address = promise as usize;
-    executor().spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(grace_millis)).await;
-        let promise = address as *mut TyrusPromise;
-        crate::tyrus_promise_cancel_pending(
-            promise,
-            TyrusString::literal("cancellation cleanup exceeded its deadline"),
-        );
-        crate::tyrus_promise_free(promise);
-    });
-    started
 }
 
 #[cfg(test)]
@@ -586,14 +610,18 @@ mod tests {
         result: *mut TyrusPromise,
         _task: *mut TyrusAsyncTask,
     ) -> i32 {
-        let frame = &*frame.cast::<Frame>();
-        frame.polls.fetch_add(1, Ordering::SeqCst);
-        tyrus_promise_fulfill(result, std::ptr::null_mut(), None);
-        TYRUS_ASYNC_READY
+        unsafe {
+            let frame = &*frame.cast::<Frame>();
+            frame.polls.fetch_add(1, Ordering::SeqCst);
+            tyrus_promise_fulfill(result, std::ptr::null_mut(), None);
+            TYRUS_ASYNC_READY
+        }
     }
 
     unsafe extern "C" fn drop_frame(frame: *mut c_void) {
-        drop(Box::from_raw(frame.cast::<Frame>()));
+        unsafe {
+            drop(Box::from_raw(frame.cast::<Frame>()));
+        }
     }
 
     unsafe extern "C" fn poll_awaited(
@@ -601,17 +629,21 @@ mod tests {
         result: *mut TyrusPromise,
         task: *mut TyrusAsyncTask,
     ) -> i32 {
-        let frame = &*frame.cast::<AwaitFrame>();
-        if frame.polls.fetch_add(1, Ordering::SeqCst) == 0 {
-            tyrus_async_task_await(task, frame.dependency);
-            return TYRUS_ASYNC_PENDING;
+        unsafe {
+            let frame = &*frame.cast::<AwaitFrame>();
+            if frame.polls.fetch_add(1, Ordering::SeqCst) == 0 {
+                tyrus_async_task_await(task, frame.dependency);
+                return TYRUS_ASYNC_PENDING;
+            }
+            tyrus_promise_fulfill(result, std::ptr::null_mut(), None);
+            TYRUS_ASYNC_READY
         }
-        tyrus_promise_fulfill(result, std::ptr::null_mut(), None);
-        TYRUS_ASYNC_READY
     }
 
     unsafe extern "C" fn drop_await_frame(frame: *mut c_void) {
-        drop(Box::from_raw(frame.cast::<AwaitFrame>()));
+        unsafe {
+            drop(Box::from_raw(frame.cast::<AwaitFrame>()));
+        }
     }
 
     unsafe extern "C" fn poll_cancelled(
@@ -619,15 +651,19 @@ mod tests {
         _result: *mut TyrusPromise,
         task: *mut TyrusAsyncTask,
     ) -> i32 {
-        let frame = &*frame.cast::<CancelFrame>();
-        frame.polls.fetch_add(1, Ordering::SeqCst);
-        tyrus_async_task_await(task, frame.dependency);
-        TYRUS_ASYNC_PENDING
+        unsafe {
+            let frame = &*frame.cast::<CancelFrame>();
+            frame.polls.fetch_add(1, Ordering::SeqCst);
+            tyrus_async_task_await(task, frame.dependency);
+            TYRUS_ASYNC_PENDING
+        }
     }
 
     unsafe extern "C" fn drop_cancel_frame(frame: *mut c_void) {
-        let frame = Box::from_raw(frame.cast::<CancelFrame>());
-        frame.drops.fetch_add(1, Ordering::SeqCst);
+        unsafe {
+            let frame = Box::from_raw(frame.cast::<CancelFrame>());
+            frame.drops.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     #[test]
