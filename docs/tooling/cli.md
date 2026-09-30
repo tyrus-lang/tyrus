@@ -47,8 +47,8 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus db explain-sql [SQL]` | Validates one SQL statement against the local snapshot and prints normalized SQL, inferred parameter types, and result fields with values hidden. Pass SQL as a quoted argument or through stdin. |
 | `tyrus db migrate create <name>` | Creates the next numbered SQL migration file with a backend-specific starter comment for SQLite, PostgreSQL, or MySQL. |
 | `tyrus db migrate generate <name>` | Generates SQLite migrations from `@model` declarations, or an initial PostgreSQL/MySQL migration from supported Model fields. Review the SQL before applying it. |
-| `tyrus db migrate status` | Lists applied and pending SQLite migrations without changing the database. |
-| `tyrus db migrate apply` | Applies pending migrations inside one SQLite transaction and records their checksums. |
+| `tyrus db migrate status` | Lists applied and pending migrations for SQLite, PostgreSQL, or MySQL without changing the database. |
+| `tyrus db migrate apply` | Applies pending migrations with a SQLite/PostgreSQL transaction or a MySQL recovery marker, and records checksums. |
 | `tyrus db seed create <name>` | Creates a named SQL seed in `db/seeds/`. |
 | `tyrus db seed status` | Lists applied and pending seeds without changing the database. |
 | `tyrus db seed apply` | Applies pending seeds inside one SQLite transaction and records their checksums. |

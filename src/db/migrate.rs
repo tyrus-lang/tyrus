@@ -1,7 +1,8 @@
 use super::{load_database_config, resolve_config};
 use sha2::{Digest, Sha256};
+use sqlx::any::{AnyConnectOptions, AnyPoolOptions};
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{Connection, Row, SqliteConnection};
+use sqlx::{Any, Connection, Pool, Row, SqliteConnection};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -2359,6 +2360,63 @@ fn validate_migration_sql(sql: &str) -> Result<bool, String> {
 }
 
 fn run_async(project_root: &Path, apply: bool) -> Result<(), String> {
+    let database_config = load_database_config(project_root)?;
+    match database_config.backend {
+        tyrus_core::db::DatabaseBackend::Postgresql | tyrus_core::db::DatabaseBackend::Mysql => {
+            let migrations = load_migrations(&migration_dir(project_root)?)?;
+            if apply && migrations.is_empty() {
+                return Err("no migrations found in db/migrations".to_string());
+            }
+            let connection_string =
+                zeroize::Zeroizing::new(server_connection_string(project_root, &database_config)?);
+            let pool_options = database_config.pool.as_ref();
+            let runtime_target: serde_json::Value =
+                serde_json::from_str(&database_config.runtime_target(project_root)?)
+                    .map_err(|_| "could not resolve server database settings".to_string())?;
+            let ca_file = runtime_target
+                .get("tls")
+                .and_then(|tls| tls.get("caFile"))
+                .and_then(serde_json::Value::as_str)
+                .map(|path| {
+                    let resolved = PathBuf::from(path);
+                    let metadata = fs::metadata(&resolved)
+                        .map_err(|_| "could not read configured database CA file".to_string())?;
+                    if !metadata.is_file() {
+                        return Err("configured database CA path is not a file".to_string());
+                    }
+                    Ok(resolved.to_string_lossy().into_owned())
+                })
+                .transpose()?;
+            let backend = match database_config.backend {
+                tyrus_core::db::DatabaseBackend::Postgresql => ServerMigrationBackend::Postgresql,
+                tyrus_core::db::DatabaseBackend::Mysql => ServerMigrationBackend::Mysql,
+                _ => unreachable!(),
+            };
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "could not initialize server database migrations".to_string())?;
+            return runtime.block_on(async move {
+                let opened = open_server_migration_pool(
+                    backend,
+                    &connection_string,
+                    pool_options,
+                    ca_file.as_deref(),
+                )
+                .await;
+                let pool = opened?;
+                if apply {
+                    apply_server_migrations(&pool, backend, &migrations).await
+                } else {
+                    server_status(&pool, backend, &migrations).await
+                }
+            });
+        }
+        tyrus_core::db::DatabaseBackend::Mongodb => {
+            return Err("migrations are not available for MongoDB".to_string());
+        }
+        tyrus_core::db::DatabaseBackend::Sqlite => {}
+    }
     let (config, database_path, _) = resolve_config(project_root)?;
     if database_path == Path::new(":memory:") {
         return Err("migrations require a persistent SQLite database".to_string());
@@ -2388,6 +2446,363 @@ fn run_async(project_root: &Path, apply: bool) -> Result<(), String> {
             status(&database_path, &migrations).await
         }
     })
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ServerMigrationBackend {
+    Postgresql,
+    Mysql,
+}
+
+fn server_connection_string(
+    project_root: &Path,
+    database: &tyrus_core::db::DatabaseConfig,
+) -> Result<String, String> {
+    let project = tyrus_core::project::load_project(project_root)
+        .map_err(|_| "could not load project environment configuration".to_string())?;
+    let name = database
+        .connection_env
+        .as_deref()
+        .ok_or_else(|| "server database requires database.connectionEnv".to_string())?;
+    if let Ok(value) = std::env::var(name) {
+        if !value.is_empty() {
+            return Ok(value);
+        }
+    }
+    if project
+        .security
+        .as_ref()
+        .is_some_and(|security| security.env_sealed)
+    {
+        return Err(
+            "database connection variable is missing from the process environment".to_string(),
+        );
+    }
+    let schema = tyrus_core::env::load_env_schema(project_root, &project)
+        .map_err(|_| "could not load the configured environment file".to_string())?;
+    schema
+        .and_then(|(schema, _)| schema.var(name).map(|variable| variable.raw_value.clone()))
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "database connection variable is not set".to_string())
+}
+
+async fn open_server_migration_pool(
+    backend: ServerMigrationBackend,
+    connection_string: &str,
+    pool_config: Option<&tyrus_core::db::DatabasePoolConfig>,
+    ca_file: Option<&str>,
+) -> Result<Pool<Any>, String> {
+    if let Some(path) = ca_file {
+        if !fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+            return Err("configured database CA path is not a readable file".to_string());
+        }
+    }
+    let mut connect_options = connection_string
+        .parse::<AnyConnectOptions>()
+        .map_err(|_| "database connection variable is not a valid server URL".to_string())?;
+    let url = &mut connect_options.database_url;
+    let valid_scheme = match backend {
+        ServerMigrationBackend::Postgresql => matches!(url.scheme(), "postgres" | "postgresql"),
+        ServerMigrationBackend::Mysql => url.scheme() == "mysql",
+    };
+    if !valid_scheme || !url.host_str().is_some_and(|host| !host.is_empty()) {
+        return Err(
+            "database connection variable is not a valid URL for the configured backend"
+                .to_string(),
+        );
+    }
+    let (mode_key, required_mode, ca_key) = match backend {
+        ServerMigrationBackend::Postgresql => ("sslmode", "verify-full", "sslrootcert"),
+        ServerMigrationBackend::Mysql => ("ssl-mode", "VERIFY_IDENTITY", "ssl-ca"),
+    };
+    let modes = url
+        .query_pairs()
+        .filter(|(key, _)| key.eq_ignore_ascii_case(mode_key))
+        .map(|(_, value)| value.into_owned())
+        .collect::<Vec<_>>();
+    match modes.as_slice() {
+        [] => {
+            url.query_pairs_mut().append_pair(mode_key, required_mode);
+        }
+        [mode] if mode.eq_ignore_ascii_case(required_mode) => {}
+        _ => return Err("server database migrations require verified TLS".to_string()),
+    }
+    if let Some(ca_file) = ca_file {
+        if url
+            .query_pairs()
+            .any(|(key, _)| key.eq_ignore_ascii_case(ca_key))
+        {
+            return Err(
+                "database URL and database.tls.caFile cannot both set the CA file".to_string(),
+            );
+        }
+        url.query_pairs_mut().append_pair(ca_key, ca_file);
+    }
+    sqlx::any::install_default_drivers();
+    let connect_timeout = pool_config
+        .and_then(|value| value.connect_timeout_ms)
+        .unwrap_or(10_000);
+    let max_connections = pool_config
+        .and_then(|value| value.max_connections)
+        .unwrap_or(10);
+    let acquire_timeout = pool_config
+        .and_then(|value| value.acquire_timeout_ms)
+        .unwrap_or(5_000);
+    let idle_timeout = pool_config
+        .and_then(|value| value.idle_timeout_ms)
+        .unwrap_or(30_000);
+    let max_lifetime = pool_config
+        .and_then(|value| value.max_lifetime_ms)
+        .unwrap_or(1_800_000);
+    tokio::time::timeout(
+        Duration::from_millis(connect_timeout),
+        AnyPoolOptions::new()
+            .min_connections(0)
+            .max_connections(max_connections)
+            .acquire_timeout(Duration::from_millis(acquire_timeout))
+            .idle_timeout(Some(Duration::from_millis(idle_timeout)))
+            .max_lifetime(Some(Duration::from_millis(max_lifetime)))
+            .connect_with(connect_options),
+    )
+    .await
+    .map_err(|_| "database connection timed out".to_string())?
+    .map_err(|_| "could not connect to the configured server database".to_string())
+}
+
+async fn server_status(
+    pool: &Pool<Any>,
+    backend: ServerMigrationBackend,
+    migrations: &[Migration],
+) -> Result<(), String> {
+    let exists_sql = match backend {
+        ServerMigrationBackend::Postgresql => {
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = '_tyrus_migrations'"
+        }
+        ServerMigrationBackend::Mysql => {
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = database() AND table_name = '_tyrus_migrations'"
+        }
+    };
+    let exists: i64 = sqlx::query_scalar(exists_sql)
+        .fetch_one(pool)
+        .await
+        .map_err(|_| "could not inspect server migration history".to_string())?;
+    let applied = if exists == 0 {
+        BTreeMap::new()
+    } else {
+        server_history(pool).await?
+    };
+    verify_history(migrations, &applied)?;
+    for migration in migrations {
+        let state = if applied.contains_key(&migration.version) {
+            "applied"
+        } else {
+            "pending"
+        };
+        println!("{state}: {}", migration.name);
+    }
+    println!(
+        "{} applied, {} pending",
+        applied.len(),
+        migrations.len() - applied.len()
+    );
+    Ok(())
+}
+
+async fn server_history(pool: &Pool<Any>) -> Result<BTreeMap<i64, (String, String)>, String> {
+    let rows = sqlx::query(
+        "SELECT version, name, checksum, state FROM _tyrus_migrations ORDER BY version",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|_| "could not read server migration history".to_string())?;
+    let mut applied = BTreeMap::new();
+    for row in rows {
+        let version: i64 = row
+            .try_get("version")
+            .map_err(|_| "invalid server migration history".to_string())?;
+        let name: String = row
+            .try_get("name")
+            .map_err(|_| "invalid server migration history".to_string())?;
+        let checksum: String = row
+            .try_get("checksum")
+            .map_err(|_| "invalid server migration history".to_string())?;
+        let state: String = row
+            .try_get("state")
+            .map_err(|_| "invalid server migration history".to_string())?;
+        if state != "applied" {
+            return Err(format!(
+                "migration `{name}` is in an incomplete state; inspect the database and migration file before retrying"
+            ));
+        }
+        if applied.insert(version, (name, checksum)).is_some() {
+            return Err("server migration history contains duplicate versions".to_string());
+        }
+    }
+    Ok(applied)
+}
+
+async fn apply_server_migrations(
+    pool: &Pool<Any>,
+    backend: ServerMigrationBackend,
+    migrations: &[Migration],
+) -> Result<(), String> {
+    match backend {
+        ServerMigrationBackend::Postgresql => {
+            let mut transaction = pool
+                .begin()
+                .await
+                .map_err(|_| "could not begin server migration transaction".to_string())?;
+            sqlx::query("SELECT pg_advisory_xact_lock(6172137290161)")
+                .execute(&mut *transaction)
+                .await
+                .map_err(|_| "could not acquire PostgreSQL migration lock".to_string())?;
+            let result = apply_server_locked(&mut *transaction, backend, migrations, true).await;
+            match result {
+                Ok(completed) => {
+                    transaction
+                        .commit()
+                        .await
+                        .map_err(|_| "could not commit PostgreSQL migrations".to_string())?;
+                    report_applied(&completed);
+                    Ok(())
+                }
+                Err(error) => {
+                    transaction
+                        .rollback()
+                        .await
+                        .map_err(|_| format!("{error}; PostgreSQL rollback failed"))?;
+                    Err(error)
+                }
+            }
+        }
+        ServerMigrationBackend::Mysql => {
+            let mut connection = pool
+                .acquire()
+                .await
+                .map_err(|_| "could not acquire MySQL migration connection".to_string())?;
+            let lock: Option<i64> = sqlx::query_scalar("SELECT GET_LOCK('_tyrus_migrations', 10)")
+                .fetch_one(&mut *connection)
+                .await
+                .map_err(|_| "could not acquire MySQL migration lock".to_string())?;
+            if lock != Some(1) {
+                return Err("could not acquire MySQL migration lock".to_string());
+            }
+            let result = apply_server_locked(&mut *connection, backend, migrations, false).await;
+            let unlock =
+                sqlx::query_scalar::<_, Option<i64>>("SELECT RELEASE_LOCK('_tyrus_migrations')")
+                    .fetch_one(&mut *connection)
+                    .await;
+            if !matches!(unlock, Ok(Some(1))) {
+                let _ = connection.close().await;
+                return Err("could not release MySQL migration lock".to_string());
+            }
+            let completed = result?;
+            report_applied(&completed);
+            Ok(())
+        }
+    }
+}
+
+fn report_applied(completed: &[String]) {
+    for name in completed {
+        println!("applied: {name}");
+    }
+    println!("{} migration(s) applied", completed.len());
+}
+
+async fn apply_server_locked(
+    connection: &mut sqlx::AnyConnection,
+    backend: ServerMigrationBackend,
+    migrations: &[Migration],
+    transactional: bool,
+) -> Result<Vec<String>, String> {
+    sqlx::query("CREATE TABLE IF NOT EXISTS _tyrus_migrations (version BIGINT PRIMARY KEY, name VARCHAR(255) NOT NULL, checksum CHAR(64) NOT NULL, state VARCHAR(16) NOT NULL DEFAULT 'applied', applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        .execute(&mut *connection)
+        .await
+        .map_err(|_| "could not create server migration history".to_string())?;
+    let applied = server_history_for_executor(connection).await?;
+    verify_history(migrations, &applied)?;
+    let mut completed = Vec::new();
+    for migration in migrations {
+        if applied.contains_key(&migration.version) {
+            continue;
+        }
+        if !validate_migration_sql(&migration.sql)
+            .map_err(|detail| format!("migration `{}`: {detail}", migration.name))?
+        {
+            return Err(format!(
+                "migration `{}` contains no SQL statement",
+                migration.name
+            ));
+        }
+        let (insert_sql, update_sql) = match backend {
+            ServerMigrationBackend::Postgresql => (
+                "INSERT INTO _tyrus_migrations (version, name, checksum, state) VALUES ($1, $2, $3, 'started')",
+                "UPDATE _tyrus_migrations SET state = 'applied', applied_at = CURRENT_TIMESTAMP WHERE version = $1 AND checksum = $2",
+            ),
+            ServerMigrationBackend::Mysql => (
+                "INSERT INTO _tyrus_migrations (version, name, checksum, state) VALUES (?, ?, ?, 'started')",
+                "UPDATE _tyrus_migrations SET state = 'applied', applied_at = CURRENT_TIMESTAMP WHERE version = ? AND checksum = ?",
+            ),
+        };
+        sqlx::query(insert_sql)
+            .bind(migration.version)
+            .bind(&migration.name)
+            .bind(&migration.checksum)
+            .execute(&mut *connection)
+            .await
+            .map_err(|_| "could not reserve server migration history".to_string())?;
+        sqlx::raw_sql(sqlx::AssertSqlSafe(migration.sql.clone()))
+            .execute(&mut *connection)
+            .await
+            .map_err(|_| {
+                if transactional { format!("migration `{}` failed; the PostgreSQL batch will be rolled back", migration.name) }
+                else { format!("migration `{}` failed and may have partially changed MySQL; inspect it before retrying", migration.name) }
+            })?;
+        sqlx::query(update_sql)
+            .bind(migration.version)
+            .bind(&migration.checksum)
+            .execute(&mut *connection)
+            .await
+            .map_err(|_| "could not finalize server migration history".to_string())?;
+        completed.push(migration.name.clone());
+    }
+    Ok(completed)
+}
+
+async fn server_history_for_executor(
+    connection: &mut sqlx::AnyConnection,
+) -> Result<BTreeMap<i64, (String, String)>, String> {
+    let rows = sqlx::query(
+        "SELECT version, name, checksum, state FROM _tyrus_migrations ORDER BY version",
+    )
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(|_| "could not read server migration history".to_string())?;
+    let mut applied = BTreeMap::new();
+    for row in rows {
+        let version: i64 = row
+            .try_get("version")
+            .map_err(|_| "invalid server migration history".to_string())?;
+        let name: String = row
+            .try_get("name")
+            .map_err(|_| "invalid server migration history".to_string())?;
+        let checksum: String = row
+            .try_get("checksum")
+            .map_err(|_| "invalid server migration history".to_string())?;
+        let state: String = row
+            .try_get("state")
+            .map_err(|_| "invalid server migration history".to_string())?;
+        if state != "applied" {
+            return Err(format!(
+                "migration `{name}` is in an incomplete state; inspect the database and migration file before retrying"
+            ));
+        }
+        if applied.insert(version, (name, checksum)).is_some() {
+            return Err("server migration history contains duplicate versions".to_string());
+        }
+    }
+    Ok(applied)
 }
 
 fn connect_options(path: &Path, create: bool) -> SqliteConnectOptions {

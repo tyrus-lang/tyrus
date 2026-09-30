@@ -1,6 +1,6 @@
 ---
 title: Migraciones
-description: Generar y revisar migraciones de bases de datos y aplicar migraciones SQLite y seeds con nombre.
+description: Generar y revisar migraciones y aplicar migraciones de los backends SQL y seeds con nombre.
 ---
 
 # Migraciones de bases de datos
@@ -25,11 +25,11 @@ Inspecciona y edita el SQL generado antes de aplicarlo. Se rechazan los mapeos d
 
 ## Aplicar y seguir las migraciones
 
-`tyrus db migrate status` lista los archivos aplicados y pendientes sin modificar la base. `tyrus db migrate apply` aplica las migraciones pendientes en una sola transacción SQLite y registra el checksum de cada archivo en `_tyrus_migrations`. La aplicación concurrente se serializa mediante un bloqueo de escritura de la base. Si una migración falla, se revierte el lote pendiente. Los archivos aplicados no se pueden editar ni eliminar, y no existe un comando de downgrade automático.
+`tyrus db migrate status` enumera los archivos aplicados y pendientes sin modificar SQLite, PostgreSQL o MySQL. `tyrus db migrate apply` aplica las migraciones PostgreSQL en una sola transacción y registra el checksum de cada archivo en `_tyrus_migrations`; en MySQL, guarda el estado de recuperación `started` antes de cada migración, porque el DDL puede confirmar implícitamente. Las aplicaciones concurrentes en PostgreSQL usan un bloqueo advisory ligado a la transacción y en MySQL usan un bloqueo con nombre. PostgreSQL revierte un lote fallido. Si falla una migración MySQL, inspecciona la base y el archivo antes de reintentar; la entrada incompleta del historial impide la reaplicación automática. Los archivos aplicados no se pueden editar ni eliminar, y no existe un comando de downgrade automático.
 
 ## Migraciones iniciales de PostgreSQL y MySQL
 
-Para PostgreSQL y MySQL, `tyrus db migrate generate <name>` crea una migración inicial a partir de los Models del proyecto sin conectarse a la base de datos. El generador admite campos de enteros con signo, punto flotante, texto y arrays de bytes, campos obligatorios y opcionales, valores predeterminados literales admitidos por el backend, claves primarias, constraints únicas y relaciones `@foreignKey` validadas. Las claves primarias enteras de PostgreSQL reciben generación de identidad; las de MySQL reciben `AUTO_INCREMENT`, y las tablas MySQL generadas usan InnoDB. El generador rechaza tipos sin soporte, claves o valores predeterminados de texto/binarios en MySQL, Models con `@timestamps` y nuevas generaciones de Model cuando ya existe un archivo de migración. Usa `tyrus db migrate create <name>` para crear un archivo SQL identificado por backend y escribir manualmente las migraciones posteriores. `status`, `apply`, la introspección y la comprobación de diferencias siguen disponibles solo para SQLite; revisa y aplica las migraciones de servidor con las herramientas correspondientes a esa base de datos.
+Para PostgreSQL y MySQL, `tyrus db migrate generate <name>` crea una migración inicial a partir de los Models del proyecto sin conectarse a la base de datos. El generador admite campos de enteros con signo, punto flotante, texto y arrays de bytes, campos obligatorios y opcionales, valores predeterminados literales admitidos por el backend, claves primarias, constraints únicas y relaciones `@foreignKey` validadas. Las claves primarias enteras de PostgreSQL reciben generación de identidad; las de MySQL reciben `AUTO_INCREMENT`, y las tablas MySQL generadas usan InnoDB. El generador rechaza tipos sin soporte, claves o valores predeterminados de texto/binarios en MySQL, Models con `@timestamps` y nuevas generaciones de Model cuando ya existe un archivo de migración. Usa `tyrus db migrate create <name>` para crear un archivo SQL identificado por backend y escribir manualmente las migraciones posteriores. `status` y `apply` también admiten PostgreSQL y MySQL; la introspección y la comprobación de diferencias siguen siendo exclusivas de SQLite.
 
 ## Seeds
 

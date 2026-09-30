@@ -47,8 +47,8 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus db explain-sql [SQL]` | Valida uma instrução SQL com o snapshot local e exibe o SQL normalizado, os tipos de parâmetros inferidos e os campos de resultado com valores ocultos. Passe SQL entre aspas como argumento ou pelo stdin. |
 | `tyrus db migrate create <name>` | Cria o próximo arquivo SQL numerado com um comentário inicial específico para SQLite, PostgreSQL ou MySQL. |
 | `tyrus db migrate generate <name>` | Gera migrations SQLite a partir de declarações `@model` ou a migration inicial PostgreSQL/MySQL a partir de campos Model aceitos. Revise o SQL antes de aplicá-la. |
-| `tyrus db migrate status` | Lista migrations SQLite aplicadas e pendentes sem alterar o banco. |
-| `tyrus db migrate apply` | Aplica as migrations pendentes em uma transação SQLite e registra seus checksums. |
+| `tyrus db migrate status` | Lista migrations aplicadas e pendentes em SQLite, PostgreSQL ou MySQL sem alterar o banco. |
+| `tyrus db migrate apply` | Aplica migrations pendentes em transação SQLite/PostgreSQL ou com marcador de recuperação no MySQL, e registra checksums. |
 | `tyrus db seed create <name>` | Cria uma seed SQL nomeada em `db/seeds/`. |
 | `tyrus db seed status` | Lista seeds aplicadas e pendentes sem alterar o banco. |
 | `tyrus db seed apply` | Aplica seeds pendentes em uma transação SQLite e registra seus checksums. |
