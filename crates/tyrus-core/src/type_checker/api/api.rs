@@ -16,6 +16,7 @@ impl TypeChecker {
             source_text: None,
             db_schema: None,
             db_schema_error: None,
+            db_backend: None,
             validate_db_schema: true,
             db_models: HashMap::default(),
             expression_types_by_span: HashMap::default(),
@@ -82,6 +83,10 @@ impl TypeChecker {
 
     pub fn set_db_schema_validation(&mut self, enabled: bool) {
         self.validate_db_schema = enabled;
+    }
+
+    pub fn set_db_backend(&mut self, backend: Option<crate::db::DatabaseBackend>) {
+        self.db_backend = backend;
     }
 
     pub fn set_import_targets(&mut self, targets: HashMap<String, String>) {

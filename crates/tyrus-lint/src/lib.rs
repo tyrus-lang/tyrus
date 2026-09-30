@@ -152,6 +152,9 @@ fn analyze_file_source_inner(
     visiting: &mut HashSet<std::path::PathBuf>,
 ) -> DocumentAnalysis {
     let entry_point = tyrus_core::project::is_entry_module(file);
+    let db_backend = tyrus_core::project::find_project_root(file)
+        .and_then(|root| tyrus_core::project::load_project(&root).ok())
+        .and_then(|project| project.database.map(|database| database.backend));
     if !visiting.insert(file.to_path_buf()) {
         return analyze_with_context(
             source,
@@ -273,6 +276,7 @@ fn analyze_file_source_inner(
                 env_schema,
                 db_schema: None,
                 db_schema_error: None,
+                db_backend: db_backend.as_ref(),
             },
         );
     }

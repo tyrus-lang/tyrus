@@ -596,6 +596,21 @@ impl TypeChecker {
 
     fn check_db_query_call(&mut self, type_args: &[Type], args: &[Expr], span: Span) -> Type {
         let error = Box::new(Type::Named("DbError".to_string()));
+        if self.db_backend == Some(crate::db::DatabaseBackend::Mongodb) {
+            self.error_at_with_help(
+                "E3306",
+                "`db.query` SQL is not supported when `database.backend` is `mongodb`".to_string(),
+                args.first().map_or(span, |argument| argument.span),
+                vec![
+                    "use a relational backend such as `sqlite`, `postgresql`, or `mysql` for `db.query`".to_string(),
+                    "MongoDB document operations will be available through the Model API when its driver is implemented".to_string(),
+                ],
+            );
+            return db_promise(Type::Result {
+                success: Box::new(Type::Named("ExecResult".to_string())),
+                error,
+            });
+        }
         let Some(source) = self.source_text.as_deref() else {
             return db_promise(Type::Result {
                 success: Box::new(Type::Named("ExecResult".to_string())),

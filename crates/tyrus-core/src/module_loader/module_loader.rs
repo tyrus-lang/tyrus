@@ -508,13 +508,14 @@ fn load_program_with_db_model_validation(
     ensure_tyrus_source(&entry)?;
     let root = project_root(&entry);
     let imports = ImportMap::load(&root)?;
-    let (db_schema, db_schema_error) = if root.join("tyrus.json").is_file() {
+    let (db_schema, db_schema_error, db_backend) = if root.join("tyrus.json").is_file() {
         match crate::project::load_project(&root) {
             Ok(project) => match project.database {
                 Some(config) => {
+                    let backend = config.backend.clone();
                     match crate::db::DbSchemaCache::default().load_configured(&root, &config) {
-                        Ok(snapshot) => (Some(snapshot), None),
-                        Err(error) => (None, Some(error)),
+                        Ok(snapshot) => (Some(snapshot), None, Some(backend)),
+                        Err(error) => (None, Some(error), Some(backend)),
                     }
                 }
                 None => (
@@ -522,9 +523,10 @@ fn load_program_with_db_model_validation(
                     Some(
                         "configure `database` in tyrus.json before calling `db.query`".to_string(),
                     ),
+                    None,
                 ),
             },
-            Err(error) => (None, Some(error)),
+            Err(error) => (None, Some(error), None),
         }
     } else {
         (
@@ -533,12 +535,14 @@ fn load_program_with_db_model_validation(
                 "create tyrus.json with a `database` configuration before calling `db.query`"
                     .to_string(),
             ),
+            None,
         )
     };
     let mut loader = ModuleLoader {
         env_schema,
         db_schema,
         db_schema_error,
+        db_backend,
         validate_db_models,
         root,
         imports,
@@ -580,6 +584,7 @@ struct ModuleLoader<'a> {
     env_schema: Option<&'a EnvSchema>,
     db_schema: Option<std::sync::Arc<crate::db::DbSchemaSnapshot>>,
     db_schema_error: Option<String>,
+    db_backend: Option<crate::db::DatabaseBackend>,
     validate_db_models: bool,
     sandbox: ModuleRestriction,
 }
@@ -942,6 +947,7 @@ impl ModuleLoader<'_> {
                 env_schema: self.env_schema,
                 db_schema: self.db_schema.as_deref(),
                 db_schema_error: self.db_schema_error.as_deref(),
+                db_backend: self.db_backend.as_ref(),
             },
         );
         let errors = analysis

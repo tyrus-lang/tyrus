@@ -236,6 +236,7 @@ pub struct AnalyzeContext<'a> {
     pub env_schema: Option<&'a crate::env::EnvSchema>,
     pub db_schema: Option<&'a crate::db::DbSchemaSnapshot>,
     pub db_schema_error: Option<&'a str>,
+    pub db_backend: Option<&'a crate::db::DatabaseBackend>,
 }
 
 pub fn collect_reachable_interfaces(
@@ -323,6 +324,7 @@ pub fn analyze_with_imports(
             env_schema: None,
             db_schema: None,
             db_schema_error: None,
+            db_backend: None,
         },
     )
 }
@@ -616,6 +618,7 @@ fn analyze_parsed_program(
     let mut checker = TypeChecker::new();
     checker.set_source_text(source);
     checker.set_db_schema(context.db_schema.cloned(), context.db_schema_error);
+    checker.set_db_backend(context.db_backend.cloned());
     checker.set_db_schema_validation(validate_db_models);
     if let Some(schema) = context.env_schema {
         checker.set_env_schema(schema.object_type());

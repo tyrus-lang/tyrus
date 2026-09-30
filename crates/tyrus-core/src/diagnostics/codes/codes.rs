@@ -336,6 +336,11 @@ pub static CODES: &[DiagnosticCode] = &[
     diagnostic!("E3303", "Invalid database result type", Type),
     diagnostic!("E3304", "Invalid ORM model mapping", Validation),
     diagnostic!("E3305", "Database parameter limit exceeded", Validation),
+    diagnostic!(
+        "E3306",
+        "SQL query is not supported by the configured backend",
+        Module
+    ),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

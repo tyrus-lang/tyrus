@@ -101,8 +101,8 @@ impl ServerDatabase {
         use zeroize::Zeroize;
         connection_string.zeroize();
         let pool = opened
-            .map_err(|_| connection_error())?
-            .map_err(|_| connection_error())?;
+            .map_err(|_| connection_timeout_error())?
+            .map_err(|error| backend_operation_error(error, connection_error()))?;
         Ok(Self { pool, backend })
     }
 
@@ -115,7 +115,7 @@ impl ServerDatabase {
         let result = bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
             .execute(&self.pool)
             .await
-            .map_err(|_| execute_error())?;
+            .map_err(|error| backend_operation_error(error, execute_error()))?;
         Ok(DbExecResult {
             rows_affected: result.rows_affected(),
             last_insert_rowid: result.last_insert_id().unwrap_or(0),
@@ -131,7 +131,7 @@ impl ServerDatabase {
         let rows = bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
             .fetch_all(&self.pool)
             .await
-            .map_err(|_| query_error())?;
+            .map_err(|error| backend_operation_error(error, query_error()))?;
         rows.iter().map(decode_row).collect()
     }
 
@@ -144,7 +144,7 @@ impl ServerDatabase {
         let row = bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
             .fetch_optional(&self.pool)
             .await
-            .map_err(|_| query_error())?;
+            .map_err(|error| backend_operation_error(error, query_error()))?;
         row.as_ref().map(decode_row).transpose()
     }
 
@@ -157,32 +157,39 @@ impl ServerDatabase {
         let (count_sql, count_params) = count_statement.parts();
         let rows_sql = prepare_sql(rows_sql, self.backend)?;
         let count_sql = prepare_sql(count_sql, self.backend)?;
-        let mut connection = self.pool.acquire().await.map_err(|_| transaction_error())?;
+        let mut connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|error| backend_operation_error(error, transaction_error()))?;
         if self.backend == ServerBackend::Mysql {
             sqlx::query::<Any>("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 .execute(&mut *connection)
                 .await
-                .map_err(|_| transaction_error())?;
+                .map_err(|error| backend_operation_error(error, transaction_error()))?;
         }
-        let mut transaction = connection.begin().await.map_err(|_| transaction_error())?;
+        let mut transaction = connection
+            .begin()
+            .await
+            .map_err(|error| backend_operation_error(error, transaction_error()))?;
         let result = async {
             if self.backend == ServerBackend::Postgresql {
                 sqlx::query::<Any>("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                     .execute(&mut *transaction)
                     .await
-                    .map_err(|_| transaction_error())?;
+                    .map_err(|error| backend_operation_error(error, transaction_error()))?;
             }
             let count_row =
                 bind_params(sqlx::query::<Any>(AssertSqlSafe(count_sql)), count_params)?
                     .fetch_optional(&mut *transaction)
                     .await
-                    .map_err(|_| query_error())?
+                    .map_err(|error| backend_operation_error(error, query_error()))?
                     .ok_or_else(DbRuntimeError::decode)?;
             let total = decode_count(&count_row)?;
             let rows = bind_params(sqlx::query::<Any>(AssertSqlSafe(rows_sql)), rows_params)?
                 .fetch_all(&mut *transaction)
                 .await
-                .map_err(|_| query_error())?;
+                .map_err(|error| backend_operation_error(error, query_error()))?;
             let rows = rows.iter().map(decode_row).collect::<Result<Vec<_>, _>>()?;
             Ok((rows, total))
         }
@@ -192,7 +199,7 @@ impl ServerDatabase {
                 transaction
                     .commit()
                     .await
-                    .map_err(|_| transaction_error())?;
+                    .map_err(|error| backend_operation_error(error, transaction_error()))?;
                 Ok(value)
             }
             Err(error) => {
@@ -578,6 +585,27 @@ fn connection_error() -> DbRuntimeError {
     DbRuntimeError {
         code: "ERR_DB_CONNECTION_FAILED",
         message: "server database connection failed",
+    }
+}
+
+fn connection_timeout_error() -> DbRuntimeError {
+    DbRuntimeError {
+        code: "ERR_DB_CONNECTION_TIMEOUT",
+        message: "server database connection exceeded the configured timeout",
+    }
+}
+
+fn pool_timeout_error() -> DbRuntimeError {
+    DbRuntimeError {
+        code: "ERR_DB_POOL_TIMEOUT",
+        message: "server database pool could not provide a connection before the configured timeout",
+    }
+}
+
+fn backend_operation_error(error: sqlx::Error, fallback: DbRuntimeError) -> DbRuntimeError {
+    match error {
+        sqlx::Error::PoolTimedOut => pool_timeout_error(),
+        _ => fallback,
     }
 }
 

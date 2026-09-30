@@ -334,9 +334,25 @@ impl Backend {
         tyrus_core::db::DbSchemaCache::default().load_configured(&root, &config)
     }
 
+    pub(super) async fn db_backend_for_uri(
+        &self,
+        uri: &Url,
+    ) -> std::result::Result<tyrus_core::db::DatabaseBackend, String> {
+        let root = self
+            .project_root_for(uri)
+            .await
+            .ok_or_else(|| "project root is unavailable".to_string())?;
+        let project = tyrus_core::project::load_project(&root)?;
+        project
+            .database
+            .map(|config| config.backend)
+            .ok_or_else(|| "configure `database` in tyrus.json".to_string())
+    }
+
     pub(super) async fn analyze_document(&self, uri: &Url, source: &str) -> DocumentAnalysis {
         let env_schema = self.env_schema().await;
         let entry_point = is_entry_point_uri(uri);
+        let db_backend = self.db_backend_for_uri(uri).await.ok();
         let (db_schema, db_schema_error) = match self.db_schema_for_uri(uri).await {
             Ok(snapshot) => (Some(snapshot), None),
             Err(error) => (None, Some(error)),
@@ -396,6 +412,7 @@ impl Backend {
                     env_schema: env_schema.as_ref(),
                     db_schema: db_schema.as_deref(),
                     db_schema_error: db_schema_error.as_deref(),
+                    db_backend: db_backend.as_ref(),
                 },
             );
             analysis.diagnostics.extend(import_diagnostics);

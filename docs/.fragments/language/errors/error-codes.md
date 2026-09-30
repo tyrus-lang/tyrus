@@ -221,3 +221,4 @@
 | `E3303` | Invalid database result type | Type checking |
 | `E3304` | Invalid ORM model mapping | Validation |
 | `E3305` | Database parameter limit exceeded | Validation |
+| `E3306` | SQL query is not supported by the configured backend | Modules |
