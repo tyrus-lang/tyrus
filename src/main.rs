@@ -1261,17 +1261,15 @@ fn cmd_build(
     let ll_stem = artifact_dir.join(&artifact_stem);
     let ll_path = format!("{}.ll", ll_stem.display());
 
-    let database_path = config
+    let database_target = config
         .database
         .as_ref()
-        .map(|database| database.resolve_database_path(dir))
+        .map(|database| database.runtime_target(dir))
         .transpose()
         .unwrap_or_else(|error| {
             eprintln!("error: {error}");
             process::exit(1);
         });
-    let database_path_text = database_path.as_ref().map(|path| path.to_string_lossy());
-
     codegen::compile_with_runtime_options(
         &program,
         project_name,
@@ -1282,7 +1280,7 @@ fn cmd_build(
         compile_target,
         worker_threads,
         config.development.https,
-        database_path_text.as_deref(),
+        database_target.as_deref(),
     )
     .unwrap_or_else(|e| {
         eprintln!("error[codegen]: {e}");

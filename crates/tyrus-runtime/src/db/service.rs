@@ -19,7 +19,7 @@ pub(super) enum DbResponse {
 }
 
 struct Request {
-    path: String,
+    target: String,
     statement: DbStatement,
     operation: Operation,
     reply: mpsc::SyncSender<Result<DbResponse, SqliteDbError>>,
@@ -157,7 +157,7 @@ fn request(
     service
         .sender
         .send(Request {
-            path,
+            target: path,
             statement: DbStatement::new(sql.into_boxed_str(), parameters),
             operation,
             reply,
@@ -170,14 +170,21 @@ fn worker(receiver: mpsc::Receiver<Request>) {
     let runtime = Builder::new_current_thread().enable_all().build();
     let mut databases = HashMap::<String, SqliteDatabase>::new();
     for request in receiver {
+        let path = match sqlite_path(&request.target) {
+            Ok(path) => path,
+            Err(error) => {
+                let _ = request.reply.send(Err(error));
+                continue;
+            }
+        };
         let result = match &runtime {
             Ok(runtime) => runtime.block_on(async {
-                if !databases.contains_key(&request.path) {
-                    let database = SqliteDatabase::open(&request.path).await?;
-                    databases.insert(request.path.clone(), database);
+                if !databases.contains_key(&request.target) {
+                    let database = SqliteDatabase::open(&path).await?;
+                    databases.insert(request.target.clone(), database);
                 }
                 let database = databases
-                    .get(&request.path)
+                    .get(&request.target)
                     .expect("database was inserted before use");
                 match request.operation {
                     Operation::Exec => database
@@ -220,6 +227,40 @@ fn worker(receiver: mpsc::Receiver<Request>) {
             Err(_) => Err(unavailable()),
         };
         let _ = request.reply.send(result);
+    }
+}
+
+fn sqlite_path(target: &str) -> Result<String, SqliteDbError> {
+    if !target.starts_with('{') {
+        return Ok(target.to_string());
+    }
+    let value: serde_json::Value = serde_json::from_str(target).map_err(|_| invalid_target())?;
+    let backend = value
+        .get("backend")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(invalid_target)?;
+    match backend {
+        "sqlite" => value
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(invalid_target),
+        "postgresql" | "mysql" | "mongodb" => Err(backend_unavailable()),
+        _ => Err(invalid_target()),
+    }
+}
+
+fn invalid_target() -> SqliteDbError {
+    SqliteDbError {
+        code: "ERR_DB_INVALID_CONFIGURATION",
+        message: "database runtime target is invalid",
+    }
+}
+
+fn backend_unavailable() -> SqliteDbError {
+    SqliteDbError {
+        code: "ERR_DB_BACKEND_UNAVAILABLE",
+        message: "the configured database backend is not available in this Tyrus build",
     }
 }
 

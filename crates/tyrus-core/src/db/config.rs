@@ -6,36 +6,99 @@ use std::path::{Component, Path, PathBuf};
 #[serde(rename_all = "lowercase")]
 pub enum DatabaseBackend {
     Sqlite,
+    #[serde(alias = "postgres")]
+    Postgresql,
+    Mysql,
+    Mongodb,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DatabaseConfig {
     pub backend: DatabaseBackend,
+    #[serde(default)]
     pub path: String,
+    #[serde(default, rename = "connectionEnv", alias = "urlEnv")]
+    pub connection_env: Option<String>,
     #[serde(default = "default_schema_path")]
     pub schema: String,
 }
 
 impl DatabaseConfig {
     pub fn validate(&self) -> Result<(), String> {
-        validate_project_relative_path(&self.path, true, "database.path")?;
+        match self.backend {
+            DatabaseBackend::Sqlite => {
+                if self.connection_env.is_some() {
+                    return Err(
+                        "invalid tyrus.json: `database.connectionEnv` is only valid for server databases"
+                            .to_string(),
+                    );
+                }
+                validate_project_relative_path(&self.path, true, "database.path")?;
+            }
+            DatabaseBackend::Postgresql | DatabaseBackend::Mysql | DatabaseBackend::Mongodb => {
+                if !self.path.is_empty() {
+                    return Err(
+                        "invalid tyrus.json: `database.path` is only valid for SQLite".to_string(),
+                    );
+                }
+                let name = self.connection_env.as_deref().ok_or_else(|| {
+                    "invalid tyrus.json: server databases require `database.connectionEnv` to name a connection variable".to_string()
+                })?;
+                if !is_environment_variable_name(name) {
+                    return Err("invalid tyrus.json: `database.connectionEnv` must be a valid environment variable name".to_string());
+                }
+            }
+        }
         validate_project_relative_path(&self.schema, false, "database.schema")?;
         Ok(())
     }
 
     pub fn resolve_database_path(&self, project_root: &Path) -> Result<PathBuf, String> {
         self.validate()?;
+        if self.backend != DatabaseBackend::Sqlite {
+            return Err("`database.path` is only available for the SQLite backend".to_string());
+        }
         if self.path == ":memory:" {
             return Ok(PathBuf::from(":memory:"));
         }
         resolve_confined_path(project_root, Path::new(&self.path), "database.path")
     }
 
+    pub fn runtime_target(&self, project_root: &Path) -> Result<String, String> {
+        self.validate()?;
+        let target = match self.backend {
+            DatabaseBackend::Sqlite => serde_json::json!({
+                "backend": "sqlite",
+                "path": self.resolve_database_path(project_root)?.to_string_lossy(),
+            }),
+            DatabaseBackend::Postgresql => serde_json::json!({
+                "backend": "postgresql",
+                "connectionEnv": self.connection_env.as_deref(),
+            }),
+            DatabaseBackend::Mysql => serde_json::json!({
+                "backend": "mysql",
+                "connectionEnv": self.connection_env.as_deref(),
+            }),
+            DatabaseBackend::Mongodb => serde_json::json!({
+                "backend": "mongodb",
+                "connectionEnv": self.connection_env.as_deref(),
+            }),
+        };
+        serde_json::to_string(&target)
+            .map_err(|_| "could not encode the database runtime target".to_string())
+    }
+
     pub fn resolve_schema_path(&self, project_root: &Path) -> Result<PathBuf, String> {
         self.validate()?;
         resolve_confined_path(project_root, Path::new(&self.schema), "database.schema")
     }
+}
+
+fn is_environment_variable_name(value: &str) -> bool {
+    let mut chars = value.chars();
+    matches!(chars.next(), Some('_' | 'A'..='Z' | 'a'..='z'))
+        && chars.all(|character| matches!(character, '_' | 'A'..='Z' | 'a'..='z' | '0'..='9'))
 }
 
 pub fn validate_project_relative_path(
@@ -146,6 +209,7 @@ mod tests {
             let error = DatabaseConfig {
                 backend: DatabaseBackend::Sqlite,
                 path: path.to_string(),
+                connection_env: None,
                 schema: "tyrus-db-schema.json".to_string(),
             }
             .validate()
@@ -163,6 +227,7 @@ mod tests {
         let config = DatabaseConfig {
             backend: DatabaseBackend::Sqlite,
             path: "data/app.db".to_string(),
+            connection_env: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         assert_eq!(
@@ -191,6 +256,7 @@ mod tests {
         let config = DatabaseConfig {
             backend: DatabaseBackend::Sqlite,
             path: ":memory:".to_string(),
+            connection_env: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         assert_eq!(

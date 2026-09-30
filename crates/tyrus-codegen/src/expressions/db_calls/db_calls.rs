@@ -16,10 +16,10 @@ impl<'ctx> Codegen<'ctx> {
         after: Option<&Expr>,
         cursor_field: Option<&str>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let path = self
+        let target = self
             .database_path
             .as_ref()
-            .ok_or("database.path must be configured before calling `db.query` or a model method")?
+            .ok_or("database must be configured before calling `db.query` or a model method")?
             .clone();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let encoded_parameters = self.emit_db_encode_parameters(parameters, "db.async.params")?;
@@ -34,7 +34,7 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             self.emit_expr_as(sql, &Type::Str)?.into_struct_value()
         };
-        let path = self.const_string_abi(&path, "db.async.path");
+        let path = self.const_string_abi(&target, "db.async.target");
         let count_sql = self.const_string_abi(count_sql.unwrap_or(""), "db.async.count.sql");
         let after = if let Some(value) = after {
             self.emit_expr_as(value, &Type::Str)?.into_struct_value()
@@ -62,7 +62,7 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
             Ok(slot)
         };
-        let path_ptr = spill_string(self, path, "db.async.path.slot")?;
+        let path_ptr = spill_string(self, path, "db.async.target.slot")?;
         let sql_ptr = spill_string(self, sql.into(), "db.async.sql.slot")?;
         let parameters_ptr = spill_string(self, encoded_parameters.into(), "db.async.params.slot")?;
         let count_sql_ptr = spill_string(self, count_sql.into(), "db.async.count.sql.slot")?;

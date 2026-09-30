@@ -542,6 +542,7 @@ mod tests {
         let config = DatabaseConfig {
             backend: DatabaseBackend::Sqlite,
             path: "app.db".to_string(),
+            connection_env: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         let mut cache = DbSchemaCache::default();
