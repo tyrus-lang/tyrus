@@ -137,20 +137,26 @@ fn validate_connection_string(
     backend: ServerBackend,
     connection_string: &str,
 ) -> Result<(), DbRuntimeError> {
-    let valid = match backend {
-        ServerBackend::Postgresql => {
-            connection_string.starts_with("postgres://")
-                || connection_string.starts_with("postgresql://")
-        }
-        ServerBackend::Mysql => connection_string.starts_with("mysql://"),
+    let Ok(options) = connection_string.parse::<sqlx::any::AnyConnectOptions>() else {
+        return Err(invalid_connection_error());
     };
+    let url = options.database_url;
+    let valid_scheme = match backend {
+        ServerBackend::Postgresql => matches!(url.scheme(), "postgres" | "postgresql"),
+        ServerBackend::Mysql => url.scheme() == "mysql",
+    };
+    let valid = valid_scheme && url.host_str().is_some_and(|host| !host.is_empty());
     if valid {
         Ok(())
     } else {
-        Err(DbRuntimeError {
-            code: "ERR_DB_INVALID_CONNECTION",
-            message: "connection variable does not contain a URL for the configured backend",
-        })
+        Err(invalid_connection_error())
+    }
+}
+
+fn invalid_connection_error() -> DbRuntimeError {
+    DbRuntimeError {
+        code: "ERR_DB_INVALID_CONNECTION",
+        message: "connection variable does not contain a valid URL for the configured backend",
     }
 }
 

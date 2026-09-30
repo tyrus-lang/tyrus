@@ -25,7 +25,7 @@ Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada lla
 | `ERR_DB_CONNECTION_FAILED` | No se pudo conectar al backend de base de datos configurado. |
 | `ERR_DB_CONNECTION_CONFIGURATION` | Falta la variable de entorno indicada por `database.connectionEnv`. |
 | `ERR_DB_INVALID_CONFIGURATION` | El destino de base de datos en runtime está mal formado o no coincide con una configuración compatible. |
-| `ERR_DB_INVALID_CONNECTION` | La URL de conexión no coincide con el backend configurado. |
+| `ERR_DB_INVALID_CONNECTION` | La variable de conexión no contiene una URL válida para el backend configurado. La URL nunca se incluye en el mensaje de error. |
 | `ERR_DB_BACKEND_UNAVAILABLE` | El backend configurado todavía no tiene un controlador de runtime en esta compilación. |
 | `ERR_DB_INVALID_SQL` | No se pudo preparar el SQL para el backend configurado. |
 | `ERR_DB_FEATURE_UNSUPPORTED` | El backend configurado no admite la funcionalidad de base de datos solicitada. |
