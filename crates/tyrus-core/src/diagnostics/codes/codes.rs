@@ -341,6 +341,11 @@ pub static CODES: &[DiagnosticCode] = &[
         "SQL query is not supported by the configured backend",
         Module
     ),
+    diagnostic!(
+        "E3307",
+        "Relation include is not supported by the configured backend",
+        Module
+    ),
 ];
 
 pub fn codes() -> &'static [DiagnosticCode] {

@@ -5,6 +5,9 @@ use std::collections::HashMap;
 use std::sync::{OnceLock, mpsc};
 use tokio::runtime::Builder;
 
+const DB_REQUEST_QUEUE_CAPACITY: usize = 128;
+const DB_CONCURRENT_REQUEST_LIMIT: usize = 32;
+
 enum Operation {
     Exec,
     One,
@@ -27,7 +30,7 @@ struct Request {
 }
 
 struct Service {
-    sender: mpsc::Sender<Request>,
+    sender: mpsc::SyncSender<Request>,
 }
 
 static SERVICE: OnceLock<Result<Service, DbRuntimeError>> = OnceLock::new();
@@ -145,7 +148,7 @@ fn request(
 ) -> Result<DbResponse, DbRuntimeError> {
     let service = SERVICE
         .get_or_init(|| {
-            let (sender, receiver) = mpsc::channel();
+            let (sender, receiver) = mpsc::sync_channel(DB_REQUEST_QUEUE_CAPACITY);
             std::thread::Builder::new()
                 .name("tyrus-db".to_string())
                 .spawn(move || worker(receiver))
@@ -155,22 +158,35 @@ fn request(
         .as_ref()
         .map_err(|error| *error)?;
     let (reply, answer) = mpsc::sync_channel(1);
-    service
-        .sender
-        .send(Request {
-            target: path,
-            statement: DbStatement::new(sql.into_boxed_str(), parameters),
-            operation,
-            reply,
-        })
-        .map_err(|_| unavailable())?;
+    let request = Request {
+        target: path,
+        statement: DbStatement::new(sql.into_boxed_str(), parameters),
+        operation,
+        reply,
+    };
+    match service.sender.try_send(request) {
+        Ok(()) => {}
+        Err(mpsc::TrySendError::Full(_)) => return Err(database_busy()),
+        Err(mpsc::TrySendError::Disconnected(_)) => return Err(unavailable()),
+    }
     answer.recv().map_err(|_| unavailable())?
 }
 
+fn database_busy() -> DbRuntimeError {
+    DbRuntimeError {
+        code: "ERR_DB_BUSY",
+        message: "database request queue is full; retry the operation later",
+    }
+}
+
 fn worker(receiver: mpsc::Receiver<Request>) {
-    let runtime = Builder::new_current_thread().enable_all().build();
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build();
     let mut databases = HashMap::<String, SqliteDatabase>::new();
     let mut server_databases = HashMap::<String, ServerDatabase>::new();
+    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(DB_CONCURRENT_REQUEST_LIMIT));
     for request in receiver {
         let target = match parse_target(&request.target) {
             Ok(target) => target,
@@ -179,49 +195,91 @@ fn worker(receiver: mpsc::Receiver<Request>) {
                 continue;
             }
         };
-        let result = match &runtime {
-            Ok(runtime) => runtime.block_on(async {
-                match target {
-                    RuntimeTarget::Sqlite(path) => {
-                        if !databases.contains_key(&request.target) {
-                            let database = SqliteDatabase::open(&path).await?;
+        let Ok(runtime) = &runtime else {
+            let _ = request.reply.send(Err(unavailable()));
+            continue;
+        };
+        let permit = match runtime.block_on(permits.clone().acquire_owned()) {
+            Ok(permit) => permit,
+            Err(_) => {
+                let _ = request.reply.send(Err(unavailable()));
+                continue;
+            }
+        };
+        match target {
+            RuntimeTarget::Sqlite(path) => {
+                if !databases.contains_key(&request.target) {
+                    match runtime.block_on(SqliteDatabase::open(&path)) {
+                        Ok(database) => {
                             databases.insert(request.target.clone(), database);
                         }
-                        let database = databases
-                            .get(&request.target)
-                            .expect("database was inserted before use");
-                        run_sqlite_request(database, &request).await
-                    }
-                    RuntimeTarget::Server(backend, env_name, pool) => {
-                        if !server_databases.contains_key(&request.target) {
-                            let mut connection_string = crate::env::lookup(&env_name)
-                                .ok_or_else(missing_connection_variable)?;
-                            let opened =
-                                ServerDatabase::open(backend, &connection_string, pool).await;
-                            use zeroize::Zeroize;
-                            connection_string.zeroize();
-                            let database = opened?;
-                            server_databases.insert(request.target.clone(), database);
+                        Err(error) => {
+                            let _ = request.reply.send(Err(error));
+                            drop(permit);
+                            continue;
                         }
-                        let database = server_databases
-                            .get(&request.target)
-                            .expect("server database was inserted before use");
-                        run_server_request(database, &request).await
-                    }
-                    RuntimeTarget::Mongodb(connection_env) => {
-                        let mut connection = crate::env::lookup(&connection_env)
-                            .ok_or_else(missing_connection_variable)?;
-                        let validation = validate_mongodb_connection(&connection);
-                        use zeroize::Zeroize;
-                        connection.zeroize();
-                        validation?;
-                        Err(backend_unavailable())
                     }
                 }
-            }),
-            Err(_) => Err(unavailable()),
-        };
-        let _ = request.reply.send(result);
+                let database = databases
+                    .get(&request.target)
+                    .expect("database was inserted before use")
+                    .clone();
+                runtime.spawn(async move {
+                    let result = run_sqlite_request(&database, &request).await;
+                    let _ = request.reply.send(result);
+                    drop(permit);
+                });
+            }
+            RuntimeTarget::Server(backend, env_name, pool) => {
+                if !server_databases.contains_key(&request.target) {
+                    let Some(mut connection_string) = crate::env::lookup(&env_name) else {
+                        let _ = request.reply.send(Err(missing_connection_variable()));
+                        drop(permit);
+                        continue;
+                    };
+                    let opened =
+                        runtime.block_on(ServerDatabase::open(backend, &connection_string, pool));
+                    use zeroize::Zeroize;
+                    connection_string.zeroize();
+                    match opened {
+                        Ok(database) => {
+                            server_databases.insert(request.target.clone(), database);
+                        }
+                        Err(error) => {
+                            let _ = request.reply.send(Err(error));
+                            drop(permit);
+                            continue;
+                        }
+                    }
+                }
+                let database = server_databases
+                    .get(&request.target)
+                    .expect("server database was inserted before use")
+                    .clone();
+                runtime.spawn(async move {
+                    let result = run_server_request(&database, &request).await;
+                    let _ = request.reply.send(result);
+                    drop(permit);
+                });
+            }
+            RuntimeTarget::Mongodb(connection_env) => {
+                let result: Result<DbResponse, DbRuntimeError> =
+                    match crate::env::lookup(&connection_env) {
+                        Some(mut connection) => {
+                            let validation = validate_mongodb_connection(&connection);
+                            use zeroize::Zeroize;
+                            connection.zeroize();
+                            match validation {
+                                Ok(()) => Err(backend_unavailable()),
+                                Err(error) => Err(error),
+                            }
+                        }
+                        None => Err(missing_connection_variable()),
+                    };
+                let _ = request.reply.send(result);
+                drop(permit);
+            }
+        }
     }
 }
 

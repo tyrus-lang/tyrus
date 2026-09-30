@@ -25,6 +25,8 @@ Database operations return `Promise<Result<T, DbError>>`. Await each call to rec
 | `ERR_DB_CONNECTION_FAILED` | The configured database backend could not be connected. |
 | `ERR_DB_CONNECTION_TIMEOUT` | The PostgreSQL or MySQL connection attempt exceeded `connectTimeoutMs`. |
 | `ERR_DB_POOL_TIMEOUT` | The PostgreSQL or MySQL pool could not provide a connection before `acquireTimeoutMs`. |
+| `ERR_DB_QUERY_TIMEOUT` | A PostgreSQL or MySQL database operation exceeded `queryTimeoutMs`. |
+| `ERR_DB_BUSY` | The bounded database worker queue already contains 128 pending requests. |
 | `ERR_DB_CONNECTION_CONFIGURATION` | The environment variable named by `database.connectionEnv` is missing. |
 | `ERR_DB_INVALID_CONFIGURATION` | The runtime database target is malformed or does not match a supported configuration. |
 | `ERR_DB_INVALID_CONNECTION` | The connection variable does not contain a valid backend URL or URI. The connection value is never included in the error message. |

@@ -17,6 +17,7 @@ pub struct DatabasePoolConfig {
     pub max_connections: Option<u32>,
     pub connect_timeout_ms: Option<u64>,
     pub acquire_timeout_ms: Option<u64>,
+    pub query_timeout_ms: Option<u64>,
     pub idle_timeout_ms: Option<u64>,
     pub max_lifetime_ms: Option<u64>,
 }
@@ -27,6 +28,7 @@ struct ResolvedDatabasePoolConfig {
     max_connections: u32,
     connect_timeout_ms: u64,
     acquire_timeout_ms: u64,
+    query_timeout_ms: u64,
     idle_timeout_ms: u64,
     max_lifetime_ms: u64,
 }
@@ -42,6 +44,7 @@ impl DatabasePoolConfig {
         validate_pool_value("maxConnections", self.max_connections, 1, 100)?;
         validate_pool_value("connectTimeoutMs", self.connect_timeout_ms, 1, 120_000)?;
         validate_pool_value("acquireTimeoutMs", self.acquire_timeout_ms, 1, 120_000)?;
+        validate_pool_value("queryTimeoutMs", self.query_timeout_ms, 1, 120_000)?;
         validate_pool_value("idleTimeoutMs", self.idle_timeout_ms, 1, 86_400_000)?;
         validate_pool_value("maxLifetimeMs", self.max_lifetime_ms, 1, 86_400_000)?;
         Ok(())
@@ -52,6 +55,7 @@ impl DatabasePoolConfig {
             max_connections: self.max_connections.unwrap_or(10),
             connect_timeout_ms: self.connect_timeout_ms.unwrap_or(10_000),
             acquire_timeout_ms: self.acquire_timeout_ms.unwrap_or(5_000),
+            query_timeout_ms: self.query_timeout_ms.unwrap_or(30_000),
             idle_timeout_ms: self.idle_timeout_ms.unwrap_or(30_000),
             max_lifetime_ms: self.max_lifetime_ms.unwrap_or(1_800_000),
         }

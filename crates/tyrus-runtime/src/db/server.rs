@@ -15,6 +15,7 @@ pub(crate) struct ServerPoolOptions {
     max_connections: u32,
     connect_timeout_ms: u64,
     acquire_timeout_ms: u64,
+    query_timeout_ms: u64,
     idle_timeout_ms: u64,
     max_lifetime_ms: u64,
 }
@@ -25,6 +26,7 @@ impl Default for ServerPoolOptions {
             max_connections: 10,
             connect_timeout_ms: 10_000,
             acquire_timeout_ms: 5_000,
+            query_timeout_ms: 30_000,
             idle_timeout_ms: 30_000,
             max_lifetime_ms: 1_800_000,
         }
@@ -40,6 +42,7 @@ impl ServerPoolOptions {
                 "maxConnections"
                     | "connectTimeoutMs"
                     | "acquireTimeoutMs"
+                    | "queryTimeoutMs"
                     | "idleTimeoutMs"
                     | "maxLifetimeMs"
             )
@@ -54,6 +57,8 @@ impl ServerPoolOptions {
             json_u64(object.get("connectTimeoutMs"))?.unwrap_or(options.connect_timeout_ms);
         options.acquire_timeout_ms =
             json_u64(object.get("acquireTimeoutMs"))?.unwrap_or(options.acquire_timeout_ms);
+        options.query_timeout_ms =
+            json_u64(object.get("queryTimeoutMs"))?.unwrap_or(options.query_timeout_ms);
         options.idle_timeout_ms =
             json_u64(object.get("idleTimeoutMs"))?.unwrap_or(options.idle_timeout_ms);
         options.max_lifetime_ms =
@@ -65,6 +70,7 @@ impl ServerPoolOptions {
         (1..=100).contains(&self.max_connections)
             && (1..=120_000).contains(&self.connect_timeout_ms)
             && (1..=120_000).contains(&self.acquire_timeout_ms)
+            && (1..=120_000).contains(&self.query_timeout_ms)
             && (1..=86_400_000).contains(&self.idle_timeout_ms)
             && (1..=86_400_000).contains(&self.max_lifetime_ms)
     }
@@ -74,9 +80,11 @@ fn json_u64(value: Option<&serde_json::Value>) -> Option<Option<u64>> {
     value.map_or(Some(None), |value| value.as_u64().map(Some))
 }
 
+#[derive(Clone)]
 pub(crate) struct ServerDatabase {
     pool: sqlx::Pool<Any>,
     backend: ServerBackend,
+    query_timeout_ms: u64,
 }
 
 impl ServerDatabase {
@@ -103,7 +111,11 @@ impl ServerDatabase {
         let pool = opened
             .map_err(|_| connection_timeout_error())?
             .map_err(|error| backend_operation_error(error, connection_error()))?;
-        Ok(Self { pool, backend })
+        Ok(Self {
+            pool,
+            backend,
+            query_timeout_ms: options.query_timeout_ms,
+        })
     }
 
     pub(crate) async fn execute(
@@ -112,10 +124,14 @@ impl ServerDatabase {
     ) -> Result<DbExecResult, DbRuntimeError> {
         let (sql, params) = statement.parts();
         let sql = prepare_sql(sql, self.backend)?;
-        let result = bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
-            .execute(&self.pool)
-            .await
-            .map_err(|error| backend_operation_error(error, execute_error()))?;
+        let result = tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
+            bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
+                .execute(&self.pool)
+                .await
+                .map_err(|error| backend_operation_error(error, execute_error()))
+        })
+        .await
+        .map_err(|_| query_timeout_error())??;
         Ok(DbExecResult {
             rows_affected: result.rows_affected(),
             last_insert_rowid: result.last_insert_id().unwrap_or(0),
@@ -128,10 +144,14 @@ impl ServerDatabase {
     ) -> Result<Vec<DbRow>, DbRuntimeError> {
         let (sql, params) = statement.parts();
         let sql = prepare_sql(sql, self.backend)?;
-        let rows = bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|error| backend_operation_error(error, query_error()))?;
+        let rows = tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
+            bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|error| backend_operation_error(error, query_error()))
+        })
+        .await
+        .map_err(|_| query_timeout_error())??;
         rows.iter().map(decode_row).collect()
     }
 
@@ -141,14 +161,31 @@ impl ServerDatabase {
     ) -> Result<Option<DbRow>, DbRuntimeError> {
         let (sql, params) = statement.parts();
         let sql = prepare_sql(sql, self.backend)?;
-        let row = bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|error| backend_operation_error(error, query_error()))?;
+        let row = tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
+            bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|error| backend_operation_error(error, query_error()))
+        })
+        .await
+        .map_err(|_| query_timeout_error())??;
         row.as_ref().map(decode_row).transpose()
     }
 
     pub(crate) async fn query_page(
+        &self,
+        rows_statement: &DbStatement,
+        count_statement: &DbStatement,
+    ) -> Result<(Vec<DbRow>, u64), DbRuntimeError> {
+        tokio::time::timeout(
+            Duration::from_millis(self.query_timeout_ms),
+            self.query_page_inner(rows_statement, count_statement),
+        )
+        .await
+        .map_err(|_| query_timeout_error())?
+    }
+
+    async fn query_page_inner(
         &self,
         rows_statement: &DbStatement,
         count_statement: &DbStatement,
@@ -599,6 +636,13 @@ fn pool_timeout_error() -> DbRuntimeError {
     DbRuntimeError {
         code: "ERR_DB_POOL_TIMEOUT",
         message: "server database pool could not provide a connection before the configured timeout",
+    }
+}
+
+fn query_timeout_error() -> DbRuntimeError {
+    DbRuntimeError {
+        code: "ERR_DB_QUERY_TIMEOUT",
+        message: "server database operation exceeded the configured query timeout",
     }
 }
 

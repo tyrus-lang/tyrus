@@ -25,6 +25,8 @@ Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada lla
 | `ERR_DB_CONNECTION_FAILED` | No se pudo conectar al backend de base de datos configurado. |
 | `ERR_DB_CONNECTION_TIMEOUT` | El intento de conexión a PostgreSQL o MySQL superó `connectTimeoutMs`. |
 | `ERR_DB_POOL_TIMEOUT` | El pool de PostgreSQL o MySQL no pudo proporcionar una conexión antes de `acquireTimeoutMs`. |
+| `ERR_DB_QUERY_TIMEOUT` | Una operación de PostgreSQL o MySQL superó `queryTimeoutMs`. |
+| `ERR_DB_BUSY` | La cola limitada del worker de base de datos ya contiene 128 solicitudes pendientes. |
 | `ERR_DB_CONNECTION_CONFIGURATION` | Falta la variable de entorno indicada por `database.connectionEnv`. |
 | `ERR_DB_INVALID_CONFIGURATION` | El destino de base de datos en runtime está mal formado o no coincide con una configuración compatible. |
 | `ERR_DB_INVALID_CONNECTION` | La variable de conexión no contiene una URL o URI válida para el backend configurado. El valor de conexión nunca se incluye en el mensaje de error. |

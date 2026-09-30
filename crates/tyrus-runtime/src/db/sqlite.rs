@@ -25,6 +25,7 @@ pub(crate) struct DbExecResult {
     pub(crate) last_insert_rowid: i64,
 }
 
+#[derive(Clone)]
 pub(crate) struct SqliteDatabase {
     pool: SqlitePool,
 }

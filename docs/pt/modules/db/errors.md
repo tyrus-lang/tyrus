@@ -25,6 +25,8 @@ Operações de banco retornam `Promise<Result<T, DbError>>`. Aguarde cada chamad
 | `ERR_DB_CONNECTION_FAILED` | Não foi possível conectar ao backend de banco configurado. |
 | `ERR_DB_CONNECTION_TIMEOUT` | A tentativa de conexão PostgreSQL ou MySQL excedeu `connectTimeoutMs`. |
 | `ERR_DB_POOL_TIMEOUT` | O pool PostgreSQL ou MySQL não forneceu uma conexão antes de `acquireTimeoutMs`. |
+| `ERR_DB_QUERY_TIMEOUT` | Uma operação PostgreSQL ou MySQL excedeu `queryTimeoutMs`. |
+| `ERR_DB_BUSY` | A fila limitada do worker de banco já contém 128 solicitações pendentes. |
 | `ERR_DB_CONNECTION_CONFIGURATION` | A variável de ambiente indicada por `database.connectionEnv` está ausente. |
 | `ERR_DB_INVALID_CONFIGURATION` | O destino de banco em runtime está malformado ou não corresponde a uma configuração suportada. |
 | `ERR_DB_INVALID_CONNECTION` | A variável de conexão não contém uma URL ou URI válida para o backend configurado. O valor da conexão nunca é incluído na mensagem de erro. |

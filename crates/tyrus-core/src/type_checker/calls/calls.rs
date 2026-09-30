@@ -892,6 +892,19 @@ impl TypeChecker {
                                 .iter()
                                 .find(|relation| relation.field == name)
                             {
+                                if self.db_backend.as_ref().is_some_and(|backend| {
+                                    *backend != crate::db::DatabaseBackend::Sqlite
+                                }) {
+                                    self.error_at_with_help(
+                                        "E3307",
+                                        format!("relation include `{name}` is not supported by the configured database backend"),
+                                        item.span,
+                                        vec![
+                                            "remove this relation from `include` or configure SQLite, which supports relation includes".to_string(),
+                                            "use explicitly supported scalar Model queries until this backend gains relation include support".to_string(),
+                                        ],
+                                    );
+                                }
                                 includes_collection_relation |= matches!(
                                     relation.kind,
                                     crate::ast::DbModelRelationKind::HasMany
