@@ -22,6 +22,12 @@ pub struct DatabasePoolConfig {
     pub max_lifetime_ms: Option<u64>,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct DatabaseTlsConfig {
+    pub ca_file: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ResolvedDatabasePoolConfig {
@@ -86,6 +92,8 @@ pub struct DatabaseConfig {
     pub connection_env: Option<String>,
     #[serde(default)]
     pub pool: Option<DatabasePoolConfig>,
+    #[serde(default)]
+    pub tls: Option<DatabaseTlsConfig>,
     #[serde(default = "default_schema_path")]
     pub schema: String,
 }
@@ -103,6 +111,12 @@ impl DatabaseConfig {
                 if self.connection_env.is_some() {
                     return Err(
                         "invalid tyrus.json: `database.connectionEnv` is only valid for server databases"
+                            .to_string(),
+                    );
+                }
+                if self.tls.is_some() {
+                    return Err(
+                        "invalid tyrus.json: `database.tls` is only valid for PostgreSQL and MySQL"
                             .to_string(),
                     );
                 }
@@ -128,6 +142,18 @@ impl DatabaseConfig {
                         );
                     }
                     pool.validate()?;
+                }
+                if self.backend == DatabaseBackend::Mongodb && self.tls.is_some() {
+                    return Err(
+                        "invalid tyrus.json: `database.tls` is not supported for MongoDB yet"
+                            .to_string(),
+                    );
+                }
+                if let Some(tls) = &self.tls {
+                    let ca_file = tls.ca_file.as_deref().ok_or_else(|| {
+                        "invalid tyrus.json: `database.tls.caFile` is required when `database.tls` is set".to_string()
+                    })?;
+                    validate_project_relative_path(ca_file, false, "database.tls.caFile")?;
                 }
             }
         }
@@ -162,11 +188,13 @@ impl DatabaseConfig {
                 "backend": "postgresql",
                 "connectionEnv": self.connection_env.as_deref(),
                 "pool": pool,
+                "tls": self.resolve_tls_target(project_root)?,
             }),
             DatabaseBackend::Mysql => serde_json::json!({
                 "backend": "mysql",
                 "connectionEnv": self.connection_env.as_deref(),
                 "pool": pool,
+                "tls": self.resolve_tls_target(project_root)?,
             }),
             DatabaseBackend::Mongodb => serde_json::json!({
                 "backend": "mongodb",
@@ -175,6 +203,19 @@ impl DatabaseConfig {
         };
         serde_json::to_string(&target)
             .map_err(|_| "could not encode the database runtime target".to_string())
+    }
+
+    fn resolve_tls_target(&self, project_root: &Path) -> Result<serde_json::Value, String> {
+        let ca_file = self
+            .tls
+            .as_ref()
+            .and_then(|tls| tls.ca_file.as_deref())
+            .map(|path| {
+                resolve_confined_path(project_root, Path::new(path), "database.tls.caFile")
+                    .map(|resolved| resolved.to_string_lossy().into_owned())
+            })
+            .transpose()?;
+        Ok(serde_json::json!({ "caFile": ca_file }))
     }
 
     pub fn resolve_schema_path(&self, project_root: &Path) -> Result<PathBuf, String> {
@@ -299,6 +340,7 @@ mod tests {
                 path: path.to_string(),
                 connection_env: None,
                 pool: None,
+                tls: None,
                 schema: "tyrus-db-schema.json".to_string(),
             }
             .validate()
@@ -318,6 +360,7 @@ mod tests {
             path: "data/app.db".to_string(),
             connection_env: None,
             pool: None,
+            tls: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         assert_eq!(
@@ -348,6 +391,7 @@ mod tests {
             path: ":memory:".to_string(),
             connection_env: None,
             pool: None,
+            tls: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         assert_eq!(

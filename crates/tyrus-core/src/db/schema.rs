@@ -552,6 +552,7 @@ mod tests {
             path: "app.db".to_string(),
             connection_env: None,
             pool: None,
+            tls: None,
             schema: "tyrus-db-schema.json".to_string(),
         };
         let mut cache = DbSchemaCache::default();

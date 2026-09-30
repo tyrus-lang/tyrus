@@ -92,8 +92,19 @@ impl ServerDatabase {
         backend: ServerBackend,
         connection_string: &str,
         options: ServerPoolOptions,
+        ca_file: Option<&str>,
     ) -> Result<Self, DbRuntimeError> {
-        let mut connection_string = secure_connection_string(backend, connection_string)?;
+        if let Some(path) = ca_file {
+            let file = std::fs::File::open(path).map_err(|_| invalid_tls_configuration())?;
+            if !file
+                .metadata()
+                .map_err(|_| invalid_tls_configuration())?
+                .is_file()
+            {
+                return Err(invalid_tls_configuration());
+            }
+        }
+        let mut connection_string = secure_connection_string(backend, connection_string, ca_file)?;
         sqlx::any::install_default_drivers();
         let opened = tokio::time::timeout(
             Duration::from_millis(options.connect_timeout_ms),
@@ -250,6 +261,7 @@ impl ServerDatabase {
 fn secure_connection_string(
     backend: ServerBackend,
     connection_string: &str,
+    ca_file: Option<&str>,
 ) -> Result<String, DbRuntimeError> {
     let Ok(options) = connection_string.parse::<sqlx::any::AnyConnectOptions>() else {
         return Err(invalid_connection_error());
@@ -278,6 +290,20 @@ fn secure_connection_string(
         }
         [mode] if mode.eq_ignore_ascii_case(required_mode) => {}
         _ => return Err(invalid_tls_configuration()),
+    }
+    if let Some(ca_file) = ca_file {
+        let ca_parameter = match backend {
+            ServerBackend::Postgresql => "sslrootcert",
+            ServerBackend::Mysql => "ssl-ca",
+        };
+        if url
+            .query_pairs()
+            .any(|(name, _)| name.eq_ignore_ascii_case(ca_parameter))
+            || ca_file.is_empty()
+        {
+            return Err(invalid_tls_configuration());
+        }
+        url.query_pairs_mut().append_pair(ca_parameter, ca_file);
     }
     Ok(url.into())
 }

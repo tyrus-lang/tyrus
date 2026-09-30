@@ -230,15 +230,19 @@ fn worker(receiver: mpsc::Receiver<Request>) {
                     drop(permit);
                 });
             }
-            RuntimeTarget::Server(backend, env_name, pool) => {
+            RuntimeTarget::Server(backend, env_name, pool, ca_file) => {
                 if !server_databases.contains_key(&request.target) {
                     let Some(mut connection_string) = crate::env::lookup(&env_name) else {
                         let _ = request.reply.send(Err(missing_connection_variable()));
                         drop(permit);
                         continue;
                     };
-                    let opened =
-                        runtime.block_on(ServerDatabase::open(backend, &connection_string, pool));
+                    let opened = runtime.block_on(ServerDatabase::open(
+                        backend,
+                        &connection_string,
+                        pool,
+                        ca_file.as_deref(),
+                    ));
                     use zeroize::Zeroize;
                     connection_string.zeroize();
                     match opened {
@@ -352,7 +356,7 @@ async fn run_server_request(
 
 enum RuntimeTarget {
     Sqlite(String),
-    Server(ServerBackend, String, ServerPoolOptions),
+    Server(ServerBackend, String, ServerPoolOptions, Option<String>),
     Mongodb(String),
 }
 
@@ -389,7 +393,25 @@ fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
             if !pool.validate() {
                 return Err(invalid_target());
             }
-            Ok(RuntimeTarget::Server(backend, connection_env, pool))
+            let ca_file = match value.get("tls") {
+                None => None,
+                Some(tls) => {
+                    let tls = tls.as_object().ok_or_else(invalid_target)?;
+                    if tls.keys().any(|key| key != "caFile") {
+                        return Err(invalid_target());
+                    }
+                    match tls.get("caFile") {
+                        None | Some(serde_json::Value::Null) => None,
+                        Some(value) => Some(value.as_str().ok_or_else(invalid_target)?.to_string()),
+                    }
+                }
+            };
+            Ok(RuntimeTarget::Server(
+                backend,
+                connection_env,
+                pool,
+                ca_file,
+            ))
         }
         "mongodb" => value
             .get("connectionEnv")

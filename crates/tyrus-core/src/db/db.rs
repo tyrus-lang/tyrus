@@ -15,7 +15,7 @@ mod schema;
 #[path = "sql.rs"]
 mod sql;
 pub use call::{CapturedSqlCall, SqlCallCaptureError};
-pub use config::{DatabaseBackend, DatabaseConfig, DatabasePoolConfig};
+pub use config::{DatabaseBackend, DatabaseConfig, DatabasePoolConfig, DatabaseTlsConfig};
 pub use exec_sql::{
     SqlExec, SqlExecBinding, SqlExecKind, parse_exec_sql, validate_exec_against_snapshot,
 };
