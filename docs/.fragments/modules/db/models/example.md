@@ -1,4 +1,6 @@
 ```tyrus
+import { Instant } from "tyrus:temporal";
+
 @model("users")
 export interface User {
     @id
@@ -15,6 +17,6 @@ export interface User {
     @foreignKey("teams", "id")
     teamId: i64?;
 
-    deletedAt: string?;
+    deletedAt: Instant?;
 }
 ```
