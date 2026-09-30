@@ -11,7 +11,7 @@ Aguarde o método antes de usar o `Result`. Os campos de um filtro plano são co
 
 Use `or` com um array não vazio de objetos de filtro para corresponder a qualquer alternativa. Os campos de cada objeto são combinados com `AND`, os objetos são combinados com `OR`, e os campos ao lado de `or` continuam combinados com o grupo inteiro por `AND`.
 
-Use `in` com um array não vazio para corresponder a qualquer valor listado e `like` com um padrão de string para usar a correspondência `LIKE` do SQLite. Todos os valores continuam sendo parâmetros e são verificados em relação à coluna do modelo selecionado.
+Use `in` com um array não vazio para corresponder a qualquer valor listado e `like` com um padrão de string para usar a correspondência `LIKE` do backend configurado. Todos os valores continuam sendo parâmetros e são verificados em relação à coluna do modelo selecionado.
 
 Este exemplo pressupõe que o modelo declare os campos `active`, `age` e `role`.
 
@@ -33,6 +33,6 @@ Passe `{ paginate: true, pageSize, page? }` como segundo argumento para retornar
 
 Defina `cursor: true` para usar paginação por cursor. Omita `after` na primeira chamada; na próxima, passe o `nextCursor` da página anterior sem alterações. O cursor é o valor serializado do `@id` da última linha retornada, não a quantidade de itens nem o número da página. Para um `@id` inteiro, `after: "10"` continua após o id 10, não no décimo resultado. Os resultados são ordenados pelo `@id` do modelo, e `hasMore` indica se existe outra página. `total` continua contando todos os registros correspondentes, independentemente da posição do cursor.
 
-O compilador verifica cada campo em relação ao modelo e valida a consulta gerada e os tipos dos parâmetros contra o snapshot local do schema SQLite. Os valores são vinculados por placeholders; os identificadores de tabela e coluna vêm apenas da declaração do modelo.
+O compilador verifica cada campo em relação ao modelo e valida a consulta gerada e os tipos dos parâmetros contra o snapshot local do schema do backend relacional configurado. Os valores são vinculados por placeholders; os identificadores de tabela e coluna vêm apenas da declaração do modelo.
 
 As mutações do modelo estão documentadas na página [Modelos](./models.md). Use [`findOne`](./find-one.md) para retornar um registro ou um valor de ausência tipado.

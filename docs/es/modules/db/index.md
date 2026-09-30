@@ -1,11 +1,11 @@
 ---
 title: Base de datos
-description: Snapshots de schema SQLite y API tyrus:db.
+description: SQL y ORM/ODM para SQLite, PostgreSQL y MySQL con snapshots offline del schema.
 ---
 
 # tyrus:db
 
-`tyrus:db` ofrece comandos SQLite con validación offline del schema. Todas las operaciones SQL y ORM/ODM son asíncronas: usa `await` y trata su `Promise<Result<..., DbError>>`. Configura `database` en `tyrus.json`, crea el schema de la base y ejecuta `tyrus db introspect` antes de compilar. Consulta [Comandos de schema de la base](/es/tooling/cli#comandos-del-schema-de-la-base).
+`tyrus:db` ofrece operaciones SQL relacionales para SQLite, PostgreSQL y MySQL con validación offline del schema. Todas las operaciones SQL y ORM/ODM son asíncronas: usa `await` y trata su `Promise<Result<..., DbError>>`. Configura `database` en `tyrus.json` y proporciona un snapshot local del schema antes de compilar. La introspección SQLite y los comandos de migración se describen en [Comandos de schema de la base](/es/tooling/cli#comandos-del-schema-de-la-base).
 
 ## API disponible
 
@@ -20,7 +20,7 @@ description: Snapshots de schema SQLite y API tyrus:db.
 - [`Model.deleteMany(filter)`](./delete-many.md) elimina todos los registros que coinciden con un filtro no vacío.
 - [`Model.count(filter)`](./count.md) devuelve la cantidad de registros coincidentes como `Promise<Result<u64, DbError>>` y acepta `{}` para contar todos los registros.
 - [`Page<T>`](./page.md) documenta el tipo de resultado de paginación, que debe importarse explícitamente.
-- [Modelos de base de datos](./models.md) declaran y validan mapeos explícitos de tablas y columnas SQLite.
+- [Modelos de base de datos](./models.md) declaran y validan mapeos explícitos de tablas y columnas relacionales.
 - [Migraciones](./migrations.md) explica cómo generar, revisar y aplicar migraciones de schema y seeds.
 - [Joins SQL](./joins.md) describen los joins internos y externos y los campos opcionales que requieren en el resultado.
 - [Agregaciones](./aggregates.md) describen las proyecciones agregadas, los tipos de resultado y el comportamiento sin coincidencias.
@@ -30,8 +30,8 @@ description: Snapshots de schema SQLite y API tyrus:db.
 
 ## Base de datos integrada y backends de servidor
 
-Actualmente, Tyrus solo admite SQLite. El motor SQLite se incluye en las aplicaciones nativas de Tyrus, por lo que los desarrolladores y los usuarios de la aplicación no necesitan instalar SQLite por separado ni ejecutar un servidor de base de datos. La aplicación lee y escribe un archivo SQLite independiente; por eso, el directorio debe permitir la escritura y el archivo debe incluirse en el plan de copias de seguridad de la aplicación. SQLite está diseñado como un motor de base de datos pequeño, integrado en el proceso y sin servidor. [Descripción general de SQLite](https://www.sqlite.org/about.html)
+Tyrus admite SQLite, PostgreSQL y MySQL para operaciones SQL y ORM en runtime mediante la misma API de modelos. MongoDB aún no tiene un controlador de runtime. El motor SQLite se incluye en las aplicaciones nativas de Tyrus, por lo que los desarrolladores y los usuarios de la aplicación no necesitan instalar SQLite por separado ni ejecutar un servidor de base de datos. La aplicación lee y escribe un archivo SQLite independiente; por eso, el directorio debe permitir la escritura y el archivo debe incluirse en el plan de copias de seguridad. [Descripción general de SQLite](https://www.sqlite.org/about.html)
 
-MySQL, PostgreSQL y MongoDB todavía no están disponibles como backends. El diseño previsto es incluir los controladores de conexión y la integración ORM/ODM en el runtime de Tyrus, manteniendo cada servidor de base de datos fuera de la aplicación. El desarrollador es responsable de aprovisionar y operar el servidor, localmente o mediante un servicio administrado, y de configurar la aplicación Tyrus publicada para que pueda acceder a él. Quienes usan la aplicación no instalan ni configuran un servidor de base de datos.
+Los servidores PostgreSQL y MySQL permanecen fuera de la aplicación. Configura `database.backend` como `postgresql` o `mysql` y asigna a `database.connectionEnv` el nombre de la variable de entorno que contiene la URL de conexión; no se acepta `urlEnv` como alias. En runtime, Tyrus lee esa variable del entorno del proceso o del archivo configurado mediante `security.envFile`; la URL no se incluye en el programa generado ni se escribe en diagnósticos. El pool de runtime permite hasta 10 conexiones, usa un timeout de conexión de 10 segundos, un timeout de adquisición de 5 segundos y un timeout de inactividad de 30 segundos, y valida los certificados TLS cuando TLS está habilitado.
 
-El build y el Language Server validan el snapshot local sin abrir una conexión a la base. Las llamadas en runtime usan la base SQLite configurada. Los errores recuperables usan `Result`, nunca `throws`.
+PostgreSQL admite actualmente booleanos, enteros con signo, números de punto flotante, texto y bytes. MySQL admite `SMALLINT`, `INT`, `BIGINT`, números de punto flotante, texto y bytes; las columnas de resultado MySQL `TINYINT` y `BOOLEAN` todavía no son compatibles. Los valores sin signo que superen el rango de 64 bits con signo y los tipos nativos fuera de estos mapeos devuelven un `DbError` recuperable. La introspección del schema, la comprobación de diferencias y los comandos de migración siguen siendo exclusivos de SQLite. El build y el Language Server permanecen offline y usan el snapshot local configurado. Los errores recuperables usan `Result`, nunca `throws`.

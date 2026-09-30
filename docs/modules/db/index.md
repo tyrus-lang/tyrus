@@ -1,11 +1,11 @@
 ---
 title: Database
-description: SQLite schema snapshots and the tyrus:db API.
+description: SQL and ORM/ODM for SQLite, PostgreSQL, and MySQL with offline schema snapshots.
 ---
 
 # tyrus:db
 
-`tyrus:db` provides SQLite statements with offline schema validation. Every SQL and ORM/ODM operation is asynchronous: use `await` and handle its `Promise<Result<..., DbError>>`. Configure `database` in `tyrus.json`, create the database schema, and run `tyrus db introspect` before building. See [Database schema commands](/tooling/cli#database-schema-commands).
+`tyrus:db` provides relational SQL statements for SQLite, PostgreSQL, and MySQL with offline schema validation. Every SQL and ORM/ODM operation is asynchronous: use `await` and handle its `Promise<Result<..., DbError>>`. Configure `database` in `tyrus.json` and provide a local schema snapshot before building. SQLite introspection and migration commands are documented in [Database schema commands](/tooling/cli#database-schema-commands).
 
 ## Available API
 
@@ -20,7 +20,7 @@ description: SQLite schema snapshots and the tyrus:db API.
 - [`Model.deleteMany(filter)`](./delete-many.md) deletes every row matching a non-empty filter.
 - [`Model.count(filter)`](./count.md) returns the number of matching records as `Promise<Result<u64, DbError>>` and accepts `{}` to count all records.
 - [`Page<T>`](./page.md) documents the explicitly imported pagination result type.
-- [Database models](./models.md) declare and validate explicit SQLite table and column mappings.
+- [Database models](./models.md) declare and validate explicit relational table and column mappings.
 - [Migrations](./migrations.md) explain how to generate, review, and apply schema migrations and seeds.
 - [SQL joins](./joins.md) describe inner and outer joins and the optional result fields they require.
 - [Aggregates](./aggregates.md) describes aggregate projections, result types, and empty-result behavior.
@@ -30,8 +30,8 @@ description: SQLite schema snapshots and the tyrus:db API.
 
 ## Embedded database and server backends
 
-Tyrus currently supports SQLite only. The SQLite engine is bundled into native Tyrus applications, so developers and application users do not need to install SQLite separately or run a database server. The application reads and writes a separate SQLite database file, so its directory must be writable and the file must be included in the application's backup plan. SQLite is designed as a small, in-process, serverless database engine. [SQLite overview](https://www.sqlite.org/about.html)
+Tyrus supports SQLite, PostgreSQL, and MySQL for runtime SQL and ORM operations through the same model API. MongoDB does not have a runtime driver yet. The SQLite engine is bundled into native Tyrus applications, so developers and application users do not need to install SQLite separately or run a database server. The application reads and writes a separate SQLite database file, so its directory must be writable and the file must be included in the application's backup plan. [SQLite overview](https://www.sqlite.org/about.html)
 
-MySQL, PostgreSQL, and MongoDB are not available backends yet. The planned design is to include their connection drivers and ORM/ODM integration in the Tyrus runtime while keeping each database server external to the application. The developer is responsible for provisioning and operating the server, locally or through a managed service, and configuring the deployed Tyrus application to reach it. Users who access the application do not install or configure a database server.
+PostgreSQL and MySQL servers remain external to the application. Configure `database.backend` as `postgresql` or `mysql` and set `database.connectionEnv` to the name of the environment variable containing the connection URL; `urlEnv` is not accepted as an alias. Tyrus reads that variable at runtime from the process environment or the file configured by `security.envFile`; the URL is not embedded in the generated program or written to diagnostics. The runtime pool allows up to 10 connections, uses a 10-second connection timeout, a 5-second acquisition timeout and a 30-second idle timeout, and validates TLS certificates when TLS is enabled.
 
-Builds and the Language Server validate against the local snapshot without opening a database connection. Runtime calls use the configured SQLite database. Recoverable failures use `Result`, never `throws`.
+PostgreSQL currently supports booleans, signed integers, floating-point numbers, text, and bytes. MySQL currently supports `SMALLINT`, `INT`, `BIGINT`, floating-point numbers, text, and bytes; MySQL `TINYINT` and `BOOLEAN` result columns are not supported yet. Unsigned values above the signed 64-bit range and backend-native types outside these mappings return a recoverable `DbError`. Schema introspection, schema drift checks, and migration commands remain SQLite-only. Builds and the Language Server remain offline and use the configured local snapshot. Recoverable failures use `Result`, never `throws`.

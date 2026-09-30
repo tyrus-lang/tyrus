@@ -22,9 +22,14 @@ Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada lla
 
 | Código | Significado |
 | --- | --- |
-| `ERR_DB_CONNECTION_FAILED` | No se pudo abrir la base SQLite configurada. |
+| `ERR_DB_CONNECTION_FAILED` | No se pudo conectar al backend de base de datos configurado. |
+| `ERR_DB_CONNECTION_CONFIGURATION` | Falta la variable de entorno indicada por `database.connectionEnv`. |
+| `ERR_DB_INVALID_CONFIGURATION` | El destino de base de datos en runtime está mal formado o no coincide con una configuración compatible. |
+| `ERR_DB_INVALID_CONNECTION` | La URL de conexión no coincide con el backend configurado. |
+| `ERR_DB_BACKEND_UNAVAILABLE` | El backend configurado todavía no tiene un controlador de runtime en esta compilación. |
+| `ERR_DB_INVALID_SQL` | No se pudo preparar el SQL para el backend configurado. |
 | `ERR_DB_SQLITE_BUSY` | SQLite no consiguió el bloqueo necesario antes del timeout. |
 | `ERR_DB_SQLITE_CONSTRAINT` | Una restricción de la base rechazó el cambio. |
-| `ERR_DB_EXECUTE_FAILED` | SQLite rechazó o no pudo ejecutar el comando. |
+| `ERR_DB_EXECUTE_FAILED` | El backend de base de datos configurado rechazó o no pudo ejecutar el comando. |
 | `ERR_DB_INVALID_PARAMETERS` | Los parámetros no se pudieron codificar como valores admitidos. |
-| `ERR_DB_VALUE_OUT_OF_RANGE` | Un valor no se pudo representar con el tipo SQLite de destino. |
+| `ERR_DB_VALUE_OUT_OF_RANGE` | Un valor no se pudo representar con el tipo de base de datos de destino. |

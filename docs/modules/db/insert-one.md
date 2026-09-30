@@ -9,7 +9,7 @@ Call `User.insertOne(data)` on an imported model to insert one record. Object ke
 
 The return type is `Promise<Result<ExecResult, DbError>>`; await it before using the `Result`. On success, `ExecResult` reports affected rows and the last inserted row ID. Database constraint and connection failures are returned as `Err(error)`.
 
-Required non-null columns without a database default must be supplied. Nullable columns, columns with a default in the local database snapshot, and the model's single `@id` primary key may be omitted. SQLite generates an omitted primary key only when the table schema supports it.
+Required non-null columns without a database default must be supplied. Nullable columns, columns with a default in the local database snapshot, and the model's single `@id` primary key may be omitted. An omitted primary key is generated only when the configured database table schema defines an identity or default for it.
 
 This fragment assumes an imported `User` model with an `email` field.
 

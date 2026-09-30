@@ -1,15 +1,15 @@
 use super::service;
-use super::sqlite::SqliteDbError;
+use super::sqlite::DbRuntimeError;
 use super::{DbRow, DbValue};
 use crate::abi::DbErrorTaken;
 use serde_json::Value;
 use tyrus_string::TyrusString;
 
-const INVALID_PARAMETERS: SqliteDbError = SqliteDbError {
+const INVALID_PARAMETERS: DbRuntimeError = DbRuntimeError {
     code: "ERR_DB_INVALID_PARAMETERS",
     message: "database parameters must be a JSON array of supported scalar values",
 };
-const INVALID_RESULT: SqliteDbError = SqliteDbError {
+const INVALID_RESULT: DbRuntimeError = DbRuntimeError {
     code: "ERR_DB_DECODE_FAILED",
     message: "SQLite returned a value that could not be decoded",
 };
@@ -184,7 +184,7 @@ pub unsafe extern "C" fn tyrus_db_get_page(
     }
     let result = (|| {
         if page_size == 0 || page_number == 0 {
-            return Err(SqliteDbError {
+            return Err(DbRuntimeError {
                 code: "ERR_DB_INVALID_PAGINATION",
                 message: "page and pageSize must be greater than zero",
             });
@@ -213,7 +213,7 @@ pub unsafe extern "C" fn tyrus_db_get_page(
     finish_json_result(result, output, error)
 }
 
-pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, SqliteDbError> {
+pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, DbRuntimeError> {
     let Value::Array(values) =
         serde_json::from_str::<Value>(source).map_err(|_| INVALID_PARAMETERS)?
     else {
@@ -248,7 +248,7 @@ pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, SqliteDbEr
         .collect()
 }
 
-pub(super) fn row_json(row: &DbRow) -> Result<Value, SqliteDbError> {
+pub(super) fn row_json(row: &DbRow) -> Result<Value, DbRuntimeError> {
     let mut object = serde_json::Map::with_capacity(row.values().len());
     for (name, value) in row.columns().iter().zip(row.values()) {
         if let Some(field) = name.strip_prefix("__tyrus_json__") {
@@ -276,13 +276,13 @@ pub(super) fn row_json(row: &DbRow) -> Result<Value, SqliteDbError> {
     Ok(Value::Object(object))
 }
 
-pub(super) fn encode_result(value: &Value) -> Result<TyrusString, SqliteDbError> {
+pub(super) fn encode_result(value: &Value) -> Result<TyrusString, DbRuntimeError> {
     let text = serde_json::to_string(value).map_err(|_| INVALID_RESULT)?;
     TyrusString::from_str_owned(&text).ok_or(INVALID_RESULT)
 }
 
 fn finish_json_result(
-    result: Result<TyrusString, SqliteDbError>,
+    result: Result<TyrusString, DbRuntimeError>,
     output: *mut TyrusString,
     error: *mut DbErrorTaken,
 ) -> i32 {
@@ -298,7 +298,7 @@ fn finish_json_result(
     }
 }
 
-unsafe fn write_error(output: *mut DbErrorTaken, failure: SqliteDbError) {
+unsafe fn write_error(output: *mut DbErrorTaken, failure: DbRuntimeError) {
     unsafe {
         (*output).code = TyrusString::literal(failure.code);
         (*output).message = TyrusString::literal(failure.message);

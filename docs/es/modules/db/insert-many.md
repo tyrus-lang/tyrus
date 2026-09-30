@@ -9,7 +9,7 @@ Llama a `User.insertMany(rows)` en un modelo importado para insertar varios regi
 
 El tipo de retorno es `Promise<Result<ExecResult, DbError>>`; espera la llamada antes de usar el `Result`. El lote debe contener de 1 a 500 filas y no puede superar el límite conservador de 999 parámetros enlazados de Tyrus. El límite efectivo de filas es `min(500, floor(999 / cantidadDeCampos))`; por ejemplo, las filas con seis campos proporcionados permiten como máximo 166 registros por llamada.
 
-Las columnas obligatorias, no nullable y sin default en la base de datos deben proporcionarse en todas las filas. Se pueden omitir las columnas nullable, las columnas con default en el snapshot local de la base de datos y la única clave primaria `@id` del modelo. SQLite genera una clave primaria omitida solo cuando el schema de la tabla permite ese comportamiento.
+Las columnas obligatorias, no nullable y sin default en la base de datos deben proporcionarse en todas las filas. Se pueden omitir las columnas nullable, las columnas con default en el snapshot local de la base de datos y la única clave primaria `@id` del modelo. La clave primaria omitida solo se genera cuando el schema de la tabla configurada define una identidad o un valor default.
 
 Este fragmento supone un modelo `User` importado con un campo `email`.
 

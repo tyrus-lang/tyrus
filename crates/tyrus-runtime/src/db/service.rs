@@ -1,4 +1,5 @@
-use super::sqlite::{SqliteDatabase, SqliteDbError, SqliteExecResult};
+use super::server::{ServerBackend, ServerDatabase};
+use super::sqlite::{DbExecResult, DbRuntimeError, SqliteDatabase};
 use super::{DbRow, DbStatement, DbValue};
 use std::collections::HashMap;
 use std::sync::{mpsc, OnceLock};
@@ -12,7 +13,7 @@ enum Operation {
 }
 
 pub(super) enum DbResponse {
-    Exec(SqliteExecResult),
+    Exec(DbExecResult),
     One(Option<DbRow>),
     Many(Vec<DbRow>),
     Page { rows: Vec<DbRow>, total: u64 },
@@ -22,20 +23,20 @@ struct Request {
     target: String,
     statement: DbStatement,
     operation: Operation,
-    reply: mpsc::SyncSender<Result<DbResponse, SqliteDbError>>,
+    reply: mpsc::SyncSender<Result<DbResponse, DbRuntimeError>>,
 }
 
 struct Service {
     sender: mpsc::Sender<Request>,
 }
 
-static SERVICE: OnceLock<Result<Service, SqliteDbError>> = OnceLock::new();
+static SERVICE: OnceLock<Result<Service, DbRuntimeError>> = OnceLock::new();
 
 pub(super) fn execute(
     path: String,
     sql: String,
     parameters: Vec<DbValue>,
-) -> Result<SqliteExecResult, SqliteDbError> {
+) -> Result<DbExecResult, DbRuntimeError> {
     let DbResponse::Exec(result) = request(path, sql, parameters, Operation::Exec)? else {
         unreachable!("database worker returned the wrong operation")
     };
@@ -46,7 +47,7 @@ pub(super) fn query_one(
     path: String,
     sql: String,
     parameters: Vec<DbValue>,
-) -> Result<Option<DbRow>, SqliteDbError> {
+) -> Result<Option<DbRow>, DbRuntimeError> {
     let DbResponse::One(row) = request(path, sql, parameters, Operation::One)? else {
         unreachable!("database worker returned the wrong operation")
     };
@@ -57,7 +58,7 @@ pub(super) fn query_many(
     path: String,
     sql: String,
     parameters: Vec<DbValue>,
-) -> Result<Vec<DbRow>, SqliteDbError> {
+) -> Result<Vec<DbRow>, DbRuntimeError> {
     let DbResponse::Many(rows) = request(path, sql, parameters, Operation::Many)? else {
         unreachable!("database worker returned the wrong operation")
     };
@@ -72,7 +73,7 @@ pub(super) fn query_page(
     count_parameters: Vec<DbValue>,
     page_size: u64,
     page_number: u64,
-) -> Result<(Vec<DbRow>, u64), SqliteDbError> {
+) -> Result<(Vec<DbRow>, u64), DbRuntimeError> {
     if page_size == 0 || page_number == 0 {
         return Err(invalid_pagination());
     }
@@ -106,7 +107,7 @@ pub(super) fn query_cursor_page(
     count_parameters: Vec<DbValue>,
     page_size: u64,
     cursor: Option<DbValue>,
-) -> Result<(Vec<DbRow>, u64), SqliteDbError> {
+) -> Result<(Vec<DbRow>, u64), DbRuntimeError> {
     if page_size == 0 {
         return Err(invalid_pagination());
     }
@@ -129,8 +130,8 @@ pub(super) fn query_cursor_page(
     Ok((rows, total))
 }
 
-fn invalid_pagination() -> SqliteDbError {
-    SqliteDbError {
+fn invalid_pagination() -> DbRuntimeError {
+    DbRuntimeError {
         code: "ERR_DB_INVALID_PAGINATION",
         message: "page and pageSize must be positive and their offset must fit in u64",
     }
@@ -141,7 +142,7 @@ fn request(
     sql: String,
     parameters: Vec<DbValue>,
     operation: Operation,
-) -> Result<DbResponse, SqliteDbError> {
+) -> Result<DbResponse, DbRuntimeError> {
     let service = SERVICE
         .get_or_init(|| {
             let (sender, receiver) = mpsc::channel();
@@ -169,9 +170,10 @@ fn request(
 fn worker(receiver: mpsc::Receiver<Request>) {
     let runtime = Builder::new_current_thread().enable_all().build();
     let mut databases = HashMap::<String, SqliteDatabase>::new();
+    let mut server_databases = HashMap::<String, ServerDatabase>::new();
     for request in receiver {
-        let path = match sqlite_path(&request.target) {
-            Ok(path) => path,
+        let target = match parse_target(&request.target) {
+            Ok(target) => target,
             Err(error) => {
                 let _ = request.reply.send(Err(error));
                 continue;
@@ -179,49 +181,33 @@ fn worker(receiver: mpsc::Receiver<Request>) {
         };
         let result = match &runtime {
             Ok(runtime) => runtime.block_on(async {
-                if !databases.contains_key(&request.target) {
-                    let database = SqliteDatabase::open(&path).await?;
-                    databases.insert(request.target.clone(), database);
-                }
-                let database = databases
-                    .get(&request.target)
-                    .expect("database was inserted before use");
-                match request.operation {
-                    Operation::Exec => database
-                        .execute(&request.statement)
-                        .await
-                        .map(DbResponse::Exec),
-                    Operation::One => database
-                        .query_one(&request.statement)
-                        .await
-                        .map(DbResponse::One),
-                    Operation::Many => database
-                        .query_many(&request.statement)
-                        .await
-                        .map(DbResponse::Many),
-                    Operation::Page(count_statement) => {
-                        let mut transaction = database.begin().await?;
-                        let result = async {
-                            let count_row = database
-                                .query_one_in(&mut transaction, &count_statement)
-                                .await?
-                                .ok_or_else(SqliteDbError::decode)?;
-                            let total = match count_row.values().first() {
-                                Some(DbValue::Signed(value)) => {
-                                    u64::try_from(*value).map_err(|_| SqliteDbError::decode())?
-                                }
-                                Some(DbValue::Unsigned(value)) => *value,
-                                _ => return Err(SqliteDbError::decode()),
-                            };
-                            let rows = database
-                                .query_many_in(&mut transaction, &request.statement)
-                                .await?;
-                            SqliteDatabase::commit(transaction).await?;
-                            Ok(DbResponse::Page { rows, total })
+                match target {
+                    RuntimeTarget::Sqlite(path) => {
+                        if !databases.contains_key(&request.target) {
+                            let database = SqliteDatabase::open(&path).await?;
+                            databases.insert(request.target.clone(), database);
                         }
-                        .await;
-                        result
+                        let database = databases
+                            .get(&request.target)
+                            .expect("database was inserted before use");
+                        run_sqlite_request(database, &request).await
                     }
+                    RuntimeTarget::Server(backend, env_name) => {
+                        if !server_databases.contains_key(&request.target) {
+                            let mut connection_string = crate::env::lookup(&env_name)
+                                .ok_or_else(missing_connection_variable)?;
+                            let opened = ServerDatabase::open(backend, &connection_string).await;
+                            use zeroize::Zeroize;
+                            connection_string.zeroize();
+                            let database = opened?;
+                            server_databases.insert(request.target.clone(), database);
+                        }
+                        let database = server_databases
+                            .get(&request.target)
+                            .expect("server database was inserted before use");
+                        run_server_request(database, &request).await
+                    }
+                    RuntimeTarget::Unsupported => Err(backend_unavailable()),
                 }
             }),
             Err(_) => Err(unavailable()),
@@ -230,9 +216,82 @@ fn worker(receiver: mpsc::Receiver<Request>) {
     }
 }
 
-fn sqlite_path(target: &str) -> Result<String, SqliteDbError> {
+async fn run_sqlite_request(
+    database: &SqliteDatabase,
+    request: &Request,
+) -> Result<DbResponse, DbRuntimeError> {
+    match &request.operation {
+        Operation::Exec => database
+            .execute(&request.statement)
+            .await
+            .map(DbResponse::Exec),
+        Operation::One => database
+            .query_one(&request.statement)
+            .await
+            .map(DbResponse::One),
+        Operation::Many => database
+            .query_many(&request.statement)
+            .await
+            .map(DbResponse::Many),
+        Operation::Page(count_statement) => {
+            let mut transaction = database.begin().await?;
+            let result = async {
+                let count_row = database
+                    .query_one_in(&mut transaction, count_statement)
+                    .await?
+                    .ok_or_else(DbRuntimeError::decode)?;
+                let total = match count_row.values().first() {
+                    Some(DbValue::Signed(value)) => {
+                        u64::try_from(*value).map_err(|_| DbRuntimeError::decode())?
+                    }
+                    Some(DbValue::Unsigned(value)) => *value,
+                    _ => return Err(DbRuntimeError::decode()),
+                };
+                let rows = database
+                    .query_many_in(&mut transaction, &request.statement)
+                    .await?;
+                SqliteDatabase::commit(transaction).await?;
+                Ok(DbResponse::Page { rows, total })
+            }
+            .await;
+            result
+        }
+    }
+}
+
+async fn run_server_request(
+    database: &ServerDatabase,
+    request: &Request,
+) -> Result<DbResponse, DbRuntimeError> {
+    match &request.operation {
+        Operation::Exec => database
+            .execute(&request.statement)
+            .await
+            .map(DbResponse::Exec),
+        Operation::One => database
+            .query_one(&request.statement)
+            .await
+            .map(DbResponse::One),
+        Operation::Many => database
+            .query_many(&request.statement)
+            .await
+            .map(DbResponse::Many),
+        Operation::Page(count_statement) => database
+            .query_page(&request.statement, count_statement)
+            .await
+            .map(|(rows, total)| DbResponse::Page { rows, total }),
+    }
+}
+
+enum RuntimeTarget {
+    Sqlite(String),
+    Server(ServerBackend, String),
+    Unsupported,
+}
+
+fn parse_target(target: &str) -> Result<RuntimeTarget, DbRuntimeError> {
     if !target.starts_with('{') {
-        return Ok(target.to_string());
+        return Ok(RuntimeTarget::Sqlite(target.to_string()));
     }
     let value: serde_json::Value = serde_json::from_str(target).map_err(|_| invalid_target())?;
     let backend = value
@@ -243,29 +302,49 @@ fn sqlite_path(target: &str) -> Result<String, SqliteDbError> {
         "sqlite" => value
             .get("path")
             .and_then(serde_json::Value::as_str)
-            .map(str::to_string)
+            .map(|path| RuntimeTarget::Sqlite(path.to_string()))
             .ok_or_else(invalid_target),
-        "postgresql" | "mysql" | "mongodb" => Err(backend_unavailable()),
+        "postgresql" | "mysql" => {
+            let connection_env = value
+                .get("connectionEnv")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(invalid_target)?
+                .to_string();
+            let backend = if backend == "postgresql" {
+                ServerBackend::Postgresql
+            } else {
+                ServerBackend::Mysql
+            };
+            Ok(RuntimeTarget::Server(backend, connection_env))
+        }
+        "mongodb" => Ok(RuntimeTarget::Unsupported),
         _ => Err(invalid_target()),
     }
 }
 
-fn invalid_target() -> SqliteDbError {
-    SqliteDbError {
+fn missing_connection_variable() -> DbRuntimeError {
+    DbRuntimeError {
+        code: "ERR_DB_CONNECTION_CONFIGURATION",
+        message: "the configured database connection environment variable is missing",
+    }
+}
+
+fn invalid_target() -> DbRuntimeError {
+    DbRuntimeError {
         code: "ERR_DB_INVALID_CONFIGURATION",
         message: "database runtime target is invalid",
     }
 }
 
-fn backend_unavailable() -> SqliteDbError {
-    SqliteDbError {
+fn backend_unavailable() -> DbRuntimeError {
+    DbRuntimeError {
         code: "ERR_DB_BACKEND_UNAVAILABLE",
         message: "the configured database backend is not available in this Tyrus build",
     }
 }
 
-fn unavailable() -> SqliteDbError {
-    SqliteDbError {
+fn unavailable() -> DbRuntimeError {
+    DbRuntimeError {
         code: "ERR_DB_RUNTIME_UNAVAILABLE",
         message: "database runtime is unavailable",
     }

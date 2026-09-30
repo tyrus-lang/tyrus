@@ -6,6 +6,8 @@ use tyrus_string::TyrusString;
 mod async_ffi;
 #[path = "ffi.rs"]
 mod ffi;
+#[path = "server.rs"]
+mod server;
 #[path = "service.rs"]
 mod service;
 #[path = "sqlite.rs"]

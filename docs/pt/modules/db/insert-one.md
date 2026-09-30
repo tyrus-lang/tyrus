@@ -9,7 +9,7 @@ Chame `User.insertOne(data)` em um modelo importado para inserir um registro. As
 
 O tipo de retorno é `Promise<Result<ExecResult, DbError>>`; aguarde a chamada antes de usar o `Result`. Em caso de sucesso, `ExecResult` informa as linhas afetadas e o ID da última linha inserida. Falhas de constraint ou conexão com o banco são retornadas como `Err(error)`.
 
-Colunas obrigatórias, não nullable e sem default no banco precisam ser informadas. Colunas nullable, colunas com default no snapshot local do banco e a única chave primária `@id` do modelo podem ser omitidas. O SQLite gera uma chave primária omitida somente quando o schema da tabela permite esse comportamento.
+Colunas obrigatórias, não nullable e sem default no banco precisam ser informadas. Colunas nullable, colunas com default no snapshot local do banco e a única chave primária `@id` do modelo podem ser omitidas. Uma chave primária omitida só é gerada quando o schema da tabela configurada define uma identidade ou um default para ela.
 
 Este fragmento pressupõe um modelo `User` importado com um campo `email`.
 

@@ -1,21 +1,21 @@
 use super::ffi::{decode_parameters, encode_result, row_json};
 use super::service;
-use super::sqlite::{SqliteDbError, SqliteExecResult};
+use super::sqlite::{DbExecResult, DbRuntimeError};
 use super::{DbRow, DbValue};
 use crate::TyrusPromise;
 use serde_json::{Map, Value};
 use std::ffi::c_void;
 use tyrus_string::TyrusString;
 
-const INVALID_OPERATION: SqliteDbError = SqliteDbError {
+const INVALID_OPERATION: DbRuntimeError = DbRuntimeError {
     code: "ERR_DB_INVALID_OPERATION",
     message: "database operation code is not supported",
 };
-const PAYLOAD_TOO_LARGE: SqliteDbError = SqliteDbError {
+const PAYLOAD_TOO_LARGE: DbRuntimeError = DbRuntimeError {
     code: "ERR_DB_RESULT_TOO_LARGE",
     message: "database result exceeds the supported string size",
 };
-const INVALID_CURSOR: SqliteDbError = SqliteDbError {
+const INVALID_CURSOR: DbRuntimeError = DbRuntimeError {
     code: "ERR_DB_INVALID_CURSOR",
     message: "cursor token is malformed or does not match the model id type",
 };
@@ -116,7 +116,7 @@ fn operation_from_code(operation: u32) -> Option<AsyncDbOperation> {
     }
 }
 
-fn run_operation(input: AsyncDbInput) -> Result<Value, SqliteDbError> {
+fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
     let parameters = decode_parameters(&input.parameters)?;
     match input.operation {
         AsyncDbOperation::Exec => {
@@ -134,7 +134,7 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, SqliteDbError> {
             .map(Value::Array),
         AsyncDbOperation::Count => {
             let row = service::query_one(input.path, input.sql, parameters)?
-                .ok_or_else(SqliteDbError::decode)?;
+                .ok_or_else(DbRuntimeError::decode)?;
             count_row_value(&row).map(|value| Value::Number(value.into()))
         }
         AsyncDbOperation::Page => {
@@ -189,7 +189,7 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, SqliteDbError> {
     }
 }
 
-fn exec_result_json(result: SqliteExecResult) -> Value {
+fn exec_result_json(result: DbExecResult) -> Value {
     let mut object = Map::new();
     object.insert(
         "rowsAffected".to_string(),
@@ -202,11 +202,11 @@ fn exec_result_json(result: SqliteExecResult) -> Value {
     Value::Object(object)
 }
 
-fn count_row_value(row: &DbRow) -> Result<u64, SqliteDbError> {
+fn count_row_value(row: &DbRow) -> Result<u64, DbRuntimeError> {
     match row.values().first() {
-        Some(DbValue::Signed(value)) => u64::try_from(*value).map_err(|_| SqliteDbError::decode()),
+        Some(DbValue::Signed(value)) => u64::try_from(*value).map_err(|_| DbRuntimeError::decode()),
         Some(DbValue::Unsigned(value)) => Ok(*value),
-        _ => Err(SqliteDbError::decode()),
+        _ => Err(DbRuntimeError::decode()),
     }
 }
 
@@ -215,7 +215,7 @@ fn page_json(
     total: u64,
     page_size: u64,
     page_number: u64,
-) -> Result<Value, SqliteDbError> {
+) -> Result<Value, DbRuntimeError> {
     let items = rows.iter().map(row_json).collect::<Result<Vec<_>, _>>()?;
     let mut object = Map::new();
     object.insert("items".to_string(), Value::Array(items));
@@ -235,7 +235,7 @@ fn cursor_page_json(
     page_size: u64,
     has_more: bool,
     cursor_field: &str,
-) -> Result<Value, SqliteDbError> {
+) -> Result<Value, DbRuntimeError> {
     let next_cursor = if has_more {
         let row = rows.last().ok_or(INVALID_CURSOR)?;
         let index = row
@@ -270,7 +270,7 @@ fn cursor_page_json(
     Ok(Value::Object(object))
 }
 
-fn fulfill_envelope(promise: *mut TyrusPromise, result: Result<Value, SqliteDbError>) {
+fn fulfill_envelope(promise: *mut TyrusPromise, result: Result<Value, DbRuntimeError>) {
     let mut envelope = Map::new();
     match result {
         Ok(value) => {

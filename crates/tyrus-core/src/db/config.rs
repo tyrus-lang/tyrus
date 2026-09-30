@@ -18,7 +18,7 @@ pub struct DatabaseConfig {
     pub backend: DatabaseBackend,
     #[serde(default)]
     pub path: String,
-    #[serde(default, rename = "connectionEnv", alias = "urlEnv")]
+    #[serde(default, rename = "connectionEnv")]
     pub connection_env: Option<String>,
     #[serde(default = "default_schema_path")]
     pub schema: String,

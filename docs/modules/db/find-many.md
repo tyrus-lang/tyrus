@@ -11,7 +11,7 @@ Await the method before using its `Result`. Flat filter fields combine with `AND
 
 Use `or` with a nonempty array of filter objects to match any alternative. Fields in each object combine with `AND`, the objects combine with `OR`, and fields beside `or` still combine with the whole group using `AND`.
 
-Use `in` with a nonempty array to match any listed value, and `like` with a string pattern to use SQLite `LIKE` matching. All values remain parameters and are checked against the selected model column.
+Use `in` with a nonempty array to match any listed value, and `like` with a string pattern to use the configured backend’s `LIKE` matching. All values remain parameters and are checked against the selected model column.
 
 This example assumes the model declares `active`, `age`, and `role` fields.
 
@@ -33,6 +33,6 @@ Pass `{ paginate: true, pageSize, page? }` as the second argument to return a nu
 
 Set `cursor: true` to use cursor pagination. Omit `after` on the first request; for the next request, pass the previous page's `nextCursor` unchanged. The cursor is the serialized `@id` value of the last returned row, not an item count or page number. For an integer `@id`, `after: "10"` continues after id 10, not at the tenth result. Results are ordered by the model's `@id`, and `hasMore` indicates whether another page exists. `total` still counts all matching records, independent of the cursor position.
 
-The compiler checks each field against the model and validates the generated query and parameter types against the local SQLite schema snapshot. Values bind through placeholders; table and column identifiers come only from the model declaration.
+The compiler checks each field against the model and validates the generated query and parameter types against the local schema snapshot for the configured relational backend. Values bind through placeholders; table and column identifiers come only from the model declaration.
 
 Model mutations are documented on the [Models](./models.md) page. Use [`findOne`](./find-one.md) to return one record or a typed absent value.

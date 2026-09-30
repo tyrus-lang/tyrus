@@ -9,7 +9,7 @@ Chame `User.insertMany(rows)` em um modelo importado para inserir vários regist
 
 O tipo de retorno é `Promise<Result<ExecResult, DbError>>`; aguarde a chamada antes de usar o `Result`. O lote deve conter de 1 a 500 linhas e não pode exceder o limite conservador de 999 parâmetros vinculados do Tyrus. O limite efetivo de linhas é `min(500, floor(999 / quantidadeDeCampos))`; por exemplo, linhas com seis campos informados permitem no máximo 166 registros por chamada.
 
-Colunas obrigatórias, não nullable e sem default no banco precisam ser informadas em todas as linhas. Colunas nullable, colunas com default no snapshot local do banco e a única chave primária `@id` do modelo podem ser omitidas. O SQLite gera uma chave primária omitida somente quando o schema da tabela permite esse comportamento.
+Colunas obrigatórias, não nullable e sem default no banco precisam ser informadas em todas as linhas. Colunas nullable, colunas com default no snapshot local do banco e a única chave primária `@id` do modelo podem ser omitidas. Uma chave primária omitida só é gerada quando o schema da tabela configurada define uma identidade ou um default para ela.
 
 Este fragmento pressupõe um modelo `User` importado com um campo `email`.
 

@@ -14,13 +14,13 @@ use std::time::Duration;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct SqliteDbError {
+pub(crate) struct DbRuntimeError {
     pub(crate) code: &'static str,
     pub(crate) message: &'static str,
 }
 
 #[derive(Debug)]
-pub(crate) struct SqliteExecResult {
+pub(crate) struct DbExecResult {
     pub(crate) rows_affected: u64,
     pub(crate) last_insert_rowid: i64,
 }
@@ -30,18 +30,18 @@ pub(crate) struct SqliteDatabase {
 }
 
 impl SqliteDatabase {
-    pub(crate) async fn open(path: &str) -> Result<Self, SqliteDbError> {
+    pub(crate) async fn open(path: &str) -> Result<Self, DbRuntimeError> {
         Self::open_with_busy_timeout(path, BUSY_TIMEOUT).await
     }
 
     async fn open_with_busy_timeout(
         path: &str,
         busy_timeout: Duration,
-    ) -> Result<Self, SqliteDbError> {
+    ) -> Result<Self, DbRuntimeError> {
         let in_memory = path == ":memory:";
         let options = if in_memory {
             SqliteConnectOptions::from_str("sqlite::memory:")
-                .map_err(|_| SqliteDbError::connection())?
+                .map_err(|_| DbRuntimeError::connection())?
         } else {
             SqliteConnectOptions::new()
                 .filename(path)
@@ -74,13 +74,13 @@ impl SqliteDatabase {
     pub(crate) async fn execute(
         &self,
         statement: &DbStatement,
-    ) -> Result<SqliteExecResult, SqliteDbError> {
+    ) -> Result<DbExecResult, DbRuntimeError> {
         let (sql, params) = statement.parts();
         let result = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
             .execute(&self.pool)
             .await
             .map_err(|error| map_sqlite_error(&error, SqliteOperation::Execute))?;
-        Ok(SqliteExecResult {
+        Ok(DbExecResult {
             rows_affected: result.rows_affected(),
             last_insert_rowid: result.last_insert_rowid(),
         })
@@ -89,7 +89,7 @@ impl SqliteDatabase {
     pub(crate) async fn query_many(
         &self,
         statement: &DbStatement,
-    ) -> Result<Vec<DbRow>, SqliteDbError> {
+    ) -> Result<Vec<DbRow>, DbRuntimeError> {
         let (sql, params) = statement.parts();
         let rows = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
             .fetch_all(&self.pool)
@@ -101,7 +101,7 @@ impl SqliteDatabase {
     pub(crate) async fn query_one(
         &self,
         statement: &DbStatement,
-    ) -> Result<Option<DbRow>, SqliteDbError> {
+    ) -> Result<Option<DbRow>, DbRuntimeError> {
         let (sql, params) = statement.parts();
         let row = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
             .fetch_optional(&self.pool)
@@ -110,7 +110,7 @@ impl SqliteDatabase {
         row.as_ref().map(decode_row).transpose()
     }
 
-    pub(crate) async fn begin(&self) -> Result<Transaction<'static, Sqlite>, SqliteDbError> {
+    pub(crate) async fn begin(&self) -> Result<Transaction<'static, Sqlite>, DbRuntimeError> {
         self.pool
             .begin()
             .await
@@ -121,13 +121,13 @@ impl SqliteDatabase {
         &self,
         transaction: &mut Transaction<'static, Sqlite>,
         statement: &DbStatement,
-    ) -> Result<SqliteExecResult, SqliteDbError> {
+    ) -> Result<DbExecResult, DbRuntimeError> {
         let (sql, params) = statement.parts();
         let result = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
             .execute(&mut **transaction)
             .await
             .map_err(|error| map_sqlite_error(&error, SqliteOperation::Execute))?;
-        Ok(SqliteExecResult {
+        Ok(DbExecResult {
             rows_affected: result.rows_affected(),
             last_insert_rowid: result.last_insert_rowid(),
         })
@@ -137,7 +137,7 @@ impl SqliteDatabase {
         &self,
         transaction: &mut Transaction<'static, Sqlite>,
         statement: &DbStatement,
-    ) -> Result<Vec<DbRow>, SqliteDbError> {
+    ) -> Result<Vec<DbRow>, DbRuntimeError> {
         let (sql, params) = statement.parts();
         let rows = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
             .fetch_all(&mut **transaction)
@@ -150,7 +150,7 @@ impl SqliteDatabase {
         &self,
         transaction: &mut Transaction<'static, Sqlite>,
         statement: &DbStatement,
-    ) -> Result<Option<DbRow>, SqliteDbError> {
+    ) -> Result<Option<DbRow>, DbRuntimeError> {
         let (sql, params) = statement.parts();
         let row = bind_params(sqlx::query(AssertSqlSafe(sql.to_owned())), params)?
             .fetch_optional(&mut **transaction)
@@ -161,7 +161,7 @@ impl SqliteDatabase {
 
     pub(crate) async fn commit(
         transaction: Transaction<'static, Sqlite>,
-    ) -> Result<(), SqliteDbError> {
+    ) -> Result<(), DbRuntimeError> {
         transaction
             .commit()
             .await
@@ -170,7 +170,7 @@ impl SqliteDatabase {
 
     pub(crate) async fn rollback(
         transaction: Transaction<'static, Sqlite>,
-    ) -> Result<(), SqliteDbError> {
+    ) -> Result<(), DbRuntimeError> {
         transaction
             .rollback()
             .await
@@ -181,14 +181,14 @@ impl SqliteDatabase {
 fn bind_params(
     mut query: sqlx::query::Query<'static, Sqlite, sqlx::sqlite::SqliteArguments>,
     values: &[DbValue],
-) -> Result<sqlx::query::Query<'static, Sqlite, sqlx::sqlite::SqliteArguments>, SqliteDbError> {
+) -> Result<sqlx::query::Query<'static, Sqlite, sqlx::sqlite::SqliteArguments>, DbRuntimeError> {
     for value in values {
         query = match value {
             DbValue::Null => query.bind(Option::<String>::None),
             DbValue::Bool(value) => query.bind(i64::from(*value)),
             DbValue::Signed(value) => query.bind(*value),
             DbValue::Unsigned(value) => {
-                query.bind(i64::try_from(*value).map_err(|_| SqliteDbError {
+                query.bind(i64::try_from(*value).map_err(|_| DbRuntimeError {
                     code: "ERR_DB_VALUE_OUT_OF_RANGE",
                     message: "Unsigned integer is outside the SQLite integer range",
                 })?)
@@ -205,35 +205,35 @@ fn checked_sqlite_integer(value: u64) -> Option<i64> {
     i64::try_from(value).ok()
 }
 
-fn decode_row(row: &sqlx::sqlite::SqliteRow) -> Result<DbRow, SqliteDbError> {
+fn decode_row(row: &sqlx::sqlite::SqliteRow) -> Result<DbRow, DbRuntimeError> {
     let mut columns = Vec::with_capacity(row.len());
     let mut values = Vec::with_capacity(row.len());
     for index in 0..row.len() {
         columns.push(row.column(index).name().to_string());
         let raw = row
             .try_get_raw(index)
-            .map_err(|_| SqliteDbError::decode())?;
+            .map_err(|_| DbRuntimeError::decode())?;
         let value = if raw.is_null() {
             DbValue::Null
         } else {
             match raw.type_info().name() {
                 "INTEGER" => DbValue::Signed(
                     row.try_get::<i64, _>(index)
-                        .map_err(|_| SqliteDbError::decode())?,
+                        .map_err(|_| DbRuntimeError::decode())?,
                 ),
                 "REAL" => DbValue::Real(
                     row.try_get::<f64, _>(index)
-                        .map_err(|_| SqliteDbError::decode())?,
+                        .map_err(|_| DbRuntimeError::decode())?,
                 ),
                 "TEXT" => DbValue::Text(
                     row.try_get::<String, _>(index)
-                        .map_err(|_| SqliteDbError::decode())?,
+                        .map_err(|_| DbRuntimeError::decode())?,
                 ),
                 "BLOB" => DbValue::Blob(
                     row.try_get::<Vec<u8>, _>(index)
-                        .map_err(|_| SqliteDbError::decode())?,
+                        .map_err(|_| DbRuntimeError::decode())?,
                 ),
-                _ => return Err(SqliteDbError::decode()),
+                _ => return Err(DbRuntimeError::decode()),
             }
         };
         values.push(value);
@@ -249,7 +249,7 @@ enum SqliteOperation {
     Transaction,
 }
 
-fn map_sqlite_error(error: &sqlx::Error, operation: SqliteOperation) -> SqliteDbError {
+fn map_sqlite_error(error: &sqlx::Error, operation: SqliteOperation) -> DbRuntimeError {
     if let sqlx::Error::Database(database_error) = error {
         if matches!(
             database_error.kind(),
@@ -258,7 +258,7 @@ fn map_sqlite_error(error: &sqlx::Error, operation: SqliteOperation) -> SqliteDb
                 | sqlx::error::ErrorKind::NotNullViolation
                 | sqlx::error::ErrorKind::CheckViolation
         ) {
-            return SqliteDbError {
+            return DbRuntimeError {
                 code: "ERR_DB_SQLITE_CONSTRAINT",
                 message: "SQLite constraint failed",
             };
@@ -268,7 +268,7 @@ fn map_sqlite_error(error: &sqlx::Error, operation: SqliteOperation) -> SqliteDb
             .and_then(|code| code.parse::<u32>().ok())
             .is_some_and(|code| matches!(code & 0xff, 5 | 6));
         if is_busy {
-            return SqliteDbError {
+            return DbRuntimeError {
                 code: "ERR_DB_SQLITE_BUSY",
                 message: "SQLite database is busy",
             };
@@ -276,23 +276,23 @@ fn map_sqlite_error(error: &sqlx::Error, operation: SqliteOperation) -> SqliteDb
     }
 
     match operation {
-        SqliteOperation::Connect => SqliteDbError::connection(),
-        SqliteOperation::Execute => SqliteDbError {
+        SqliteOperation::Connect => DbRuntimeError::connection(),
+        SqliteOperation::Execute => DbRuntimeError {
             code: "ERR_DB_EXECUTE_FAILED",
             message: "SQLite execute failed",
         },
-        SqliteOperation::Query => SqliteDbError {
+        SqliteOperation::Query => DbRuntimeError {
             code: "ERR_DB_QUERY_FAILED",
             message: "SQLite query failed",
         },
-        SqliteOperation::Transaction => SqliteDbError {
+        SqliteOperation::Transaction => DbRuntimeError {
             code: "ERR_DB_TRANSACTION_FAILED",
             message: "SQLite transaction failed",
         },
     }
 }
 
-impl SqliteDbError {
+impl DbRuntimeError {
     fn connection() -> Self {
         Self {
             code: "ERR_DB_CONNECTION_FAILED",
