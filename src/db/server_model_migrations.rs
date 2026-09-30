@@ -264,6 +264,99 @@ fn normalize_comparison_order(snapshot: &mut DbSchemaSnapshot) {
     }
 }
 
+fn is_lossless_server_type_widening(
+    existing_native_type: Option<&str>,
+    desired_definition: &str,
+    backend: &DatabaseBackend,
+) -> bool {
+    let Some(existing) = existing_native_type.and_then(|value| numeric_type_rank(value, backend))
+    else {
+        return false;
+    };
+    let Some(desired) = numeric_type_rank(desired_definition, backend) else {
+        return false;
+    };
+    existing.0 == desired.0 && existing.1 < desired.1
+}
+
+fn server_native_type_matches(
+    existing_native_type: &str,
+    desired_definition: &str,
+    backend: &DatabaseBackend,
+) -> bool {
+    fn canonical(value: &str, backend: &DatabaseBackend) -> Option<&'static str> {
+        let normalized = value.trim().to_ascii_lowercase();
+        let words = normalized.split_whitespace().collect::<Vec<_>>();
+        let first = words.first()?.split('(').next()?;
+        Some(match (backend, first, words.get(1).copied()) {
+            (DatabaseBackend::Postgresql, "smallint" | "int2", _)
+            | (DatabaseBackend::Mysql, "smallint", _) => "smallint",
+            (DatabaseBackend::Postgresql, "integer" | "int4", _)
+            | (DatabaseBackend::Mysql, "int" | "integer", _) => "integer",
+            (DatabaseBackend::Postgresql, "bigint" | "int8", _)
+            | (DatabaseBackend::Mysql, "bigint", _) => "bigint",
+            (DatabaseBackend::Postgresql, "boolean" | "bool", _)
+            | (DatabaseBackend::Mysql, "tinyint", _) => "boolean",
+            (DatabaseBackend::Postgresql, "real" | "float4", _)
+            | (DatabaseBackend::Mysql, "real" | "float", _) => "real",
+            (DatabaseBackend::Postgresql, "double", Some("precision"))
+            | (DatabaseBackend::Postgresql, "float8", _)
+            | (DatabaseBackend::Mysql, "double", _) => "double",
+            (DatabaseBackend::Postgresql, "text", _) | (DatabaseBackend::Mysql, "longtext", _) => {
+                "text"
+            }
+            (DatabaseBackend::Postgresql, "bytea", _)
+            | (DatabaseBackend::Mysql, "blob" | "longblob" | "mediumblob", _) => "bytes",
+            _ => return None,
+        })
+    }
+    let desired_type = desired_definition
+        .split_whitespace()
+        .take_while(|word| {
+            !matches!(
+                word.to_ascii_uppercase().as_str(),
+                "NOT" | "NULL" | "DEFAULT" | "UNIQUE" | "GENERATED" | "AUTO_INCREMENT"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let existing = canonical(existing_native_type, backend);
+    existing.is_some() && existing == canonical(&desired_type, backend)
+}
+
+fn numeric_type_rank(value: &str, backend: &DatabaseBackend) -> Option<(&'static str, u8)> {
+    let normalized = value.trim().to_ascii_lowercase();
+    let name = normalized.split([' ', '(']).next()?;
+    let rank = match (backend, name) {
+        (DatabaseBackend::Postgresql, "int2" | "smallint")
+        | (DatabaseBackend::Mysql, "smallint") => ("integer", 1),
+        (DatabaseBackend::Postgresql, "int4" | "integer")
+        | (DatabaseBackend::Mysql, "int" | "integer") => ("integer", 2),
+        (DatabaseBackend::Postgresql, "int8" | "bigint") | (DatabaseBackend::Mysql, "bigint") => {
+            ("integer", 3)
+        }
+        (DatabaseBackend::Postgresql, "float4" | "real")
+        | (DatabaseBackend::Mysql, "float" | "real") => ("float", 1),
+        (DatabaseBackend::Postgresql, "float8" | "double") => ("float", 2),
+        (DatabaseBackend::Mysql, "double") => ("float", 2),
+        _ => return None,
+    };
+    Some(rank)
+}
+
+fn server_sql_type_for_definition(definition: &str) -> Result<&'static str, String> {
+    let normalized = definition.trim().to_ascii_uppercase();
+    let words = normalized.split_whitespace().collect::<Vec<_>>();
+    match words.as_slice() {
+        ["SMALLINT", ..] => Ok("SMALLINT"),
+        ["INTEGER", ..] => Ok("INTEGER"),
+        ["BIGINT", ..] => Ok("BIGINT"),
+        ["REAL", ..] => Ok("REAL"),
+        ["DOUBLE", "PRECISION", ..] => Ok("DOUBLE PRECISION"),
+        _ => Err("could not determine the generated PostgreSQL column type".to_string()),
+    }
+}
+
 pub(super) fn generate(
     project_root: &Path,
     name: &str,
@@ -398,19 +491,110 @@ fn compare_existing_model(
             )
         }) {
             let declaration = model_field_type(model_name, field, fields, backend)?;
-            let nullable = sql_definition.to_ascii_uppercase().contains(" NOT NULL") == false;
             let expected_nullable = fields
                 .iter()
                 .find(|candidate| candidate.name == field.field)
                 .is_some_and(|candidate| matches!(candidate.ty, Type::Optional(_)));
-            if declaration != existing.logical_type
-                || nullable != expected_nullable
-                || existing.nullable != expected_nullable
+            let type_widening = is_lossless_server_type_widening(
+                existing.native_type.as_deref(),
+                &sql_definition,
+                backend,
+            );
+            let native_type_changed = existing.native_type.as_deref().is_some_and(|native| {
+                !server_native_type_matches(native, &sql_definition, backend)
+            });
+            if ((declaration != existing.logical_type || native_type_changed) && !type_widening)
+                || (existing.nullable != expected_nullable && !expected_nullable)
             {
                 return Err(format!(
-                    "model `{model_name}` changes the type or nullability of existing column `{}`; author and review this server migration manually",
+                    "model `{model_name}` narrows or changes the type or nullability of existing column `{}`; author and review this server migration manually",
                     existing.name
                 ));
+            }
+            if type_widening {
+                let has_key_dependency = field.id
+                    || field.unique
+                    || has_unique_column(table, &column_name, backend)
+                    || table.foreign_keys.iter().any(|key| {
+                        key.columns.iter().any(|column| {
+                            identifier_eq(column, &column_name, *backend == DatabaseBackend::Mysql)
+                        })
+                    })
+                    || table.indexes.iter().any(|index| {
+                        index.columns.iter().any(|column| {
+                            identifier_eq(column, &column_name, *backend == DatabaseBackend::Mysql)
+                        })
+                    })
+                    || schema.tables.iter().any(|source| {
+                        source.foreign_keys.iter().any(|key| {
+                            identifier_eq(
+                                &key.referenced_table,
+                                &table.name,
+                                *backend == DatabaseBackend::Mysql,
+                            ) && key.referenced_columns.iter().any(|column| {
+                                identifier_eq(
+                                    column,
+                                    &column_name,
+                                    *backend == DatabaseBackend::Mysql,
+                                )
+                            })
+                        })
+                    });
+                if has_key_dependency {
+                    return Err(format!(
+                        "model `{model_name}` widens key column `{}.{}`; review the dependent constraints and author this server migration manually",
+                        table.name, existing.name
+                    ));
+                }
+                match backend {
+                    DatabaseBackend::Postgresql => {
+                        let target_type = server_sql_type_for_definition(&sql_definition)?;
+                        additions.push(format!(
+                            "ALTER TABLE {} ALTER COLUMN {} TYPE {} USING {}::{};",
+                            quote(&table.name),
+                            quote(&existing.name),
+                            target_type,
+                            quote(&existing.name),
+                            target_type
+                        ));
+                    }
+                    DatabaseBackend::Mysql => additions.push(format!(
+                        "ALTER TABLE {} MODIFY COLUMN {} {};",
+                        quote(&table.name),
+                        quote(&existing.name),
+                        sql_definition
+                    )),
+                    _ => unreachable!("server Model migrations only support server backends"),
+                }
+            }
+            if existing.nullable && !expected_nullable {
+                unreachable!("nullability tightening was rejected above");
+            } else if !existing.nullable && expected_nullable {
+                if *backend == DatabaseBackend::Mysql && existing.native_type.is_none() {
+                    return Err(format!(
+                        "snapshot lacks the native type of `{}.{}`; run `tyrus db introspect` before generating this MySQL migration",
+                        table.name, existing.name
+                    ));
+                }
+                match backend {
+                    DatabaseBackend::Postgresql => additions.push(format!(
+                        "ALTER TABLE {} ALTER COLUMN {} DROP NOT NULL;",
+                        quote(&table.name),
+                        quote(&existing.name)
+                    )),
+                    DatabaseBackend::Mysql => {
+                        let nullable_definition = sql_definition
+                            .replace(" NOT NULL", " NULL")
+                            .replace(" not null", " NULL");
+                        additions.push(format!(
+                            "ALTER TABLE {} MODIFY COLUMN {} {};",
+                            quote(&table.name),
+                            quote(&existing.name),
+                            nullable_definition
+                        ));
+                    }
+                    _ => unreachable!("server Model migrations only support server backends"),
+                }
             }
             if field.id
                 != table
