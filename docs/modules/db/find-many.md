@@ -3,15 +3,17 @@ title: findMany
 description: Query model records with checked, parameterized filters.
 ---
 
-# findMany
+# Model.findMany
 
 Import an exported `@model` interface and call `Model.findMany(filter)` to retrieve its records. The method returns `Promise<Result<Model[], DbError>>` and applies the model's physical table and column mappings.
 
 Await the method before using its `Result`. Flat filter fields combine with `AND`. A scalar value means equality, as in `User.findMany({ active: true })`. For comparisons, use a nested object with one or more of `eq`, `ne`, `gt`, `gte`, `lt`, and `lte`, such as `User.findMany({ age: { gte: 18 } })`.
 
+The comparison operators mean: `eq` is equal to, `ne` is not equal to, `gt` is greater than, `gte` is greater than or equal to, `lt` is less than, and `lte` is less than or equal to. When a field has more than one operator, all of its conditions must match.
+
 Use `or` with a nonempty array of filter objects to match any alternative. Fields in each object combine with `AND`, the objects combine with `OR`, and fields beside `or` still combine with the whole group using `AND`.
 
-Use `in` with a nonempty array to match any listed value, and `like` with a string pattern to use the configured backend’s `LIKE` matching. All values remain parameters and are checked against the selected model column.
+Use `in` with a nonempty array to match any listed value. In a `like` pattern, `%` matches zero or more characters and `_` matches one character: `"Ada"` matches exactly `Ada`, `"Ada%"` matches values starting with `Ada`, `"%son"` matches values ending with `son`, and `"%Ada%"` matches values containing `Ada` anywhere. Matching follows the configured backend’s `LIKE` behavior. All values remain parameters and are checked against the selected model column.
 
 This example assumes the model declares `active`, `age`, and `role` fields.
 

@@ -3,15 +3,17 @@ title: findMany
 description: Consulte registros de modelos com filtros verificados e parametrizados.
 ---
 
-# findMany
+# Model.findMany
 
 Importe uma interface `@model` exportada e chame `Model.findMany(filter)` para buscar seus registros. O método retorna `Promise<Result<Model[], DbError>>` e aplica os mapeamentos físicos de tabela e coluna do modelo.
 
 Aguarde o método antes de usar o `Result`. Os campos de um filtro plano são combinados com `AND`. Um valor escalar significa igualdade, como em `User.findMany({ active: true })`. Para comparações, use um objeto aninhado com um ou mais operadores entre `eq`, `ne`, `gt`, `gte`, `lt` e `lte`, por exemplo `User.findMany({ age: { gte: 18 } })`.
 
+Os operadores de comparação significam: `eq` é igual a, `ne` é diferente de, `gt` é maior que, `gte` é maior ou igual a, `lt` é menor que e `lte` é menor ou igual a. Quando um campo tem mais de um operador, todas as condições precisam corresponder.
+
 Use `or` com um array não vazio de objetos de filtro para corresponder a qualquer alternativa. Os campos de cada objeto são combinados com `AND`, os objetos são combinados com `OR`, e os campos ao lado de `or` continuam combinados com o grupo inteiro por `AND`.
 
-Use `in` com um array não vazio para corresponder a qualquer valor listado e `like` com um padrão de string para usar a correspondência `LIKE` do backend configurado. Todos os valores continuam sendo parâmetros e são verificados em relação à coluna do modelo selecionado.
+Use `in` com um array não vazio para corresponder a qualquer valor listado. Em um padrão `like`, `%` corresponde a zero ou mais caracteres e `_` corresponde a um caractere: `"Ada"` corresponde exatamente a `Ada`, `"Ada%"` corresponde a valores que começam com `Ada`, `"%son"` corresponde a valores que terminam com `son` e `"%Ada%"` corresponde a valores que contêm `Ada` em qualquer posição. A correspondência segue o comportamento `LIKE` do backend configurado. Todos os valores continuam sendo parâmetros e são verificados em relação à coluna do modelo selecionado.
 
 Este exemplo pressupõe que o modelo declare os campos `active`, `age` e `role`.
 
