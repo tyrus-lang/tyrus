@@ -868,6 +868,9 @@ impl TypeChecker {
                 );
             }
         }
+        if self.db_backend == Some(crate::db::DatabaseBackend::Mongodb) {
+            return;
+        }
         if !self.validate_db_schema {
             return;
         }

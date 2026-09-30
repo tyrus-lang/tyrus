@@ -11,7 +11,7 @@ Import the types used in annotations from `tyrus:db`. In particular, import `Pag
 
 Numbered pagination returns `items`, `total`, `pageSize`, `page`, and `totalPages`. Cursor pagination returns `items`, `total`, `pageSize`, and `hasMore`, plus `nextCursor` when another page is available. Fields for the inactive pagination mode are omitted.
 
-The page rows and `total` are read from the same transaction snapshot across relational backends, so concurrent writes cannot make the count and items describe different database states.
+The page rows and `total` are read from the same transaction snapshot across relational backends, so concurrent writes cannot make the count and items describe different database states. MongoDB uses its generated `_id` for stable ordering; count and item reads are separate operations, so concurrent writes may affect consistency between them. Its cursor token is the serialized 24-character ObjectId of the last returned item; pass `nextCursor` unchanged to `after`.
 
 ## Numbered pagination example
 

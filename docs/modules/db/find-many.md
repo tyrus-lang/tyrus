@@ -25,14 +25,14 @@ Declare model relationships with `@belongsTo("foreignKeyField")`, `@hasOne("fore
 
 ## Numbered pagination
 
-Pass `{ paginate: true, pageSize, page? }` as the second argument to return a numbered page. The default page is 1. `Page<T>` contains `items`, `total`, `pageSize`, `page`, and `totalPages`; `total` counts all records matching the filter before pagination. Import `Page` from `tyrus:db` when naming this result in a function signature.
+Pass `{ paginate: true, pageSize, page? }` as the second argument to return a numbered page. The default page is 1. `Page<T>` contains `items`, `total`, `pageSize`, `page`, and `totalPages`; `total` counts all records matching the filter before pagination. MongoDB supports numbered pagination by sorting on `_id` and applying the requested offset. Import `Page` from `tyrus:db` when naming this result in a function signature.
 
 <!-- @include: ../../.fragments/modules/db/find-many/pagination.md -->
 
 ## Cursor pagination
 
-Set `cursor: true` to use cursor pagination. Omit `after` on the first request; for the next request, pass the previous page's `nextCursor` unchanged. The cursor is the serialized `@id` value of the last returned row, not an item count or page number. For an integer `@id`, `after: "10"` continues after id 10, not at the tenth result. Results are ordered by the model's `@id`, and `hasMore` indicates whether another page exists. `total` still counts all matching records, independent of the cursor position.
+Set `cursor: true` to use cursor pagination. Omit `after` on the first request; for the next request, pass the previous page's `nextCursor` unchanged. The cursor is the serialized `@id` value of the last returned row, not an item count or page number. For an integer `@id`, `after: "10"` continues after id 10, not at the tenth result. Results are ordered by the model's `@id`, and `hasMore` indicates whether another page exists. `total` still counts all matching records, independent of the cursor position. MongoDB uses the generated `_id` for ordering and cursor comparison, so its cursor token is the returned serialized 24-character ObjectId value.
 
-The compiler checks each field against the model and validates the generated query and parameter types against the local schema snapshot for the configured relational backend. Values bind through placeholders; table and column identifiers come only from the model declaration.
+The compiler checks each field against the model and validates the generated query and parameter types against the local schema snapshot for the configured relational backend. MongoDB uses the same model filter API but does not use a relational schema snapshot. Its page count and items are read separately, so concurrent writes can change the observed total between page requests. Values bind through placeholders; table and column identifiers come only from the model declaration.
 
 Model mutations are documented on the [Models](./models.md) page. Use [`findOne`](./find-one.md) to return one record or a typed absent value.

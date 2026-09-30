@@ -17,6 +17,7 @@ enum Operation {
     Many,
     Page(DbStatement),
     Mongo(MongoReadOperation),
+    MongoMutation,
 }
 
 pub(super) enum DbResponse {
@@ -152,6 +153,19 @@ pub(super) fn mongo_read(
         unreachable!("database worker returned the wrong MongoDB operation")
     };
     Ok(value)
+}
+
+pub(super) fn mongo_mutate(
+    target: String,
+    descriptor: String,
+    parameters: Vec<DbValue>,
+) -> Result<DbExecResult, DbRuntimeError> {
+    let DbResponse::Exec(result) =
+        request(target, descriptor, parameters, Operation::MongoMutation)?
+    else {
+        unreachable!("database worker returned the wrong MongoDB mutation")
+    };
+    Ok(result)
 }
 
 fn invalid_pagination() -> DbRuntimeError {
@@ -369,21 +383,32 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
                     .get(&request.target)
                     .expect("MongoDB client was inserted before use")
                     .clone();
-                let Operation::Mongo(operation) = request.operation else {
-                    let _ = request
-                        .reply
-                        .send(Err(mongo_error(database.unsupported_operation())));
-                    drop(permit);
-                    continue;
-                };
+                let operation = request.operation;
                 let (descriptor, parameters) = request.statement.into_parts();
                 let descriptor = descriptor.into_string();
                 runtime.spawn(async move {
-                    let result = database
-                        .read(operation, &descriptor, &parameters)
-                        .await
-                        .map(DbResponse::Json)
-                        .map_err(mongo_error);
+                    let result = match operation {
+                        Operation::Mongo(operation) => database
+                            .read(operation, &descriptor, &parameters)
+                            .await
+                            .map(DbResponse::Json)
+                            .map_err(mongo_error),
+                        Operation::MongoMutation => database
+                            .mutate(&descriptor, &parameters)
+                            .await
+                            .map(|value| {
+                                let rows_affected = value
+                                    .get("rowsAffected")
+                                    .and_then(serde_json::Value::as_u64)
+                                    .unwrap_or_default();
+                                DbResponse::Exec(DbExecResult {
+                                    rows_affected,
+                                    last_insert_rowid: 0,
+                                })
+                            })
+                            .map_err(mongo_error),
+                        _ => Err(mongo_error(database.unsupported_operation())),
+                    };
                     let _ = request.reply.send(result);
                     drop(permit);
                 });
@@ -452,7 +477,7 @@ async fn run_sqlite_request(
             .await;
             result
         }
-        Operation::Mongo(_) => Err(invalid_target()),
+        Operation::Mongo(_) | Operation::MongoMutation => Err(invalid_target()),
     }
 }
 
@@ -477,7 +502,7 @@ async fn run_server_request(
             .query_page(&request.statement, count_statement)
             .await
             .map(|(rows, total)| DbResponse::Page { rows, total }),
-        Operation::Mongo(_) => Err(invalid_target()),
+        Operation::Mongo(_) | Operation::MongoMutation => Err(invalid_target()),
     }
 }
 

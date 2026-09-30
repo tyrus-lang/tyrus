@@ -1042,6 +1042,12 @@ impl TypeChecker {
                     Type::Named(model_name.clone())
                 }
             }
+        } else if self
+            .db_backend
+            .as_ref()
+            .is_some_and(|backend| *backend == crate::db::DatabaseBackend::Mongodb)
+        {
+            crate::db::mongo_model_result_type(&fields)
         } else {
             Type::Named(model_name.clone())
         };
@@ -1057,7 +1063,41 @@ impl TypeChecker {
             }),
             error: Box::new(error_type.clone()),
         });
-        let query = match if count {
+        let mongo_backend = self.db_backend == Some(crate::db::DatabaseBackend::Mongodb);
+        let mongo_parameter_fields = if mongo_backend {
+            crate::db::mongo_model_read(
+                &model,
+                &args[0],
+                if count {
+                    crate::db::MongoReadKind::Count
+                } else if single {
+                    crate::db::MongoReadKind::FindOne
+                } else {
+                    crate::db::MongoReadKind::FindMany
+                },
+            )
+            .map(|query| query.parameter_fields)
+            .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let query = match if mongo_backend {
+            crate::db::mongo_model_read(
+                &model,
+                &args[0],
+                if count {
+                    crate::db::MongoReadKind::Count
+                } else if single {
+                    crate::db::MongoReadKind::FindOne
+                } else {
+                    crate::db::MongoReadKind::FindMany
+                },
+            )
+            .map(|query| crate::db::OrmSelect {
+                sql: String::new(),
+                parameters: query.parameters,
+            })
+        } else if count {
             crate::db::find_many_query(&model, &args[0])
         } else if single {
             crate::db::find_one_query(&model, &args[0])
@@ -1089,7 +1129,40 @@ impl TypeChecker {
             };
             parameter_types.push(parameter_type);
         }
-        if !self.validate_db_schema {
+        if mongo_backend {
+            for (parameter, field_name) in query.parameters.iter().zip(&mongo_parameter_fields) {
+                let expected = if field_name == "_id" {
+                    Some(Type::Str)
+                } else {
+                    fields
+                        .iter()
+                        .find(|field| field.name == *field_name)
+                        .map(|field| field.ty.clone())
+                };
+                let Some(expected) = expected else {
+                    continue;
+                };
+                let actual = self
+                    .expression_types_by_span
+                    .get(&parameter.span)
+                    .cloned()
+                    .filter(|ty| *ty != Type::Unknown)
+                    .unwrap_or_else(|| {
+                        value_type_to_type(&self.check_expr(parameter)).unwrap_or(Type::Unknown)
+                    });
+                if actual != Type::Unknown
+                    && !self.is_assignable(&expected, &ValueType::Known(actual.clone()))
+                {
+                    self.error_at_with_help(
+                        "E3304",
+                        format!("MongoDB filter for `{field_name}` expects `{expected}`, found `{actual}`"),
+                        parameter.span,
+                        vec![format!("pass a value compatible with `{expected}` for `{field_name}`")],
+                    );
+                }
+            }
+        }
+        if mongo_backend || !self.validate_db_schema {
             return result;
         }
         let Some(schema) = self.db_schema.as_ref() else {
@@ -1318,8 +1391,20 @@ impl TypeChecker {
             );
             return result;
         };
-        let query = match crate::db::mutation_query(method, &model, args) {
-            Ok(query) => query,
+        let mongo_backend = self.db_backend == Some(crate::db::DatabaseBackend::Mongodb);
+        let mut mongo_parameter_fields = Vec::new();
+        let query = match if mongo_backend {
+            crate::db::mongo_model_mutation(method, &model, args).map(|query| {
+                mongo_parameter_fields = query.parameter_fields;
+                crate::db::OrmSelect {
+                    sql: String::new(),
+                    parameters: query.parameters,
+                }
+            })
+        } else {
+            crate::db::mutation_query(method, &model, args)
+        } {
+            Ok(parameters) => parameters,
             Err(message) => {
                 self.error_at_with_help(
                     "E3304",
@@ -1345,6 +1430,43 @@ impl TypeChecker {
                     .unwrap_or(Type::Unknown)
             })
             .collect::<Vec<_>>();
+        if mongo_backend {
+            for (parameter, field_name) in query.parameters.iter().zip(&mongo_parameter_fields) {
+                let expected = if field_name == "_id" {
+                    Some(Type::Str)
+                } else {
+                    model
+                        .fields
+                        .iter()
+                        .find(|field| field.field == *field_name)
+                        .and_then(|_| self.interfaces.get(model_name))
+                        .and_then(|fields| fields.iter().find(|field| field.name == *field_name))
+                        .map(|field| field.ty.clone())
+                };
+                let Some(expected) = expected else {
+                    continue;
+                };
+                let actual = self
+                    .expression_types_by_span
+                    .get(&parameter.span)
+                    .cloned()
+                    .filter(|ty| *ty != Type::Unknown)
+                    .unwrap_or_else(|| {
+                        value_type_to_type(&self.check_expr(parameter)).unwrap_or(Type::Unknown)
+                    });
+                if actual != Type::Unknown
+                    && !self.is_assignable(&expected, &ValueType::Known(actual.clone()))
+                {
+                    self.error_at_with_help(
+                        "E3304",
+                        format!("MongoDB value for `{field_name}` expects `{expected}`, found `{actual}`"),
+                        parameter.span,
+                        vec![format!("pass a value compatible with `{expected}` for `{field_name}`")],
+                    );
+                }
+            }
+            return result;
+        }
         if !self.validate_db_schema {
             return result;
         }

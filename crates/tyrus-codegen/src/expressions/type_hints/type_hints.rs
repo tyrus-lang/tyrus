@@ -6,12 +6,30 @@ mod fn_call_hints;
 mod method_call_hints;
 
 impl Codegen<'_> {
+    fn mongo_model_row_type(&self, model_name: &str) -> Option<Type> {
+        let mongodb = self
+            .database_path
+            .as_deref()
+            .and_then(|target| serde_json::from_str::<serde_json::Value>(target).ok())
+            .and_then(|target| target.get("backend")?.as_str().map(str::to_owned))
+            .is_some_and(|backend| backend == "mongodb");
+        let fields = self.declared_interfaces.get(model_name)?;
+        Some(if mongodb {
+            tyrus_core::db::mongo_model_result_type(fields)
+        } else {
+            Type::Named(model_name.to_string())
+        })
+    }
+
     pub(super) fn db_find_many_result_type(&self, type_args: &[Type]) -> Option<Type> {
         let Type::Named(row_type) = type_args.first()? else {
             return None;
         };
+        let row_type = self
+            .mongo_model_row_type(row_type)
+            .unwrap_or_else(|| Type::Named(row_type.clone()));
         Some(Type::Result {
-            success: Box::new(Type::Array(Box::new(Type::Named(row_type.clone())))),
+            success: Box::new(Type::Array(Box::new(row_type))),
             error: Box::new(Type::Named("DbError".to_string())),
         })
     }
@@ -20,8 +38,11 @@ impl Codegen<'_> {
         let Type::Named(row_type) = type_args.first()? else {
             return None;
         };
+        let row_type = self
+            .mongo_model_row_type(row_type)
+            .unwrap_or_else(|| Type::Named(row_type.clone()));
         Some(Type::Result {
-            success: Box::new(Type::Optional(Box::new(Type::Named(row_type.clone())))),
+            success: Box::new(Type::Optional(Box::new(row_type))),
             error: Box::new(Type::Named("DbError".to_string())),
         })
     }
@@ -85,7 +106,9 @@ impl Codegen<'_> {
                 if self.db_models.contains_key(model_name) {
                     let success = match method.as_str() {
                         "findMany" => {
-                            let row = Type::Named(model_name.clone());
+                            let row = self
+                                .mongo_model_row_type(model_name)
+                                .unwrap_or_else(|| Type::Named(model_name.clone()));
                             if args.get(1).is_some_and(|options| {
                                 matches!(options.kind(), ExprKind::ObjectLit(fields) if fields.iter().any(|(name, value)| name == "paginate" && matches!(value.kind(), ExprKind::BoolLit(true))))
                             }) {
@@ -103,7 +126,10 @@ impl Codegen<'_> {
                                 Type::Array(Box::new(row))
                             }
                         }
-                        "findOne" => Type::Optional(Box::new(Type::Named(model_name.clone()))),
+                        "findOne" => Type::Optional(Box::new(
+                            self.mongo_model_row_type(model_name)
+                                .unwrap_or_else(|| Type::Named(model_name.clone())),
+                        )),
                         "count" => Type::U64,
                         "insertOne" | "insertMany" | "updateOne" | "updateMany" | "deleteOne"
                         | "deleteMany" => Type::Named("ExecResult".to_string()),

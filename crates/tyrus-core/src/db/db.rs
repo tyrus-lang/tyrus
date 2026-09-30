@@ -21,7 +21,10 @@ pub use config::{DatabaseBackend, DatabaseConfig, DatabasePoolConfig, DatabaseTl
 pub use exec_sql::{
     SqlExec, SqlExecBinding, SqlExecKind, parse_exec_sql, validate_exec_against_snapshot,
 };
-pub use mongo::{MongoModelRead, MongoReadKind, mongo_model_read};
+pub use mongo::{
+    MongoModelMutation, MongoModelRead, MongoReadKind, mongo_model_mutation, mongo_model_read,
+    mongo_model_result_type,
+};
 pub use orm::{
     DbRelationInclude, JSON_RELATION_ALIAS_PREFIX, MAX_BATCH_ROWS, MAX_RELATION_ROWS, OrmSelect,
     count_query, find_many_cursor_query, find_many_page_query, find_many_query,

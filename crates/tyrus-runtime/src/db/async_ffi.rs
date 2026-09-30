@@ -32,6 +32,9 @@ enum AsyncDbOperation {
     MongoCount,
     MongoOne,
     MongoMany,
+    MongoMutation,
+    MongoPage,
+    MongoCursorPage,
 }
 
 struct AsyncDbInput {
@@ -121,6 +124,9 @@ fn operation_from_code(operation: u32) -> Option<AsyncDbOperation> {
         6 => Some(AsyncDbOperation::MongoCount),
         7 => Some(AsyncDbOperation::MongoOne),
         8 => Some(AsyncDbOperation::MongoMany),
+        9 => Some(AsyncDbOperation::MongoMutation),
+        10 => Some(AsyncDbOperation::MongoPage),
+        11 => Some(AsyncDbOperation::MongoCursorPage),
         _ => None,
     }
 }
@@ -203,6 +209,27 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
         }
         AsyncDbOperation::MongoMany => {
             service::mongo_read(input.path, input.sql, parameters, MongoReadOperation::Many)
+        }
+        AsyncDbOperation::MongoPage => service::mongo_read(
+            input.path,
+            input.sql,
+            parameters,
+            MongoReadOperation::Page {
+                page_size: input.page_size,
+                page_number: input.page_number,
+            },
+        ),
+        AsyncDbOperation::MongoCursorPage => service::mongo_read(
+            input.path,
+            input.sql,
+            parameters,
+            MongoReadOperation::CursorPage {
+                page_size: input.page_size,
+                after: input.after,
+            },
+        ),
+        AsyncDbOperation::MongoMutation => {
+            service::mongo_mutate(input.path, input.sql, parameters).map(exec_result_json)
         }
     }
 }

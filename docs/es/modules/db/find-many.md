@@ -25,14 +25,14 @@ Declara relaciones de modelo con `@belongsTo("foreignKeyField")`, `@hasOne("fore
 
 ## Paginación numerada
 
-Pasa `{ paginate: true, pageSize, page? }` como segundo argumento para devolver una página numerada. La página predeterminada es 1. `Page<T>` contiene `items`, `total`, `pageSize`, `page` y `totalPages`; `total` cuenta todos los registros que coinciden con el filtro antes de paginar. Importa `Page` desde `tyrus:db` cuando incluyas este resultado en la firma de una función.
+Pasa `{ paginate: true, pageSize, page? }` como segundo argumento para devolver una página numerada. La página predeterminada es 1. `Page<T>` contiene `items`, `total`, `pageSize`, `page` y `totalPages`; `total` cuenta todos los registros que coinciden con el filtro antes de paginar. MongoDB admite paginación numerada al ordenar por `_id` y aplicar el desplazamiento solicitado. Importa `Page` desde `tyrus:db` cuando incluyas este resultado en la firma de una función.
 
 <!-- @include: ../../../.fragments/modules/db/find-many/pagination.md -->
 
 ## Paginación por cursor
 
-Define `cursor: true` para usar paginación por cursor. Omite `after` en la primera llamada; en la siguiente, pasa el `nextCursor` de la página anterior sin modificar. El cursor es el valor serializado del `@id` de la última fila devuelta, no la cantidad de elementos ni el número de página. Para un `@id` entero, `after: "10"` continúa después del id 10, no en el décimo resultado. Los resultados se ordenan por el `@id` del modelo, y `hasMore` indica si existe otra página. `total` sigue contando todos los registros coincidentes, independientemente de la posición del cursor.
+Define `cursor: true` para usar paginación por cursor. Omite `after` en la primera llamada; en la siguiente, pasa el `nextCursor` de la página anterior sin modificar. El cursor es el valor serializado del `@id` de la última fila devuelta, no la cantidad de elementos ni el número de página. Para un `@id` entero, `after: "10"` continúa después del id 10, no en el décimo resultado. Los resultados se ordenan por el `@id` del modelo, y `hasMore` indica si existe otra página. `total` sigue contando todos los registros coincidentes, independientemente de la posición del cursor. MongoDB usa el `_id` generado para ordenar y comparar el cursor; su token es el valor serializado de ObjectId de 24 caracteres devuelto en la página.
 
-El compilador comprueba cada campo con el modelo y valida la consulta generada y los tipos de parámetros con el snapshot local del schema del backend relacional configurado. Los valores se vinculan mediante placeholders; los identificadores de tabla y columna provienen únicamente de la declaración del modelo.
+El compilador comprueba cada campo con el modelo y valida la consulta generada y los tipos de parámetros con el snapshot local del schema del backend relacional configurado. MongoDB usa la misma API de filtros de modelo, pero no utiliza un snapshot de schema relacional. El recuento y los elementos de la página se leen por separado, por lo que las escrituras concurrentes pueden cambiar el total observado entre solicitudes de página. Los valores se vinculan mediante placeholders; los identificadores de tabla y columna provienen únicamente de la declaración del modelo.
 
 Las mutaciones del modelo están documentadas en la página [Modelos](./models.md). Usa [`findOne`](./find-one.md) para devolver un registro o un valor de ausencia tipado.

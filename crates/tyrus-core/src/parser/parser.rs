@@ -2710,9 +2710,6 @@ fn validate_db_model_timestamps(model: &DbModelMetadata, fields: &[Field]) -> Re
     if !model.timestamps {
         return Ok(());
     }
-    if !model.fields.iter().any(|metadata| metadata.id) {
-        return Err("`@timestamps` requires a Model with at least one `@id` field".to_string());
-    }
     for name in ["createdAt", "updatedAt"] {
         let field = fields
             .iter()

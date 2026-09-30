@@ -8,6 +8,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
+const MAX_BSON_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
+
 #[derive(Clone, Copy)]
 pub(crate) struct MongoPoolOptions {
     max_connections: u32,
@@ -140,6 +142,19 @@ impl MongoDatabase {
         .map_err(|_| MongoRuntimeError::query_timeout())?
     }
 
+    pub(crate) async fn mutate(
+        &self,
+        descriptor: &str,
+        parameters: &[DbValue],
+    ) -> Result<Value, MongoRuntimeError> {
+        tokio::time::timeout(
+            Duration::from_millis(self.query_timeout_ms),
+            self.mutate_inner(descriptor, parameters),
+        )
+        .await
+        .map_err(|_| MongoRuntimeError::query_timeout())?
+    }
+
     async fn read_inner(
         &self,
         operation: MongoReadOperation,
@@ -157,10 +172,12 @@ impl MongoDatabase {
             .get("kind")
             .and_then(Value::as_str)
             .ok_or_else(MongoRuntimeError::invalid_operation)?;
-        let expected_kind = match operation {
+        let expected_kind = match &operation {
             MongoReadOperation::Count => "count",
             MongoReadOperation::One => "findOne",
-            MongoReadOperation::Many => "findMany",
+            MongoReadOperation::Many
+            | MongoReadOperation::Page { .. }
+            | MongoReadOperation::CursorPage { .. } => "findMany",
         };
         if kind != expected_kind {
             return Err(MongoRuntimeError::invalid_operation());
@@ -170,6 +187,7 @@ impl MongoDatabase {
             .and_then(Value::as_object)
             .ok_or_else(MongoRuntimeError::invalid_operation)?;
         let filter = resolve_filter(filter, parameters)?;
+        validate_document_size(&filter)?;
         let collection = self
             .client
             .default_database()
@@ -181,11 +199,27 @@ impl MongoDatabase {
                 .await
                 .map(|count| Value::Number(count.into()))
                 .map_err(|_| MongoRuntimeError::query_failed()),
-            MongoReadOperation::One | MongoReadOperation::Many => {
+            MongoReadOperation::One
+            | MongoReadOperation::Many
+            | MongoReadOperation::Page { .. }
+            | MongoReadOperation::CursorPage { .. } => {
                 let mappings = parse_field_mappings(descriptor.get("fields"))?;
                 let mut projection = Document::new();
                 for (_, field) in &mappings {
                     projection.insert(field, 1);
+                }
+                if matches!(
+                    operation,
+                    MongoReadOperation::Page { .. } | MongoReadOperation::CursorPage { .. }
+                ) {
+                    let total = collection
+                        .count_documents(filter.clone())
+                        .await
+                        .map_err(|_| MongoRuntimeError::query_failed())?;
+                    return Self::read_mongo_page(
+                        collection, filter, projection, mappings, operation, total,
+                    )
+                    .await;
                 }
                 let mut action = collection.find(filter).projection(projection);
                 if matches!(operation, MongoReadOperation::One) {
@@ -209,6 +243,241 @@ impl MongoDatabase {
                 }
             }
         }
+    }
+
+    async fn read_mongo_page(
+        collection: mongodb::Collection<Document>,
+        mut filter: Document,
+        projection: Document,
+        mappings: Vec<(String, String)>,
+        operation: MongoReadOperation,
+        total: u64,
+    ) -> Result<Value, MongoRuntimeError> {
+        let (page_size, numbered_page, cursor_id) = match operation {
+            MongoReadOperation::Page {
+                page_size,
+                page_number,
+            } if page_size > 0 && page_number > 0 => {
+                let skip = page_size
+                    .checked_mul(page_number - 1)
+                    .ok_or_else(MongoRuntimeError::invalid_pagination)?;
+                (page_size, Some((page_number, skip)), None)
+            }
+            MongoReadOperation::CursorPage { page_size, after } if page_size > 0 => {
+                if after.len() > 4096 {
+                    return Err(MongoRuntimeError::invalid_cursor());
+                }
+                let id = if after.is_empty() {
+                    None
+                } else {
+                    let value: Value = serde_json::from_str(&after)
+                        .map_err(|_| MongoRuntimeError::invalid_cursor())?;
+                    let text = value
+                        .as_str()
+                        .ok_or_else(MongoRuntimeError::invalid_cursor)?;
+                    Some(
+                        mongodb::bson::oid::ObjectId::parse_str(text)
+                            .map_err(|_| MongoRuntimeError::invalid_cursor())?,
+                    )
+                };
+                (page_size, None, id)
+            }
+            MongoReadOperation::Page { .. } | MongoReadOperation::CursorPage { .. } => {
+                return Err(MongoRuntimeError::invalid_pagination());
+            }
+            _ => return Err(MongoRuntimeError::invalid_operation()),
+        };
+        if let Some(cursor_id) = cursor_id {
+            let cursor_filter = doc! { "_id": { "$gt": cursor_id } };
+            filter = if filter.is_empty() {
+                cursor_filter
+            } else {
+                doc! { "$and": [filter, cursor_filter] }
+            };
+        }
+        let fetch_size = page_size
+            .checked_add(u64::from(numbered_page.is_none()))
+            .ok_or_else(MongoRuntimeError::invalid_pagination)?;
+        let mut action = collection
+            .find(filter)
+            .projection(projection)
+            .sort(doc! { "_id": 1 })
+            .limit(i64::try_from(fetch_size).map_err(|_| MongoRuntimeError::invalid_pagination())?);
+        if let Some((_, skip)) = numbered_page {
+            action = action.skip(skip);
+        }
+        let cursor = action
+            .await
+            .map_err(|_| MongoRuntimeError::query_failed())?;
+        let documents = cursor
+            .try_collect::<Vec<_>>()
+            .await
+            .map_err(|_| MongoRuntimeError::query_failed())?;
+        let mut result = serde_json::Map::new();
+        if let Some((page, _)) = numbered_page {
+            let items = documents
+                .iter()
+                .map(|document| document_to_json(document, &mappings))
+                .collect::<Result<Vec<_>, _>>()?;
+            result.insert("items".to_string(), Value::Array(items));
+            result.insert("total".to_string(), Value::Number(total.into()));
+            result.insert("pageSize".to_string(), Value::Number(page_size.into()));
+            result.insert("page".to_string(), Value::Number(page.into()));
+            result.insert(
+                "totalPages".to_string(),
+                Value::Number(total.div_ceil(page_size).into()),
+            );
+            return Ok(Value::Object(result));
+        }
+        let has_more = documents.len() as u64 > page_size;
+        let mut documents = documents;
+        if has_more {
+            documents.pop();
+        }
+        let next_cursor = if has_more {
+            let id = documents
+                .last()
+                .and_then(|document| document.get_object_id("_id").ok())
+                .ok_or_else(MongoRuntimeError::invalid_operation)?;
+            Some(
+                serde_json::to_string(&Value::String(id.to_hex()))
+                    .map_err(|_| MongoRuntimeError::invalid_operation())?,
+            )
+        } else {
+            None
+        };
+        let items = documents
+            .iter()
+            .map(|document| document_to_json(document, &mappings))
+            .collect::<Result<Vec<_>, _>>()?;
+        result.insert("items".to_string(), Value::Array(items));
+        result.insert("total".to_string(), Value::Number(total.into()));
+        result.insert("pageSize".to_string(), Value::Number(page_size.into()));
+        result.insert("hasMore".to_string(), Value::Bool(has_more));
+        if let Some(cursor) = next_cursor {
+            result.insert("nextCursor".to_string(), Value::String(cursor));
+        }
+        Ok(Value::Object(result))
+    }
+
+    async fn mutate_inner(
+        &self,
+        source: &str,
+        parameters: &[DbValue],
+    ) -> Result<Value, MongoRuntimeError> {
+        let descriptor: Value =
+            serde_json::from_str(source).map_err(|_| MongoRuntimeError::invalid_operation())?;
+        let collection_name = descriptor
+            .get("collection")
+            .and_then(Value::as_str)
+            .filter(|name| valid_collection_name(name))
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        let kind = descriptor
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        let collection = self
+            .client
+            .default_database()
+            .ok_or_else(MongoRuntimeError::database_name_required)?
+            .collection::<Document>(collection_name);
+        let changed = match kind {
+            "insertOne" => {
+                let document = descriptor
+                    .get("document")
+                    .and_then(Value::as_object)
+                    .ok_or_else(MongoRuntimeError::invalid_operation)?;
+                let document = resolve_document(document, parameters)?;
+                validate_document_size(&document)?;
+                collection
+                    .insert_one(document)
+                    .await
+                    .map_err(|_| MongoRuntimeError::mutation_failed())?;
+                1
+            }
+            "insertMany" => {
+                let documents = descriptor
+                    .get("documents")
+                    .and_then(Value::as_array)
+                    .filter(|documents| !documents.is_empty() && documents.len() <= 500)
+                    .ok_or_else(MongoRuntimeError::invalid_operation)?;
+                let documents = documents
+                    .iter()
+                    .map(|document| {
+                        document
+                            .as_object()
+                            .map(|document| {
+                                let document = resolve_document(document, parameters)?;
+                                validate_document_size(&document)?;
+                                Ok(document)
+                            })
+                            .unwrap_or_else(|| Err(MongoRuntimeError::invalid_operation()))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let result = collection
+                    .insert_many(documents)
+                    .await
+                    .map_err(|_| MongoRuntimeError::mutation_failed())?;
+                u64::try_from(result.inserted_ids.len())
+                    .map_err(|_| MongoRuntimeError::mutation_failed())?
+            }
+            "updateOne" | "updateMany" => {
+                let filter = descriptor
+                    .get("filter")
+                    .and_then(Value::as_object)
+                    .ok_or_else(MongoRuntimeError::invalid_operation)?;
+                let filter = resolve_filter(filter, parameters)?;
+                validate_document_size(&filter)?;
+                let changes = descriptor
+                    .get("changes")
+                    .and_then(Value::as_object)
+                    .filter(|changes| !changes.is_empty())
+                    .ok_or_else(MongoRuntimeError::invalid_operation)?;
+                let changes = resolve_document(changes, parameters)?;
+                validate_document_size(&changes)?;
+                let update = doc! { "$set": changes };
+                let modified = if kind == "updateOne" {
+                    collection
+                        .update_one(filter, update)
+                        .await
+                        .map_err(|_| MongoRuntimeError::mutation_failed())?
+                        .modified_count
+                } else {
+                    collection
+                        .update_many(filter, update)
+                        .await
+                        .map_err(|_| MongoRuntimeError::mutation_failed())?
+                        .modified_count
+                };
+                modified
+            }
+            "deleteOne" | "deleteMany" => {
+                let filter = descriptor
+                    .get("filter")
+                    .and_then(Value::as_object)
+                    .ok_or_else(MongoRuntimeError::invalid_operation)?;
+                let filter = resolve_filter(filter, parameters)?;
+                validate_document_size(&filter)?;
+                if kind == "deleteOne" {
+                    collection
+                        .delete_one(filter)
+                        .await
+                        .map_err(|_| MongoRuntimeError::mutation_failed())?
+                        .deleted_count
+                } else {
+                    collection
+                        .delete_many(filter)
+                        .await
+                        .map_err(|_| MongoRuntimeError::mutation_failed())?
+                        .deleted_count
+                }
+            }
+            _ => return Err(MongoRuntimeError::invalid_operation()),
+        };
+        Ok(serde_json::json!({
+            "rowsAffected": changed,
+            "lastInsertRowId": 0,
+        }))
     }
 
     pub(crate) async fn close(self) {
@@ -318,10 +587,31 @@ impl MongoRuntimeError {
         }
     }
 
+    pub(crate) const fn invalid_pagination() -> Self {
+        Self {
+            code: "ERR_DB_INVALID_PAGINATION",
+            message: "page and pageSize must be positive and their offset must fit in u64",
+        }
+    }
+
+    pub(crate) const fn invalid_cursor() -> Self {
+        Self {
+            code: "ERR_DB_INVALID_CURSOR",
+            message: "cursor token is malformed or does not match the model id type",
+        }
+    }
+
     pub(crate) const fn query_failed() -> Self {
         Self {
             code: "ERR_DB_QUERY_FAILED",
             message: "MongoDB model read failed",
+        }
+    }
+
+    pub(crate) const fn mutation_failed() -> Self {
+        Self {
+            code: "ERR_DB_MUTATION_FAILED",
+            message: "MongoDB model mutation failed",
         }
     }
 
@@ -345,13 +635,22 @@ impl MongoRuntimeError {
             message: "MongoDB ObjectId must be a 24-character hexadecimal string",
         }
     }
+
+    pub(crate) const fn document_too_large() -> Self {
+        Self {
+            code: "ERR_DB_DOCUMENT_TOO_LARGE",
+            message: "MongoDB document or filter exceeds the 16 MiB BSON limit",
+        }
+    }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) enum MongoReadOperation {
     Count,
     One,
     Many,
+    Page { page_size: u64, page_number: u64 },
+    CursorPage { page_size: u64, after: String },
 }
 
 fn valid_collection_name(name: &str) -> bool {
@@ -370,7 +669,7 @@ fn parse_field_mappings(value: Option<&Value>) -> Result<Vec<(String, String)>, 
     let Some(Value::Array(fields)) = value else {
         return Err(MongoRuntimeError::invalid_operation());
     };
-    let mut document_names = HashSet::with_capacity(fields.len());
+    let mut logical_names = HashSet::with_capacity(fields.len());
     fields
         .iter()
         .map(|field| {
@@ -385,7 +684,7 @@ fn parse_field_mappings(value: Option<&Value>) -> Result<Vec<(String, String)>, 
             if !valid_field_name(document) {
                 return Err(MongoRuntimeError::invalid_operation());
             }
-            if !document_names.insert(document) {
+            if !logical_names.insert(logical) {
                 return Err(MongoRuntimeError::invalid_operation());
             }
             Ok((logical.to_string(), document.to_string()))
@@ -461,6 +760,29 @@ fn resolve_filter(
         output.insert(key, value);
     }
     Ok(output)
+}
+
+fn resolve_document(
+    input: &Map<String, Value>,
+    parameters: &[DbValue],
+) -> Result<Document, MongoRuntimeError> {
+    let mut output = Document::new();
+    for (key, value) in input {
+        if !valid_field_name(key) {
+            return Err(MongoRuntimeError::invalid_operation());
+        }
+        output.insert(key, resolve_parameter(value, parameters)?);
+    }
+    Ok(output)
+}
+
+fn validate_document_size(document: &Document) -> Result<(), MongoRuntimeError> {
+    let encoded =
+        mongodb::bson::to_vec(document).map_err(|_| MongoRuntimeError::invalid_operation())?;
+    if encoded.len() > MAX_BSON_DOCUMENT_BYTES {
+        return Err(MongoRuntimeError::document_too_large());
+    }
+    Ok(())
 }
 
 fn sql_like_pattern(pattern: &str) -> String {

@@ -11,7 +11,7 @@ Importa desde `tyrus:db` los tipos usados en anotaciones. En particular, importa
 
 La paginación numerada devuelve `items`, `total`, `pageSize`, `page` y `totalPages`. La paginación por cursor devuelve `items`, `total`, `pageSize` y `hasMore`, además de `nextCursor` cuando hay otra página. Se omiten los campos del modo de paginación inactivo.
 
-Los elementos y el `total` de la página se leen desde la misma instantánea de transacción en todos los backends relacionales, así que las escrituras concurrentes no hacen que el recuento y los elementos describan estados distintos de la base de datos.
+Los elementos y el `total` de la página se leen desde la misma instantánea de transacción en todos los backends relacionales, así que las escrituras concurrentes no hacen que el recuento y los elementos describan estados distintos de la base de datos. MongoDB usa el `_id` generado para mantener un orden estable; el recuento y la lectura de elementos son operaciones separadas, por lo que las escrituras concurrentes pueden afectar su consistencia. Su token de cursor es el ObjectId serializado de 24 caracteres del último elemento devuelto; pasa `nextCursor` sin modificar a `after`.
 
 ## Ejemplo de paginación numerada
 

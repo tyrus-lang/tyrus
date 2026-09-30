@@ -10,6 +10,14 @@ impl<'ctx> Codegen<'ctx> {
             .is_some_and(|backend| backend == "mongodb")
     }
 
+    fn mongodb_model_row_type(&self, model_name: &str) -> Result<Type, String> {
+        let fields = self
+            .declared_interfaces
+            .get(model_name)
+            .ok_or("internal: MongoDB Model interface fields are unavailable")?;
+        Ok(tyrus_core::db::mongo_model_result_type(fields))
+    }
+
     fn emit_db_async_query(
         &mut self,
         operation: u32,
@@ -687,8 +695,9 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .map_err(|_| "internal: checked MongoDB model `findOne` filter is invalid")?;
                 let descriptor = Expr::synthetic(ExprKind::StrLit(query.descriptor));
+                let row_type = self.mongodb_model_row_type(model_name)?;
                 let result_type = Type::Result {
-                    success: Box::new(Type::Optional(Box::new(type_args[0].clone()))),
+                    success: Box::new(Type::Optional(Box::new(row_type))),
                     error: Box::new(Type::Named("DbError".to_string())),
                 };
                 return self
@@ -697,7 +706,7 @@ impl<'ctx> Codegen<'ctx> {
                         &descriptor,
                         &query.parameters,
                         result_type,
-                        Some(&type_args[0]),
+                        None,
                         None,
                         &[],
                         None,
@@ -745,6 +754,30 @@ impl<'ctx> Codegen<'ctx> {
                 .db_models
                 .get(model_name)
                 .ok_or("internal: checked model mutation metadata is unavailable")?;
+            if self.is_mongodb_database() {
+                let mutation = tyrus_core::db::mongo_model_mutation(operation, model, args)
+                    .map_err(|_| "internal: checked MongoDB model mutation is invalid")?;
+                let descriptor = Expr::synthetic(ExprKind::StrLit(mutation.descriptor));
+                let result_type = Type::Result {
+                    success: Box::new(Type::Named("ExecResult".to_string())),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                };
+                return self
+                    .emit_db_async_query(
+                        9,
+                        &descriptor,
+                        &mutation.parameters,
+                        result_type,
+                        None,
+                        None,
+                        &[],
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map(Some);
+            }
             let query = tyrus_core::db::mutation_query(operation, model, args)
                 .map_err(|_| "internal: checked model mutation arguments are invalid")?;
             let synthetic_args = [
@@ -820,7 +853,7 @@ impl<'ctx> Codegen<'ctx> {
                 (name == "paginate" || name == "cursor")
                     && matches!(value.kind(), ExprKind::BoolLit(true))
             });
-            if self.is_mongodb_database() && includes.is_empty() && !mongo_pagination_requested {
+            if self.is_mongodb_database() && includes.is_empty() {
                 let query = tyrus_core::db::mongo_model_read(
                     &model,
                     &args[0],
@@ -828,8 +861,49 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .map_err(|_| "internal: checked MongoDB model `findMany` filter is invalid")?;
                 let descriptor = Expr::synthetic(ExprKind::StrLit(query.descriptor));
+                let row_type = self.mongodb_model_row_type(type_name)?;
+                if mongo_pagination_requested {
+                    let cursor_mode = options.iter().any(|(name, value)| {
+                        name == "cursor" && matches!(value.kind(), ExprKind::BoolLit(true))
+                    });
+                    let page_size = options
+                        .iter()
+                        .find(|(name, _)| name == "pageSize")
+                        .map(|(_, value)| value)
+                        .ok_or("internal: checked MongoDB pagination pageSize is missing")?;
+                    let page_number = options
+                        .iter()
+                        .find(|(name, _)| name == "page")
+                        .map(|(_, value)| value);
+                    let after = options
+                        .iter()
+                        .find(|(name, _)| name == "after")
+                        .map(|(_, value)| value);
+                    let default_page = Expr::synthetic(ExprKind::UIntLit(1));
+                    let page_number =
+                        page_number.or_else(|| (!cursor_mode).then_some(&default_page));
+                    let result_type = Type::Result {
+                        success: Box::new(db_page_result_type(&row_type)),
+                        error: Box::new(Type::Named("DbError".to_string())),
+                    };
+                    return self
+                        .emit_db_async_query(
+                            if cursor_mode { 11 } else { 10 },
+                            &descriptor,
+                            &query.parameters,
+                            result_type,
+                            None,
+                            None,
+                            &[],
+                            Some(page_size),
+                            page_number,
+                            after,
+                            None,
+                        )
+                        .map(Some);
+                }
                 let result_type = Type::Result {
-                    success: Box::new(Type::Array(Box::new(Type::Named(type_name.clone())))),
+                    success: Box::new(Type::Array(Box::new(row_type))),
                     error: Box::new(Type::Named("DbError".to_string())),
                 };
                 return self
@@ -838,7 +912,7 @@ impl<'ctx> Codegen<'ctx> {
                         &descriptor,
                         &query.parameters,
                         result_type,
-                        Some(&Type::Named(type_name.clone())),
+                        None,
                         None,
                         &[],
                         None,
