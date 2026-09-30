@@ -2,6 +2,14 @@ use super::*;
 use tyrus_core::ast::{ExprKind, Field};
 
 impl<'ctx> Codegen<'ctx> {
+    fn is_mongodb_database(&self) -> bool {
+        self.database_path
+            .as_deref()
+            .and_then(|target| serde_json::from_str::<serde_json::Value>(target).ok())
+            .and_then(|target| target.get("backend")?.as_str().map(str::to_owned))
+            .is_some_and(|backend| backend == "mongodb")
+    }
+
     fn emit_db_async_query(
         &mut self,
         operation: u32,
@@ -607,6 +615,34 @@ impl<'ctx> Codegen<'ctx> {
                 .db_models
                 .get(model_name)
                 .ok_or("internal: checked model `count` metadata is unavailable")?;
+            if self.is_mongodb_database() {
+                let query = tyrus_core::db::mongo_model_read(
+                    model,
+                    &args[0],
+                    tyrus_core::db::MongoReadKind::Count,
+                )
+                .map_err(|_| "internal: checked MongoDB model `count` filter is invalid")?;
+                let descriptor = Expr::synthetic(ExprKind::StrLit(query.descriptor));
+                let result_type = Type::Result {
+                    success: Box::new(Type::U64),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                };
+                return self
+                    .emit_db_async_query(
+                        6,
+                        &descriptor,
+                        &query.parameters,
+                        result_type,
+                        None,
+                        None,
+                        &[],
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map(Some);
+            }
             let query = tyrus_core::db::count_query(model, &args[0])
                 .map_err(|_| "internal: checked model `count` filter is invalid")?;
             let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
@@ -643,6 +679,34 @@ impl<'ctx> Codegen<'ctx> {
                 .db_models
                 .get(model_name)
                 .ok_or("internal: checked model `findOne` metadata is unavailable")?;
+            if self.is_mongodb_database() {
+                let query = tyrus_core::db::mongo_model_read(
+                    model,
+                    &args[0],
+                    tyrus_core::db::MongoReadKind::FindOne,
+                )
+                .map_err(|_| "internal: checked MongoDB model `findOne` filter is invalid")?;
+                let descriptor = Expr::synthetic(ExprKind::StrLit(query.descriptor));
+                let result_type = Type::Result {
+                    success: Box::new(Type::Optional(Box::new(type_args[0].clone()))),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                };
+                return self
+                    .emit_db_async_query(
+                        7,
+                        &descriptor,
+                        &query.parameters,
+                        result_type,
+                        Some(&type_args[0]),
+                        None,
+                        &[],
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map(Some);
+            }
             let query = tyrus_core::db::find_one_query(model, &args[0])
                 .map_err(|_| "internal: checked model `findOne` filter is invalid")?;
             let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
@@ -752,6 +816,38 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 Vec::new()
             };
+            let mongo_pagination_requested = options.iter().any(|(name, value)| {
+                (name == "paginate" || name == "cursor")
+                    && matches!(value.kind(), ExprKind::BoolLit(true))
+            });
+            if self.is_mongodb_database() && includes.is_empty() && !mongo_pagination_requested {
+                let query = tyrus_core::db::mongo_model_read(
+                    &model,
+                    &args[0],
+                    tyrus_core::db::MongoReadKind::FindMany,
+                )
+                .map_err(|_| "internal: checked MongoDB model `findMany` filter is invalid")?;
+                let descriptor = Expr::synthetic(ExprKind::StrLit(query.descriptor));
+                let result_type = Type::Result {
+                    success: Box::new(Type::Array(Box::new(Type::Named(type_name.clone())))),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                };
+                return self
+                    .emit_db_async_query(
+                        8,
+                        &descriptor,
+                        &query.parameters,
+                        result_type,
+                        Some(&Type::Named(type_name.clone())),
+                        None,
+                        &[],
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .map(Some);
+            }
             let row_type = if includes.iter().any(|include| include.projection.is_some()) {
                 tyrus_core::db::project_model_result_type(
                     type_name,

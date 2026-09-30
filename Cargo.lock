@@ -5801,6 +5801,7 @@ dependencies = [
  "llvm-sys",
  "logos",
  "rustc-hash",
+ "serde_json",
  "tyrus-core",
  "tyrus-decimal",
 ]

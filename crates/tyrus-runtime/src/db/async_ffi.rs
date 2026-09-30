@@ -1,4 +1,5 @@
 use super::ffi::{decode_parameters, encode_result, row_json};
+use super::mongodb::MongoReadOperation;
 use super::service;
 use super::sqlite::{DbExecResult, DbRuntimeError};
 use super::{DbRow, DbValue};
@@ -28,6 +29,9 @@ enum AsyncDbOperation {
     Count,
     Page,
     CursorPage,
+    MongoCount,
+    MongoOne,
+    MongoMany,
 }
 
 struct AsyncDbInput {
@@ -114,6 +118,9 @@ fn operation_from_code(operation: u32) -> Option<AsyncDbOperation> {
         3 => Some(AsyncDbOperation::Count),
         4 => Some(AsyncDbOperation::Page),
         5 => Some(AsyncDbOperation::CursorPage),
+        6 => Some(AsyncDbOperation::MongoCount),
+        7 => Some(AsyncDbOperation::MongoOne),
+        8 => Some(AsyncDbOperation::MongoMany),
         _ => None,
     }
 }
@@ -187,6 +194,15 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
                 rows.pop();
             }
             cursor_page_json(rows, total, input.page_size, has_more, &input.cursor_field)
+        }
+        AsyncDbOperation::MongoCount => {
+            service::mongo_read(input.path, input.sql, parameters, MongoReadOperation::Count)
+        }
+        AsyncDbOperation::MongoOne => {
+            service::mongo_read(input.path, input.sql, parameters, MongoReadOperation::One)
+        }
+        AsyncDbOperation::MongoMany => {
+            service::mongo_read(input.path, input.sql, parameters, MongoReadOperation::Many)
         }
     }
 }

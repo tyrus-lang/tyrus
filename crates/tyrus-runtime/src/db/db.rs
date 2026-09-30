@@ -105,6 +105,10 @@ impl DbStatement {
     pub(crate) fn parts(&self) -> (&str, &[DbValue]) {
         (&self.sql, &self.params)
     }
+
+    pub(crate) fn into_parts(self) -> (Box<str>, Vec<DbValue>) {
+        (self.sql, self.params)
+    }
 }
 
 #[allow(
