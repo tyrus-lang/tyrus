@@ -646,8 +646,7 @@ For SQLite, set a project-relative database path in `tyrus.json`; for PostgreSQL
 {
   "database": {
     "backend": "sqlite",
-    "path": "./data/app.db",
-    "schema": "tyrus-db-schema.json"
+    "path": "./data/app.db"
   }
 }
 ```
