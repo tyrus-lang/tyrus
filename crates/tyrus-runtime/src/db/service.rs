@@ -607,7 +607,7 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
     if let Ok(runtime) = runtime {
         let drain = async { while tasks.join_next().await.is_some() {} };
         if runtime
-            .block_on(tokio::time::timeout(Duration::from_millis(100), drain))
+            .block_on(async { tokio::time::timeout(Duration::from_millis(100), drain).await })
             .is_err()
         {
             tasks.abort_all();
@@ -625,7 +625,8 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
                 database.close().await;
             }
         };
-        let _ = runtime.block_on(tokio::time::timeout(Duration::from_millis(100), close));
+        let _ = runtime
+            .block_on(async { tokio::time::timeout(Duration::from_millis(100), close).await });
         runtime.shutdown_timeout(Duration::from_millis(100));
     }
     let (stopped, ready) = &*shutdown;

@@ -192,7 +192,7 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
                 input.transaction_id,
                 matches!(input.operation, AsyncDbOperation::TransactionCommit),
             )
-            .map(|()| Value::Null)
+            .map(|()| Value::Bool(true))
         }
         AsyncDbOperation::TransactionBatch => {
             let statements = decode_transaction_statements(&input.sql)?;

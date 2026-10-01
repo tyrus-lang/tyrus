@@ -2578,5 +2578,5 @@ fn db_transaction_exports_are_explicit_and_query_accepts_a_transaction_context()
     };
     assert_eq!(fields.len(), 1);
     assert_eq!(fields[0].name, "transaction");
-    assert_eq!(fields[0].ty, Type::Named("DbTransaction".to_string()));
+    assert_eq!(fields[0].ty, Type::U64);
 }

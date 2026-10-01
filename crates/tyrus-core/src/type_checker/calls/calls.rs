@@ -786,11 +786,7 @@ impl TypeChecker {
             );
             return result;
         };
-        let valid_arity = if method_name == "findMany" {
-            (1..=2).contains(&args.len())
-        } else {
-            args.len() == 1
-        };
+        let valid_arity = (1..=2).contains(&args.len());
         if !valid_arity {
             self.error_at_with_help(
                 "E3304",
@@ -807,6 +803,33 @@ impl TypeChecker {
             );
             return result;
         }
+        if method_name == "findMany"
+            && let Some((_, options)) = args.get(1).and_then(|options| match options.kind() {
+                ExprKind::ObjectLit(properties) => {
+                    properties.iter().find(|(name, _)| name == "transaction")
+                }
+                _ => None,
+            })
+        {
+            self.check_db_transaction_handle(options);
+            if self.db_backend == Some(crate::db::DatabaseBackend::Mongodb) {
+                self.error_at_with_help(
+                    "E3304",
+                    "MongoDB Model operations do not support transaction handles yet".to_string(),
+                    options.span,
+                    vec!["remove the `transaction` option when using MongoDB".to_string()],
+                );
+            }
+        }
+        if pagination && args.get(1).is_some_and(object_has_transaction_option) {
+            let options = &args[1];
+            self.error_at_with_help(
+                "E3304",
+                "paginated `findMany` manages its own consistent read transaction".to_string(),
+                options.span,
+                vec!["omit `transaction` when using pagination".to_string()],
+            );
+        }
         let Some(model) = self.db_models.get(model_name).cloned() else {
             self.error_at_with_help(
                 "E3304",
@@ -816,6 +839,21 @@ impl TypeChecker {
             );
             return result;
         };
+        if method_name != "findMany"
+            && let Some(options) = args.get(1)
+        {
+            self.check_db_transaction_options(options);
+            if self.db_backend == Some(crate::db::DatabaseBackend::Mongodb)
+                && object_has_transaction_option(options)
+            {
+                self.error_at_with_help(
+                    "E3304",
+                    "MongoDB Model operations do not support transaction handles yet".to_string(),
+                    options.span,
+                    vec!["remove the `transaction` option when using MongoDB".to_string()],
+                );
+            }
+        }
         if !self.check_mongo_model_capabilities(model_name, &model) {
             return result;
         }
@@ -1259,6 +1297,7 @@ impl TypeChecker {
             "after",
             "include",
             "relationLimit",
+            "transaction",
         ];
         for (name, value) in options {
             if !allowed.contains(&name.as_str()) {
@@ -1272,10 +1311,13 @@ impl TypeChecker {
         }
         let paginate = options.iter().find(|(name, _)| name == "paginate");
         let Some((_, paginate_value)) = paginate else {
+            if options.iter().any(|(name, _)| name == "transaction") {
+                return false;
+            }
             if options.iter().any(|(name, _)| name == "include")
-                && options
-                    .iter()
-                    .all(|(name, _)| matches!(name.as_str(), "include" | "relationLimit"))
+                && options.iter().all(|(name, _)| {
+                    matches!(name.as_str(), "include" | "relationLimit" | "transaction")
+                })
             {
                 return false;
             }
@@ -1379,6 +1421,46 @@ impl TypeChecker {
         true
     }
 
+    fn check_db_transaction_options(&mut self, options: &Expr) {
+        let ExprKind::ObjectLit(properties) = options.kind() else {
+            self.error_at_with_help(
+                "E3304",
+                "database transaction options must be an object literal".to_string(),
+                options.span,
+                vec!["pass `{ transaction }` as the options object".to_string()],
+            );
+            return;
+        };
+        for (name, value) in properties {
+            if name != "transaction" {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("unknown database transaction option `{name}`"),
+                    value.span,
+                    vec!["use only the `transaction` option".to_string()],
+                );
+            } else {
+                self.check_db_transaction_handle(value);
+            }
+        }
+    }
+
+    fn check_db_transaction_handle(&mut self, value: &Expr) {
+        let actual = self.check_expr(value);
+        let expected = Type::U64;
+        if !self.is_assignable(&expected, &actual) {
+            self.error_at_with_help(
+                "E3304",
+                format!(
+                    "database transaction option expects `{expected}`, found `{}`",
+                    actual.display()
+                ),
+                value.span,
+                vec!["pass the handle returned by `db.beginTransaction()`".to_string()],
+            );
+        }
+    }
+
     fn check_db_model_mutation_call(
         &mut self,
         method: &str,
@@ -1399,13 +1481,57 @@ impl TypeChecker {
             );
             return result;
         };
+        let required_arguments = if matches!(
+            method,
+            "insertOne" | "insertMany" | "deleteOne" | "deleteMany"
+        ) {
+            1
+        } else {
+            2
+        };
+        if args.len() != required_arguments && args.len() != required_arguments + 1 {
+            self.error_at_with_help(
+                "E3304",
+                format!(
+                    "`Model.{method}` received an invalid number of arguments: {}",
+                    args.len()
+                ),
+                Span::new(span.start, span.end),
+                vec![format!(
+                    "pass the required arguments and optional `{{ transaction }}` options"
+                )],
+            );
+            return result;
+        }
+        if let Some(options) = args.get(required_arguments) {
+            self.check_db_transaction_options(options);
+        }
         let mongo_backend = self.db_backend == Some(crate::db::DatabaseBackend::Mongodb);
+        if mongo_backend
+            && args
+                .get(required_arguments)
+                .is_some_and(object_has_transaction_option)
+        {
+            let options = &args[required_arguments];
+            self.error_at_with_help(
+                "E3304",
+                "MongoDB Model operations do not support transaction handles yet".to_string(),
+                options.span,
+                vec!["remove the `transaction` option when using MongoDB".to_string()],
+            );
+        }
         if !self.check_mongo_model_capabilities(model_name, &model) {
             return result;
         }
         let mut mongo_parameter_fields = Vec::new();
         let query = match if mongo_backend {
-            crate::db::mongo_model_mutation(method, &model, args, &self.interfaces).map(|query| {
+            crate::db::mongo_model_mutation(
+                method,
+                &model,
+                &args[..required_arguments],
+                &self.interfaces,
+            )
+            .map(|query| {
                 mongo_parameter_fields = query.parameter_fields;
                 crate::db::OrmSelect {
                     sql: String::new(),
@@ -1413,7 +1539,7 @@ impl TypeChecker {
                 }
             })
         } else {
-            crate::db::mutation_query(method, &model, args)
+            crate::db::mutation_query(method, &model, &args[..required_arguments])
         } {
             Ok(parameters) => parameters,
             Err(message) => {
@@ -2914,4 +3040,8 @@ fn db_promise(result: Type) -> Type {
         name: "DbPromise".to_string(),
         args: vec![result],
     }
+}
+
+fn object_has_transaction_option(expression: &Expr) -> bool {
+    matches!(expression.kind(), ExprKind::ObjectLit(properties) if properties.iter().any(|(name, _)| name == "transaction"))
 }

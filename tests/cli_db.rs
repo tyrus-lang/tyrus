@@ -1918,3 +1918,104 @@ const main = (): void => {
         String::from_utf8_lossy(&ambiguous.stderr)
     );
 }
+#[test]
+fn model_operations_share_explicit_sql_transaction_and_rollback() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL); INSERT INTO users (id, name) VALUES (1, 'Ada');",
+    ));
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::create_dir_all(project.path().join("src/models")).unwrap();
+    fs::write(
+        project.path().join("src/models/User.tyr"),
+        r#"@model("users", { timestamps: false })
+export interface User {
+    @id
+    id: i64;
+    name: string;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"import { DbError, db } from "tyrus:db";
+import { User } from "./models/User";
+
+async function transactionScenario(): Promise<Result<boolean, DbError>> {
+    const transaction = await db.beginTransaction() onfail {
+        return Err(transaction);
+    };
+    const id: i64 = 1;
+    const updated = await User.updateOne({ id }, { name: "Grace" }, { transaction }) onfail {
+        return Err(updated);
+    };
+    print(updated.rowsAffected);
+    const inside = await User.findMany({ id }, { transaction }) onfail {
+        return Err(inside);
+    };
+    print(inside[0].name);
+    const committed = await db.commitTransaction(transaction) onfail {
+        printError(committed.message);
+        return Err(committed);
+    };
+    print("committed");
+    const visible = await User.findMany({ id }) onfail {
+        return Err(visible);
+    };
+    print(visible[0].name);
+    const second = await db.beginTransaction() onfail {
+        return Err(second);
+    };
+    const rolledBackUpdate = await User.updateOne({ id }, { name: "Ada" }, { transaction: second }) onfail {
+        return Err(rolledBackUpdate);
+    };
+    print(rolledBackUpdate.rowsAffected);
+    const rolledBack = await db.rollbackTransaction(second) onfail {
+        return Err(rolledBack);
+    };
+    print("rolled back");
+    const afterRollback = await User.findMany({ id }) onfail {
+        return Err(afterRollback);
+    };
+    print(afterRollback[0].name);
+    return Ok(true);
+}
+
+const main = async (): Promise<void> => {
+    const result = await transactionScenario();
+    match (result) {
+        Err(error) => { printError(error.code); }
+        Ok(_) => { print("scenario complete"); }
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let output = project.command(&["run", "src/main.tyr"]);
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .ends_with("1\nGrace\ncommitted\nGrace\n1\nrolled back\nGrace\nscenario complete\n"),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

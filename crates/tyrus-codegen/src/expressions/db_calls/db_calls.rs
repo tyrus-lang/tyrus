@@ -785,7 +785,7 @@ impl<'ctx> Codegen<'ctx> {
                 .ok_or("internal: checked database transaction handle is missing")?;
             let sql = Expr::synthetic(ExprKind::StrLit(String::new()));
             let result_type = Type::Result {
-                success: Box::new(Type::Void),
+                success: Box::new(Type::Bool),
                 error: Box::new(Type::Named("DbError".to_string())),
             };
             return self
@@ -810,7 +810,7 @@ impl<'ctx> Codegen<'ctx> {
                 .map(Some);
         }
         if callee == tyrus_core::db::COUNT_TARGET {
-            if type_args.len() != 1 {
+            if type_args.len() != 1 || !(1..=2).contains(&args.len()) {
                 return Err(
                     "internal: checked model `count` call has invalid type arguments".to_string(),
                 );
@@ -822,6 +822,7 @@ impl<'ctx> Codegen<'ctx> {
                 .db_models
                 .get(model_name)
                 .ok_or("internal: checked model `count` metadata is unavailable")?;
+            let transaction_id = args.get(1).and_then(db_transaction_option);
             if self.is_mongodb_database() {
                 let query = tyrus_core::db::mongo_model_read(
                     model,
@@ -859,8 +860,8 @@ impl<'ctx> Codegen<'ctx> {
                 error: Box::new(Type::Named("DbError".to_string())),
             };
             return self
-                .emit_db_async_query(
-                    3,
+                .emit_db_async_query_with_transaction(
+                    if transaction_id.is_some() { 15 } else { 3 },
                     &sql,
                     &query.parameters,
                     result_type,
@@ -871,11 +872,12 @@ impl<'ctx> Codegen<'ctx> {
                     None,
                     None,
                     None,
+                    transaction_id,
                 )
                 .map(Some);
         }
         if callee == tyrus_core::db::FIND_ONE_TARGET {
-            if args.len() != 1 || type_args.len() != 1 {
+            if !(1..=2).contains(&args.len()) || type_args.len() != 1 {
                 return Err(
                     "internal: checked model `findOne` call has invalid arguments".to_string(),
                 );
@@ -887,6 +889,7 @@ impl<'ctx> Codegen<'ctx> {
                 .db_models
                 .get(model_name)
                 .ok_or("internal: checked model `findOne` metadata is unavailable")?;
+            let transaction_id = args.get(1).and_then(db_transaction_option);
             if self.is_mongodb_database() {
                 let query = tyrus_core::db::mongo_model_read(
                     model,
@@ -925,8 +928,8 @@ impl<'ctx> Codegen<'ctx> {
                 error: Box::new(Type::Named("DbError".to_string())),
             };
             return self
-                .emit_db_async_query(
-                    1,
+                .emit_db_async_query_with_transaction(
+                    if transaction_id.is_some() { 15 } else { 1 },
                     &sql,
                     &query.parameters,
                     result_type,
@@ -937,6 +940,7 @@ impl<'ctx> Codegen<'ctx> {
                     None,
                     None,
                     None,
+                    transaction_id,
                 )
                 .map(Some);
         }
@@ -955,10 +959,28 @@ impl<'ctx> Codegen<'ctx> {
                 .db_models
                 .get(model_name)
                 .ok_or("internal: checked model mutation metadata is unavailable")?;
+            let required_arguments = if matches!(
+                operation,
+                "insertOne" | "insertMany" | "deleteOne" | "deleteMany"
+            ) {
+                1
+            } else {
+                2
+            };
+            if args.len() < required_arguments || args.len() > required_arguments + 1 {
+                return Err(
+                    "internal: checked model mutation has invalid argument count".to_string(),
+                );
+            }
+            let transaction_id = args.get(required_arguments).and_then(db_transaction_option);
             if self.is_mongodb_database() {
-                let mutation =
-                    tyrus_core::db::mongo_model_mutation(operation, model, args, &self.interfaces)
-                        .map_err(|_| "internal: checked MongoDB model mutation is invalid")?;
+                let mutation = tyrus_core::db::mongo_model_mutation(
+                    operation,
+                    model,
+                    &args[..required_arguments],
+                    &self.interfaces,
+                )
+                .map_err(|_| "internal: checked MongoDB model mutation is invalid")?;
                 let descriptor = Expr::synthetic(ExprKind::StrLit(mutation.descriptor));
                 let result_type = Type::Result {
                     success: Box::new(Type::Named("ExecResult".to_string())),
@@ -980,8 +1002,9 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .map(Some);
             }
-            let mut query = tyrus_core::db::mutation_query(operation, model, args)
-                .map_err(|_| "internal: checked model mutation arguments are invalid")?;
+            let mut query =
+                tyrus_core::db::mutation_query(operation, model, &args[..required_arguments])
+                    .map_err(|_| "internal: checked model mutation arguments are invalid")?;
             if operation == "insertOne"
                 && self.is_postgresql_database()
                 && let Some(id) = model.fields.iter().find(|field| field.id)
@@ -992,10 +1015,16 @@ impl<'ctx> Codegen<'ctx> {
                     " RETURNING {quoted_id} AS \"__tyrus_generated_id\""
                 ));
             }
-            let synthetic_args = [
+            let mut synthetic_args = vec![
                 Expr::synthetic(ExprKind::StrLit(query.sql)),
                 Expr::synthetic(ExprKind::ArrayLit(query.parameters)),
             ];
+            if let Some(transaction_id) = transaction_id {
+                synthetic_args.push(Expr::synthetic(ExprKind::ObjectLit(vec![(
+                    "transaction".to_string(),
+                    transaction_id.clone(),
+                )])));
+            }
             return self.emit_db_call(tyrus_core::db::QUERY_TARGET, &[], &synthetic_args);
         }
         if callee == tyrus_core::db::FIND_MANY_TARGET {
@@ -1061,6 +1090,10 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 Vec::new()
             };
+            let transaction_id = options
+                .iter()
+                .find(|(name, _)| name == "transaction")
+                .map(|(_, value)| value);
             let mongo_pagination_requested = options.iter().any(|(name, value)| {
                 (name == "paginate" || name == "cursor")
                     && matches!(value.kind(), ExprKind::BoolLit(true))
@@ -1120,7 +1153,7 @@ impl<'ctx> Codegen<'ctx> {
                     error: Box::new(Type::Named("DbError".to_string())),
                 };
                 return self
-                    .emit_db_async_query(
+                    .emit_db_async_query_with_transaction(
                         8,
                         &descriptor,
                         &query.parameters,
@@ -1132,6 +1165,7 @@ impl<'ctx> Codegen<'ctx> {
                         None,
                         None,
                         None,
+                        transaction_id,
                     )
                     .map(Some);
             }
@@ -1173,8 +1207,8 @@ impl<'ctx> Codegen<'ctx> {
                     error: Box::new(Type::Named("DbError".to_string())),
                 };
                 return self
-                    .emit_db_async_query(
-                        2,
+                    .emit_db_async_query_with_transaction(
+                        if transaction_id.is_some() { 16 } else { 2 },
                         &sql,
                         &query.parameters,
                         result_type,
@@ -1185,10 +1219,11 @@ impl<'ctx> Codegen<'ctx> {
                         None,
                         None,
                         None,
+                        transaction_id,
                     )
                     .map(Some);
             }
-            if args.len() == 2 {
+            if paginate {
                 let cursor_mode = options.iter().any(|(name, value)| {
                     name == "cursor" && matches!(value.kind(), ExprKind::BoolLit(true))
                 });
@@ -1237,7 +1272,7 @@ impl<'ctx> Codegen<'ctx> {
                     error: Box::new(Type::Named("DbError".to_string())),
                 };
                 return self
-                    .emit_db_async_query(
+                    .emit_db_async_query_with_transaction(
                         if cursor_mode { 5 } else { 4 },
                         &rows_sql,
                         &query.parameters,
@@ -1249,6 +1284,7 @@ impl<'ctx> Codegen<'ctx> {
                         page_number,
                         after,
                         if cursor_mode { cursor_field } else { None },
+                        transaction_id,
                     )
                     .map(Some);
             }
@@ -1260,8 +1296,8 @@ impl<'ctx> Codegen<'ctx> {
                 error: Box::new(Type::Named("DbError".to_string())),
             };
             return self
-                .emit_db_async_query(
-                    2,
+                .emit_db_async_query_with_transaction(
+                    if transaction_id.is_some() { 16 } else { 2 },
                     &sql,
                     &query.parameters,
                     result_type,
@@ -1272,6 +1308,7 @@ impl<'ctx> Codegen<'ctx> {
                     None,
                     None,
                     None,
+                    transaction_id,
                 )
                 .map(Some);
         }
@@ -1300,7 +1337,7 @@ impl<'ctx> Codegen<'ctx> {
             });
             return self
                 .emit_db_async_query_with_transaction(
-                    2,
+                    if transaction_id.is_some() { 16 } else { 2 },
                     &args[0],
                     parameters,
                     result_type,
@@ -1339,7 +1376,7 @@ impl<'ctx> Codegen<'ctx> {
             _ => None,
         });
         self.emit_db_async_query_with_transaction(
-            0,
+            if transaction_id.is_some() { 14 } else { 0 },
             &args[0],
             &parameters,
             result_type,
@@ -1367,6 +1404,16 @@ fn db_page_result_type(row_type: &Type) -> Type {
         })
         .collect();
     Type::Object(fields)
+}
+
+fn db_transaction_option(options: &Expr) -> Option<&Expr> {
+    let ExprKind::ObjectLit(properties) = options.kind() else {
+        return None;
+    };
+    properties
+        .iter()
+        .find(|(name, _)| name == "transaction")
+        .map(|(_, transaction)| transaction)
 }
 
 fn is_db_instant_type(ty: &Type) -> bool {

@@ -184,7 +184,7 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                         Type::Array(Box::new(Type::Unknown)),
                         Type::Optional(Box::new(Type::Object(vec![Field {
                             name: "transaction".to_string(),
-                            ty: Type::Named("DbTransaction".to_string()),
+                            ty: Type::U64,
                             readonly: true,
                             optional: false,
                             decorators: Vec::new(),
@@ -215,19 +215,11 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
         ),
         (
             "commitTransaction".to_string(),
-            db_transaction_function(
-                COMMIT_TRANSACTION_TARGET,
-                vec![Type::Named("DbTransaction".to_string())],
-                Type::Void,
-            ),
+            db_transaction_function(COMMIT_TRANSACTION_TARGET, vec![Type::U64], Type::Bool),
         ),
         (
             "rollbackTransaction".to_string(),
-            db_transaction_function(
-                ROLLBACK_TRANSACTION_TARGET,
-                vec![Type::Named("DbTransaction".to_string())],
-                Type::Void,
-            ),
+            db_transaction_function(ROLLBACK_TRANSACTION_TARGET, vec![Type::U64], Type::Bool),
         ),
     ]
     .into_iter()
