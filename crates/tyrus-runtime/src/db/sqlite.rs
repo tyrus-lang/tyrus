@@ -279,6 +279,31 @@ impl SqliteDatabase {
             .await
             .map_err(|error| map_sqlite_error(&error, SqliteOperation::Transaction))
     }
+
+    pub(crate) async fn execute_transaction(
+        &self,
+        statements: &[DbStatement],
+    ) -> Result<Vec<DbExecResult>, DbRuntimeError> {
+        let mut transaction = self.begin().await?;
+        let result = async {
+            let mut results = Vec::with_capacity(statements.len());
+            for statement in statements {
+                results.push(self.execute_in(&mut transaction, statement).await?);
+            }
+            Ok(results)
+        }
+        .await;
+        match result {
+            Ok(results) => {
+                Self::commit(transaction).await?;
+                Ok(results)
+            }
+            Err(error) => {
+                let _ = Self::rollback(transaction).await;
+                Err(error)
+            }
+        }
+    }
 }
 
 async fn verify_sqlite_options(
@@ -657,6 +682,54 @@ mod tests {
             .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].values(), &[DbValue::Signed(1)]);
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_transaction_batch_commits_all_statements_or_rolls_back_all() {
+        let db = SqliteDatabase::open(":memory:").await.unwrap();
+        db.execute(&statement(
+            "CREATE TABLE sample (value INTEGER UNIQUE)",
+            vec![],
+        ))
+        .await
+        .unwrap();
+
+        let committed = db
+            .execute_transaction(&[
+                statement("INSERT INTO sample VALUES (?)", vec![DbValue::Signed(1)]),
+                statement("INSERT INTO sample VALUES (?)", vec![DbValue::Signed(2)]),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(committed.len(), 2);
+        assert_eq!(committed[0].rows_affected, 1);
+        assert_eq!(committed[1].rows_affected, 1);
+
+        let failed = db
+            .execute_transaction(&[
+                statement("INSERT INTO sample VALUES (?)", vec![DbValue::Signed(3)]),
+                statement("INSERT INTO sample VALUES (?)", vec![DbValue::Signed(1)]),
+            ])
+            .await;
+        assert_eq!(failed.unwrap_err().code, "ERR_DB_SQLITE_CONSTRAINT");
+
+        let rows = db
+            .query_many(&statement(
+                "SELECT value FROM sample ORDER BY value",
+                vec![],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| match row.values()[0] {
+                    DbValue::Signed(value) => value,
+                    _ => panic!("expected a signed SQLite integer"),
+                })
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
         db.close().await;
     }
 

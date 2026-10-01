@@ -188,6 +188,82 @@ impl ServerDatabase {
         })
     }
 
+    pub(crate) async fn execute_transaction(
+        &self,
+        statements: &[DbStatement],
+    ) -> Result<Vec<DbExecResult>, DbRuntimeError> {
+        tokio::time::timeout(
+            Duration::from_millis(self.query_timeout_ms),
+            self.execute_transaction_inner(statements),
+        )
+        .await
+        .map_err(|_| query_timeout_error())?
+    }
+
+    async fn execute_transaction_inner(
+        &self,
+        statements: &[DbStatement],
+    ) -> Result<Vec<DbExecResult>, DbRuntimeError> {
+        let mut connection = self
+            .pool
+            .acquire()
+            .await
+            .map_err(|error| backend_operation_error(error, transaction_error()))?;
+        let mut transaction = connection
+            .begin()
+            .await
+            .map_err(|error| backend_operation_error(error, transaction_error()))?;
+        let result = async {
+            let mut results = Vec::with_capacity(statements.len());
+            for statement in statements {
+                let (sql, params) = statement.parts();
+                let sql = prepare_sql(sql, self.backend, params)?;
+                if self.backend == ServerBackend::Postgresql
+                    && sql.contains("AS \"__tyrus_generated_id\"")
+                {
+                    let row =
+                        bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params, self.backend)?
+                            .fetch_optional(&mut *transaction)
+                            .await
+                            .map_err(|error| backend_operation_error(error, execute_error()))?
+                            .ok_or_else(execute_error)?;
+                    let generated_id = row
+                        .try_get::<i64, _>("__tyrus_generated_id")
+                        .map_err(|_| DbRuntimeError::decode())?;
+                    results.push(DbExecResult {
+                        rows_affected: 1,
+                        last_insert_rowid: generated_id,
+                    });
+                } else {
+                    let result =
+                        bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params, self.backend)?
+                            .execute(&mut *transaction)
+                            .await
+                            .map_err(|error| backend_operation_error(error, execute_error()))?;
+                    results.push(DbExecResult {
+                        rows_affected: result.rows_affected(),
+                        last_insert_rowid: result.last_insert_id().unwrap_or(0),
+                    });
+                }
+            }
+            Ok(results)
+        }
+        .await;
+        match result {
+            Ok(results) => {
+                transaction
+                    .commit()
+                    .await
+                    .map_err(|error| backend_operation_error(error, transaction_error()))?;
+                Ok(results)
+            }
+            Err(error) => {
+                let _ = transaction.rollback().await;
+                Err(error)
+            }
+        }
+    }
+
     pub(crate) async fn query_many(
         &self,
         statement: &DbStatement,
