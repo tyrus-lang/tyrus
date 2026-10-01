@@ -2,6 +2,7 @@ use super::DbValue;
 use futures_util::TryStreamExt;
 use mongodb::Client;
 use mongodb::bson::{Bson, Document, Regex, doc};
+use mongodb::error::ErrorKind;
 use mongodb::options::{ClientOptions, Tls, TlsOptions};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -89,6 +90,7 @@ pub(crate) struct MongoDatabase {
     client: Client,
     _client_identity_file: Option<Arc<NamedTempFile>>,
     operation_slots: Arc<Semaphore>,
+    initialized_collections: Arc<tokio::sync::Mutex<HashSet<String>>>,
     acquire_timeout_ms: u64,
     query_timeout_ms: u64,
 }
@@ -142,6 +144,7 @@ impl MongoDatabase {
             client,
             _client_identity_file: client_identity_file.map(Arc::new),
             operation_slots: Arc::new(Semaphore::new(options.max_connections as usize)),
+            initialized_collections: Arc::new(tokio::sync::Mutex::new(HashSet::new())),
             acquire_timeout_ms: options.acquire_timeout_ms,
             query_timeout_ms: options.query_timeout_ms,
         })
@@ -418,7 +421,8 @@ impl MongoDatabase {
                     .get("document")
                     .and_then(Value::as_object)
                     .ok_or_else(MongoRuntimeError::invalid_operation)?;
-                let mut document = resolve_document(document, parameters)?;
+                let mut document =
+                    resolve_document(document, parameters, descriptor.get("fieldTypes"))?;
                 apply_model_timestamps(
                     &mut document,
                     descriptor.get("timestamps"),
@@ -427,6 +431,8 @@ impl MongoDatabase {
                 );
                 validate_model_document(&document, descriptor.get("fieldTypes"), true)?;
                 validate_document_size(&document)?;
+                self.ensure_model_collection(collection_name, descriptor.get("fieldTypes"))
+                    .await?;
                 collection
                     .insert_one(document)
                     .await
@@ -445,7 +451,11 @@ impl MongoDatabase {
                         document
                             .as_object()
                             .map(|document| {
-                                let mut document = resolve_document(document, parameters)?;
+                                let mut document = resolve_document(
+                                    document,
+                                    parameters,
+                                    descriptor.get("fieldTypes"),
+                                )?;
                                 apply_model_timestamps(
                                     &mut document,
                                     descriptor.get("timestamps"),
@@ -463,6 +473,8 @@ impl MongoDatabase {
                             .unwrap_or_else(|| Err(MongoRuntimeError::invalid_operation()))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
+                self.ensure_model_collection(collection_name, descriptor.get("fieldTypes"))
+                    .await?;
                 let result = collection
                     .insert_many(documents)
                     .await
@@ -482,7 +494,8 @@ impl MongoDatabase {
                     .and_then(Value::as_object)
                     .filter(|changes| !changes.is_empty())
                     .ok_or_else(MongoRuntimeError::invalid_operation)?;
-                let mut changes = resolve_document(changes, parameters)?;
+                let mut changes =
+                    resolve_document(changes, parameters, descriptor.get("fieldTypes"))?;
                 apply_model_timestamps(
                     &mut changes,
                     descriptor.get("timestamps"),
@@ -534,6 +547,53 @@ impl MongoDatabase {
             "rowsAffected": changed,
             "lastInsertRowId": 0,
         }))
+    }
+
+    async fn ensure_model_collection(
+        &self,
+        collection_name: &str,
+        field_types: Option<&Value>,
+    ) -> Result<(), MongoRuntimeError> {
+        let mut initialized = self.initialized_collections.lock().await;
+        if initialized.contains(collection_name) {
+            return Ok(());
+        }
+        let database = self
+            .client
+            .default_database()
+            .ok_or_else(MongoRuntimeError::database_name_required)?;
+        let mut existing = database
+            .list_collections()
+            .filter(doc! { "name": collection_name })
+            .await
+            .map_err(|_| MongoRuntimeError::mutation_failed())?;
+        if existing
+            .try_next()
+            .await
+            .map_err(|_| MongoRuntimeError::mutation_failed())?
+            .is_none()
+        {
+            let validator = model_collection_validator(field_types)?;
+            let result = database
+                .run_command(doc! {
+                    "create": collection_name,
+                    "validator": validator,
+                    "validationLevel": "strict",
+                    "validationAction": "error",
+                })
+                .await;
+            if let Err(error) = result {
+                let collection_was_created_concurrently = matches!(
+                    error.kind.as_ref(),
+                    ErrorKind::Command(command) if command.code == 48
+                );
+                if !collection_was_created_concurrently {
+                    return Err(MongoRuntimeError::mutation_failed());
+                }
+            }
+        }
+        initialized.insert(collection_name.to_string());
+        Ok(())
     }
 
     pub(crate) async fn close(self) {
@@ -775,6 +835,212 @@ fn valid_field_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('$') && !name.contains('.') && !name.contains('\0')
 }
 
+fn model_collection_validator(field_types: Option<&Value>) -> Result<Document, MongoRuntimeError> {
+    let Some(Value::Array(fields)) = field_types else {
+        return Err(MongoRuntimeError::invalid_operation());
+    };
+    let mut properties = Document::new();
+    let mut required = vec![Bson::String("_id".to_string())];
+    let mut names = HashSet::with_capacity(fields.len());
+    properties.insert("_id", doc! { "bsonType": "objectId" });
+    for field in fields {
+        let name = field
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| valid_field_name(name))
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        if !names.insert(name) {
+            return Err(MongoRuntimeError::invalid_operation());
+        }
+        if name == "_id" {
+            if field.get("kind").and_then(Value::as_str) != Some("objectId") {
+                return Err(MongoRuntimeError::invalid_operation());
+            }
+            continue;
+        }
+        if field.get("required").and_then(Value::as_bool) == Some(true) {
+            required.push(Bson::String(name.to_string()));
+        }
+        let schema = field.get("schema");
+        let kind = field
+            .get("kind")
+            .and_then(Value::as_str)
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        let nullable = field
+            .get("nullable")
+            .and_then(Value::as_bool)
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        if let Some(schema) = validator_schema(
+            schema,
+            kind,
+            nullable,
+            schema
+                .and_then(|schema| schema.get("definitions"))
+                .and_then(Value::as_object),
+            &mut HashSet::new(),
+            0,
+        )? {
+            properties.insert(name, schema);
+        }
+    }
+    Ok(doc! {
+        "$jsonSchema": {
+            "bsonType": "object",
+            "required": required,
+            "properties": properties,
+            "additionalProperties": false,
+        }
+    })
+}
+
+fn validator_schema(
+    schema: Option<&Value>,
+    fallback_kind: &str,
+    fallback_nullable: bool,
+    definitions: Option<&Map<String, Value>>,
+    building: &mut HashSet<String>,
+    depth: usize,
+) -> Result<Option<Document>, MongoRuntimeError> {
+    if depth > MAX_BSON_NESTING_DEPTH {
+        return Err(MongoRuntimeError::nesting_too_deep());
+    }
+    let kind = schema
+        .and_then(|schema| schema.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or(fallback_kind);
+    let nullable = schema
+        .and_then(|schema| schema.get("nullable"))
+        .and_then(Value::as_bool)
+        .unwrap_or(fallback_nullable);
+    if kind == "reference" {
+        let name = schema
+            .and_then(|schema| schema.get("name"))
+            .and_then(Value::as_str)
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        let Some(definition) = definitions.and_then(|definitions| definitions.get(name)) else {
+            return Err(MongoRuntimeError::invalid_operation());
+        };
+        if !building.insert(name.to_string()) {
+            return Ok(None);
+        }
+        let result = validator_schema(
+            Some(definition),
+            fallback_kind,
+            nullable,
+            definitions,
+            building,
+            depth + 1,
+        );
+        building.remove(name);
+        return result;
+    }
+    let bson_type = match kind {
+        "any" => return Ok(None),
+        "array" | "objectIdArray" => "array",
+        "boolean" => "bool",
+        "bytes" => "binData",
+        "document" => "object",
+        "integer" => "intOrLong",
+        "instant" => "date",
+        "number" => "number",
+        "objectId" => "objectId",
+        "string" => "string",
+        _ => return Err(MongoRuntimeError::invalid_operation()),
+    };
+    let mut schema_document = Document::new();
+    let bson_types = match bson_type {
+        "intOrLong" => vec![
+            Bson::String("int".to_string()),
+            Bson::String("long".to_string()),
+        ],
+        "number" => vec![
+            Bson::String("double".to_string()),
+            Bson::String("int".to_string()),
+            Bson::String("long".to_string()),
+            Bson::String("decimal".to_string()),
+        ],
+        bson_type => vec![Bson::String(bson_type.to_string())],
+    };
+    let mut bson_types = bson_types;
+    if nullable {
+        bson_types.push(Bson::String("null".to_string()));
+    }
+    schema_document.insert("bsonType", Bson::Array(bson_types));
+    if matches!(kind, "array" | "objectIdArray")
+        && let Some(items) = schema.and_then(|schema| schema.get("items"))
+    {
+        let item_schema = if items.is_array() {
+            Document::new()
+        } else {
+            let item_kind = items
+                .get("kind")
+                .and_then(Value::as_str)
+                .ok_or_else(MongoRuntimeError::invalid_operation)?;
+            let item_nullable = items
+                .get("nullable")
+                .and_then(Value::as_bool)
+                .ok_or_else(MongoRuntimeError::invalid_operation)?;
+            validator_schema(
+                Some(items),
+                item_kind,
+                item_nullable,
+                definitions,
+                building,
+                depth + 1,
+            )?
+            .unwrap_or_default()
+        };
+        schema_document.insert("items", item_schema);
+    }
+    if kind == "document"
+        && let Some(fields) = schema
+            .and_then(|schema| schema.get("fields"))
+            .and_then(Value::as_array)
+    {
+        let mut properties = Document::new();
+        let mut required = Vec::new();
+        let mut names = HashSet::with_capacity(fields.len());
+        for field in fields {
+            let name = field
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|name| valid_field_name(name))
+                .ok_or_else(MongoRuntimeError::invalid_operation)?;
+            if !names.insert(name) {
+                return Err(MongoRuntimeError::invalid_operation());
+            }
+            if field.get("required").and_then(Value::as_bool) == Some(true) {
+                required.push(Bson::String(name.to_string()));
+            }
+            let child = field
+                .get("schema")
+                .ok_or_else(MongoRuntimeError::invalid_operation)?;
+            let child_kind = child
+                .get("kind")
+                .and_then(Value::as_str)
+                .ok_or_else(MongoRuntimeError::invalid_operation)?;
+            let child_nullable = child
+                .get("nullable")
+                .and_then(Value::as_bool)
+                .ok_or_else(MongoRuntimeError::invalid_operation)?;
+            if let Some(child_schema) = validator_schema(
+                Some(child),
+                child_kind,
+                child_nullable,
+                definitions,
+                building,
+                depth + 1,
+            )? {
+                properties.insert(name, child_schema);
+            }
+        }
+        schema_document.insert("required", required);
+        schema_document.insert("properties", properties);
+        schema_document.insert("additionalProperties", false);
+    }
+    Ok(Some(schema_document))
+}
+
 struct MongoFieldMapping {
     logical: String,
     document: String,
@@ -932,15 +1198,209 @@ fn resolve_filter_at_depth(
 fn resolve_document(
     input: &Map<String, Value>,
     parameters: &[DbValue],
+    field_types: Option<&Value>,
 ) -> Result<Document, MongoRuntimeError> {
+    let Some(Value::Array(field_types)) = field_types else {
+        return Err(MongoRuntimeError::invalid_operation());
+    };
     let mut output = Document::new();
     for (key, value) in input {
         if !valid_field_name(key) {
             return Err(MongoRuntimeError::invalid_operation());
         }
-        output.insert(key, resolve_parameter(value, parameters)?);
+        let schema = field_types
+            .iter()
+            .find(|field| field.get("name").and_then(Value::as_str) == Some(key))
+            .and_then(|field| field.get("schema"));
+        output.insert(
+            key,
+            resolve_parameter_with_schema(value, parameters, schema)?,
+        );
     }
     Ok(output)
+}
+
+fn resolve_parameter_with_schema(
+    value: &Value,
+    parameters: &[DbValue],
+    schema: Option<&Value>,
+) -> Result<Bson, MongoRuntimeError> {
+    let Some(object) = value.as_object().filter(|object| object.len() == 1) else {
+        return resolve_parameter(value, parameters);
+    };
+    let Some(index) = object
+        .get("$tyrusParam")
+        .and_then(Value::as_u64)
+        .and_then(|index| usize::try_from(index).ok())
+    else {
+        return resolve_parameter(value, parameters);
+    };
+    let parameter = parameters
+        .get(index)
+        .ok_or_else(MongoRuntimeError::invalid_operation)?;
+    let Some(schema) = schema else {
+        return db_value_to_bson(parameter);
+    };
+    db_value_to_bson_with_model_schema(parameter, schema)
+}
+
+fn db_value_to_bson_with_model_schema(
+    value: &DbValue,
+    schema: &Value,
+) -> Result<Bson, MongoRuntimeError> {
+    let Some(kind) = schema.get("kind").and_then(Value::as_str) else {
+        return db_value_to_bson(value);
+    };
+    if kind == "objectId"
+        && let DbValue::Text(value) = value
+    {
+        return mongodb::bson::oid::ObjectId::parse_str(value)
+            .map(Bson::ObjectId)
+            .map_err(|_| MongoRuntimeError::invalid_object_id());
+    }
+    let DbValue::Json(value) = value else {
+        return db_value_to_bson(value);
+    };
+    let definitions = schema.get("definitions").and_then(Value::as_object);
+    json_value_to_bson_with_model_schema(value, schema, definitions, 0)
+}
+
+fn json_value_to_bson_with_model_schema(
+    value: &Value,
+    schema: &Value,
+    definitions: Option<&Map<String, Value>>,
+    depth: usize,
+) -> Result<Bson, MongoRuntimeError> {
+    if depth > MAX_BSON_NESTING_DEPTH {
+        return Err(MongoRuntimeError::nesting_too_deep());
+    }
+    if value.is_null() {
+        return Ok(Bson::Null);
+    }
+    let kind = schema
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(MongoRuntimeError::invalid_operation)?;
+    if kind == "reference" {
+        let name = schema
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        let definition = definitions
+            .and_then(|definitions| definitions.get(name))
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        return json_value_to_bson_with_model_schema(value, definition, definitions, depth + 1);
+    }
+    match kind {
+        "instant" => {
+            let fields = value
+                .as_object()
+                .filter(|fields| fields.len() == 2)
+                .ok_or_else(MongoRuntimeError::invalid_temporal_value)?;
+            let seconds = fields
+                .get("seconds")
+                .and_then(Value::as_i64)
+                .ok_or_else(MongoRuntimeError::invalid_temporal_value)?;
+            let nanoseconds = fields
+                .get("nanoseconds")
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value < 1_000_000_000)
+                .ok_or_else(MongoRuntimeError::invalid_temporal_value)?;
+            if nanoseconds % 1_000_000 != 0 {
+                return Err(MongoRuntimeError::temporal_precision_loss());
+            }
+            let milliseconds = seconds
+                .checked_mul(1_000)
+                .and_then(|value| value.checked_add(i64::from(nanoseconds / 1_000_000)))
+                .ok_or_else(MongoRuntimeError::invalid_temporal_value)?;
+            Ok(Bson::DateTime(mongodb::bson::DateTime::from_millis(
+                milliseconds,
+            )))
+        }
+        "objectId" => {
+            let value = value
+                .as_str()
+                .ok_or_else(MongoRuntimeError::invalid_object_id)?;
+            mongodb::bson::oid::ObjectId::parse_str(value)
+                .map(Bson::ObjectId)
+                .map_err(|_| MongoRuntimeError::invalid_object_id())
+        }
+        "bytes" => {
+            let bytes = value
+                .as_array()
+                .ok_or_else(MongoRuntimeError::unsupported_value)?
+                .iter()
+                .map(|byte| {
+                    byte.as_u64()
+                        .and_then(|byte| u8::try_from(byte).ok())
+                        .ok_or_else(MongoRuntimeError::unsupported_value)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Bson::Binary(mongodb::bson::Binary {
+                subtype: mongodb::bson::spec::BinarySubtype::Generic,
+                bytes,
+            }))
+        }
+        "array" | "objectIdArray" => {
+            let values = value
+                .as_array()
+                .ok_or_else(MongoRuntimeError::unsupported_value)?;
+            let items = schema
+                .get("items")
+                .ok_or_else(MongoRuntimeError::invalid_operation)?;
+            let tuple = schema.get("tuple").and_then(Value::as_bool) == Some(true);
+            let output = if tuple {
+                let schemas = items
+                    .as_array()
+                    .filter(|schemas| schemas.len() == values.len())
+                    .ok_or_else(MongoRuntimeError::invalid_model_value)?;
+                values
+                    .iter()
+                    .zip(schemas)
+                    .map(|(value, schema)| {
+                        json_value_to_bson_with_model_schema(value, schema, definitions, depth + 1)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                values
+                    .iter()
+                    .map(|value| {
+                        json_value_to_bson_with_model_schema(value, items, definitions, depth + 1)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            Ok(Bson::Array(output))
+        }
+        "document" => {
+            let values = value
+                .as_object()
+                .ok_or_else(MongoRuntimeError::unsupported_value)?;
+            let fields = schema
+                .get("fields")
+                .and_then(Value::as_array)
+                .ok_or_else(MongoRuntimeError::invalid_operation)?;
+            let mut output = Document::new();
+            for (name, value) in values {
+                let field_schema = fields
+                    .iter()
+                    .find(|field| field.get("name").and_then(Value::as_str) == Some(name))
+                    .and_then(|field| field.get("schema"));
+                let converted = match field_schema {
+                    Some(field_schema) => json_value_to_bson_with_model_schema(
+                        value,
+                        field_schema,
+                        definitions,
+                        depth + 1,
+                    )?,
+                    None => json_value_to_bson(value, depth + 1)?,
+                };
+                output.insert(name, converted);
+            }
+            Ok(Bson::Document(output))
+        }
+        _ => json_value_to_bson(value, depth),
+    }
 }
 
 fn apply_model_timestamps(
@@ -1243,6 +1703,22 @@ fn db_value_to_bson(value: &DbValue) -> Result<Bson, MongoRuntimeError> {
             .map_err(|_| MongoRuntimeError::unsupported_value()),
         DbValue::Real(value) if value.is_finite() => Ok(Bson::Double(*value)),
         DbValue::Text(value) => Ok(Bson::String(value.clone())),
+        DbValue::Instant {
+            seconds,
+            nanoseconds,
+        } => {
+            if nanoseconds % 1_000_000 != 0 {
+                return Err(MongoRuntimeError::unsupported_value());
+            }
+            let timestamp = jiff::Timestamp::new(
+                *seconds,
+                i32::try_from(*nanoseconds).map_err(|_| MongoRuntimeError::unsupported_value())?,
+            )
+            .map_err(|_| MongoRuntimeError::unsupported_value())?;
+            Ok(Bson::DateTime(mongodb::bson::DateTime::from_millis(
+                timestamp.as_millisecond(),
+            )))
+        }
         DbValue::Blob(value) => Ok(Bson::Binary(mongodb::bson::Binary {
             subtype: mongodb::bson::spec::BinarySubtype::Generic,
             bytes: value.clone(),
@@ -1281,27 +1757,6 @@ fn json_value_to_bson(value: &Value, depth: usize) -> Result<Bson, MongoRuntimeE
             .collect::<Result<Vec<_>, _>>()
             .map(Bson::Array),
         Value::Object(values) => {
-            if values.len() == 2
-                && let (Some(seconds), Some(nanoseconds)) = (
-                    values.get("seconds").and_then(Value::as_i64),
-                    values.get("nanoseconds").and_then(Value::as_u64),
-                )
-            {
-                let nanoseconds = u32::try_from(nanoseconds)
-                    .ok()
-                    .filter(|value| *value < 1_000_000_000)
-                    .ok_or_else(MongoRuntimeError::invalid_temporal_value)?;
-                if nanoseconds % 1_000_000 != 0 {
-                    return Err(MongoRuntimeError::temporal_precision_loss());
-                }
-                let milliseconds = seconds
-                    .checked_mul(1_000)
-                    .and_then(|value| value.checked_add(i64::from(nanoseconds / 1_000_000)))
-                    .ok_or_else(MongoRuntimeError::invalid_temporal_value)?;
-                return Ok(Bson::DateTime(mongodb::bson::DateTime::from_millis(
-                    milliseconds,
-                )));
-            }
             let mut document = Document::new();
             for (key, value) in values {
                 if !valid_field_name(key) {

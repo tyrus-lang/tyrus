@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 use tokio::runtime::Builder;
+use tokio::task::JoinSet;
 
 const DB_REQUEST_QUEUE_CAPACITY: usize = 128;
 const DB_CONCURRENT_REQUEST_LIMIT: usize = 32;
@@ -253,6 +254,7 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
     let mut server_databases = HashMap::<String, ServerDatabase>::new();
     let mut mongo_databases = HashMap::<String, MongoDatabase>::new();
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(DB_CONCURRENT_REQUEST_LIMIT));
+    let mut tasks = JoinSet::new();
     loop {
         if SHUTTING_DOWN.load(Ordering::Acquire) {
             break;
@@ -302,7 +304,7 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
                     .get(&request.target)
                     .expect("database was inserted before use")
                     .clone();
-                runtime.spawn(async move {
+                tasks.spawn(async move {
                     let result = run_sqlite_request(&database, &request).await;
                     let _ = request.reply.send(result);
                     drop(permit);
@@ -340,7 +342,7 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
                     .get(&request.target)
                     .expect("server database was inserted before use")
                     .clone();
-                runtime.spawn(async move {
+                tasks.spawn(async move {
                     let result = run_server_request(&database, &request).await;
                     let _ = request.reply.send(result);
                     drop(permit);
@@ -386,7 +388,7 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
                 let operation = request.operation;
                 let (descriptor, parameters) = request.statement.into_parts();
                 let descriptor = descriptor.into_string();
-                runtime.spawn(async move {
+                tasks.spawn(async move {
                     let result = match operation {
                         Operation::Mongo(operation) => database
                             .read(operation, &descriptor, &parameters)
@@ -416,6 +418,14 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
         }
     }
     if let Ok(runtime) = runtime {
+        let drain = async { while tasks.join_next().await.is_some() {} };
+        if runtime
+            .block_on(tokio::time::timeout(Duration::from_millis(100), drain))
+            .is_err()
+        {
+            tasks.abort_all();
+            runtime.block_on(async { while tasks.join_next().await.is_some() {} });
+        }
         let close = async {
             for database in databases.into_values() {
                 database.close().await;

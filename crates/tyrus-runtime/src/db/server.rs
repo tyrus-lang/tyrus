@@ -154,11 +154,11 @@ impl ServerDatabase {
         statement: &DbStatement,
     ) -> Result<DbExecResult, DbRuntimeError> {
         let (sql, params) = statement.parts();
-        let sql = prepare_sql(sql, self.backend)?;
+        let sql = prepare_sql(sql, self.backend, params)?;
         if self.backend == ServerBackend::Postgresql && sql.contains("AS \"__tyrus_generated_id\"")
         {
             let row = tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
-                bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
+                bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params, self.backend)?
                     .fetch_optional(&self.pool)
                     .await
                     .map_err(|error| backend_operation_error(error, execute_error()))?
@@ -175,7 +175,7 @@ impl ServerDatabase {
             });
         }
         let result = tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
-            bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
+            bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params, self.backend)?
                 .execute(&self.pool)
                 .await
                 .map_err(|error| backend_operation_error(error, execute_error()))
@@ -193,9 +193,9 @@ impl ServerDatabase {
         statement: &DbStatement,
     ) -> Result<Vec<DbRow>, DbRuntimeError> {
         let (sql, params) = statement.parts();
-        let sql = prepare_sql(sql, self.backend)?;
+        let sql = prepare_sql(sql, self.backend, params)?;
         let rows = tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
-            bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
+            bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params, self.backend)?
                 .fetch_all(&self.pool)
                 .await
                 .map_err(|error| backend_operation_error(error, query_error()))
@@ -210,9 +210,9 @@ impl ServerDatabase {
         statement: &DbStatement,
     ) -> Result<Option<DbRow>, DbRuntimeError> {
         let (sql, params) = statement.parts();
-        let sql = prepare_sql(sql, self.backend)?;
+        let sql = prepare_sql(sql, self.backend, params)?;
         let row = tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
-            bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
+            bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params, self.backend)?
                 .fetch_optional(&self.pool)
                 .await
                 .map_err(|error| backend_operation_error(error, query_error()))
@@ -242,8 +242,8 @@ impl ServerDatabase {
     ) -> Result<(Vec<DbRow>, u64), DbRuntimeError> {
         let (rows_sql, rows_params) = rows_statement.parts();
         let (count_sql, count_params) = count_statement.parts();
-        let rows_sql = prepare_sql(rows_sql, self.backend)?;
-        let count_sql = prepare_sql(count_sql, self.backend)?;
+        let rows_sql = prepare_sql(rows_sql, self.backend, rows_params)?;
+        let count_sql = prepare_sql(count_sql, self.backend, count_params)?;
         let mut connection = self
             .pool
             .acquire()
@@ -266,17 +266,24 @@ impl ServerDatabase {
                     .await
                     .map_err(|error| backend_operation_error(error, transaction_error()))?;
             }
-            let count_row =
-                bind_params(sqlx::query::<Any>(AssertSqlSafe(count_sql)), count_params)?
-                    .fetch_optional(&mut *transaction)
-                    .await
-                    .map_err(|error| backend_operation_error(error, query_error()))?
-                    .ok_or_else(DbRuntimeError::decode)?;
+            let count_row = bind_params(
+                sqlx::query::<Any>(AssertSqlSafe(count_sql)),
+                count_params,
+                self.backend,
+            )?
+            .fetch_optional(&mut *transaction)
+            .await
+            .map_err(|error| backend_operation_error(error, query_error()))?
+            .ok_or_else(DbRuntimeError::decode)?;
             let total = decode_count(&count_row)?;
-            let rows = bind_params(sqlx::query::<Any>(AssertSqlSafe(rows_sql)), rows_params)?
-                .fetch_all(&mut *transaction)
-                .await
-                .map_err(|error| backend_operation_error(error, query_error()))?;
+            let rows = bind_params(
+                sqlx::query::<Any>(AssertSqlSafe(rows_sql)),
+                rows_params,
+                self.backend,
+            )?
+            .fetch_all(&mut *transaction)
+            .await
+            .map_err(|error| backend_operation_error(error, query_error()))?;
             let rows = rows.iter().map(decode_row).collect::<Result<Vec<_>, _>>()?;
             Ok((rows, total))
         }
@@ -381,6 +388,7 @@ fn invalid_tls_configuration() -> DbRuntimeError {
 fn bind_params<'q>(
     mut query: sqlx::query::Query<'q, Any, sqlx::any::AnyArguments>,
     values: &[DbValue],
+    backend: ServerBackend,
 ) -> Result<sqlx::query::Query<'q, Any, sqlx::any::AnyArguments>, DbRuntimeError> {
     for value in values {
         query = match value {
@@ -396,6 +404,35 @@ fn bind_params<'q>(
             DbValue::Real(value) => query.bind(*value),
             DbValue::Text(value) => query.bind(value.clone()),
             DbValue::Blob(value) => query.bind(value.clone()),
+            DbValue::Instant {
+                seconds,
+                nanoseconds,
+            } => {
+                let timestamp = jiff::Timestamp::new(
+                    *seconds,
+                    i32::try_from(*nanoseconds).map_err(|_| DbRuntimeError::decode())?,
+                )
+                .map_err(|_| DbRuntimeError::decode())?;
+                if backend == ServerBackend::Mysql && nanoseconds % 1_000_000 != 0 {
+                    return Err(DbRuntimeError {
+                        code: "ERR_DB_VALUE_OUT_OF_RANGE",
+                        message: "MySQL DATETIME(3) cannot store sub-millisecond Instant precision",
+                    });
+                }
+                if backend == ServerBackend::Postgresql && nanoseconds % 1_000 != 0 {
+                    return Err(DbRuntimeError {
+                        code: "ERR_DB_VALUE_OUT_OF_RANGE",
+                        message: "PostgreSQL TIMESTAMPTZ cannot store sub-microsecond Instant precision",
+                    });
+                }
+                let text = timestamp.to_string();
+                let text = if backend == ServerBackend::Mysql {
+                    text.trim_end_matches('Z').replace('T', " ")
+                } else {
+                    text
+                };
+                query.bind(text)
+            }
             DbValue::Json(_) => {
                 return Err(DbRuntimeError {
                     code: "ERR_DB_UNSUPPORTED_VALUE",
@@ -469,7 +506,11 @@ fn decode_count(row: &sqlx::any::AnyRow) -> Result<u64, DbRuntimeError> {
     }
 }
 
-fn prepare_sql(sql: &str, backend: ServerBackend) -> Result<String, DbRuntimeError> {
+fn prepare_sql(
+    sql: &str,
+    backend: ServerBackend,
+    params: &[DbValue],
+) -> Result<String, DbRuntimeError> {
     reject_sqlite_relation_include(sql)?;
     let bytes = sql.as_bytes();
     let mut output = Vec::with_capacity(sql.len() + 8);
@@ -544,10 +585,27 @@ fn prepare_sql(sql: &str, backend: ServerBackend) -> Result<String, DbRuntimeErr
                     state = SqlLexState::BlockComment;
                     index += 2;
                 }
-                b'?' if backend == ServerBackend::Postgresql => {
+                b'?' => {
                     parameter += 1;
-                    output.push(b'$');
-                    output.extend_from_slice(parameter.to_string().as_bytes());
+                    match backend {
+                        ServerBackend::Postgresql => {
+                            if matches!(params.get(parameter - 1), Some(DbValue::Instant { .. })) {
+                                output.extend_from_slice(b"CAST($");
+                                output.extend_from_slice(parameter.to_string().as_bytes());
+                                output.extend_from_slice(b" AS TIMESTAMPTZ)");
+                            } else {
+                                output.push(b'$');
+                                output.extend_from_slice(parameter.to_string().as_bytes());
+                            }
+                        }
+                        ServerBackend::Mysql => {
+                            if matches!(params.get(parameter - 1), Some(DbValue::Instant { .. })) {
+                                output.extend_from_slice(b"CAST(? AS DATETIME(3))");
+                            } else {
+                                output.push(b'?');
+                            }
+                        }
+                    }
                     index += 1;
                 }
                 _ => {

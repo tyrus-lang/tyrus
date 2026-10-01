@@ -113,7 +113,7 @@ fn model_snapshot(items: &[Item], current: &DbSchemaSnapshot) -> Result<DbSchema
                 "BOOLEAN" => "boolean",
                 "REAL" | "DOUBLE PRECISION" | "DOUBLE" => "f64",
                 "TEXT" | "LONGTEXT" => "string",
-                "TIMESTAMPTZ" | "DATETIME(3)" => "string",
+                "TIMESTAMPTZ" | "DATETIME(3)" => "instant",
                 "BYTEA" | "BLOB" => "bytes",
                 _ => return Err(format!("model `{name}` uses an unsupported server type")),
             };

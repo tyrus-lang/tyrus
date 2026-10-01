@@ -314,6 +314,7 @@ fn logical_type(backend: ServerMigrationBackend, data_type: &str, native_type: &
             "boolean" => "boolean",
             "smallint" | "integer" | "bigint" => "i64",
             "real" | "double precision" => "f64",
+            "timestamp with time zone" => "instant",
             "bytea" => "bytes",
             _ => "string",
         },
@@ -345,6 +346,8 @@ fn logical_type(backend: ServerMigrationBackend, data_type: &str, native_type: &
                 } else {
                     "f64"
                 }
+            } else if data_type == "datetime" {
+                "instant"
             } else if [
                 "binary",
                 "varbinary",

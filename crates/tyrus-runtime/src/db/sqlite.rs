@@ -162,6 +162,10 @@ impl SqliteDatabase {
             .connect_with(options)
             .await
             .map_err(|error| map_sqlite_error(&error, SqliteOperation::Connect))?;
+        if let Err(error) = verify_sqlite_options(&pool, in_memory, settings).await {
+            pool.close().await;
+            return Err(error);
+        }
 
         Ok(Self { pool })
     }
@@ -277,6 +281,56 @@ impl SqliteDatabase {
     }
 }
 
+async fn verify_sqlite_options(
+    pool: &SqlitePool,
+    in_memory: bool,
+    settings: SqliteOptions,
+) -> Result<(), DbRuntimeError> {
+    let journal_mode = sqlx::query_scalar::<Sqlite, String>("PRAGMA journal_mode")
+        .fetch_one(pool)
+        .await
+        .map_err(|_| sqlite_configuration_error())?;
+    let expected_journal_mode = if in_memory {
+        "memory"
+    } else {
+        match settings.journal {
+            SqliteJournal::Wal => "wal",
+            SqliteJournal::Delete => "delete",
+        }
+    };
+    let synchronous = sqlx::query_scalar::<Sqlite, i64>("PRAGMA synchronous")
+        .fetch_one(pool)
+        .await
+        .map_err(|_| sqlite_configuration_error())?;
+    let expected_synchronous = match settings.synchronous {
+        SqliteSync::Full => 2,
+        SqliteSync::Normal => 1,
+    };
+    let foreign_keys = sqlx::query_scalar::<Sqlite, i64>("PRAGMA foreign_keys")
+        .fetch_one(pool)
+        .await
+        .map_err(|_| sqlite_configuration_error())?;
+    let busy_timeout = sqlx::query_scalar::<Sqlite, i64>("PRAGMA busy_timeout")
+        .fetch_one(pool)
+        .await
+        .map_err(|_| sqlite_configuration_error())?;
+    if !journal_mode.eq_ignore_ascii_case(expected_journal_mode)
+        || synchronous != expected_synchronous
+        || foreign_keys != 1
+        || u64::try_from(busy_timeout).ok() != Some(settings.busy_timeout.as_millis() as u64)
+    {
+        return Err(sqlite_configuration_error());
+    }
+    Ok(())
+}
+
+fn sqlite_configuration_error() -> DbRuntimeError {
+    DbRuntimeError {
+        code: "ERR_DB_INVALID_CONFIGURATION",
+        message: "SQLite did not apply the configured journal, synchronization, or locking settings",
+    }
+}
+
 fn bind_params(
     mut query: sqlx::query::Query<'static, Sqlite, sqlx::sqlite::SqliteArguments>,
     values: &[DbValue],
@@ -295,6 +349,17 @@ fn bind_params(
             DbValue::Real(value) => query.bind(*value),
             DbValue::Text(value) => query.bind(value.clone()),
             DbValue::Blob(value) => query.bind(value.clone()),
+            DbValue::Instant {
+                seconds,
+                nanoseconds,
+            } => {
+                let timestamp = jiff::Timestamp::new(
+                    *seconds,
+                    i32::try_from(*nanoseconds).map_err(|_| DbRuntimeError::decode())?,
+                )
+                .map_err(|_| DbRuntimeError::decode())?;
+                query.bind(timestamp.to_string())
+            }
             DbValue::Json(_) => {
                 return Err(DbRuntimeError {
                     code: "ERR_DB_UNSUPPORTED_VALUE",

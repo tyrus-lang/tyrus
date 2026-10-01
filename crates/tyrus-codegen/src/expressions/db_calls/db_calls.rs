@@ -272,7 +272,9 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
         mongodb: bool,
     ) -> Result<(), String> {
-        if !mongodb {
+        let instant_parameter = !mongodb
+            && matches!(transparent_codegen_type(ty), Type::Named(name) if name == "Instant");
+        if !mongodb && !instant_parameter {
             return self.emit_automatic_json_array_add(builder, value, ty);
         }
         let encoded = match transparent_codegen_type(ty) {
@@ -297,14 +299,27 @@ impl<'ctx> Codegen<'ctx> {
             &[self.string_abi_type().into(), self.string_abi_type().into()],
             Some(self.string_abi_type()),
         );
-        let prefix = self.const_string_abi("{\"$tyrusJson\":", "db.mongo.json.prefix");
+        let (prefix_text, prefix_name, value_name, suffix_name, add_name) = if instant_parameter {
+            (
+                "{\"$tyrusInstantParam\":",
+                "db.instant.param.prefix",
+                "db.instant.param.open",
+                "db.instant.param.close",
+                "db.instant.param.add",
+            )
+        } else {
+            (
+                "{\"$tyrusJson\":",
+                "db.mongo.json.prefix",
+                "db.mongo.json.open",
+                "db.mongo.json.close",
+                "db.mongo.json.add",
+            )
+        };
+        let prefix = self.const_string_abi(prefix_text, prefix_name);
         let partial = self
             .builder
-            .build_call(
-                concat,
-                &[prefix.into(), encoded.into()],
-                "db.mongo.json.open",
-            )
+            .build_call(concat, &[prefix.into(), encoded.into()], value_name)
             .map_err(|error| error.to_string())?
             .try_as_basic_value()
             .basic()
@@ -314,11 +329,7 @@ impl<'ctx> Codegen<'ctx> {
         let suffix = self.const_string_abi("}", "db.mongo.json.suffix");
         let wrapped = self
             .builder
-            .build_call(
-                concat,
-                &[partial.into(), suffix.into()],
-                "db.mongo.json.close",
-            )
+            .build_call(concat, &[partial.into(), suffix.into()], suffix_name)
             .map_err(|error| error.to_string())?
             .try_as_basic_value()
             .basic()
@@ -331,7 +342,7 @@ impl<'ctx> Codegen<'ctx> {
             Some(self.context.i32_type().into()),
         );
         self.builder
-            .build_call(add, &[builder.into(), wrapped.into()], "db.mongo.json.add")
+            .build_call(add, &[builder.into(), wrapped.into()], add_name)
             .map_err(|error| error.to_string())?;
         self.emit_string_release(wrapped)
     }
@@ -677,10 +688,19 @@ impl<'ctx> Codegen<'ctx> {
                     })
                     .map_or(field.name.as_str(), |mapped| mapped.column.as_str());
                 let quoted_column = format!("\"{}\"", column.replace('"', "\"\""));
-                if column == field.name {
+                let instant_field = is_db_instant_type(&field.ty);
+                let result_name = if instant_field {
+                    format!("{}{}", tyrus_core::db::INSTANT_ALIAS_PREFIX, field.name)
+                } else {
+                    field.name.clone()
+                };
+                if column == result_name {
                     quoted_column
                 } else {
-                    format!("{quoted_column} AS \"{}\"", field.name.replace('"', "\"\""))
+                    format!(
+                        "{quoted_column} AS \"{}\"",
+                        result_name.replace('"', "\"\"")
+                    )
                 }
             })
             .collect::<Vec<_>>()
@@ -1237,4 +1257,12 @@ fn db_page_result_type(row_type: &Type) -> Type {
         })
         .collect();
     Type::Object(fields)
+}
+
+fn is_db_instant_type(ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) => name == "Instant",
+        Type::Optional(inner) | Type::Readonly(inner) => is_db_instant_type(inner),
+        _ => false,
+    }
 }

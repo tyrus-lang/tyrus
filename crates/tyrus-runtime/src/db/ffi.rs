@@ -258,6 +258,34 @@ pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, DbRuntimeE
                     .map(DbValue::Json)
                     .ok_or(INVALID_PARAMETERS)
             }
+            Value::Object(mut value)
+                if value.len() == 1 && value.contains_key("$tyrusInstantParam") =>
+            {
+                let Some(Value::Object(mut instant)) = value.remove("$tyrusInstantParam") else {
+                    return Err(INVALID_PARAMETERS);
+                };
+                if instant.len() != 2 {
+                    return Err(INVALID_PARAMETERS);
+                }
+                let seconds = instant
+                    .remove("seconds")
+                    .and_then(|value| value.as_i64())
+                    .ok_or(INVALID_PARAMETERS)?;
+                let nanoseconds = instant
+                    .remove("nanoseconds")
+                    .and_then(|value| value.as_u64())
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or(INVALID_PARAMETERS)?;
+                Timestamp::new(
+                    seconds,
+                    i32::try_from(nanoseconds).map_err(|_| INVALID_PARAMETERS)?,
+                )
+                .map_err(|_| INVALID_PARAMETERS)?;
+                Ok(DbValue::Instant {
+                    seconds,
+                    nanoseconds,
+                })
+            }
             Value::Object(_) => Err(INVALID_PARAMETERS),
         })
         .collect()
@@ -266,15 +294,6 @@ pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, DbRuntimeE
 pub(super) fn row_json(row: &DbRow) -> Result<Value, DbRuntimeError> {
     let mut object = serde_json::Map::with_capacity(row.values().len());
     for (name, value) in row.columns().iter().zip(row.values()) {
-        if let Some(field) = name.strip_prefix("__tyrus_instant__") {
-            let instant = match value {
-                DbValue::Null => continue,
-                DbValue::Text(value) => decode_instant(value)?,
-                _ => return Err(INVALID_RESULT),
-            };
-            object.insert(field.to_string(), instant);
-            continue;
-        }
         if let Some(field) = name.strip_prefix("__tyrus_instant__") {
             let instant = match value {
                 DbValue::Null => continue,
@@ -307,6 +326,15 @@ pub(super) fn row_json(row: &DbRow) -> Result<Value, DbRuntimeError> {
                 .ok_or(INVALID_RESULT)?,
             DbValue::Text(value) => Value::String(value.clone()),
             DbValue::Blob(value) => Value::Array(value.iter().copied().map(Value::from).collect()),
+            DbValue::Instant {
+                seconds,
+                nanoseconds,
+            } => {
+                let mut instant = serde_json::Map::with_capacity(2);
+                instant.insert("seconds".to_string(), Value::from(*seconds));
+                instant.insert("nanoseconds".to_string(), Value::from(*nanoseconds));
+                Value::Object(instant)
+            }
             DbValue::Json(value) => value.clone(),
         };
         object.insert(name.clone(), value);

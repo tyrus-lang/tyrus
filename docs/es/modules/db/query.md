@@ -1,6 +1,6 @@
 ---
 title: query
-description: Ejecuta consultas tipadas y mutaciones SQLite parametrizadas.
+description: Ejecuta consultas relacionales tipadas y mutaciones parametrizadas.
 ---
 
 # db.query
@@ -10,6 +10,8 @@ description: Ejecuta consultas tipadas y mutaciones SQLite parametrizadas.
 <SignatureBlock>query(sql: string, parameters: unknown[]): Promise&lt;Result&lt;ExecResult, DbError&gt;&gt;</SignatureBlock>
 
 `db.query<T>` devuelve `Promise<Result<T[], DbError>>` para instrucciones `SELECT` validadas y decodifica cada fila devuelta en la interfaz `T`, que debe indicarse explícitamente. Espera cada llamada a la base; una consulta sin filas coincidentes se resuelve como un array vacío dentro de `Ok`. Para `INSERT`, `UPDATE` y `DELETE`, llama a `db.query` sin argumento de tipo; la llamada se resuelve con `ExecResult`, que contiene la cantidad de filas afectadas y el ID de la última inserción dentro de `Ok`.
+
+Un `Instant` enviado como parámetro SQL se enlaza usando la representación del backend seleccionado. SQLite almacena texto UTC, PostgreSQL usa `TIMESTAMPTZ` y rechaza valores con precisión inferior a microsegundos, y MySQL usa `DATETIME(3)` y rechaza valores con precisión inferior a milisegundos. Un `SELECT *` tipado decodifica los campos `Instant` del Model a la representación de Tyrus.
 
 `COUNT`, `SUM`, `AVG`, `MIN` y `MAX` se admiten en `SELECT`. Consulta [Agregaciones SQL](./aggregates.md) para los tipos de resultado, los alias, ejemplos y el comportamiento sin coincidencias.
 

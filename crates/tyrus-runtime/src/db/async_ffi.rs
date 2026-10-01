@@ -181,7 +181,8 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
                         | DbValue::Signed(_)
                         | DbValue::Unsigned(_)
                         | DbValue::Real(_)
-                        | DbValue::Text(_)),
+                        | DbValue::Text(_)
+                        | DbValue::Instant { .. }),
                     ) => Some(value),
                     _ => return Err(INVALID_CURSOR),
                 }
@@ -297,6 +298,7 @@ fn cursor_page_json(
                 .map(Value::Number)
                 .ok_or(INVALID_CURSOR)?,
             DbValue::Text(value) => Value::String(value.clone()),
+            DbValue::Instant { .. } => return Err(INVALID_CURSOR),
             DbValue::Null | DbValue::Blob(_) | DbValue::Json(_) => return Err(INVALID_CURSOR),
         };
         Some(serde_json::to_string(&value).map_err(|_| INVALID_CURSOR)?)

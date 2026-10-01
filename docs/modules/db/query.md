@@ -1,6 +1,6 @@
 ---
 title: query
-description: Execute typed SQLite queries and parameterized mutations.
+description: Execute typed relational queries and parameterized mutations.
 ---
 
 # db.query
@@ -10,6 +10,8 @@ description: Execute typed SQLite queries and parameterized mutations.
 <SignatureBlock>query(sql: string, parameters: unknown[]): Promise&lt;Result&lt;ExecResult, DbError&gt;&gt;</SignatureBlock>
 
 `db.query<T>` returns `Promise<Result<T[], DbError>>` for validated `SELECT` statements and decodes each returned row into the explicitly named interface `T`. Await every database call; a query with no matching rows resolves to an empty array inside `Ok`. For `INSERT`, `UPDATE`, and `DELETE`, call `db.query` without a type argument; it resolves to `ExecResult` with the affected-row count and last inserted row ID inside `Ok`.
+
+An `Instant` passed as a SQL parameter is bound using the selected backend's representation. SQLite stores UTC text, PostgreSQL uses `TIMESTAMPTZ` and rejects sub-microsecond values, and MySQL uses `DATETIME(3)` and rejects sub-millisecond values. A typed `SELECT *` decodes Model `Instant` fields into their Tyrus representation.
 
 `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX` are supported in `SELECT`. See [SQL aggregates](./aggregates.md) for result types, aliases, examples, and empty-result behavior.
 
