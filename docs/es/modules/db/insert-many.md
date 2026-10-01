@@ -5,9 +5,9 @@ description: Inserta atómicamente un lote limitado de registros del modelo.
 
 # Model.insertMany
 
-Llama a `User.insertMany(rows)` en un modelo importado para insertar varios registros en una sola instrucción SQL. Todas las filas deben proporcionar los mismos campos en el mismo orden. Los valores se enlazan como parámetros, y un error de constraint rechaza la instrucción con un `DbError` recuperable.
+Llama a `User.insertMany(rows)` en un modelo importado para insertar varios registros en una sola operación del backend. Todas las filas deben proporcionar los mismos campos en el mismo orden. Los backends SQL enlazan los valores como parámetros, y un error de constraint rechaza la operación con un `DbError` recuperable.
 
-El tipo de retorno es `Promise<Result<ExecResult, DbError>>`; espera la llamada antes de usar el `Result`. El lote debe contener de 1 a 500 filas y no puede superar el límite conservador de 999 parámetros enlazados de Tyrus. El límite efectivo de filas es `min(500, floor(999 / cantidadDeCampos))`; por ejemplo, las filas con seis campos proporcionados permiten como máximo 166 registros por llamada.
+El tipo de retorno es `Promise<Result<ExecResult, DbError>>`; espera la llamada antes de usar el `Result`. El lote debe contener de 1 a 500 documentos. SQLite, PostgreSQL y MySQL usan el límite conservador de Tyrus de 999 parámetros SQL enlazados, por lo que el límite efectivo de filas es `min(500, floor(999 / cantidadDeCampos))`; por ejemplo, las filas con seis campos proporcionados permiten como máximo 166 registros por llamada. MongoDB envía documentos BSON en lugar de parámetros SQL, así que este límite no se aplica; admite hasta 500 documentos, sujeto al límite BSON de 16 MiB por documento.
 
 Las columnas obligatorias, no nullable y sin default en la base de datos deben proporcionarse en todas las filas. Se pueden omitir las columnas nullable, las columnas con default en el snapshot local de la base de datos y la única clave primaria `@id` del modelo. La clave primaria omitida solo se genera cuando el schema de la tabla configurada define una identidad o un valor default.
 

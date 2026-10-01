@@ -202,9 +202,6 @@ fn validate_mutation_arguments(
         "insertOne" => {
             let mut parameters = Vec::new();
             encode_document(model, &arguments[0], &mut parameters)?;
-            if parameters.len() > super::MAX_BOUND_PARAMETERS {
-                return Err("insert operation exceeds the safe parameter limit".to_string());
-            }
         }
         "insertMany" => {
             let ExprKind::ArrayLit(rows) = arguments[0].kind() else {
@@ -237,9 +234,6 @@ fn validate_mutation_arguments(
                 }
                 first_fields.get_or_insert(names);
                 encode_document(model, row, &mut parameters)?;
-            }
-            if parameters.len() > super::MAX_BOUND_PARAMETERS {
-                return Err("insert batch exceeds the safe parameter limit".to_string());
             }
         }
         "updateOne" | "updateMany" => {
@@ -278,9 +272,6 @@ fn validate_mutation_arguments(
                 return Err("an update cannot change the model identifier".to_string());
             }
             encode_document(model, &arguments[1], &mut parameters)?;
-            if parameters.len() > super::MAX_BOUND_PARAMETERS {
-                return Err("update operation exceeds the safe parameter limit".to_string());
-            }
         }
         "deleteOne" | "deleteMany" => {
             let mut parameters = Vec::new();
