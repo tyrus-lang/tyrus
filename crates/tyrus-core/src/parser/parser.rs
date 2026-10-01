@@ -305,6 +305,7 @@ fn parse_db_model_field_decorators(
         DbModelFieldMetadata {
             field: field.to_string(),
             column,
+            ty: field_type.clone(),
             id,
             unique,
             default_value,

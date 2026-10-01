@@ -215,11 +215,6 @@ impl DatabaseConfig {
                     }
                 }
                 if let Some(tls) = &self.tls {
-                    if self.backend == DatabaseBackend::Mongodb
-                        && (tls.cert_file.is_some() || tls.key_file.is_some())
-                    {
-                        return Err("invalid tyrus.json: MongoDB currently supports `database.tls.caFile` but not client certificate files".to_string());
-                    }
                     if tls.ca_file.is_none() && tls.cert_file.is_none() && tls.key_file.is_none() {
                         return Err("invalid tyrus.json: `database.tls` must configure `caFile` or a client certificate and key".to_string());
                     }

@@ -54,11 +54,12 @@ pub fn mongo_model_read(
                 json!({
                     "logical": field.field,
                     "document": mongo_field_name(field),
+                    "objectId": field_uses_object_id(field),
                 })
             })
             .collect::<Vec<_>>();
         if !model.fields.iter().any(|field| field.field == "_id") {
-            fields.push(json!({ "logical": "_id", "document": "_id" }));
+            fields.push(json!({ "logical": "_id", "document": "_id", "objectId": true }));
         }
         fields
     };
@@ -225,7 +226,7 @@ fn validate_mutation_arguments(
                 model
                     .fields
                     .iter()
-                    .any(|field| field.field == *name && field_is_object_id(field))
+                    .any(|field| field.field == *name && field_is_model_id(field))
                     || name == "_id"
             }) {
                 return Err("an update cannot change the model identifier".to_string());
@@ -311,7 +312,22 @@ fn mongo_field_name(field: &DbModelFieldMetadata) -> &str {
 }
 
 fn field_is_object_id(field: &DbModelFieldMetadata) -> bool {
+    field_is_model_id(field) || field_uses_object_id(field)
+}
+
+fn field_is_model_id(field: &DbModelFieldMetadata) -> bool {
     field.id || field.field == "_id" || field.column == "_id"
+}
+
+fn field_uses_object_id(field: &DbModelFieldMetadata) -> bool {
+    fn is_object_id(ty: &Type) -> bool {
+        match ty {
+            Type::Named(name) => name == "ObjectId",
+            Type::Optional(inner) => is_object_id(inner),
+            _ => false,
+        }
+    }
+    is_object_id(&field.ty)
 }
 
 fn collect_document_parameter_fields(

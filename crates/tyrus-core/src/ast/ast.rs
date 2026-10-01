@@ -195,6 +195,7 @@ pub struct DbModelRelationMetadata {
 pub struct DbModelFieldMetadata {
     pub field: String,
     pub column: String,
+    pub ty: Type,
     pub id: bool,
     pub unique: bool,
     pub default_value: Option<Expr>,

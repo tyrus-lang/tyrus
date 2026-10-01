@@ -65,6 +65,7 @@ sqlx.workspace = true
 mongodb.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "process", "signal", "sync", "time"] }
+tempfile = "3"
 tower-http.workspace = true
 zeroize.workspace = true
 argon2.workspace = true

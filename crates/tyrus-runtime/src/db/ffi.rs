@@ -251,6 +251,12 @@ pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, DbRuntimeE
                 })
                 .collect::<Result<Vec<_>, _>>()
                 .map(DbValue::Blob),
+            Value::Object(mut value) if value.len() == 1 && value.contains_key("$tyrusJson") => {
+                value
+                    .remove("$tyrusJson")
+                    .map(DbValue::Json)
+                    .ok_or(INVALID_PARAMETERS)
+            }
             Value::Object(_) => Err(INVALID_PARAMETERS),
         })
         .collect()
@@ -278,6 +284,7 @@ pub(super) fn row_json(row: &DbRow) -> Result<Value, DbRuntimeError> {
                 .ok_or(INVALID_RESULT)?,
             DbValue::Text(value) => Value::String(value.clone()),
             DbValue::Blob(value) => Value::Array(value.iter().copied().map(Value::from).collect()),
+            DbValue::Json(value) => value.clone(),
         };
         object.insert(name.clone(), value);
     }

@@ -297,7 +297,7 @@ fn cursor_page_json(
                 .map(Value::Number)
                 .ok_or(INVALID_CURSOR)?,
             DbValue::Text(value) => Value::String(value.clone()),
-            DbValue::Null | DbValue::Blob(_) => return Err(INVALID_CURSOR),
+            DbValue::Null | DbValue::Blob(_) | DbValue::Json(_) => return Err(INVALID_CURSOR),
         };
         Some(serde_json::to_string(&value).map_err(|_| INVALID_CURSOR)?)
     } else {

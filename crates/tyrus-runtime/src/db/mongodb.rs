@@ -5,12 +5,16 @@ use mongodb::bson::{Bson, Document, Regex, doc};
 use mongodb::options::{ClientOptions, Tls, TlsOptions};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use tempfile::NamedTempFile;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const MAX_BSON_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_BSON_NESTING_DEPTH: usize = 100;
+const MAX_TLS_FILE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub(crate) struct MongoPoolOptions {
@@ -83,6 +87,7 @@ fn json_u64(value: Option<&serde_json::Value>) -> Option<Option<u64>> {
 #[derive(Clone)]
 pub(crate) struct MongoDatabase {
     client: Client,
+    _client_identity_file: Option<Arc<NamedTempFile>>,
     operation_slots: Arc<Semaphore>,
     acquire_timeout_ms: u64,
     query_timeout_ms: u64,
@@ -119,7 +124,8 @@ impl MongoDatabase {
         client_options.server_selection_timeout =
             Some(Duration::from_millis(options.connect_timeout_ms));
         client_options.max_idle_time = Some(Duration::from_millis(options.idle_timeout_ms));
-        configure_tls(&mut client_options, ca_file, cert_file, key_file)?;
+        let client_identity_file =
+            configure_tls(&mut client_options, ca_file, cert_file, key_file)?;
 
         let client = Client::with_options(client_options)
             .map_err(|_| MongoRuntimeError::invalid_connection())?;
@@ -134,6 +140,7 @@ impl MongoDatabase {
 
         Ok(Self {
             client,
+            _client_identity_file: client_identity_file.map(Arc::new),
             operation_slots: Arc::new(Semaphore::new(options.max_connections as usize)),
             acquire_timeout_ms: options.acquire_timeout_ms,
             query_timeout_ms: options.query_timeout_ms,
@@ -229,7 +236,7 @@ impl MongoDatabase {
             | MongoReadOperation::CursorPage { .. } => {
                 let mappings = parse_field_mappings(descriptor.get("fields"))?;
                 let mut projection = Document::new();
-                for (_, field) in &mappings {
+                for (_, field, _) in &mappings {
                     projection.insert(field, 1);
                 }
                 if matches!(
@@ -273,7 +280,7 @@ impl MongoDatabase {
         collection: mongodb::Collection<Document>,
         mut filter: Document,
         projection: Document,
-        mappings: Vec<(String, String)>,
+        mappings: Vec<(String, String, bool)>,
         operation: MongoReadOperation,
         total: u64,
     ) -> Result<Value, MongoRuntimeError> {
@@ -520,7 +527,7 @@ fn validate_tls_files(
     for path in [ca_file, cert_file, key_file].into_iter().flatten() {
         let metadata =
             std::fs::metadata(path).map_err(|_| MongoRuntimeError::tls_configuration())?;
-        if !metadata.is_file() {
+        if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_TLS_FILE_BYTES {
             return Err(MongoRuntimeError::tls_configuration());
         }
     }
@@ -532,17 +539,13 @@ fn configure_tls(
     ca_file: Option<&str>,
     cert_file: Option<&str>,
     key_file: Option<&str>,
-) -> Result<(), MongoRuntimeError> {
+) -> Result<Option<NamedTempFile>, MongoRuntimeError> {
     let mut tls = match options.tls.take() {
         Some(Tls::Disabled) => return Err(MongoRuntimeError::tls_configuration()),
         Some(Tls::Enabled(tls)) => tls,
         None => TlsOptions::default(),
     };
-    if cert_file.is_some()
-        || key_file.is_some()
-        || tls.cert_key_file_path.is_some()
-        || tls.allow_invalid_certificates == Some(true)
-    {
+    if tls.cert_key_file_path.is_some() || tls.allow_invalid_certificates == Some(true) {
         return Err(MongoRuntimeError::tls_configuration());
     }
     if tls.ca_file_path.is_some() {
@@ -551,8 +554,31 @@ fn configure_tls(
     if let Some(path) = ca_file {
         tls.ca_file_path = Some(PathBuf::from(path));
     }
+    let client_identity_file = match (cert_file, key_file) {
+        (Some(cert_file), Some(key_file)) => {
+            use zeroize::Zeroizing;
+            let certificate = Zeroizing::new(
+                std::fs::read(cert_file).map_err(|_| MongoRuntimeError::tls_configuration())?,
+            );
+            let key = Zeroizing::new(
+                std::fs::read(key_file).map_err(|_| MongoRuntimeError::tls_configuration())?,
+            );
+            let mut combined =
+                NamedTempFile::new().map_err(|_| MongoRuntimeError::tls_configuration())?;
+            combined
+                .write_all(&certificate)
+                .and_then(|()| combined.write_all(b"\n"))
+                .and_then(|()| combined.write_all(&key))
+                .and_then(|()| combined.flush())
+                .map_err(|_| MongoRuntimeError::tls_configuration())?;
+            tls.cert_key_file_path = Some(combined.path().to_path_buf());
+            Some(combined)
+        }
+        (None, None) => None,
+        _ => return Err(MongoRuntimeError::tls_configuration()),
+    };
     options.tls = Some(Tls::Enabled(tls));
-    Ok(())
+    Ok(client_identity_file)
 }
 
 #[derive(Clone, Copy)]
@@ -673,6 +699,27 @@ impl MongoRuntimeError {
             message: "MongoDB document or filter exceeds the 16 MiB BSON limit",
         }
     }
+
+    pub(crate) const fn nesting_too_deep() -> Self {
+        Self {
+            code: "ERR_DB_VALUE_TOO_DEEP",
+            message: "MongoDB document values cannot exceed 100 nested levels",
+        }
+    }
+
+    pub(crate) const fn invalid_temporal_value() -> Self {
+        Self {
+            code: "ERR_DB_INVALID_TEMPORAL_VALUE",
+            message: "MongoDB Instant values must have valid seconds and nanoseconds fields",
+        }
+    }
+
+    pub(crate) const fn temporal_precision_loss() -> Self {
+        Self {
+            code: "ERR_DB_VALUE_OUT_OF_RANGE",
+            message: "MongoDB BSON Date stores millisecond precision; this Instant has sub-millisecond precision",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -696,7 +743,9 @@ fn valid_field_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('$') && !name.contains('.') && !name.contains('\0')
 }
 
-fn parse_field_mappings(value: Option<&Value>) -> Result<Vec<(String, String)>, MongoRuntimeError> {
+fn parse_field_mappings(
+    value: Option<&Value>,
+) -> Result<Vec<(String, String, bool)>, MongoRuntimeError> {
     let Some(Value::Array(fields)) = value else {
         return Err(MongoRuntimeError::invalid_operation());
     };
@@ -718,7 +767,11 @@ fn parse_field_mappings(value: Option<&Value>) -> Result<Vec<(String, String)>, 
             if !logical_names.insert(logical) {
                 return Err(MongoRuntimeError::invalid_operation());
             }
-            Ok((logical.to_string(), document.to_string()))
+            let object_id = field
+                .get("objectId")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Ok((logical.to_string(), document.to_string(), object_id))
         })
         .collect()
 }
@@ -727,6 +780,17 @@ fn resolve_filter(
     input: &Map<String, Value>,
     parameters: &[DbValue],
 ) -> Result<Document, MongoRuntimeError> {
+    resolve_filter_at_depth(input, parameters, 0)
+}
+
+fn resolve_filter_at_depth(
+    input: &Map<String, Value>,
+    parameters: &[DbValue],
+    depth: usize,
+) -> Result<Document, MongoRuntimeError> {
+    if depth > MAX_BSON_NESTING_DEPTH {
+        return Err(MongoRuntimeError::nesting_too_deep());
+    }
     let mut output = Document::new();
     for (key, value) in input {
         if key != "$or" && !valid_field_name(key) {
@@ -742,7 +806,10 @@ fn resolve_filter(
                     .map(|group| {
                         group
                             .as_object()
-                            .map(|group| resolve_filter(group, parameters).map(Bson::Document))
+                            .map(|group| {
+                                resolve_filter_at_depth(group, parameters, depth + 1)
+                                    .map(Bson::Document)
+                            })
                             .unwrap_or_else(|| Err(MongoRuntimeError::invalid_operation()))
                     })
                     .collect::<Result<Vec<_>, _>>()?,
@@ -878,17 +945,83 @@ fn db_value_to_bson(value: &DbValue) -> Result<Bson, MongoRuntimeError> {
             subtype: mongodb::bson::spec::BinarySubtype::Generic,
             bytes: value.clone(),
         })),
+        DbValue::Json(value) => json_value_to_bson(value, 0),
         DbValue::Real(_) => Err(MongoRuntimeError::unsupported_value()),
+    }
+}
+
+fn json_value_to_bson(value: &Value, depth: usize) -> Result<Bson, MongoRuntimeError> {
+    if depth > MAX_BSON_NESTING_DEPTH {
+        return Err(MongoRuntimeError::nesting_too_deep());
+    }
+    match value {
+        Value::Null => Ok(Bson::Null),
+        Value::Bool(value) => Ok(Bson::Boolean(*value)),
+        Value::Number(value) => {
+            if let Some(value) = value.as_i64() {
+                Ok(Bson::Int64(value))
+            } else if let Some(value) = value.as_u64() {
+                i64::try_from(value)
+                    .map(Bson::Int64)
+                    .map_err(|_| MongoRuntimeError::unsupported_value())
+            } else {
+                value
+                    .as_f64()
+                    .filter(|value| value.is_finite())
+                    .map(Bson::Double)
+                    .ok_or_else(MongoRuntimeError::unsupported_value)
+            }
+        }
+        Value::String(value) => Ok(Bson::String(value.clone())),
+        Value::Array(values) => values
+            .iter()
+            .map(|value| json_value_to_bson(value, depth + 1))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Bson::Array),
+        Value::Object(values) => {
+            if values.len() == 2
+                && let (Some(seconds), Some(nanoseconds)) = (
+                    values.get("seconds").and_then(Value::as_i64),
+                    values.get("nanoseconds").and_then(Value::as_u64),
+                )
+            {
+                let nanoseconds = u32::try_from(nanoseconds)
+                    .ok()
+                    .filter(|value| *value < 1_000_000_000)
+                    .ok_or_else(MongoRuntimeError::invalid_temporal_value)?;
+                if nanoseconds % 1_000_000 != 0 {
+                    return Err(MongoRuntimeError::temporal_precision_loss());
+                }
+                let milliseconds = seconds
+                    .checked_mul(1_000)
+                    .and_then(|value| value.checked_add(i64::from(nanoseconds / 1_000_000)))
+                    .ok_or_else(MongoRuntimeError::invalid_temporal_value)?;
+                return Ok(Bson::DateTime(mongodb::bson::DateTime::from_millis(
+                    milliseconds,
+                )));
+            }
+            let mut document = Document::new();
+            for (key, value) in values {
+                if !valid_field_name(key) {
+                    return Err(MongoRuntimeError::invalid_operation());
+                }
+                document.insert(key, json_value_to_bson(value, depth + 1)?);
+            }
+            Ok(Bson::Document(document))
+        }
     }
 }
 
 fn document_to_json(
     document: &Document,
-    mappings: &[(String, String)],
+    mappings: &[(String, String, bool)],
 ) -> Result<Value, MongoRuntimeError> {
     let mut object = Map::new();
-    for (logical, stored) in mappings {
+    for (logical, stored, object_id) in mappings {
         if let Some(value) = document.get(stored) {
+            if *object_id && !matches!(value, Bson::ObjectId(_) | Bson::Null) {
+                return Err(MongoRuntimeError::unsupported_value());
+            }
             object.insert(logical.clone(), bson_to_json(value)?);
         }
     }
@@ -896,6 +1029,13 @@ fn document_to_json(
 }
 
 fn bson_to_json(value: &Bson) -> Result<Value, MongoRuntimeError> {
+    bson_to_json_at_depth(value, 0)
+}
+
+fn bson_to_json_at_depth(value: &Bson, depth: usize) -> Result<Value, MongoRuntimeError> {
+    if depth > MAX_BSON_NESTING_DEPTH {
+        return Err(MongoRuntimeError::nesting_too_deep());
+    }
     match value {
         Bson::Double(value) if value.is_finite() => serde_json::Number::from_f64(*value)
             .map(Value::Number)
@@ -904,13 +1044,13 @@ fn bson_to_json(value: &Bson) -> Result<Value, MongoRuntimeError> {
         Bson::String(value) => Ok(Value::String(value.clone())),
         Bson::Array(values) => values
             .iter()
-            .map(bson_to_json)
+            .map(|value| bson_to_json_at_depth(value, depth + 1))
             .collect::<Result<Vec<_>, _>>()
             .map(Value::Array),
         Bson::Document(values) => {
             let mut output = Map::new();
             for (key, value) in values {
-                output.insert(key.clone(), bson_to_json(value)?);
+                output.insert(key.clone(), bson_to_json_at_depth(value, depth + 1)?);
             }
             Ok(Value::Object(output))
         }
@@ -926,6 +1066,23 @@ fn bson_to_json(value: &Bson) -> Result<Value, MongoRuntimeError> {
                 .collect(),
         )),
         Bson::ObjectId(value) => Ok(Value::String(value.to_hex())),
+        Bson::DateTime(value) => {
+            let milliseconds = value.timestamp_millis();
+            let mut instant = Map::new();
+            instant.insert(
+                "seconds".to_string(),
+                Value::Number(milliseconds.div_euclid(1_000).into()),
+            );
+            instant.insert(
+                "nanoseconds".to_string(),
+                Value::Number(
+                    u64::try_from(milliseconds.rem_euclid(1_000) * 1_000_000)
+                        .map_err(|_| MongoRuntimeError::invalid_temporal_value())?
+                        .into(),
+                ),
+            );
+            Ok(Value::Object(instant))
+        }
         _ => Err(MongoRuntimeError::unsupported_value()),
     }
 }

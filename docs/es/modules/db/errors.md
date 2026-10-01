@@ -23,14 +23,14 @@ Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada lla
 | Código | Significado |
 | --- | --- |
 | `ERR_DB_CONNECTION_FAILED` | No se pudo conectar al backend de base de datos configurado. |
-| `ERR_DB_CONNECTION_TIMEOUT` | El intento de conexión a PostgreSQL o MySQL superó `connectTimeoutMs`. |
-| `ERR_DB_POOL_TIMEOUT` | El pool de PostgreSQL o MySQL no pudo proporcionar una conexión antes de `acquireTimeoutMs`. |
-| `ERR_DB_QUERY_TIMEOUT` | Una operación de PostgreSQL o MySQL superó `queryTimeoutMs`. |
+| `ERR_DB_CONNECTION_TIMEOUT` | El intento de conexión a PostgreSQL, MySQL o MongoDB superó `connectTimeoutMs`. |
+| `ERR_DB_POOL_TIMEOUT` | El pool de PostgreSQL o MySQL no pudo proporcionar una conexión, o el runtime de MongoDB no liberó un cupo de operación, antes de `acquireTimeoutMs`. |
+| `ERR_DB_QUERY_TIMEOUT` | Una operación de PostgreSQL, MySQL o MongoDB superó `queryTimeoutMs`. |
 | `ERR_DB_BUSY` | La cola limitada del worker de base de datos ya contiene 128 solicitudes pendientes. |
 | `ERR_DB_CONNECTION_CONFIGURATION` | Falta la variable de entorno indicada por `database.connectionEnv`. |
 | `ERR_DB_INVALID_CONFIGURATION` | El destino de base de datos en runtime está mal formado o no coincide con una configuración compatible. |
 | `ERR_DB_INVALID_CONNECTION` | La variable de conexión no contiene una URL o URI válida para el backend configurado. El valor de conexión nunca se incluye en el mensaje de error. |
-| `ERR_DB_TLS_CONFIGURATION` | La URL de conexión de PostgreSQL o MySQL debilita o desactiva explícitamente la verificación del certificado o del hostname. |
+| `ERR_DB_TLS_CONFIGURATION` | La configuración TLS de la base debilita o desactiva explícitamente la verificación del certificado o del hostname. |
 | `ERR_DB_BACKEND_UNAVAILABLE` | El backend configurado todavía no tiene un controlador de runtime en esta compilación. |
 | `ERR_DB_INVALID_SQL` | No se pudo preparar el SQL para el backend configurado. |
 | `ERR_DB_FEATURE_UNSUPPORTED` | El backend configurado no admite la funcionalidad de base de datos solicitada. |
@@ -41,3 +41,6 @@ Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada lla
 | `ERR_DB_PARAMETER_LIMIT` | Una instrucción intentó vincular más de 999 parámetros. |
 | `ERR_DB_DECODE_FAILED` | La base de datos devolvió un valor que no se pudo decodificar en un tipo admitido. |
 | `ERR_DB_VALUE_OUT_OF_RANGE` | Un valor no se pudo representar con el tipo de base de datos de destino. |
+| `ERR_DB_DOCUMENT_TOO_LARGE` | Un documento BSON o filtro MongoDB serializado supera los 16 MiB. |
+| `ERR_DB_VALUE_TOO_DEEP` | Un valor estructurado de MongoDB supera los 100 niveles de anidamiento. |
+| `ERR_DB_INVALID_TEMPORAL_VALUE` | Un `Instant` de MongoDB tiene campos `seconds` o `nanoseconds` no válidos. |

@@ -23,14 +23,14 @@ Operações de banco retornam `Promise<Result<T, DbError>>`. Aguarde cada chamad
 | Código | Significado |
 | --- | --- |
 | `ERR_DB_CONNECTION_FAILED` | Não foi possível conectar ao backend de banco configurado. |
-| `ERR_DB_CONNECTION_TIMEOUT` | A tentativa de conexão PostgreSQL ou MySQL excedeu `connectTimeoutMs`. |
-| `ERR_DB_POOL_TIMEOUT` | O pool PostgreSQL ou MySQL não forneceu uma conexão antes de `acquireTimeoutMs`. |
-| `ERR_DB_QUERY_TIMEOUT` | Uma operação PostgreSQL ou MySQL excedeu `queryTimeoutMs`. |
+| `ERR_DB_CONNECTION_TIMEOUT` | A tentativa de conexão PostgreSQL, MySQL ou MongoDB excedeu `connectTimeoutMs`. |
+| `ERR_DB_POOL_TIMEOUT` | O pool PostgreSQL ou MySQL não forneceu uma conexão, ou o runtime MongoDB não liberou uma vaga de operação, antes de `acquireTimeoutMs`. |
+| `ERR_DB_QUERY_TIMEOUT` | Uma operação PostgreSQL, MySQL ou MongoDB excedeu `queryTimeoutMs`. |
 | `ERR_DB_BUSY` | A fila limitada do worker de banco já contém 128 solicitações pendentes. |
 | `ERR_DB_CONNECTION_CONFIGURATION` | A variável de ambiente indicada por `database.connectionEnv` está ausente. |
 | `ERR_DB_INVALID_CONFIGURATION` | O destino de banco em runtime está malformado ou não corresponde a uma configuração suportada. |
 | `ERR_DB_INVALID_CONNECTION` | A variável de conexão não contém uma URL ou URI válida para o backend configurado. O valor da conexão nunca é incluído na mensagem de erro. |
-| `ERR_DB_TLS_CONFIGURATION` | A URL de conexão PostgreSQL ou MySQL enfraquece ou desativa explicitamente a verificação de certificado ou hostname. |
+| `ERR_DB_TLS_CONFIGURATION` | A configuração TLS do banco enfraquece ou desativa explicitamente a verificação de certificado ou hostname. |
 | `ERR_DB_BACKEND_UNAVAILABLE` | O backend configurado ainda não tem driver de runtime nesta build. |
 | `ERR_DB_INVALID_SQL` | Não foi possível preparar o SQL para o backend configurado. |
 | `ERR_DB_FEATURE_UNSUPPORTED` | O backend configurado não oferece suporte ao recurso de banco solicitado. |
@@ -41,3 +41,6 @@ Operações de banco retornam `Promise<Result<T, DbError>>`. Aguarde cada chamad
 | `ERR_DB_PARAMETER_LIMIT` | Uma instrução tentou vincular mais de 999 parâmetros. |
 | `ERR_DB_DECODE_FAILED` | O banco retornou um valor que não pôde ser decodificado para um tipo suportado. |
 | `ERR_DB_VALUE_OUT_OF_RANGE` | Um valor não pôde ser representado pelo tipo de banco de destino. |
+| `ERR_DB_DOCUMENT_TOO_LARGE` | Um documento BSON ou filtro MongoDB serializado excede 16 MiB. |
+| `ERR_DB_VALUE_TOO_DEEP` | Um valor estruturado MongoDB excede 100 níveis de aninhamento. |
+| `ERR_DB_INVALID_TEMPORAL_VALUE` | Um `Instant` MongoDB tem campos `seconds` ou `nanoseconds` inválidos. |

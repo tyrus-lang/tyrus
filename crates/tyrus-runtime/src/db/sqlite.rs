@@ -295,6 +295,12 @@ fn bind_params(
             DbValue::Real(value) => query.bind(*value),
             DbValue::Text(value) => query.bind(value.clone()),
             DbValue::Blob(value) => query.bind(value.clone()),
+            DbValue::Json(_) => {
+                return Err(DbRuntimeError {
+                    code: "ERR_DB_UNSUPPORTED_VALUE",
+                    message: "structured JSON parameters are available only for MongoDB Models",
+                });
+            }
         };
     }
     Ok(query)

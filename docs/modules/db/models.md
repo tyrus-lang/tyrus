@@ -9,7 +9,7 @@ Mark an interface with `@model("table_name")` to associate it with one relationa
 
 ## MongoDB ObjectId
 
-Import `ObjectId` from `tyrus:db` when a MongoDB model identifier needs an explicit type. Its JSON representation is a 24-character hexadecimal string; filters on `_id` or the model's `@id` field convert that value to BSON ObjectId, and invalid values return `ERR_DB_INVALID_OBJECT_ID`. MongoDB stores the model's `@id` field as `_id`.
+Import `ObjectId` from `tyrus:db` for MongoDB identifiers. Its Tyrus and JSON representation is a 24-character hexadecimal string; scalar Model fields declared as `ObjectId` are stored as BSON ObjectId values, while ordinary `string` fields remain BSON strings. Filters on `_id`, an `@id` field, or another scalar `ObjectId` field convert the value to BSON ObjectId, and invalid values return `ERR_DB_INVALID_OBJECT_ID`. MongoDB stores the model's `@id` field as `_id`.
 
 MongoDB generates `_id` when an inserted document omits it and includes `_id` in `findOne` and `findMany` results. You do not need to declare an `@id` field for MongoDB; `_id` is synthesized in the returned model type and can be used in filters. If the interface declares a logical field with `@id`, its type must be compatible with `ObjectId`; results contain both that field and `_id`, mapped to the same document identifier.
 
@@ -33,7 +33,7 @@ Insert objects may omit nullable columns and columns that have a default in the 
 
 MongoDB supports `insertOne`, `insertMany`, `updateOne`, `updateMany`, `deleteOne`, and `deleteMany` through the same Model API. The server generates `_id` when an inserted record omits it. `ExecResult.rowsAffected` reports inserted, modified, or deleted documents; `lastInsertRowId` is `0` because MongoDB identifiers are not integer row IDs. Model filters and mutation values are encoded separately from the operation descriptor, and `_id` and `@id` filter values are validated and converted to BSON ObjectId. Invalid ObjectId values return `ERR_DB_INVALID_OBJECT_ID`; operation failures return `ERR_DB_MUTATION_FAILED`.
 
-MongoDB filter operands and insert or update values are checked against their Model field types during compilation. At runtime, each BSON document and filter is limited to 16 MiB; exceeding that limit returns `ERR_DB_DOCUMENT_TOO_LARGE`.
+MongoDB filter operands and insert or update values are checked against their Model field types during compilation. Model fields may contain nested objects and arrays; Tyrus serializes them as BSON documents and arrays, preserves nullable values, and rejects nesting deeper than 100 levels with `ERR_DB_VALUE_TOO_DEEP`. `Instant` fields are stored as BSON Date and decoded back to the `seconds` and `nanoseconds` representation; because BSON Date has millisecond precision, an Instant with sub-millisecond precision returns `ERR_DB_VALUE_OUT_OF_RANGE` instead of being rounded. Each serialized BSON document and filter is limited to 16 MiB; exceeding that limit returns `ERR_DB_DOCUMENT_TOO_LARGE`, including when an array or nested value makes the document exceed the limit.
 
 MongoDB does not apply relational `@unique`, `@default`, or `@foreignKey` metadata, nor does Tyrus manage Model timestamps or relationships on this backend. The compiler rejects Models using these features instead of silently treating their guarantees as active. Manage MongoDB indexes directly in the database for uniqueness requirements.
 

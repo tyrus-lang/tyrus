@@ -60,6 +60,7 @@ pub(crate) enum DbValue {
     Real(f64),
     Text(String),
     Blob(Vec<u8>),
+    Json(serde_json::Value),
 }
 
 #[allow(

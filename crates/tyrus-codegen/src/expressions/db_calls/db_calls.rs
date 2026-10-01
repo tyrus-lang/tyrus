@@ -166,9 +166,14 @@ impl<'ctx> Codegen<'ctx> {
                 .ok_or("internal: missing type for database parameter")?;
             let value = self.emit_expr(parameter)?;
             if let Type::Optional(inner) = &ty {
-                self.emit_db_optional_parameter(builder, value.into_pointer_value(), inner)?;
+                self.emit_db_optional_parameter(
+                    builder,
+                    value.into_pointer_value(),
+                    inner,
+                    self.is_mongodb_database(),
+                )?;
             } else {
-                self.emit_automatic_json_array_add(builder, value, &ty)?;
+                self.emit_db_parameter_value(builder, value, &ty, self.is_mongodb_database())?;
             }
         }
         let encoded = self
@@ -202,6 +207,7 @@ impl<'ctx> Codegen<'ctx> {
         builder: inkwell::values::PointerValue<'ctx>,
         optional: inkwell::values::PointerValue<'ctx>,
         inner: &Type,
+        mongodb: bool,
     ) -> Result<(), String> {
         let function = self
             .builder
@@ -225,7 +231,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(self.llvm_type(inner), optional, "db.param.value")
             .map_err(|error| error.to_string())?;
-        self.emit_automatic_json_array_add(builder, value, inner)?;
+        self.emit_db_parameter_value(builder, value, inner, mongodb)?;
         self.builder
             .build_unconditional_branch(done)
             .map_err(|error| error.to_string())?;
@@ -249,6 +255,77 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(done);
         Ok(())
+    }
+
+    fn emit_db_parameter_value(
+        &mut self,
+        builder: inkwell::values::PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        mongodb: bool,
+    ) -> Result<(), String> {
+        if !mongodb {
+            return self.emit_automatic_json_array_add(builder, value, ty);
+        }
+        let encoded = match transparent_codegen_type(ty) {
+            Type::Array(element) if !matches!(transparent_codegen_type(element), Type::U8) => {
+                Some(self.emit_automatic_json_array_encode(value.into_struct_value(), element)?)
+            }
+            Type::Object(_) => {
+                Some(self.emit_automatic_json_encode(value.into_struct_value(), ty, false)?)
+            }
+            Type::Named(name) if self.declared_fields_with_index(ty).is_some() => {
+                let _ = name;
+                Some(self.emit_automatic_json_encode(value.into_struct_value(), ty, false)?)
+            }
+            _ => None,
+        };
+        let Some(encoded) = encoded else {
+            return self.emit_automatic_json_array_add(builder, value, ty);
+        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let concat = self.declare_libc_fn(
+            "tyrus_string_concat",
+            &[self.string_abi_type().into(), self.string_abi_type().into()],
+            Some(self.string_abi_type()),
+        );
+        let prefix = self.const_string_abi("{\"$tyrusJson\":", "db.mongo.json.prefix");
+        let partial = self
+            .builder
+            .build_call(
+                concat,
+                &[prefix.into(), encoded.into()],
+                "db.mongo.json.open",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: MongoDB JSON parameter wrapper did not return text")?
+            .into_struct_value();
+        self.emit_string_release(encoded)?;
+        let suffix = self.const_string_abi("}", "db.mongo.json.suffix");
+        let wrapped = self
+            .builder
+            .build_call(
+                concat,
+                &[partial.into(), suffix.into()],
+                "db.mongo.json.close",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: MongoDB JSON parameter wrapper did not return text")?
+            .into_struct_value();
+        self.emit_string_release(partial)?;
+        let add = self.declare_libc_fn(
+            "tyrus_json_array_builder_add_raw",
+            &[pointer.into(), self.string_abi_type().into()],
+            Some(self.context.i32_type().into()),
+        );
+        self.builder
+            .build_call(add, &[builder.into(), wrapped.into()], "db.mongo.json.add")
+            .map_err(|error| error.to_string())?;
+        self.emit_string_release(wrapped)
     }
     fn emit_db_error_value(
         &mut self,
