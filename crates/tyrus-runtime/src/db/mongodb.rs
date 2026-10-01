@@ -6,7 +6,9 @@ use mongodb::options::{ClientOptions, Tls, TlsOptions};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 const MAX_BSON_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 
@@ -14,6 +16,7 @@ const MAX_BSON_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) struct MongoPoolOptions {
     max_connections: u32,
     connect_timeout_ms: u64,
+    acquire_timeout_ms: u64,
     query_timeout_ms: u64,
     idle_timeout_ms: u64,
 }
@@ -23,6 +26,7 @@ impl Default for MongoPoolOptions {
         Self {
             max_connections: 10,
             connect_timeout_ms: 10_000,
+            acquire_timeout_ms: 5_000,
             query_timeout_ms: 30_000,
             idle_timeout_ms: 30_000,
         }
@@ -37,6 +41,7 @@ impl MongoPoolOptions {
                 key.as_str(),
                 "maxConnections"
                     | "connectTimeoutMs"
+                    | "acquireTimeoutMs"
                     | "queryTimeoutMs"
                     | "idleTimeoutMs"
                     | "maxLifetimeMs"
@@ -50,6 +55,8 @@ impl MongoPoolOptions {
         }
         options.connect_timeout_ms =
             json_u64(object.get("connectTimeoutMs"))?.unwrap_or(options.connect_timeout_ms);
+        options.acquire_timeout_ms =
+            json_u64(object.get("acquireTimeoutMs"))?.unwrap_or(options.acquire_timeout_ms);
         options.query_timeout_ms =
             json_u64(object.get("queryTimeoutMs"))?.unwrap_or(options.query_timeout_ms);
         options.idle_timeout_ms =
@@ -63,6 +70,7 @@ impl MongoPoolOptions {
     pub(crate) fn validate(self) -> bool {
         (1..=100).contains(&self.max_connections)
             && (1..=120_000).contains(&self.connect_timeout_ms)
+            && (1..=120_000).contains(&self.acquire_timeout_ms)
             && (1..=120_000).contains(&self.query_timeout_ms)
             && (1..=86_400_000).contains(&self.idle_timeout_ms)
     }
@@ -75,6 +83,8 @@ fn json_u64(value: Option<&serde_json::Value>) -> Option<Option<u64>> {
 #[derive(Clone)]
 pub(crate) struct MongoDatabase {
     client: Client,
+    operation_slots: Arc<Semaphore>,
+    acquire_timeout_ms: u64,
     query_timeout_ms: u64,
 }
 
@@ -124,6 +134,8 @@ impl MongoDatabase {
 
         Ok(Self {
             client,
+            operation_slots: Arc::new(Semaphore::new(options.max_connections as usize)),
+            acquire_timeout_ms: options.acquire_timeout_ms,
             query_timeout_ms: options.query_timeout_ms,
         })
     }
@@ -134,6 +146,7 @@ impl MongoDatabase {
         descriptor: &str,
         parameters: &[DbValue],
     ) -> Result<Value, MongoRuntimeError> {
+        let _permit = self.acquire_operation_slot().await?;
         tokio::time::timeout(
             Duration::from_millis(self.query_timeout_ms),
             self.read_inner(operation, descriptor, parameters),
@@ -147,12 +160,23 @@ impl MongoDatabase {
         descriptor: &str,
         parameters: &[DbValue],
     ) -> Result<Value, MongoRuntimeError> {
+        let _permit = self.acquire_operation_slot().await?;
         tokio::time::timeout(
             Duration::from_millis(self.query_timeout_ms),
             self.mutate_inner(descriptor, parameters),
         )
         .await
         .map_err(|_| MongoRuntimeError::query_timeout())?
+    }
+
+    async fn acquire_operation_slot(&self) -> Result<OwnedSemaphorePermit, MongoRuntimeError> {
+        tokio::time::timeout(
+            Duration::from_millis(self.acquire_timeout_ms),
+            Arc::clone(&self.operation_slots).acquire_owned(),
+        )
+        .await
+        .map_err(|_| MongoRuntimeError::pool_timeout())?
+        .map_err(|_| MongoRuntimeError::pool_timeout())
     }
 
     async fn read_inner(
@@ -619,6 +643,13 @@ impl MongoRuntimeError {
         Self {
             code: "ERR_DB_QUERY_TIMEOUT",
             message: "MongoDB model operation exceeded the configured query timeout",
+        }
+    }
+
+    pub(crate) const fn pool_timeout() -> Self {
+        Self {
+            code: "ERR_DB_POOL_TIMEOUT",
+            message: "MongoDB operation could not acquire a runtime connection slot before the configured timeout",
         }
     }
 

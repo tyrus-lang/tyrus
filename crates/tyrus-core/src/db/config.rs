@@ -209,9 +209,6 @@ impl DatabaseConfig {
                 if let Some(pool) = &self.pool {
                     pool.validate()?;
                     if self.backend == DatabaseBackend::Mongodb {
-                        if pool.acquire_timeout_ms.is_some() {
-                            return Err("invalid tyrus.json: `database.pool.acquireTimeoutMs` is not supported for MongoDB because the driver does not enforce a pool wait timeout".to_string());
-                        }
                         if pool.max_lifetime_ms.is_some() {
                             return Err("invalid tyrus.json: `database.pool.maxLifetimeMs` is not supported for MongoDB".to_string());
                         }
@@ -287,6 +284,7 @@ impl DatabaseConfig {
                 "pool": {
                     "maxConnections": pool.max_connections,
                     "connectTimeoutMs": pool.connect_timeout_ms,
+                    "acquireTimeoutMs": pool.acquire_timeout_ms,
                     "queryTimeoutMs": pool.query_timeout_ms,
                     "idleTimeoutMs": pool.idle_timeout_ms,
                 },
