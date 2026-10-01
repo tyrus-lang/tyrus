@@ -50,6 +50,7 @@ enum AsyncDbOperation {
     TransactionMany,
     TransactionCommit,
     TransactionRollback,
+    TransactionCount,
 }
 
 struct AsyncDbInput {
@@ -152,6 +153,7 @@ fn operation_from_code(operation: u32) -> Option<AsyncDbOperation> {
         16 => Some(AsyncDbOperation::TransactionMany),
         17 => Some(AsyncDbOperation::TransactionCommit),
         18 => Some(AsyncDbOperation::TransactionRollback),
+        19 => Some(AsyncDbOperation::TransactionCount),
         _ => None,
     }
 }
@@ -186,6 +188,16 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
         .map(row_json)
         .collect::<Result<Vec<_>, _>>()
         .map(Value::Array),
+        AsyncDbOperation::TransactionCount => {
+            let row = service::query_one_in_transaction(
+                input.path,
+                input.transaction_id,
+                input.sql,
+                parameters,
+            )?
+            .ok_or_else(DbRuntimeError::decode)?;
+            count_row_value(&row).map(|value| Value::Number(value.into()))
+        }
         AsyncDbOperation::TransactionCommit | AsyncDbOperation::TransactionRollback => {
             service::finish_transaction(
                 input.path,
@@ -464,6 +476,12 @@ unsafe extern "C" fn drop_payload(payload: *mut c_void) {
 mod tests {
     use super::*;
 
+    fn lock_database_service() -> std::sync::MutexGuard<'static, ()> {
+        crate::db::TEST_SERVICE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn transaction_batch_decoder_builds_parameterized_statements() {
         let statements = decode_transaction_statements(
@@ -492,6 +510,7 @@ mod tests {
 
     #[test]
     fn transaction_batch_dispatch_commits_and_rolls_back_atomically() {
+        let _guard = lock_database_service();
         static NEXT_TABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let table = format!(
             "transaction_batch_{}_{}",
@@ -558,6 +577,7 @@ mod tests {
 
     #[test]
     fn async_transaction_operations_share_a_handle_and_rollback_on_request() {
+        let _guard = lock_database_service();
         static NEXT_TABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let table = format!(
             "async_transaction_{}_{}",

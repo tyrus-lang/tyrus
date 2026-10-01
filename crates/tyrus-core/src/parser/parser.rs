@@ -1605,11 +1605,7 @@ impl Parser {
                     )
                 })
                 .transpose()?;
-            if timestamps {
-                if let Some(model) = &db_model {
-                    validate_db_model_timestamps(model, &fields)?;
-                }
-            } else if let Some(model) = &mut db_model {
+            if let Some(model) = &mut db_model {
                 add_synthetic_timestamp_fields(model, &mut fields)?;
             }
             return Ok(Item::InterfaceDecl {
@@ -2747,34 +2743,6 @@ impl Parser {
 
         Ok(params)
     }
-}
-
-fn validate_db_model_timestamps(model: &DbModelMetadata, fields: &[Field]) -> Result<(), String> {
-    if !model.timestamps {
-        return Ok(());
-    }
-    for name in ["createdAt", "updatedAt"] {
-        let field = fields
-            .iter()
-            .find(|field| field.name == name)
-            .ok_or_else(|| format!("`@timestamps` requires a `{name}: string` field"))?;
-        if field.ty != Type::Str || field.optional {
-            return Err(format!(
-                "`@timestamps` field `{name}` must be a required `string`"
-            ));
-        }
-        let metadata = model
-            .fields
-            .iter()
-            .find(|metadata| metadata.field == name)
-            .ok_or_else(|| format!("`@timestamps` field `{name}` has no model metadata"))?;
-        if metadata.id || metadata.unique || metadata.default_value.is_some() {
-            return Err(format!(
-                "`@timestamps` field `{name}` cannot use `@id`, `@unique` or `@default`"
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn add_synthetic_timestamp_fields(

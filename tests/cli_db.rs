@@ -1962,19 +1962,44 @@ async function transactionScenario(): Promise<Result<boolean, DbError>> {
         return Err(updated);
     };
     print(updated.rowsAffected);
-    const inside = await User.findMany({ id }, { transaction }) onfail {
+    const rawUpdated = await db.query(
+        "UPDATE users SET name = ? WHERE id = ?",
+        ["Grace Byron", id],
+        { transaction },
+    ) onfail {
+        return Err(rawUpdated);
+    };
+    print(rawUpdated.rowsAffected);
+    const rawRows = await db.query<User>(
+        "SELECT id, name FROM users WHERE id = ?",
+        [id],
+        { transaction },
+    ) onfail {
+        return Err(rawRows);
+    };
+    print(rawRows[0].name);
+    const count = await User.count({ id }, { transaction }) onfail {
+        return Err(count);
+    };
+    print(count);
+    const inside = await User.findOne({ id }, { transaction }) onfail {
         return Err(inside);
     };
-    print(inside[0].name);
+    print(inside?.name ?? "missing");
     const committed = await db.commitTransaction(transaction) onfail {
         printError(committed.message);
         return Err(committed);
     };
     print("committed");
-    const visible = await User.findMany({ id }) onfail {
+    const visible = await User.findOne({ id }) onfail {
         return Err(visible);
     };
-    print(visible[0].name);
+    print(visible?.name ?? "missing");
+    const missingId: i64 = 2;
+    const missing = await User.findOne({ id: missingId }) onfail {
+        return Err(missing);
+    };
+    print(missing?.name ?? "missing");
     const second = await db.beginTransaction() onfail {
         return Err(second);
     };
@@ -1986,17 +2011,17 @@ async function transactionScenario(): Promise<Result<boolean, DbError>> {
         return Err(rolledBack);
     };
     print("rolled back");
-    const afterRollback = await User.findMany({ id }) onfail {
+    const afterRollback = await User.findOne({ id }) onfail {
         return Err(afterRollback);
     };
-    print(afterRollback[0].name);
+    print(afterRollback?.name ?? "missing");
     return Ok(true);
 }
 
 const main = async (): Promise<void> => {
     const result = await transactionScenario();
     match (result) {
-        Err(error) => { printError(error.code); }
+        Err(error) => { print(error.code); }
         Ok(_) => { print("scenario complete"); }
     }
 };
@@ -2012,8 +2037,9 @@ const main = async (): Promise<void> => {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        String::from_utf8_lossy(&output.stdout)
-            .ends_with("1\nGrace\ncommitted\nGrace\n1\nrolled back\nGrace\nscenario complete\n"),
+        String::from_utf8_lossy(&output.stdout).ends_with(
+                "1\n1\nGrace Byron\n1\nGrace Byron\ncommitted\nGrace Byron\nmissing\n1\nrolled back\nGrace Byron\nscenario complete\n"
+        ),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)

@@ -125,6 +125,7 @@ pub fn mongo_model_mutation(
                 .map(|field| {
                     json!({
                         "name": mongo_field_name(field),
+                        "id": field.id,
                         "kind": mongo_bson_kind(&field.ty),
                         "schema": mongo_bson_schema(&field.ty, interfaces),
                         "nullable": mongo_type_is_optional(&field.ty),

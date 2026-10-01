@@ -15,6 +15,9 @@ mod service;
 #[path = "sqlite.rs"]
 mod sqlite;
 
+#[cfg(test)]
+pub(crate) static TEST_SERVICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) fn shutdown() {
     service::shutdown();
 }

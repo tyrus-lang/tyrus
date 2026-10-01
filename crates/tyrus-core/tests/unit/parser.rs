@@ -29,6 +29,60 @@ fn omitted_annotation_parses_as_infer() {
 }
 
 #[test]
+fn model_timestamps_are_synthetic_by_default_and_respect_model_options() {
+    let default = parse("@model(\"users\") interface User { id: i64; }");
+    let Item::InterfaceDecl {
+        fields,
+        db_model: Some(model),
+        ..
+    } = &default.items[0]
+    else {
+        panic!("expected a database model");
+    };
+    assert!(model.timestamps);
+    assert_eq!(
+        fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "createdAt", "updatedAt"]
+    );
+    assert_eq!(
+        model
+            .fields
+            .iter()
+            .map(|field| field.column.as_str())
+            .collect::<Vec<_>>(),
+        ["id", "createdAt", "updatedAt"]
+    );
+    assert!(matches!(fields[1].ty, Type::Named(ref name) if name == "Instant"));
+
+    let snake_case = parse("@model(\"users\", { snakeCase: true }) interface User { id: i64; }");
+    let Item::InterfaceDecl {
+        db_model: Some(model),
+        ..
+    } = &snake_case.items[0]
+    else {
+        panic!("expected a database model");
+    };
+    assert_eq!(model.fields[1].column, "created_at");
+    assert_eq!(model.fields[2].column, "updated_at");
+
+    let disabled = parse("@model(\"users\", { timestamps: false }) interface User { id: i64; }");
+    let Item::InterfaceDecl {
+        fields,
+        db_model: Some(model),
+        ..
+    } = &disabled.items[0]
+    else {
+        panic!("expected a database model");
+    };
+    assert!(!model.timestamps);
+    assert_eq!(fields.len(), 1);
+    assert_eq!(model.fields.len(), 1);
+}
+
+#[test]
 fn parses_special_floating_point_literals_and_unary_negative_infinity() {
     let program =
         parse("const positive = Infinity; const negative = -Infinity; const invalid = NaN;");

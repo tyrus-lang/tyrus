@@ -13,7 +13,7 @@ Use `db.beginTransaction()` para iniciar uma transação, passe o handle como `{
 
 O handle da transação mantém consultas SQL e operações de Model sem paginação na mesma conexão e transação para SQLite, PostgreSQL ou MySQL. Passe `{ transaction }` como objeto de opções para `findOne` e `count`, inclua-o no objeto de opções existente de `findMany` e passe-o como último argumento de opções para mutações do Model. `findMany` paginado gerencia sua própria transação de leitura consistente e rejeita um handle explícito. Transações MongoDB não estão disponíveis nesta API.
 
-As transações são explícitas: uma sequência bem-sucedida deve executar commit, enquanto uma sequência com falha deve executar rollback antes de retornar o erro. Se uma transação for abandonada sem nenhuma dessas operações, o runtime executa rollback quando o serviço de banco de dados é encerrado; não use isso como fluxo normal.
+As transações são explícitas: uma sequência bem-sucedida deve executar commit, enquanto uma falha detectada pela aplicação deve executar rollback antes de retornar o erro. Se uma consulta SQL ou operação de Model com o handle retornar um erro, o Tyrus executa rollback e encerra o handle automaticamente; operações posteriores com esse handle retornam `ERR_DB_INVALID_TRANSACTION`. Se uma transação for abandonada sem nenhuma dessas operações, o runtime executa rollback quando o serviço de banco de dados é encerrado; não use isso como fluxo normal.
 
 O handle é opaco e deve ser passado de volta sem alterações. Ele não é um ID de linha nem um token de segurança, e aplicações não devem expô-lo a clientes.
 

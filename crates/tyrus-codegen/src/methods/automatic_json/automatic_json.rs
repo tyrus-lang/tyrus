@@ -1069,6 +1069,9 @@ impl<'ctx> Codegen<'ctx> {
         field: &str,
         ty: &Type,
     ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
+        if let Type::Optional(inner) = transparent_codegen_type(ty) {
+            return self.emit_automatic_json_optional_field(document, field, inner);
+        }
         let out = self.entry_alloca(self.llvm_type(ty), "automatic.json.field.out")?;
         let key = self.const_string_abi(field, "automatic.json.field.key");
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -1121,6 +1124,186 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .ok_or("internal: automatic JSON field decoder did not return a status")?
+            .into_int_value();
+        Ok((out, status))
+    }
+
+    fn emit_automatic_json_optional_field(
+        &mut self,
+        document: PointerValue<'ctx>,
+        field: &str,
+        inner: &Type,
+    ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let out = self.entry_alloca(pointer, "automatic.json.optional.out")?;
+        let status_slot = self.entry_alloca(i32_type, "automatic.json.optional.status")?;
+        let key = self.const_string_abi(field, "automatic.json.optional.key");
+        let raw_get = self.declare_libc_fn(
+            "tyrus_json_document_get_raw",
+            &[pointer.into(), self.string_abi_type()],
+            Some(self.string_abi_type()),
+        );
+        let raw = self
+            .builder
+            .build_call(
+                raw_get,
+                &[document.into(), key.into()],
+                "automatic.json.optional.raw",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: JSON optional getter did not return text")?
+            .into_struct_value();
+        let raw_data = self
+            .builder
+            .build_extract_value(raw, 0, "automatic.json.optional.raw.data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(inkwell::basic_block::BasicBlock::get_parent)
+            .ok_or("internal: optional JSON decoding outside a function")?;
+        let missing = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.missing");
+        let present = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.present");
+        let null = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.null");
+        let decode = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.decode");
+        let decoded = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.decoded");
+        let invalid = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.invalid");
+        let done = self
+            .context
+            .append_basic_block(function, "automatic.json.optional.done");
+        let exists = self
+            .builder
+            .build_is_not_null(raw_data, "automatic.json.optional.exists")
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(exists, present, missing)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(missing);
+        self.builder
+            .build_store(out, pointer.const_null())
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(status_slot, i32_type.const_int(1, false))
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(present);
+        let is_null = self
+            .builder
+            .build_call(
+                self.declare_libc_fn(
+                    "tyrus_json_is_null_literal",
+                    &[self.string_abi_type()],
+                    Some(i32_type.into()),
+                ),
+                &[raw.into()],
+                "automatic.json.optional.is_null",
+            )
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: JSON null checker did not return a status")?
+            .into_int_value();
+        let is_null = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::NE,
+                is_null,
+                i32_type.const_zero(),
+                "automatic.json.optional.is_null",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(is_null, null, decode)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(null);
+        self.builder
+            .build_store(out, pointer.const_null())
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(status_slot, i32_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        self.emit_string_release(raw.into())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(decode);
+        let (inner_out, inner_status) = self.emit_automatic_json_field(document, field, inner)?;
+        self.emit_string_release(raw.into())?;
+        let inner_valid = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                inner_status,
+                i32_type.const_zero(),
+                "automatic.json.optional.inner_valid",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_conditional_branch(inner_valid, decoded, invalid)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(decoded);
+        let inner_value = self
+            .builder
+            .build_load(
+                self.llvm_type(inner),
+                inner_out,
+                "automatic.json.optional.value",
+            )
+            .map_err(|error| error.to_string())?;
+        let boxed = self.emit_optional_box(inner_value, inner)?;
+        self.builder
+            .build_store(out, boxed)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(status_slot, i32_type.const_zero())
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(invalid);
+        self.builder
+            .build_store(out, pointer.const_null())
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(status_slot, inner_status)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_unconditional_branch(done)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(done);
+        let status = self
+            .builder
+            .build_load(
+                i32_type,
+                status_slot,
+                "automatic.json.optional.status.value",
+            )
+            .map_err(|error| error.to_string())?
             .into_int_value();
         Ok((out, status))
     }

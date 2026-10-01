@@ -140,7 +140,10 @@ fn generate_model_schema(items: &[tyrus_core::ast::Item]) -> Result<String, Stri
         else {
             continue;
         };
-        if model.fields.is_empty() {
+        let has_declared_fields = model.fields.iter().any(|metadata| {
+            !model.timestamps || !matches!(metadata.field.as_str(), "createdAt" | "updatedAt")
+        });
+        if !has_declared_fields {
             return Err(format!("model `{name}` has no fields to generate"));
         }
         validate_model_column_names(name, model)?;
@@ -1716,7 +1719,7 @@ export interface Asset {
                 .contains("no fields")
         );
         let duplicate = parse_items(
-            "@model(\"same\") interface First { id: i64; } @model(\"same\") interface Second { id: i64; }",
+            "@model(\"same\") interface First { @id id: i64; } @model(\"same\") interface Second { @id id: i64; }",
         );
         assert!(
             generate_model_schema(&duplicate)

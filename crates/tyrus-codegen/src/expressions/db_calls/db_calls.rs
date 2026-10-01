@@ -861,7 +861,7 @@ impl<'ctx> Codegen<'ctx> {
             };
             return self
                 .emit_db_async_query_with_transaction(
-                    if transaction_id.is_some() { 15 } else { 3 },
+                    if transaction_id.is_some() { 19 } else { 3 },
                     &sql,
                     &query.parameters,
                     result_type,

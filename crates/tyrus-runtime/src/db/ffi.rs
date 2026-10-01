@@ -426,6 +426,12 @@ unsafe fn write_error(output: *mut DbErrorTaken, failure: DbRuntimeError) {
 mod tests {
     use super::*;
 
+    fn lock_database_service() -> std::sync::MutexGuard<'static, ()> {
+        crate::db::TEST_SERVICE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn null_database_columns_decode_as_absent_optional_fields() {
         let row = DbRow::with_columns(
@@ -444,6 +450,7 @@ mod tests {
 
     #[test]
     fn ffi_exec_and_queries_round_trip_parameters_and_rows() {
+        let _guard = lock_database_service();
         let create = TyrusString::literal(
             "CREATE TABLE ffi_items (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
         );
@@ -520,6 +527,7 @@ mod tests {
 
     #[test]
     fn ffi_rejects_unsupported_parameters_with_stable_error() {
+        let _guard = lock_database_service();
         let mut rows_affected = 0;
         let mut last_insert_rowid = 0;
         let mut error = error_slot();

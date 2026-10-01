@@ -523,6 +523,7 @@ mod kani_proofs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
@@ -744,6 +745,289 @@ mod tests {
         assert_eq!(rows[0].values(), &[DbValue::Text("wal".to_string())]);
         db.close().await;
         let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_wal_checkpoint_backup_and_restart_preserve_committed_rows() {
+        let path = temp_database_path();
+        let backup_path = format!("{path}.backup");
+        let settings = SqliteOptions {
+            journal: SqliteJournal::Wal,
+            synchronous: SqliteSync::Full,
+            ..SqliteOptions::default()
+        };
+        let db = SqliteDatabase::open_with_options(&path, settings)
+            .await
+            .unwrap();
+        db.execute(&statement(
+            "CREATE TABLE durable_rows (id INTEGER PRIMARY KEY, value TEXT NOT NULL)",
+            vec![],
+        ))
+        .await
+        .unwrap();
+        db.execute(&statement(
+            "INSERT INTO durable_rows VALUES (?, ?)",
+            vec![DbValue::Signed(1), DbValue::Text("committed".to_string())],
+        ))
+        .await
+        .unwrap();
+
+        let checkpoint = db
+            .query_one(&statement("PRAGMA wal_checkpoint(TRUNCATE)", vec![]))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(checkpoint.values()[0], DbValue::Signed(0));
+
+        db.execute(&statement(
+            "VACUUM INTO ?",
+            vec![DbValue::Text(backup_path.clone())],
+        ))
+        .await
+        .unwrap();
+        db.close().await;
+
+        let reopened = SqliteDatabase::open_with_options(&path, settings)
+            .await
+            .unwrap();
+        let journal = reopened
+            .query_one(&statement("PRAGMA journal_mode", vec![]))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(journal.values(), &[DbValue::Text("wal".to_string())]);
+        let rows = reopened
+            .query_many(&statement("SELECT id, value FROM durable_rows", vec![]))
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].values()[0], DbValue::Signed(1));
+        assert_eq!(rows[0].values()[1], DbValue::Text("committed".to_string()));
+        reopened.close().await;
+
+        let backup = SqliteDatabase::open(&backup_path).await.unwrap();
+        let backup_rows = backup
+            .query_many(&statement("SELECT id, value FROM durable_rows", vec![]))
+            .await
+            .unwrap();
+        assert_eq!(backup_rows.len(), 1);
+        assert_eq!(backup_rows[0].values(), rows[0].values());
+        backup.close().await;
+
+        for file in [path.clone(), backup_path.clone()] {
+            let _ = std::fs::remove_file(&file);
+            let _ = std::fs::remove_file(format!("{file}-wal"));
+            let _ = std::fs::remove_file(format!("{file}-shm"));
+        }
+    }
+
+    #[tokio::test]
+    async fn sqlite_generated_rowids_are_non_negative_i64_values() {
+        let db = SqliteDatabase::open(":memory:").await.unwrap();
+        db.execute(&statement(
+            "CREATE TABLE generated_ids (id INTEGER PRIMARY KEY, value TEXT NOT NULL)",
+            vec![],
+        ))
+        .await
+        .unwrap();
+        let mut previous = 0;
+        for value in ["first", "second", "third"] {
+            let result = db
+                .execute(&statement(
+                    "INSERT INTO generated_ids (value) VALUES (?)",
+                    vec![DbValue::Text(value.to_string())],
+                ))
+                .await
+                .unwrap();
+            assert!(result.last_insert_rowid > previous);
+            assert!(result.last_insert_rowid >= 0);
+            previous = result.last_insert_rowid;
+        }
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_journal_and_sync_modes_survive_connection_restarts() {
+        for (journal, synchronous, expected_journal, expected_sync) in [
+            (SqliteJournal::Wal, SqliteSync::Full, "wal", 2),
+            (SqliteJournal::Wal, SqliteSync::Normal, "wal", 1),
+            (SqliteJournal::Delete, SqliteSync::Full, "delete", 2),
+            (SqliteJournal::Delete, SqliteSync::Normal, "delete", 1),
+        ] {
+            let path = temp_database_path();
+            let settings = SqliteOptions {
+                journal,
+                synchronous,
+                ..SqliteOptions::default()
+            };
+            let db = SqliteDatabase::open_with_options(&path, settings)
+                .await
+                .unwrap();
+            for (pragma, expected) in [
+                (
+                    "PRAGMA journal_mode",
+                    DbValue::Text(expected_journal.to_string()),
+                ),
+                ("PRAGMA synchronous", DbValue::Signed(expected_sync)),
+            ] {
+                let row = db
+                    .query_one(&statement(pragma, vec![]))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(row.values(), &[expected]);
+            }
+            db.execute(&statement("CREATE TABLE mode_rows (value INTEGER)", vec![]))
+                .await
+                .unwrap();
+            db.execute(&statement("INSERT INTO mode_rows VALUES (7)", vec![]))
+                .await
+                .unwrap();
+            db.close().await;
+
+            let reopened = SqliteDatabase::open_with_options(&path, settings)
+                .await
+                .unwrap();
+            let row = reopened
+                .query_one(&statement("SELECT value FROM mode_rows", vec![]))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.values(), &[DbValue::Signed(7)]);
+            reopened.close().await;
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(format!("{path}-wal"));
+            let _ = std::fs::remove_file(format!("{path}-shm"));
+        }
+    }
+
+    #[tokio::test]
+    async fn sqlite_instant_bindings_preserve_day_boundaries_and_nanoseconds() {
+        let db = SqliteDatabase::open(":memory:").await.unwrap();
+        for (seconds, nanoseconds, expected) in [
+            (1_735_689_599, 999_999_999, "2024-12-31T23:59:59.999999999Z"),
+            (1_735_689_600, 0, "2025-01-01T00:00:00Z"),
+            (-1, 999_999_999, "1969-12-31T23:59:59.999999999Z"),
+        ] {
+            let row = db
+                .query_one(&statement(
+                    "SELECT ? AS instant",
+                    vec![DbValue::Instant {
+                        seconds,
+                        nanoseconds,
+                    }],
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.values(), &[DbValue::Text(expected.to_string())]);
+        }
+        db.close().await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_wal_concurrent_process_writers_are_visible() {
+        const PATH_ENV: &str = "TYRUS_INTERNAL_DB_WAL_TEST_PATH";
+        const WRITER_ENV: &str = "TYRUS_INTERNAL_DB_WAL_TEST_WRITER";
+        if std::env::var(WRITER_ENV).as_deref() == Ok("1") {
+            let path = std::env::var(PATH_ENV).unwrap();
+            let writer = std::env::var("TYRUS_INTERNAL_DB_WAL_TEST_ID").unwrap();
+            let db = loop {
+                match SqliteDatabase::open_with_options(&path, SqliteOptions::default()).await {
+                    Ok(db) => break db,
+                    Err(error) if error.code == "ERR_DB_SQLITE_BUSY" => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("writer could not open database: {error:?}"),
+                }
+            };
+            for sequence in 0..20 {
+                let insert = statement(
+                    "INSERT INTO process_rows (writer, sequence) VALUES (?, ?)",
+                    vec![DbValue::Text(writer.clone()), DbValue::Signed(sequence)],
+                );
+                let mut attempts = 0;
+                loop {
+                    match db.execute(&insert).await {
+                        Ok(_) => break,
+                        Err(error) if error.code == "ERR_DB_SQLITE_BUSY" && attempts < 100 => {
+                            attempts += 1;
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
+                        Err(error) => panic!("writer could not insert row: {error:?}"),
+                    }
+                }
+            }
+            db.close().await;
+            return;
+        }
+
+        let path = temp_database_path();
+        let db = SqliteDatabase::open_with_options(&path, SqliteOptions::default())
+            .await
+            .unwrap();
+        db.execute(&statement(
+            "CREATE TABLE process_rows (writer TEXT NOT NULL, sequence INTEGER NOT NULL)",
+            vec![],
+        ))
+        .await
+        .unwrap();
+        db.close().await;
+
+        let test_binary = std::env::current_exe().unwrap();
+        let spawn_writer = |id: &str| {
+            Command::new(&test_binary)
+                .arg("--exact")
+                .arg("db::sqlite::tests::sqlite_wal_concurrent_process_writers_are_visible")
+                .arg("--nocapture")
+                .env(PATH_ENV, &path)
+                .env(WRITER_ENV, "1")
+                .env("TYRUS_INTERNAL_DB_WAL_TEST_ID", id)
+                .spawn()
+                .unwrap()
+        };
+        let first = spawn_writer("first");
+        let second = spawn_writer("second");
+        let first_output = first.wait_with_output().unwrap();
+        let second_output = second.wait_with_output().unwrap();
+        assert!(
+            first_output.status.success(),
+            "first writer failed: {}",
+            String::from_utf8_lossy(&first_output.stderr)
+        );
+        assert!(
+            second_output.status.success(),
+            "second writer failed: {}",
+            String::from_utf8_lossy(&second_output.stderr)
+        );
+
+        let db = SqliteDatabase::open_with_options(&path, SqliteOptions::default())
+            .await
+            .unwrap();
+        let rows = db
+            .query_many(&statement(
+                "SELECT writer, sequence FROM process_rows",
+                vec![],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 40);
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.values()[0] == DbValue::Text("first".to_string()))
+                .count(),
+            20
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row.values()[0] == DbValue::Text("second".to_string()))
+                .count(),
+            20
+        );
+        db.close().await;
+        for file in [path.clone(), format!("{path}-wal"), format!("{path}-shm")] {
+            let _ = std::fs::remove_file(file);
+        }
     }
 
     #[tokio::test]

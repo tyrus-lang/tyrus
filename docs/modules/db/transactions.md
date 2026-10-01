@@ -13,7 +13,7 @@ Use `db.beginTransaction()` to start a transaction, pass its handle as `{ transa
 
 The transaction handle pins SQL queries and non-paginated Model operations to one connection and transaction for SQLite, PostgreSQL, or MySQL. Pass `{ transaction }` as the options object to `findOne` and `count`, include it in the existing options object for `findMany`, and pass it as the final options argument to Model mutations. Paginated `findMany` manages its own consistent read transaction and rejects an explicit handle. MongoDB transactions are not available through this API.
 
-Transactions are explicit: a successful sequence must commit, while a failed sequence should roll back before returning the error. If a transaction is abandoned without either operation, the runtime rolls it back when the database service shuts down; do not use this as normal control flow.
+Transactions are explicit: a successful sequence must commit, while an application-detected failure should roll back before returning the error. If a SQL query or Model operation using the handle returns an error, Tyrus rolls back the transaction and closes the handle automatically; later operations with that handle return `ERR_DB_INVALID_TRANSACTION`. If a transaction is abandoned without either operation, the runtime rolls it back when the database service shuts down; do not use this as normal control flow.
 
 The handle is opaque and must be passed back unchanged. It is not a row ID or a security token, and applications should not expose it to clients.
 

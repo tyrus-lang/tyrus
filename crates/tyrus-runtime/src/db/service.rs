@@ -605,14 +605,10 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
         }
     }
     if let Ok(runtime) = runtime {
-        let drain = async { while tasks.join_next().await.is_some() {} };
-        if runtime
-            .block_on(async { tokio::time::timeout(Duration::from_millis(100), drain).await })
-            .is_err()
-        {
-            tasks.abort_all();
-            runtime.block_on(async { while tasks.join_next().await.is_some() {} });
-        }
+        let _ = runtime.block_on(drain_and_cancel_tasks(
+            &mut tasks,
+            Duration::from_millis(100),
+        ));
         let close = async {
             transactions.clear();
             for database in databases.into_values() {
@@ -634,6 +630,18 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
         *stopped = true;
         ready.notify_all();
     }
+}
+
+async fn drain_and_cancel_tasks(tasks: &mut JoinSet<()>, timeout: Duration) -> bool {
+    let drain = async { while tasks.join_next().await.is_some() {} };
+    if tokio::time::timeout(timeout, drain).await.is_ok() {
+        return true;
+    }
+
+    tasks.abort_all();
+    let cancellation = async { while tasks.join_next().await.is_some() {} };
+    let _ = tokio::time::timeout(timeout, cancellation).await;
+    false
 }
 
 fn handle_transaction_request(
@@ -673,72 +681,99 @@ fn handle_transaction_request(
                 }),
             TransactionDatabase::Unsupported => Err(unsupported_transaction()),
         }),
-        Operation::TransactionExec(id) => Some((|| {
-            let entry = transactions
-                .get_mut(id)
-                .filter(|entry| entry.target == target)
-                .ok_or_else(invalid_transaction)?;
-            match (&mut entry.transaction, database) {
-                (ActiveTransaction::Sqlite(transaction), TransactionDatabase::Sqlite(database)) => {
-                    runtime
+        Operation::TransactionExec(id) => Some(rollback_failed_operation(
+            (|| {
+                let entry = transactions
+                    .get_mut(id)
+                    .filter(|entry| entry.target == target)
+                    .ok_or_else(invalid_transaction)?;
+                match (&mut entry.transaction, database) {
+                    (
+                        ActiveTransaction::Sqlite(transaction),
+                        TransactionDatabase::Sqlite(database),
+                    ) => runtime
                         .block_on(database.execute_in(transaction, &request.statement))
-                        .map(DbResponse::Exec)
-                }
-                (ActiveTransaction::Server(transaction), TransactionDatabase::Server(database)) => {
-                    runtime
+                        .map(DbResponse::Exec),
+                    (
+                        ActiveTransaction::Server(transaction),
+                        TransactionDatabase::Server(database),
+                    ) => runtime
                         .block_on(database.execute_in_transaction(transaction, &request.statement))
-                        .map(DbResponse::Exec)
+                        .map(DbResponse::Exec),
+                    _ => Err(invalid_transaction()),
                 }
-                _ => Err(invalid_transaction()),
-            }
-        })()),
-        Operation::TransactionOne(id) => Some((|| {
-            let entry = transactions
-                .get_mut(id)
-                .filter(|entry| entry.target == target)
-                .ok_or_else(invalid_transaction)?;
-            match (&mut entry.transaction, database) {
-                (ActiveTransaction::Sqlite(transaction), TransactionDatabase::Sqlite(database)) => {
-                    runtime
+            })(),
+            target,
+            *id,
+            runtime,
+            transactions,
+        )),
+        Operation::TransactionOne(id) => Some(rollback_failed_operation(
+            (|| {
+                let entry = transactions
+                    .get_mut(id)
+                    .filter(|entry| entry.target == target)
+                    .ok_or_else(invalid_transaction)?;
+                match (&mut entry.transaction, database) {
+                    (
+                        ActiveTransaction::Sqlite(transaction),
+                        TransactionDatabase::Sqlite(database),
+                    ) => runtime
                         .block_on(database.query_one_in(transaction, &request.statement))
-                        .map(DbResponse::One)
-                }
-                (ActiveTransaction::Server(transaction), TransactionDatabase::Server(database)) => {
-                    runtime
+                        .map(DbResponse::One),
+                    (
+                        ActiveTransaction::Server(transaction),
+                        TransactionDatabase::Server(database),
+                    ) => runtime
                         .block_on(
                             database.query_one_in_transaction(transaction, &request.statement),
                         )
-                        .map(DbResponse::One)
+                        .map(DbResponse::One),
+                    _ => Err(invalid_transaction()),
                 }
-                _ => Err(invalid_transaction()),
-            }
-        })()),
-        Operation::TransactionMany(id) => Some((|| {
-            let entry = transactions
-                .get_mut(id)
-                .filter(|entry| entry.target == target)
-                .ok_or_else(invalid_transaction)?;
-            match (&mut entry.transaction, database) {
-                (ActiveTransaction::Sqlite(transaction), TransactionDatabase::Sqlite(database)) => {
-                    runtime
+            })(),
+            target,
+            *id,
+            runtime,
+            transactions,
+        )),
+        Operation::TransactionMany(id) => Some(rollback_failed_operation(
+            (|| {
+                let entry = transactions
+                    .get_mut(id)
+                    .filter(|entry| entry.target == target)
+                    .ok_or_else(invalid_transaction)?;
+                match (&mut entry.transaction, database) {
+                    (
+                        ActiveTransaction::Sqlite(transaction),
+                        TransactionDatabase::Sqlite(database),
+                    ) => runtime
                         .block_on(database.query_many_in(transaction, &request.statement))
-                        .map(DbResponse::Many)
-                }
-                (ActiveTransaction::Server(transaction), TransactionDatabase::Server(database)) => {
-                    runtime
+                        .map(DbResponse::Many),
+                    (
+                        ActiveTransaction::Server(transaction),
+                        TransactionDatabase::Server(database),
+                    ) => runtime
                         .block_on(
                             database.query_many_in_transaction(transaction, &request.statement),
                         )
-                        .map(DbResponse::Many)
+                        .map(DbResponse::Many),
+                    _ => Err(invalid_transaction()),
                 }
-                _ => Err(invalid_transaction()),
-            }
-        })()),
+            })(),
+            target,
+            *id,
+            runtime,
+            transactions,
+        )),
         Operation::TransactionFinish { id, commit } => Some((|| {
-            let entry = transactions
-                .remove(id)
-                .filter(|entry| entry.target == target)
-                .ok_or_else(invalid_transaction)?;
+            if !transactions
+                .get(id)
+                .is_some_and(|entry| entry.target == target)
+            {
+                return Err(invalid_transaction());
+            }
+            let entry = transactions.remove(id).ok_or_else(invalid_transaction)?;
             let result = match entry.transaction {
                 ActiveTransaction::Sqlite(transaction) => {
                     if *commit {
@@ -759,6 +794,34 @@ fn handle_transaction_request(
         })()),
         _ => None,
     }
+}
+
+fn rollback_failed_operation(
+    result: Result<DbResponse, DbRuntimeError>,
+    target: &str,
+    id: u64,
+    runtime: &tokio::runtime::Runtime,
+    transactions: &mut HashMap<u64, TransactionEntry>,
+) -> Result<DbResponse, DbRuntimeError> {
+    if result.is_err() {
+        if !transactions
+            .get(&id)
+            .is_some_and(|entry| entry.target == target)
+        {
+            return result;
+        }
+        if let Some(entry) = transactions.remove(&id) {
+            match entry.transaction {
+                ActiveTransaction::Sqlite(transaction) => {
+                    let _ = runtime.block_on(SqliteDatabase::rollback(transaction));
+                }
+                ActiveTransaction::Server(transaction) => {
+                    let _ = runtime.block_on(ServerDatabase::rollback_transaction(transaction));
+                }
+            }
+        }
+    }
+    result
 }
 
 fn next_transaction_id() -> Result<u64, DbRuntimeError> {
@@ -1035,8 +1098,92 @@ fn unavailable() -> DbRuntimeError {
 mod tests {
     use super::*;
 
+    fn lock_database_service() -> std::sync::MutexGuard<'static, ()> {
+        crate::db::TEST_SERVICE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[test]
+    fn database_runtime_targets_require_backend_specific_configuration() {
+        for target in [
+            "{",
+            r#"{"backend":"unsupported"}"#,
+            r#"{"backend":"sqlite"}"#,
+            r#"{"backend":"postgresql","urlEnv":"DATABASE_URL"}"#,
+            r#"{"backend":"mysql","connectionEnv":"DATABASE_URL","pool":{"maxConnections":0}}"#,
+            r#"{"backend":"mongodb","connectionEnv":"DATABASE_URL","pool":{"maxLifetimeMs":1000}}"#,
+            r#"{"backend":"postgresql","connectionEnv":"DATABASE_URL","tls":{"certFile":"client.pem"}}"#,
+            r#"{"backend":"mongodb","connectionEnv":"DATABASE_URL","tls":{"verify":false}}"#,
+        ] {
+            let result = parse_target(target);
+            assert!(
+                result.is_err(),
+                "accepted invalid database target: {target}"
+            );
+            assert_eq!(
+                result.err().map(|error| error.code),
+                Some("ERR_DB_INVALID_CONFIGURATION")
+            );
+        }
+
+        assert!(matches!(
+            parse_target(r#"{"backend":"postgresql","connectionEnv":"DATABASE_URL"}"#),
+            Ok(RuntimeTarget::Server(ServerBackend::Postgresql, ..))
+        ));
+        assert!(matches!(
+            parse_target(r#"{"backend":"mysql","connectionEnv":"DATABASE_URL"}"#),
+            Ok(RuntimeTarget::Server(ServerBackend::Mysql, ..))
+        ));
+        assert!(matches!(
+            parse_target(r#"{"backend":"mongodb","connectionEnv":"DATABASE_URL"}"#),
+            Ok(RuntimeTarget::Mongodb { .. })
+        ));
+    }
+
+    #[test]
+    fn database_service_redacts_missing_variables_and_rejects_mongo_transactions() {
+        let _guard = lock_database_service();
+        let suffix = format!(
+            "{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        );
+        for backend in ["postgresql", "mysql", "mongodb"] {
+            let connection_env = format!("TYRUS_INTERNAL_MISSING_DB_TEST_{suffix}_{backend}");
+            assert!(std::env::var_os(&connection_env).is_none());
+            let target = serde_json::json!({
+                "backend": backend,
+                "connectionEnv": connection_env
+            })
+            .to_string();
+            let result = query_one(target, String::new(), Vec::new());
+            match result {
+                Err(error) => {
+                    assert_eq!(error.code, "ERR_DB_CONNECTION_CONFIGURATION");
+                    assert!(!error.message.contains(&connection_env));
+                }
+                Ok(_) => panic!("missing connection variable unexpectedly opened a database"),
+            }
+        }
+
+        let connection_env = format!("TYRUS_INTERNAL_MONGO_TRANSACTION_TEST_{suffix}");
+        assert!(std::env::var_os(&connection_env).is_none());
+        let target = serde_json::json!({
+            "backend": "mongodb",
+            "connectionEnv": connection_env
+        })
+        .to_string();
+        let error = begin_transaction(target).unwrap_err();
+        assert_eq!(error.code, "ERR_DB_TRANSACTION_UNSUPPORTED");
+    }
+
     #[test]
     fn one_many_and_exec_share_the_same_memory_database() {
+        let _guard = lock_database_service();
         let path = ":memory:".to_string();
         execute(
             path.clone(),
@@ -1071,6 +1218,7 @@ mod tests {
 
     #[test]
     fn transaction_batch_is_atomic_through_the_database_service() {
+        let _guard = lock_database_service();
         let target = ":memory:".to_string();
         execute(
             target.clone(),
@@ -1124,6 +1272,7 @@ mod tests {
 
     #[test]
     fn transaction_handle_keeps_reads_and_writes_on_the_same_connection() {
+        let _guard = lock_database_service();
         let target = ":memory:".to_string();
         let table = format!("transaction_handle_{}", std::process::id());
         execute(
@@ -1173,5 +1322,156 @@ mod tests {
         let rows = query_many(target, format!("SELECT value FROM {table}"), Vec::new()).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].values(), &[DbValue::Signed(10)]);
+    }
+
+    #[test]
+    fn failed_transaction_operation_rolls_back_and_invalidates_handle() {
+        let _guard = lock_database_service();
+        let target = ":memory:".to_string();
+        let table = format!("transaction_failure_{}", std::process::id());
+        execute(
+            target.clone(),
+            format!("CREATE TABLE {table} (value INTEGER NOT NULL)"),
+            Vec::new(),
+        )
+        .unwrap();
+        execute(
+            target.clone(),
+            format!("INSERT INTO {table} VALUES (1)"),
+            Vec::new(),
+        )
+        .unwrap();
+
+        let transaction = begin_transaction(target.clone()).unwrap();
+        execute_in_transaction(
+            target.clone(),
+            transaction,
+            format!("UPDATE {table} SET value = 2"),
+            Vec::new(),
+        )
+        .unwrap();
+        let failed = request(
+            target.clone(),
+            format!("UPDATE {table} SET missing_column = ?"),
+            vec![DbValue::Signed(3)],
+            Operation::TransactionExec(transaction),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(failed.code, "ERR_DB_EXECUTE_FAILED");
+
+        let reused = request(
+            target.clone(),
+            format!("SELECT value FROM {table}"),
+            Vec::new(),
+            Operation::TransactionMany(transaction),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(reused.code, "ERR_DB_INVALID_TRANSACTION");
+
+        let row = query_one(target, format!("SELECT value FROM {table}"), Vec::new())
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.values(), &[DbValue::Signed(1)]);
+    }
+
+    #[test]
+    fn shutdown_drain_is_bounded_and_cancels_remaining_tasks() {
+        struct DropFlag(Arc<AtomicBool>);
+
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+
+        let runtime = Builder::new_current_thread().enable_time().build().unwrap();
+        runtime.block_on(async {
+            let mut completed = JoinSet::new();
+            completed.spawn(async {});
+            assert!(drain_and_cancel_tasks(&mut completed, Duration::from_millis(10)).await);
+            assert!(completed.is_empty());
+
+            let dropped = Arc::new(AtomicBool::new(false));
+            let mut pending = JoinSet::new();
+            let task_dropped = dropped.clone();
+            pending.spawn(async move {
+                let _drop_flag = DropFlag(task_dropped);
+                std::future::pending::<()>().await;
+            });
+            tokio::task::yield_now().await;
+            assert!(!drain_and_cancel_tasks(&mut pending, Duration::from_millis(10)).await);
+            assert!(pending.is_empty());
+            assert!(dropped.load(Ordering::Acquire));
+        });
+    }
+
+    #[test]
+    fn shutdown_cancels_an_in_flight_database_request_within_bound() {
+        const CHILD_ENV: &str = "TYRUS_INTERNAL_DB_SHUTDOWN_TEST_CHILD";
+        if std::env::var(CHILD_ENV).as_deref() == Ok("1") {
+            let target = ":memory:".to_string();
+            execute(
+                target.clone(),
+                "CREATE TABLE shutdown_items (value INTEGER NOT NULL)".to_string(),
+                Vec::new(),
+            )
+            .unwrap();
+            let (reply, result) = mpsc::sync_channel(1);
+            let query_target = target.clone();
+            let query = std::thread::spawn(move || {
+                let result = query_many(
+                    query_target,
+                    "WITH RECURSIVE sequence(value) AS (VALUES(1) UNION ALL SELECT value + 1 FROM sequence WHERE value < 100000000) SELECT value FROM sequence ORDER BY value DESC LIMIT 1".to_string(),
+                    Vec::new(),
+                );
+                let _ = reply.send(result);
+            });
+            std::thread::sleep(Duration::from_millis(20));
+            let started = std::time::Instant::now();
+            shutdown();
+            assert!(started.elapsed() < Duration::from_millis(500));
+            let result = result
+                .recv_timeout(Duration::from_millis(500))
+                .expect("shutdown left the request caller blocked");
+            match result {
+                Err(error) => assert_eq!(error.code, "ERR_DB_RUNTIME_UNAVAILABLE"),
+                Ok(_) => panic!("in-flight database request unexpectedly completed"),
+            }
+            query.join().unwrap();
+            return;
+        }
+
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("db::service::tests::shutdown_cancels_an_in_flight_database_request_within_bound")
+            .arg("--nocapture")
+            .env(CHILD_ENV, "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if child.try_wait().unwrap().is_some() {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let output = child.wait_with_output().unwrap();
+                panic!(
+                    "database shutdown child exceeded its deadline:\n{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "database shutdown child failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

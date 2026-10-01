@@ -6,6 +6,7 @@ use mongodb::error::ErrorKind;
 use mongodb::options::{ClientOptions, Tls, TlsOptions};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
+use std::future::Future;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -156,13 +157,8 @@ impl MongoDatabase {
         descriptor: &str,
         parameters: &[DbValue],
     ) -> Result<Value, MongoRuntimeError> {
-        let _permit = self.acquire_operation_slot().await?;
-        tokio::time::timeout(
-            Duration::from_millis(self.query_timeout_ms),
-            self.read_inner(operation, descriptor, parameters),
-        )
-        .await
-        .map_err(|_| MongoRuntimeError::query_timeout())?
+        self.with_operation_slot(self.read_inner(operation, descriptor, parameters))
+            .await
     }
 
     pub(crate) async fn mutate(
@@ -170,13 +166,18 @@ impl MongoDatabase {
         descriptor: &str,
         parameters: &[DbValue],
     ) -> Result<Value, MongoRuntimeError> {
+        self.with_operation_slot(self.mutate_inner(descriptor, parameters))
+            .await
+    }
+
+    async fn with_operation_slot<T>(
+        &self,
+        operation: impl Future<Output = Result<T, MongoRuntimeError>>,
+    ) -> Result<T, MongoRuntimeError> {
         let _permit = self.acquire_operation_slot().await?;
-        tokio::time::timeout(
-            Duration::from_millis(self.query_timeout_ms),
-            self.mutate_inner(descriptor, parameters),
-        )
-        .await
-        .map_err(|_| MongoRuntimeError::query_timeout())?
+        tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), operation)
+            .await
+            .map_err(|_| MongoRuntimeError::query_timeout())?
     }
 
     async fn acquire_operation_slot(&self) -> Result<OwnedSemaphorePermit, MongoRuntimeError> {
@@ -502,7 +503,7 @@ impl MongoDatabase {
                     descriptor.get("timestampFields"),
                     true,
                 );
-                validate_model_document(&changes, descriptor.get("fieldTypes"), false)?;
+                validate_model_update(&changes, descriptor.get("fieldTypes"))?;
                 validate_document_size(&changes)?;
                 let update = doc! { "$set": changes };
                 let modified = if kind == "updateOne" {
@@ -666,7 +667,7 @@ fn configure_tls(
     Ok(client_identity_file)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct MongoRuntimeError {
     pub(crate) code: &'static str,
     pub(crate) message: &'static str,
@@ -1515,6 +1516,27 @@ fn validate_model_document(
     Ok(())
 }
 
+fn validate_model_update(
+    changes: &Document,
+    field_types: Option<&Value>,
+) -> Result<(), MongoRuntimeError> {
+    let Some(Value::Array(fields)) = field_types else {
+        return Err(MongoRuntimeError::invalid_operation());
+    };
+    let changes_identifier = changes.contains_key("_id")
+        || fields.iter().any(|field| {
+            field.get("id").and_then(Value::as_bool) == Some(true)
+                && field
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| changes.contains_key(name))
+        });
+    if changes_identifier {
+        return Err(MongoRuntimeError::invalid_model_value());
+    }
+    validate_model_document(changes, field_types, false)
+}
+
 fn bson_matches_model_schema(
     value: &Bson,
     schema: &Value,
@@ -1863,5 +1885,635 @@ fn bson_to_json_at_depth(value: &Bson, depth: usize) -> Result<Value, MongoRunti
             Ok(Value::Object(instant))
         }
         _ => Err(MongoRuntimeError::unsupported_value()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn test_database(acquire_timeout_ms: u64, query_timeout_ms: u64) -> MongoDatabase {
+        let options = ClientOptions::parse("mongodb://localhost:27017/tyrus_test")
+            .await
+            .unwrap();
+        MongoDatabase {
+            client: Client::with_options(options).unwrap(),
+            _client_identity_file: None,
+            operation_slots: Arc::new(Semaphore::new(1)),
+            initialized_collections: Arc::new(tokio::sync::Mutex::new(HashSet::new())),
+            acquire_timeout_ms,
+            query_timeout_ms,
+        }
+    }
+
+    #[test]
+    fn mongo_pool_options_validate_every_supported_limit() {
+        assert!(MongoPoolOptions::default().validate());
+        for options in [
+            serde_json::json!({"maxConnections": 0}),
+            serde_json::json!({"maxConnections": 101}),
+            serde_json::json!({"connectTimeoutMs": 0}),
+            serde_json::json!({"connectTimeoutMs": 120_001}),
+            serde_json::json!({"acquireTimeoutMs": 0}),
+            serde_json::json!({"queryTimeoutMs": 120_001}),
+            serde_json::json!({"idleTimeoutMs": 86_400_001}),
+        ] {
+            assert!(
+                !MongoPoolOptions::from_json(&options)
+                    .expect("known numeric pool option should parse")
+                    .validate(),
+                "accepted invalid MongoDB pool options: {options}"
+            );
+        }
+        for options in [
+            serde_json::json!({"maxLifetimeMs": 1000}),
+            serde_json::json!({"queryTimeoutMs": -1}),
+            serde_json::json!({"queryTimeoutMs": 1.5}),
+            serde_json::json!({"unknown": true}),
+            serde_json::json!([]),
+        ] {
+            assert!(
+                MongoPoolOptions::from_json(&options).is_none(),
+                "accepted unsupported MongoDB pool options: {options}"
+            );
+        }
+        assert!(
+            MongoPoolOptions::from_json(&serde_json::json!({
+                "maxConnections": 100,
+                "connectTimeoutMs": 120_000,
+                "acquireTimeoutMs": 120_000,
+                "queryTimeoutMs": 120_000,
+                "idleTimeoutMs": 86_400_000
+            }))
+            .unwrap()
+            .validate()
+        );
+    }
+
+    #[test]
+    fn mongo_bson_document_size_and_nesting_limits_are_enforced_at_boundaries() {
+        let accepted = Document::from_iter([(
+            "x".to_string(),
+            Bson::String("x".repeat(MAX_BSON_DOCUMENT_BYTES - 13)),
+        )]);
+        assert_eq!(
+            mongodb::bson::to_vec(&accepted).unwrap().len(),
+            MAX_BSON_DOCUMENT_BYTES
+        );
+        assert!(validate_document_size(&accepted).is_ok());
+
+        let oversized = Document::from_iter([(
+            "x".to_string(),
+            Bson::String("x".repeat(MAX_BSON_DOCUMENT_BYTES - 12)),
+        )]);
+        assert_eq!(
+            validate_document_size(&oversized).unwrap_err().code,
+            "ERR_DB_DOCUMENT_TOO_LARGE"
+        );
+
+        let nested_value = |levels: usize| {
+            (0..levels).fold(
+                Value::String("leaf".to_string()),
+                |value, _| serde_json::json!({"child": value}),
+            )
+        };
+        assert!(json_value_to_bson(&nested_value(MAX_BSON_NESTING_DEPTH), 0).is_ok());
+        assert_eq!(
+            json_value_to_bson(&nested_value(MAX_BSON_NESTING_DEPTH + 1), 0)
+                .unwrap_err()
+                .code,
+            "ERR_DB_VALUE_TOO_DEEP"
+        );
+    }
+
+    #[tokio::test]
+    async fn mongo_operation_timeouts_cancel_futures_and_release_concurrency_slots() {
+        struct DropFlag(Arc<std::sync::atomic::AtomicBool>);
+
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+
+        let database = test_database(10, 10).await;
+        let held = database.acquire_operation_slot().await.unwrap();
+        let error = database.acquire_operation_slot().await.unwrap_err();
+        assert_eq!(error.code, "ERR_DB_POOL_TIMEOUT");
+        drop(held);
+
+        let future_dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let drop_flag = DropFlag(future_dropped.clone());
+        let error = database
+            .with_operation_slot(async move {
+                let _drop_flag = drop_flag;
+                std::future::pending::<Result<(), MongoRuntimeError>>().await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "ERR_DB_QUERY_TIMEOUT");
+        assert!(future_dropped.load(std::sync::atomic::Ordering::Acquire));
+
+        let recovered = database.acquire_operation_slot().await;
+        assert!(recovered.is_ok(), "timed-out operation leaked its slot");
+    }
+
+    #[test]
+    fn mongo_tls_files_require_existing_nonempty_files_and_complete_identity_pairs() {
+        let mut ca = NamedTempFile::new().unwrap();
+        let mut cert = NamedTempFile::new().unwrap();
+        let mut key = NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut ca, b"ca").unwrap();
+        std::io::Write::write_all(&mut cert, b"certificate").unwrap();
+        std::io::Write::write_all(&mut key, b"private key").unwrap();
+        assert!(
+            validate_tls_files(
+                Some(ca.path().to_str().unwrap()),
+                Some(cert.path().to_str().unwrap()),
+                Some(key.path().to_str().unwrap())
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            validate_tls_files(None, Some(cert.path().to_str().unwrap()), None)
+                .unwrap_err()
+                .code,
+            MongoRuntimeError::tls_configuration().code
+        );
+        assert_eq!(
+            validate_tls_files(Some("/missing/tyrus-test-ca.pem"), None, None)
+                .unwrap_err()
+                .code,
+            MongoRuntimeError::tls_configuration().code
+        );
+
+        let empty = NamedTempFile::new().unwrap();
+        assert_eq!(
+            validate_tls_files(Some(empty.path().to_str().unwrap()), None, None)
+                .unwrap_err()
+                .code,
+            MongoRuntimeError::tls_configuration().code
+        );
+
+        let oversized = NamedTempFile::new().unwrap();
+        oversized.as_file().set_len(MAX_TLS_FILE_BYTES + 1).unwrap();
+        assert_eq!(
+            validate_tls_files(Some(oversized.path().to_str().unwrap()), None, None)
+                .unwrap_err()
+                .code,
+            MongoRuntimeError::tls_configuration().code
+        );
+    }
+
+    #[tokio::test]
+    async fn mongo_tls_configuration_rejects_insecure_uri_overrides_and_keeps_mtls_material_alive()
+    {
+        for connection_string in [
+            "mongodb://localhost:27017/tyrus_test?tls=false",
+            "mongodb://localhost:27017/tyrus_test?tlsAllowInvalidCertificates=true",
+        ] {
+            let mut options = ClientOptions::parse(connection_string).await.unwrap();
+            assert_eq!(
+                configure_tls(&mut options, None, None, None)
+                    .unwrap_err()
+                    .code,
+                MongoRuntimeError::tls_configuration().code
+            );
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let ca_path = directory.path().join("ca.pem");
+        let cert_path = directory.path().join("client.pem");
+        let key_path = directory.path().join("client.key");
+        std::fs::write(&ca_path, b"test CA").unwrap();
+        std::fs::write(&cert_path, b"test certificate").unwrap();
+        std::fs::write(&key_path, b"test private key").unwrap();
+        let ca = ca_path.to_str().unwrap();
+        let cert = cert_path.to_str().unwrap();
+        let key = key_path.to_str().unwrap();
+        let mut options = ClientOptions::parse("mongodb://localhost:27017/tyrus_test")
+            .await
+            .unwrap();
+        let identity = configure_tls(&mut options, Some(ca), Some(cert), Some(key))
+            .unwrap()
+            .expect("mTLS configuration should retain its combined identity file");
+        let identity_path = options
+            .tls
+            .as_ref()
+            .and_then(|tls| match tls {
+                Tls::Enabled(options) => options.cert_key_file_path.as_ref(),
+                Tls::Disabled => None,
+            })
+            .expect("mTLS identity path should be passed to the driver");
+        assert_eq!(identity.path(), identity_path);
+        let contents = std::fs::read_to_string(identity_path).unwrap();
+        assert!(contents.contains("test certificate"));
+        assert!(contents.contains("test private key"));
+    }
+
+    #[tokio::test]
+    async fn mongo_connection_urls_reject_invalid_schemes_and_missing_database_names() {
+        for (connection_string, expected_code) in [
+            ("not-a-mongodb-url", "ERR_DB_INVALID_CONNECTION"),
+            (
+                "mongodb://localhost:27017/?directConnection=true",
+                "ERR_DB_INVALID_CONNECTION",
+            ),
+        ] {
+            let result = MongoDatabase::open(
+                connection_string,
+                MongoPoolOptions::default(),
+                None,
+                None,
+                None,
+            )
+            .await;
+            match result {
+                Err(error) => assert_eq!(error.code, expected_code),
+                Ok(_) => panic!("invalid MongoDB connection string was accepted"),
+            }
+        }
+    }
+
+    #[test]
+    fn mongo_names_reject_operator_injection_and_system_collections() {
+        assert!(valid_collection_name("users"));
+        assert!(!valid_collection_name("system.users"));
+        assert!(!valid_collection_name("users$archive"));
+        assert!(valid_field_name("user_name"));
+        assert!(!valid_field_name("$where"));
+        assert!(!valid_field_name("profile.email"));
+
+        let malicious = serde_json::json!({"$where": {"$tyrusParam": 0}});
+        let error = resolve_filter(
+            malicious.as_object().unwrap(),
+            &[DbValue::Text("true".into())],
+        )
+        .unwrap_err();
+        assert_eq!(error.code, MongoRuntimeError::invalid_operation().code);
+    }
+
+    #[test]
+    fn mongo_filters_bind_values_and_translate_like_wildcards() {
+        let filter = serde_json::json!({
+            "$or": [
+                {"age": {"$gte": {"$tyrusParam": 0}}},
+                {"name": {"$tyrusLike": {"$tyrusParam": 1}}}
+            ]
+        });
+        let resolved = resolve_filter(
+            filter.as_object().unwrap(),
+            &[DbValue::Signed(18), DbValue::Text("A_d%".into())],
+        )
+        .unwrap();
+        let branches = resolved.get_array("$or").unwrap();
+        assert_eq!(branches.len(), 2);
+        let first = branches[0].as_document().unwrap();
+        assert_eq!(first.get_document("age").unwrap().get_i64("$gte"), Ok(18));
+        let second = branches[1].as_document().unwrap();
+        let Bson::RegularExpression(regex) =
+            second.get_document("name").unwrap().get("$regex").unwrap()
+        else {
+            panic!("LIKE filter did not produce a regular expression");
+        };
+        assert_eq!(regex.pattern, "^A.d.*$");
+        assert_eq!(sql_like_pattern(r"a.%_\"), r"^a\..*.\\$");
+    }
+
+    #[test]
+    fn mongo_model_validator_requires_generated_object_ids_and_required_fields() {
+        let field_types = serde_json::json!([
+            {"name": "_id", "kind": "objectId", "required": true, "nullable": false},
+            {"name": "email", "kind": "string", "required": true, "nullable": false},
+            {"name": "nickname", "kind": "string", "required": false, "nullable": true}
+        ]);
+        let validator = model_collection_validator(Some(&field_types)).unwrap();
+        let schema = validator.get_document("$jsonSchema").unwrap();
+        let required = schema.get_array("required").unwrap();
+        assert!(required.contains(&Bson::String("_id".into())));
+        assert!(required.contains(&Bson::String("email".into())));
+        assert!(!required.contains(&Bson::String("nickname".into())));
+        assert_eq!(
+            schema
+                .get_document("properties")
+                .unwrap()
+                .get_document("_id")
+                .unwrap()
+                .get_str("bsonType"),
+            Ok("objectId")
+        );
+        assert_eq!(schema.get_bool("additionalProperties"), Ok(false));
+
+        let duplicate_fields = serde_json::json!([
+            {"name": "email", "kind": "string", "required": true, "nullable": false},
+            {"name": "email", "kind": "string", "required": true, "nullable": false}
+        ]);
+        assert!(model_collection_validator(Some(&duplicate_fields)).is_err());
+    }
+
+    #[test]
+    fn mongo_runtime_rejects_updates_to_generated_and_declared_identifiers() {
+        let fields = serde_json::json!([
+            {"name": "_id", "id": false, "kind": "objectId", "required": false, "nullable": false, "nullableItems": false},
+            {"name": "user_id", "id": true, "kind": "integer", "required": false, "nullable": false, "nullableItems": false},
+            {"name": "displayName", "id": false, "kind": "string", "required": false, "nullable": false, "nullableItems": false}
+        ]);
+
+        for changes in [
+            doc! { "_id": "507f1f77bcf86cd799439011" },
+            doc! { "user_id": 42 },
+        ] {
+            assert_eq!(
+                validate_model_update(&changes, Some(&fields))
+                    .unwrap_err()
+                    .code,
+                MongoRuntimeError::invalid_model_value().code
+            );
+        }
+
+        assert!(validate_model_update(&doc! { "displayName": "Ada" }, Some(&fields)).is_ok());
+    }
+
+    #[test]
+    fn mongo_schema_conversion_preserves_object_ids_and_instant_milliseconds() {
+        let id = "507f1f77bcf86cd799439011";
+        let object_id = db_value_to_bson_with_model_schema(
+            &DbValue::Text(id.into()),
+            &serde_json::json!({"kind": "objectId"}),
+        )
+        .unwrap();
+        assert_eq!(object_id.as_object_id().unwrap().to_hex(), id);
+        assert!(
+            db_value_to_bson_with_model_schema(
+                &DbValue::Text("not-an-object-id".into()),
+                &serde_json::json!({"kind": "objectId"}),
+            )
+            .is_err()
+        );
+
+        let instant = serde_json::json!({"seconds": 1_735_689_600, "nanoseconds": 123_000_000});
+        let bson_date = json_value_to_bson_with_model_schema(
+            &instant,
+            &serde_json::json!({"kind": "instant"}),
+            None,
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            bson_date.as_datetime().unwrap().timestamp_millis(),
+            1_735_689_600_123
+        );
+        let submillisecond = serde_json::json!({"seconds": 1, "nanoseconds": 1});
+        assert_eq!(
+            json_value_to_bson_with_model_schema(
+                &submillisecond,
+                &serde_json::json!({"kind": "instant"}),
+                None,
+                0,
+            )
+            .unwrap_err()
+            .code,
+            MongoRuntimeError::temporal_precision_loss().code
+        );
+    }
+
+    #[test]
+    fn mongo_field_mapping_restores_logical_object_id_and_timestamp_names() {
+        let mappings = parse_field_mappings(Some(&serde_json::json!([
+            {"logical": "userId", "document": "user_id", "objectId": true, "kind": "objectId"}
+        ])))
+        .unwrap();
+        let id = mongodb::bson::oid::ObjectId::parse_str("507f1f77bcf86cd799439011").unwrap();
+        let value = document_to_json(&doc! {"user_id": id}, &mappings).unwrap();
+        assert_eq!(value["userId"], "507f1f77bcf86cd799439011");
+
+        let mut inserted = Document::new();
+        apply_model_timestamps(&mut inserted, Some(&Value::Bool(true)), None, false);
+        let created_at = inserted.get_datetime("createdAt").unwrap().to_owned();
+        assert_eq!(inserted.get_datetime("updatedAt"), Ok(&created_at));
+
+        let mut changed = doc! {"created_at": "preserved"};
+        apply_model_timestamps(
+            &mut changed,
+            Some(&Value::Bool(true)),
+            Some(&serde_json::json!({"createdAt": "created_at", "updatedAt": "updated_at"})),
+            true,
+        );
+        assert_eq!(changed.get_str("created_at"), Ok("preserved"));
+        assert!(changed.get_datetime("updated_at").is_ok());
+    }
+
+    #[tokio::test]
+    async fn mongo_env_backend_runs_model_crud_timestamps_and_cursor_pages() {
+        let Ok(connection_string) = std::env::var("TYRUS_TEST_MONGODB_URL") else {
+            eprintln!("Skipping MongoDB integration: TYRUS_TEST_MONGODB_URL is unset");
+            return;
+        };
+        let database = MongoDatabase::open(
+            &connection_string,
+            MongoPoolOptions::default(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let collection = format!("tyrus_db_check_{}_{}", std::process::id(), suffix);
+        let field_types = serde_json::json!([
+            {"name": "_id", "kind": "objectId", "required": true, "nullable": false},
+            {"name": "displayName", "kind": "string", "required": true, "nullable": false, "schema": {"kind": "string", "nullable": false}},
+            {"name": "category", "kind": "string", "required": false, "nullable": true, "schema": {"kind": "string", "nullable": true}},
+            {"name": "createdAt", "kind": "instant", "required": true, "nullable": false, "schema": {"kind": "instant", "nullable": false}},
+            {"name": "updatedAt", "kind": "instant", "required": true, "nullable": false, "schema": {"kind": "instant", "nullable": false}}
+        ]);
+        let fields = serde_json::json!([
+            {"logical": "_id", "document": "_id", "objectId": true, "kind": "objectId", "nullable": false},
+            {"logical": "displayName", "document": "displayName", "kind": "string", "nullable": false},
+            {"logical": "category", "document": "category", "kind": "string", "nullable": true},
+            {"logical": "createdAt", "document": "createdAt", "kind": "instant", "nullable": false},
+            {"logical": "updatedAt", "document": "updatedAt", "kind": "instant", "nullable": false}
+        ]);
+        let result = async {
+            let insert_one = serde_json::json!({
+                "collection": collection,
+                "kind": "insertOne",
+                "document": {"displayName": {"$tyrusParam": 0}},
+                "fieldTypes": field_types,
+                "timestamps": true
+            });
+            let inserted = database
+                .mutate(
+                    &insert_one.to_string(),
+                    &[DbValue::Text("first".to_string())],
+                )
+                .await?;
+            assert_eq!(inserted["rowsAffected"], 1);
+
+            let insert_many = serde_json::json!({
+                "collection": collection,
+                "kind": "insertMany",
+                "documents": [
+                    {"displayName": {"$tyrusParam": 0}}
+                ],
+                "fieldTypes": field_types,
+                "timestamps": true
+            });
+            let inserted = database
+                .mutate(
+                    &insert_many.to_string(),
+                    &[DbValue::Text("second".to_string())],
+                )
+                .await?;
+            assert_eq!(inserted["rowsAffected"], 1);
+
+            let count = serde_json::json!({
+                "collection": collection,
+                "kind": "count",
+                "filter": {}
+            });
+            assert_eq!(
+                database
+                    .read(MongoReadOperation::Count, &count.to_string(), &[])
+                    .await?,
+                serde_json::json!(2)
+            );
+
+            let cursor_descriptor = serde_json::json!({
+                "collection": collection,
+                "kind": "findMany",
+                "filter": {},
+                "fields": fields
+            });
+            let first_page = database
+                .read(
+                    MongoReadOperation::CursorPage {
+                        page_size: 1,
+                        after: String::new(),
+                    },
+                    &cursor_descriptor.to_string(),
+                    &[],
+                )
+                .await?;
+            assert_eq!(first_page["total"], 2);
+            assert_eq!(first_page["items"].as_array().unwrap().len(), 1);
+            assert_eq!(first_page["hasMore"], true);
+            let item = &first_page["items"][0];
+            assert_eq!(item["_id"].as_str().unwrap().len(), 24);
+            assert!(item["createdAt"]["seconds"].is_i64());
+            let cursor = first_page["nextCursor"].as_str().unwrap().to_string();
+
+            let second_page = database
+                .read(
+                    MongoReadOperation::CursorPage {
+                        page_size: 1,
+                        after: cursor,
+                    },
+                    &cursor_descriptor.to_string(),
+                    &[],
+                )
+                .await?;
+            assert_eq!(second_page["items"].as_array().unwrap().len(), 1);
+            assert_eq!(second_page["hasMore"], false);
+
+            let find_one = serde_json::json!({
+                "collection": collection,
+                "kind": "findOne",
+                "filter": {"displayName": {"$eq": {"$tyrusParam": 0}}},
+                "fields": fields
+            });
+            let found = database
+                .read(
+                    MongoReadOperation::One,
+                    &find_one.to_string(),
+                    &[DbValue::Text("first".to_string())],
+                )
+                .await?;
+            assert_eq!(found["displayName"], "first");
+
+            let find_many = serde_json::json!({
+                "collection": collection,
+                "kind": "findMany",
+                "filter": {},
+                "fields": fields
+            });
+            let found = database
+                .read(MongoReadOperation::Many, &find_many.to_string(), &[])
+                .await?;
+            assert_eq!(found.as_array().map(Vec::len), Some(2));
+
+            let update = serde_json::json!({
+                "collection": collection,
+                "kind": "updateOne",
+                "filter": {"displayName": {"$eq": {"$tyrusParam": 0}}},
+                "changes": {"displayName": {"$tyrusParam": 1}},
+                "fieldTypes": field_types,
+                "timestamps": true
+            });
+            let updated = database
+                .mutate(
+                    &update.to_string(),
+                    &[
+                        DbValue::Text("first".to_string()),
+                        DbValue::Text("renamed".to_string()),
+                    ],
+                )
+                .await?;
+            assert_eq!(updated["rowsAffected"], 1);
+
+            let update_many = serde_json::json!({
+                "collection": collection,
+                "kind": "updateMany",
+                "filter": {},
+                "changes": {"category": {"$tyrusParam": 0}},
+                "fieldTypes": field_types,
+                "timestamps": true
+            });
+            let updated = database
+                .mutate(
+                    &update_many.to_string(),
+                    &[DbValue::Text("integration".to_string())],
+                )
+                .await?;
+            assert_eq!(updated["rowsAffected"], 2);
+
+            let delete_one = serde_json::json!({
+                "collection": collection,
+                "kind": "deleteOne",
+                "filter": {"displayName": {"$eq": {"$tyrusParam": 0}}}
+            });
+            let deleted = database
+                .mutate(
+                    &delete_one.to_string(),
+                    &[DbValue::Text("renamed".to_string())],
+                )
+                .await?;
+            assert_eq!(deleted["rowsAffected"], 1);
+
+            let delete = serde_json::json!({
+                "collection": collection,
+                "kind": "deleteMany",
+                "filter": {"displayName": {"$ne": {"$tyrusParam": 0}}}
+            });
+            let deleted = database
+                .mutate(&delete.to_string(), &[DbValue::Text("keep".to_string())])
+                .await?;
+            assert_eq!(deleted["rowsAffected"], 1);
+            Ok::<(), MongoRuntimeError>(())
+        }
+        .await;
+        let cleanup = database
+            .client
+            .default_database()
+            .expect("MongoDB URL was validated at open")
+            .collection::<Document>(&collection)
+            .drop()
+            .await;
+        database.close().await;
+        result.unwrap_or_else(|error| panic!("MongoDB integration failed: {error:?}"));
+        cleanup.expect("MongoDB test collection cleanup failed");
     }
 }

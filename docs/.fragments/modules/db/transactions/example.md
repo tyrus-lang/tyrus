@@ -9,10 +9,14 @@ async function renameUser(id: i64): Promise<Result<boolean, DbError>> {
     const updated = await User.updateOne({ id }, { name: "Grace" }, { transaction }) onfail {
         return Err(updated);
     };
-    const users = await User.findMany({ id }, { transaction }) onfail {
-        return Err(users);
+    const rows = await db.query<User>("SELECT id, name FROM users WHERE id = ?", [id], { transaction }) onfail {
+        return Err(rows);
     };
-    print(users[0].name);
+    print(rows[0].name);
+    const user = await User.findOne({ id }, { transaction }) onfail {
+        return Err(user);
+    };
+    print(user?.name ?? "missing");
     const committed = await db.commitTransaction(transaction) onfail {
         return Err(committed);
     };
