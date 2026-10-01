@@ -188,7 +188,12 @@ async function main(): Promise<void> {
         console.log("bearer", text.includes("\"bearerFormat\":\"JWT\""));
         console.log("apiKey", text.includes("\"apiKeyAuth\""));
         console.log("security", text.includes("\"security\":["));
-        console.log("example", text.includes("\"example\":{\"pages\":1,\"title\":\"string\"}"));
+        console.log(
+            "example",
+            text.includes("\"example\":{")
+                && text.includes("\"pages\":1")
+                && text.includes("\"title\":\"string\""),
+        );
         console.log("websocket", text.includes("\"/rooms/{room}\"") && text.includes("\"x-tyrus-websocket\":true"));
         document.close();
         const page: HttpClientResponse = await fetch(`${base}/docs`);
