@@ -40,6 +40,37 @@ impl<'ctx> Codegen<'ctx> {
         after: Option<&Expr>,
         cursor_field: Option<&str>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        self.emit_db_async_query_with_transaction(
+            operation,
+            sql,
+            parameters,
+            result_type,
+            row_type,
+            count_sql,
+            count_parameters,
+            page_size,
+            page_number,
+            after,
+            cursor_field,
+            None,
+        )
+    }
+
+    fn emit_db_async_query_with_transaction(
+        &mut self,
+        operation: u32,
+        sql: &Expr,
+        parameters: &[Expr],
+        result_type: Type,
+        row_type: Option<&Type>,
+        count_sql: Option<&str>,
+        count_parameters: &[Expr],
+        page_size: Option<&Expr>,
+        page_number: Option<&Expr>,
+        after: Option<&Expr>,
+        cursor_field: Option<&str>,
+        transaction_id: Option<&Expr>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
         let target = self
             .database_path
             .as_ref()
@@ -98,6 +129,12 @@ impl<'ctx> Codegen<'ctx> {
         let after_ptr = spill_string(self, after.into(), "db.async.after.slot")?;
         let cursor_field_ptr =
             spill_string(self, cursor_field.into(), "db.async.cursor.field.slot")?;
+        let transaction_id_value = if let Some(transaction_id) = transaction_id {
+            self.emit_expr_as(transaction_id, &Type::U64)?
+                .into_int_value()
+        } else {
+            self.context.i64_type().const_zero()
+        };
         let promise = self
             .builder
             .build_call(
@@ -112,6 +149,7 @@ impl<'ctx> Codegen<'ctx> {
                         pointer.into(),
                         pointer.into(),
                         pointer.into(),
+                        self.context.i64_type().into(),
                         self.context.i64_type().into(),
                         self.context.i64_type().into(),
                     ],
@@ -131,6 +169,7 @@ impl<'ctx> Codegen<'ctx> {
                     cursor_field_ptr.into(),
                     page_size.into(),
                     page_number.into(),
+                    transaction_id_value.into(),
                 ],
                 "db.async.promise",
             )
@@ -715,6 +754,61 @@ impl<'ctx> Codegen<'ctx> {
         type_args: &[Type],
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if callee == tyrus_core::db::BEGIN_TRANSACTION_TARGET {
+            let sql = Expr::synthetic(ExprKind::StrLit(String::new()));
+            let result_type = Type::Result {
+                success: Box::new(Type::U64),
+                error: Box::new(Type::Named("DbError".to_string())),
+            };
+            return self
+                .emit_db_async_query(
+                    13,
+                    &sql,
+                    &[],
+                    result_type,
+                    None,
+                    None,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .map(Some);
+        }
+        if matches!(
+            callee,
+            tyrus_core::db::COMMIT_TRANSACTION_TARGET | tyrus_core::db::ROLLBACK_TRANSACTION_TARGET
+        ) {
+            let transaction_id = args
+                .first()
+                .ok_or("internal: checked database transaction handle is missing")?;
+            let sql = Expr::synthetic(ExprKind::StrLit(String::new()));
+            let result_type = Type::Result {
+                success: Box::new(Type::Void),
+                error: Box::new(Type::Named("DbError".to_string())),
+            };
+            return self
+                .emit_db_async_query_with_transaction(
+                    if callee == tyrus_core::db::COMMIT_TRANSACTION_TARGET {
+                        17
+                    } else {
+                        18
+                    },
+                    &sql,
+                    &[],
+                    result_type,
+                    None,
+                    None,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(transaction_id),
+                )
+                .map(Some);
+        }
         if callee == tyrus_core::db::COUNT_TARGET {
             if type_args.len() != 1 {
                 return Err(
@@ -1197,8 +1291,15 @@ impl<'ctx> Codegen<'ctx> {
                 success: Box::new(Type::Array(Box::new(row_type.clone()))),
                 error: Box::new(Type::Named("DbError".to_string())),
             };
+            let transaction_id = args.get(2).and_then(|options| match options.kind() {
+                ExprKind::ObjectLit(properties) => properties
+                    .iter()
+                    .find(|(name, _)| name == "transaction")
+                    .map(|(_, value)| value),
+                _ => None,
+            });
             return self
-                .emit_db_async_query(
+                .emit_db_async_query_with_transaction(
                     2,
                     &args[0],
                     parameters,
@@ -1210,13 +1311,14 @@ impl<'ctx> Codegen<'ctx> {
                     None,
                     None,
                     None,
+                    transaction_id,
                 )
                 .map(Some);
         }
         if callee != tyrus_core::db::QUERY_TARGET {
             return Ok(None);
         }
-        if args.len() != 2 {
+        if !(2..=3).contains(&args.len()) {
             return Err("internal: checked `db.query` call has wrong arity".to_string());
         }
         let ExprKind::ArrayLit(parameters) = args[1].kind() else {
@@ -1229,7 +1331,14 @@ impl<'ctx> Codegen<'ctx> {
             success: Box::new(Type::Named("ExecResult".to_string())),
             error: Box::new(Type::Named("DbError".to_string())),
         };
-        self.emit_db_async_query(
+        let transaction_id = args.get(2).and_then(|options| match options.kind() {
+            ExprKind::ObjectLit(properties) => properties
+                .iter()
+                .find(|(name, _)| name == "transaction")
+                .map(|(_, value)| value),
+            _ => None,
+        });
+        self.emit_db_async_query_with_transaction(
             0,
             &args[0],
             &parameters,
@@ -1241,6 +1350,7 @@ impl<'ctx> Codegen<'ctx> {
             None,
             None,
             None,
+            transaction_id,
         )
         .map(Some)
     }

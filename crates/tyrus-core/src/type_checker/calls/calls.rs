@@ -617,25 +617,28 @@ impl TypeChecker {
                 error,
             });
         };
-        let captured =
-            match crate::db::CapturedSqlCall::capture_arguments(source, args, span.to_range()) {
-                Ok(captured) => captured,
-                Err(capture_error) => {
-                    self.error_at_with_help(
-                        "E3300",
-                        capture_error.message,
-                        Span::new(capture_error.span.start, capture_error.span.end),
-                        vec![
-                            "write SQL as a string literal and parameters as an array literal"
-                                .to_string(),
-                        ],
-                    );
-                    return db_promise(Type::Result {
-                        success: Box::new(Type::Named("ExecResult".to_string())),
-                        error,
-                    });
-                }
-            };
+        let captured = match crate::db::CapturedSqlCall::capture_arguments(
+            source,
+            &args[..args.len().min(2)],
+            span.to_range(),
+        ) {
+            Ok(captured) => captured,
+            Err(capture_error) => {
+                self.error_at_with_help(
+                    "E3300",
+                    capture_error.message,
+                    Span::new(capture_error.span.start, capture_error.span.end),
+                    vec![
+                        "write SQL as a string literal and parameters as an array literal"
+                            .to_string(),
+                    ],
+                );
+                return db_promise(Type::Result {
+                    success: Box::new(Type::Named("ExecResult".to_string())),
+                    error,
+                });
+            }
+        };
         if captured.parameters.len() > crate::db::MAX_BOUND_PARAMETERS {
             let parameter_span = captured
                 .parameter_spans
@@ -669,7 +672,7 @@ impl TypeChecker {
             .and_then(|tokens| tokens.first().map(|token| token.text.to_ascii_uppercase()));
         if first_keyword.as_deref() == Some("SELECT") {
             if self.validate_db_schema {
-                self.check_db_select_call("db.query", type_args, args, span);
+                self.check_db_select_call("db.query", type_args, &args[..args.len().min(2)], span);
             }
             let row_type = type_args.first().cloned().unwrap_or(Type::Unknown);
             return db_promise(Type::Result {

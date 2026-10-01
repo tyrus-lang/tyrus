@@ -47,6 +47,9 @@ pub fn db_error_fields() -> Vec<Field> {
 }
 
 pub const QUERY_TARGET: &str = "__tyrus_db_query";
+pub const BEGIN_TRANSACTION_TARGET: &str = "__tyrus_db_begin_transaction";
+pub const COMMIT_TRANSACTION_TARGET: &str = "__tyrus_db_commit_transaction";
+pub const ROLLBACK_TRANSACTION_TARGET: &str = "__tyrus_db_rollback_transaction";
 pub const FIND_MANY_TARGET: &str = "__tyrus_db_find_many";
 pub const FIND_ONE_TARGET: &str = "__tyrus_db_find_one";
 pub const COUNT_TARGET: &str = "__tyrus_db_count";
@@ -155,6 +158,19 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "DbTransaction".to_string(),
+            ExportInfo {
+                target: "DbTransaction".to_string(),
+                ty: Type::Named("DbTransaction".to_string()),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: Some(Type::U64),
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
             "query".to_string(),
             ExportInfo {
                 target: QUERY_TARGET.to_string(),
@@ -163,7 +179,18 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                         name: "T".to_string(),
                         constraint: None,
                     }],
-                    params: vec![Type::Str, Type::Array(Box::new(Type::Unknown))],
+                    params: vec![
+                        Type::Str,
+                        Type::Array(Box::new(Type::Unknown)),
+                        Type::Optional(Box::new(Type::Object(vec![Field {
+                            name: "transaction".to_string(),
+                            ty: Type::Named("DbTransaction".to_string()),
+                            readonly: true,
+                            optional: false,
+                            decorators: Vec::new(),
+                            span: crate::span::Span::default(),
+                        }]))),
+                    ],
                     ret: Box::new(Type::Apply {
                         name: "DbPromise".to_string(),
                         args: vec![Type::Result {
@@ -182,7 +209,49 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                 db_model: None,
             },
         ),
+        (
+            "beginTransaction".to_string(),
+            db_transaction_function(BEGIN_TRANSACTION_TARGET, Vec::new(), Type::U64),
+        ),
+        (
+            "commitTransaction".to_string(),
+            db_transaction_function(
+                COMMIT_TRANSACTION_TARGET,
+                vec![Type::Named("DbTransaction".to_string())],
+                Type::Void,
+            ),
+        ),
+        (
+            "rollbackTransaction".to_string(),
+            db_transaction_function(
+                ROLLBACK_TRANSACTION_TARGET,
+                vec![Type::Named("DbTransaction".to_string())],
+                Type::Void,
+            ),
+        ),
     ]
     .into_iter()
     .collect()
+}
+
+fn db_transaction_function(target: &str, params: Vec<Type>, success: Type) -> ExportInfo {
+    ExportInfo {
+        target: target.to_string(),
+        ty: Type::Function {
+            params,
+            ret: Box::new(Type::Apply {
+                name: "DbPromise".to_string(),
+                args: vec![Type::Result {
+                    success: Box::new(success),
+                    error: Box::new(Type::Named("DbError".to_string())),
+                }],
+            }),
+        },
+        interface_fields: None,
+        behavior_info: None,
+        type_alias_ty: None,
+        enum_info: None,
+        throws: Vec::new(),
+        db_model: None,
+    }
 }

@@ -23,6 +23,7 @@ description: SQL and ORM/ODM for SQLite, PostgreSQL, and MySQL with offline sche
 - [`ObjectId`](./models.md#mongodb-objectid) is the explicit identifier type for MongoDB Models.
 - [Database models](./models.md) declare and validate explicit relational table and column mappings.
 - [Migrations](./migrations.md) explain how to generate, review, and apply schema migrations and seeds.
+- [Database transactions](./transactions.md) document explicit transactions for `db.query` on SQL backends.
 - [SQL joins](./joins.md) describe inner and outer joins and the optional result fields they require.
 - [Aggregates](./aggregates.md) describes aggregate projections, result types, and empty-result behavior.
 - [`ExecResult`](./exec-result.md) reports affected rows and the last inserted row ID.
@@ -70,7 +71,7 @@ The runtime maps database values to Tyrus scalars rather than exposing driver ty
 | Batch execution | One multi-row statement; the backend applies its statement atomicity | One multi-row statement; the backend applies its statement atomicity | One multi-row statement; the backend applies its statement atomicity | One document batch operation; partial progress is reported as a recoverable operation failure |
 | Mutation result | `rowsAffected`; `lastInsertRowId` reports the connection's last inserted row ID | `rowsAffected`; `lastInsertRowId` is `0` | `rowsAffected`; `lastInsertRowId` reports the ID returned by the insert | `rowsAffected`; `lastInsertRowId` is `0`; generated identifiers are returned by later reads |
 | Numbered and cursor pagination | Supported; ordering uses `@id`, and `total` is read with the page in one transaction | Supported; ordering uses `@id`, and `total` is read with the page in one `REPEATABLE READ` transaction | Supported; ordering uses `@id`, and `total` is read with the page in one `REPEATABLE READ` transaction | Supported on `_id`; count and items are separate reads and may observe concurrent changes |
-| Public transaction API | Not available; Tyrus uses internal transactions for page reads | Not available; Tyrus uses internal transactions for page reads | Not available; Tyrus uses internal transactions for page reads | Not available |
+| Public transaction API | Explicit handles for `db.query`; ORM context is not available | Explicit handles for `db.query`; ORM context is not available | Explicit handles for `db.query`; ORM context is not available | Not available |
 | Relation includes | Supported, with explicit collection limits | `E3307` during compilation; the runtime guard returns `ERR_DB_FEATURE_UNSUPPORTED` | `E3307` during compilation; the runtime guard returns `ERR_DB_FEATURE_UNSUPPORTED` | Not supported; `E3307` during compilation |
 | Schema introspection and migration commands | Introspection, generation, status and apply | Initial Model generation, new tables, safe additive columns, literal defaults, unique constraints, optional foreign keys after compatibility checks, manual SQL files, introspection, status and apply | Initial Model generation, new tables, safe additive columns, literal defaults, unique constraints, optional foreign keys after compatibility checks, manual SQL files, introspection, status and apply | Creates missing collections with Model-derived validators on first insert; existing collections are unchanged; no introspection or migration commands |
 

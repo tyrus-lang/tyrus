@@ -2,7 +2,7 @@ use super::ffi::{decode_parameters, encode_result, row_json};
 use super::mongodb::MongoReadOperation;
 use super::service;
 use super::sqlite::{DbExecResult, DbRuntimeError};
-use super::{DbRow, DbValue};
+use super::{DbRow, DbStatement, DbValue};
 use crate::TyrusPromise;
 use serde_json::{Map, Value};
 use std::ffi::c_void;
@@ -20,6 +20,14 @@ const INVALID_CURSOR: DbRuntimeError = DbRuntimeError {
     code: "ERR_DB_INVALID_CURSOR",
     message: "cursor token is malformed or does not match the model id type",
 };
+const INVALID_TRANSACTION_BATCH: DbRuntimeError = DbRuntimeError {
+    code: "ERR_DB_INVALID_TRANSACTION",
+    message: "transaction statements must be a non-empty JSON array of SQL statements and parameter arrays",
+};
+const TOO_MANY_TRANSACTION_PARAMETERS: DbRuntimeError = DbRuntimeError {
+    code: "ERR_DB_PARAMETER_LIMIT",
+    message: "a transaction cannot bind more than 999 parameters across its statements",
+};
 
 #[derive(Clone, Copy)]
 enum AsyncDbOperation {
@@ -35,6 +43,13 @@ enum AsyncDbOperation {
     MongoMutation,
     MongoPage,
     MongoCursorPage,
+    TransactionBatch,
+    TransactionBegin,
+    TransactionExec,
+    TransactionOne,
+    TransactionMany,
+    TransactionCommit,
+    TransactionRollback,
 }
 
 struct AsyncDbInput {
@@ -48,6 +63,7 @@ struct AsyncDbInput {
     cursor_field: String,
     page_size: u64,
     page_number: u64,
+    transaction_id: u64,
 }
 
 /// Schedules a database operation and fulfills the returned Promise with a JSON envelope.
@@ -68,6 +84,7 @@ pub unsafe extern "C" fn tyrus_db_async_query(
     cursor_field: *const TyrusString,
     page_size: u64,
     page_number: u64,
+    transaction_id: u64,
 ) -> *mut TyrusPromise {
     unsafe {
         let Some(operation) = operation_from_code(operation) else {
@@ -86,6 +103,7 @@ pub unsafe extern "C" fn tyrus_db_async_query(
             cursor_field: { &*cursor_field }.as_str().to_owned(),
             page_size,
             page_number,
+            transaction_id,
         };
         let context = Box::into_raw(Box::new(Some(input))).cast::<c_void>();
         {
@@ -127,6 +145,13 @@ fn operation_from_code(operation: u32) -> Option<AsyncDbOperation> {
         9 => Some(AsyncDbOperation::MongoMutation),
         10 => Some(AsyncDbOperation::MongoPage),
         11 => Some(AsyncDbOperation::MongoCursorPage),
+        12 => Some(AsyncDbOperation::TransactionBatch),
+        13 => Some(AsyncDbOperation::TransactionBegin),
+        14 => Some(AsyncDbOperation::TransactionExec),
+        15 => Some(AsyncDbOperation::TransactionOne),
+        16 => Some(AsyncDbOperation::TransactionMany),
+        17 => Some(AsyncDbOperation::TransactionCommit),
+        18 => Some(AsyncDbOperation::TransactionRollback),
         _ => None,
     }
 }
@@ -134,6 +159,46 @@ fn operation_from_code(operation: u32) -> Option<AsyncDbOperation> {
 fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
     let parameters = decode_parameters(&input.parameters)?;
     match input.operation {
+        AsyncDbOperation::TransactionBegin => {
+            service::begin_transaction(input.path).map(|id| Value::Number(id.into()))
+        }
+        AsyncDbOperation::TransactionExec => {
+            service::execute_in_transaction(input.path, input.transaction_id, input.sql, parameters)
+                .map(exec_result_json)
+        }
+        AsyncDbOperation::TransactionOne => service::query_one_in_transaction(
+            input.path,
+            input.transaction_id,
+            input.sql,
+            parameters,
+        )?
+        .as_ref()
+        .map(row_json)
+        .transpose()
+        .map(|value| value.unwrap_or(Value::Null)),
+        AsyncDbOperation::TransactionMany => service::query_many_in_transaction(
+            input.path,
+            input.transaction_id,
+            input.sql,
+            parameters,
+        )?
+        .iter()
+        .map(row_json)
+        .collect::<Result<Vec<_>, _>>()
+        .map(Value::Array),
+        AsyncDbOperation::TransactionCommit | AsyncDbOperation::TransactionRollback => {
+            service::finish_transaction(
+                input.path,
+                input.transaction_id,
+                matches!(input.operation, AsyncDbOperation::TransactionCommit),
+            )
+            .map(|()| Value::Null)
+        }
+        AsyncDbOperation::TransactionBatch => {
+            let statements = decode_transaction_statements(&input.sql)?;
+            service::execute_transaction(input.path, statements)
+                .map(|results| Value::Array(results.into_iter().map(exec_result_json).collect()))
+        }
         AsyncDbOperation::Exec => {
             service::execute(input.path, input.sql, parameters).map(exec_result_json)
         }
@@ -233,6 +298,47 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
             service::mongo_mutate(input.path, input.sql, parameters).map(exec_result_json)
         }
     }
+}
+
+fn decode_transaction_statements(source: &str) -> Result<Vec<DbStatement>, DbRuntimeError> {
+    let Value::Array(items) =
+        serde_json::from_str::<Value>(source).map_err(|_| INVALID_TRANSACTION_BATCH)?
+    else {
+        return Err(INVALID_TRANSACTION_BATCH);
+    };
+    if items.is_empty() || items.len() > 500 {
+        return Err(INVALID_TRANSACTION_BATCH);
+    }
+    let mut bound_parameters = 0usize;
+    items
+        .into_iter()
+        .map(|item| {
+            let Some(object) = item.as_object() else {
+                return Err(INVALID_TRANSACTION_BATCH);
+            };
+            if object.len() != 2 {
+                return Err(INVALID_TRANSACTION_BATCH);
+            }
+            let Some(sql) = object.get("sql").and_then(Value::as_str) else {
+                return Err(INVALID_TRANSACTION_BATCH);
+            };
+            let Some(Value::Array(parameters)) = object.get("parameters") else {
+                return Err(INVALID_TRANSACTION_BATCH);
+            };
+            if sql.trim().is_empty() {
+                return Err(INVALID_TRANSACTION_BATCH);
+            }
+            bound_parameters = bound_parameters
+                .checked_add(parameters.len())
+                .ok_or(INVALID_TRANSACTION_BATCH)?;
+            if bound_parameters > 999 {
+                return Err(TOO_MANY_TRANSACTION_PARAMETERS);
+            }
+            let encoded = Value::Array(parameters.clone()).to_string();
+            let parameters = decode_parameters(&encoded)?;
+            Ok(DbStatement::new(sql.into(), parameters))
+        })
+        .collect()
 }
 
 fn exec_result_json(result: DbExecResult) -> Value {
@@ -351,5 +457,168 @@ unsafe extern "C" fn drop_payload(payload: *mut c_void) {
     if !payload.is_null() {
         let value = unsafe { Box::from_raw(payload.cast::<TyrusString>()) };
         unsafe { value.release() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transaction_batch_decoder_builds_parameterized_statements() {
+        let statements = decode_transaction_statements(
+            r#"[{"sql":"INSERT INTO users (name) VALUES (?)","parameters":["Ada"]}]"#,
+        )
+        .unwrap();
+        assert_eq!(statements.len(), 1);
+        let (sql, parameters) = statements[0].parts();
+        assert_eq!(sql, "INSERT INTO users (name) VALUES (?)");
+        assert!(matches!(parameters, [DbValue::Text(name)] if name == "Ada"));
+    }
+
+    #[test]
+    fn transaction_batch_decoder_rejects_empty_batches_and_parameter_overflow() {
+        assert_eq!(
+            decode_transaction_statements("[]").err().unwrap().code,
+            "ERR_DB_INVALID_TRANSACTION"
+        );
+        let parameters = vec!["null"; 1000].join(",");
+        let source = format!(r#"[{{"sql":"SELECT ?","parameters":[{parameters}]}}]"#);
+        assert_eq!(
+            decode_transaction_statements(&source).err().unwrap().code,
+            "ERR_DB_PARAMETER_LIMIT"
+        );
+    }
+
+    #[test]
+    fn transaction_batch_dispatch_commits_and_rolls_back_atomically() {
+        static NEXT_TABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let table = format!(
+            "transaction_batch_{}_{}",
+            std::process::id(),
+            NEXT_TABLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let path = ":memory:".to_string();
+        let execute_batch = |items: Value| {
+            run_operation(AsyncDbInput {
+                operation: AsyncDbOperation::TransactionBatch,
+                path: path.clone(),
+                sql: items.to_string(),
+                parameters: "[]".to_string(),
+                count_sql: String::new(),
+                count_parameters: "[]".to_string(),
+                after: String::new(),
+                cursor_field: String::new(),
+                page_size: 0,
+                page_number: 0,
+                transaction_id: 0,
+            })
+        };
+        let statement = |sql: String, parameters: Vec<Value>| serde_json::json!({ "sql": sql, "parameters": parameters });
+
+        execute_batch(Value::Array(vec![
+            statement(
+                format!("CREATE TABLE {table} (value INTEGER UNIQUE)"),
+                Vec::new(),
+            ),
+            statement(
+                format!("INSERT INTO {table} VALUES (?)"),
+                vec![Value::from(1)],
+            ),
+            statement(
+                format!("INSERT INTO {table} VALUES (?)"),
+                vec![Value::from(2)],
+            ),
+        ]))
+        .unwrap();
+
+        let failure = execute_batch(Value::Array(vec![
+            statement(
+                format!("INSERT INTO {table} VALUES (?)"),
+                vec![Value::from(3)],
+            ),
+            statement(
+                format!("INSERT INTO {table} VALUES (?)"),
+                vec![Value::from(1)],
+            ),
+        ]))
+        .unwrap_err();
+        assert_eq!(failure.code, "ERR_DB_SQLITE_CONSTRAINT");
+
+        let rows = service::query_many(
+            path,
+            format!("SELECT value FROM {table} ORDER BY value"),
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].values(), &[DbValue::Signed(1)]);
+        assert_eq!(rows[1].values(), &[DbValue::Signed(2)]);
+    }
+
+    #[test]
+    fn async_transaction_operations_share_a_handle_and_rollback_on_request() {
+        static NEXT_TABLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let table = format!(
+            "async_transaction_{}_{}",
+            std::process::id(),
+            NEXT_TABLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let path = ":memory:".to_string();
+        service::execute(
+            path.clone(),
+            format!("CREATE TABLE {table} (value INTEGER)"),
+            Vec::new(),
+        )
+        .unwrap();
+        let make_input = |operation, transaction_id, sql: String, parameters: &str| AsyncDbInput {
+            operation,
+            path: path.clone(),
+            sql,
+            parameters: parameters.to_string(),
+            count_sql: String::new(),
+            count_parameters: "[]".to_string(),
+            after: String::new(),
+            cursor_field: String::new(),
+            page_size: 0,
+            page_number: 0,
+            transaction_id,
+        };
+
+        let transaction_id = run_operation(make_input(
+            AsyncDbOperation::TransactionBegin,
+            0,
+            String::new(),
+            "[]",
+        ))
+        .unwrap()
+        .as_u64()
+        .unwrap();
+        run_operation(make_input(
+            AsyncDbOperation::TransactionExec,
+            transaction_id,
+            format!("INSERT INTO {table} VALUES (?)"),
+            "[42]",
+        ))
+        .unwrap();
+        let rows = run_operation(make_input(
+            AsyncDbOperation::TransactionMany,
+            transaction_id,
+            format!("SELECT value FROM {table}"),
+            "[]",
+        ))
+        .unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        run_operation(make_input(
+            AsyncDbOperation::TransactionRollback,
+            transaction_id,
+            String::new(),
+            "[]",
+        ))
+        .unwrap();
+
+        let rows =
+            service::query_many(path, format!("SELECT value FROM {table}"), Vec::new()).unwrap();
+        assert!(rows.is_empty());
     }
 }

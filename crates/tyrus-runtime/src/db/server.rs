@@ -1,7 +1,7 @@
 use super::sqlite::{DbExecResult, DbRuntimeError};
 use super::{DbRow, DbStatement, DbValue};
 use sqlx::any::{AnyPoolOptions, AnyTypeInfoKind};
-use sqlx::{Any, AssertSqlSafe, Column, Connection, Row, ValueRef};
+use sqlx::{Any, AssertSqlSafe, Column, Connection, Row, Transaction, ValueRef};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,6 +90,107 @@ pub(crate) struct ServerDatabase {
 impl ServerDatabase {
     pub(crate) async fn close(self) {
         self.pool.close().await;
+    }
+
+    pub(crate) async fn begin_transaction(
+        &self,
+    ) -> Result<Transaction<'static, Any>, DbRuntimeError> {
+        self.pool
+            .begin()
+            .await
+            .map_err(|error| backend_operation_error(error, transaction_error()))
+    }
+
+    pub(crate) async fn execute_in_transaction(
+        &self,
+        transaction: &mut Transaction<'static, Any>,
+        statement: &DbStatement,
+    ) -> Result<DbExecResult, DbRuntimeError> {
+        tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
+            let (sql, params) = statement.parts();
+            let sql = prepare_sql(sql, self.backend, params)?;
+            if self.backend == ServerBackend::Postgresql
+                && sql.contains("AS \"__tyrus_generated_id\"")
+            {
+                let row =
+                    bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params, self.backend)?
+                        .fetch_optional(&mut **transaction)
+                        .await
+                        .map_err(|error| backend_operation_error(error, execute_error()))?
+                        .ok_or_else(execute_error)?;
+                let generated_id = row
+                    .try_get::<i64, _>("__tyrus_generated_id")
+                    .map_err(|_| DbRuntimeError::decode())?;
+                return Ok(DbExecResult {
+                    rows_affected: 1,
+                    last_insert_rowid: generated_id,
+                });
+            }
+            let result = bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params, self.backend)?
+                .execute(&mut **transaction)
+                .await
+                .map_err(|error| backend_operation_error(error, execute_error()))?;
+            Ok(DbExecResult {
+                rows_affected: result.rows_affected(),
+                last_insert_rowid: result.last_insert_id().unwrap_or(0),
+            })
+        })
+        .await
+        .map_err(|_| query_timeout_error())?
+    }
+
+    pub(crate) async fn query_many_in_transaction(
+        &self,
+        transaction: &mut Transaction<'static, Any>,
+        statement: &DbStatement,
+    ) -> Result<Vec<DbRow>, DbRuntimeError> {
+        tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
+            let (sql, params) = statement.parts();
+            let sql = prepare_sql(sql, self.backend, params)?;
+            let rows = bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params, self.backend)?
+                .fetch_all(&mut **transaction)
+                .await
+                .map_err(|error| backend_operation_error(error, query_error()))?;
+            rows.iter().map(decode_row).collect()
+        })
+        .await
+        .map_err(|_| query_timeout_error())?
+    }
+
+    pub(crate) async fn query_one_in_transaction(
+        &self,
+        transaction: &mut Transaction<'static, Any>,
+        statement: &DbStatement,
+    ) -> Result<Option<DbRow>, DbRuntimeError> {
+        tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
+            let (sql, params) = statement.parts();
+            let sql = prepare_sql(sql, self.backend, params)?;
+            let row = bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params, self.backend)?
+                .fetch_optional(&mut **transaction)
+                .await
+                .map_err(|error| backend_operation_error(error, query_error()))?;
+            row.as_ref().map(decode_row).transpose()
+        })
+        .await
+        .map_err(|_| query_timeout_error())?
+    }
+
+    pub(crate) async fn commit_transaction(
+        transaction: Transaction<'static, Any>,
+    ) -> Result<(), DbRuntimeError> {
+        transaction
+            .commit()
+            .await
+            .map_err(|error| backend_operation_error(error, transaction_error()))
+    }
+
+    pub(crate) async fn rollback_transaction(
+        transaction: Transaction<'static, Any>,
+    ) -> Result<(), DbRuntimeError> {
+        transaction
+            .rollback()
+            .await
+            .map_err(|error| backend_operation_error(error, transaction_error()))
     }
 
     pub(crate) async fn open(
