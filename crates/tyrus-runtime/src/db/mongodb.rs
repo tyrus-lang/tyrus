@@ -236,7 +236,7 @@ impl MongoDatabase {
             | MongoReadOperation::CursorPage { .. } => {
                 let mappings = parse_field_mappings(descriptor.get("fields"))?;
                 let mut projection = Document::new();
-                for (_, field, _) in &mappings {
+                for (_, field, _, _) in &mappings {
                     projection.insert(field, 1);
                 }
                 if matches!(
@@ -280,7 +280,7 @@ impl MongoDatabase {
         collection: mongodb::Collection<Document>,
         mut filter: Document,
         projection: Document,
-        mappings: Vec<(String, String, bool)>,
+        mappings: Vec<(String, String, bool, bool)>,
         operation: MongoReadOperation,
         total: u64,
     ) -> Result<Value, MongoRuntimeError> {
@@ -419,6 +419,7 @@ impl MongoDatabase {
                     .and_then(Value::as_object)
                     .ok_or_else(MongoRuntimeError::invalid_operation)?;
                 let document = resolve_document(document, parameters)?;
+                validate_model_document(&document, descriptor.get("fieldTypes"), true)?;
                 validate_document_size(&document)?;
                 collection
                     .insert_one(document)
@@ -439,6 +440,11 @@ impl MongoDatabase {
                             .as_object()
                             .map(|document| {
                                 let document = resolve_document(document, parameters)?;
+                                validate_model_document(
+                                    &document,
+                                    descriptor.get("fieldTypes"),
+                                    true,
+                                )?;
                                 validate_document_size(&document)?;
                                 Ok(document)
                             })
@@ -465,6 +471,7 @@ impl MongoDatabase {
                     .filter(|changes| !changes.is_empty())
                     .ok_or_else(MongoRuntimeError::invalid_operation)?;
                 let changes = resolve_document(changes, parameters)?;
+                validate_model_document(&changes, descriptor.get("fieldTypes"), false)?;
                 validate_document_size(&changes)?;
                 let update = doc! { "$set": changes };
                 let modified = if kind == "updateOne" {
@@ -714,6 +721,13 @@ impl MongoRuntimeError {
         }
     }
 
+    pub(crate) const fn invalid_model_value() -> Self {
+        Self {
+            code: "ERR_DB_INVALID_MODEL_VALUE",
+            message: "MongoDB Model value does not match its declared field type or required fields",
+        }
+    }
+
     pub(crate) const fn temporal_precision_loss() -> Self {
         Self {
             code: "ERR_DB_VALUE_OUT_OF_RANGE",
@@ -745,7 +759,7 @@ fn valid_field_name(name: &str) -> bool {
 
 fn parse_field_mappings(
     value: Option<&Value>,
-) -> Result<Vec<(String, String, bool)>, MongoRuntimeError> {
+) -> Result<Vec<(String, String, bool, bool)>, MongoRuntimeError> {
     let Some(Value::Array(fields)) = value else {
         return Err(MongoRuntimeError::invalid_operation());
     };
@@ -771,7 +785,16 @@ fn parse_field_mappings(
                 .get("objectId")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            Ok((logical.to_string(), document.to_string(), object_id))
+            let object_id_array = field
+                .get("objectIdArray")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            Ok((
+                logical.to_string(),
+                document.to_string(),
+                object_id,
+                object_id_array,
+            ))
         })
         .collect()
 }
@@ -883,6 +906,87 @@ fn validate_document_size(document: &Document) -> Result<(), MongoRuntimeError> 
     Ok(())
 }
 
+fn validate_model_document(
+    document: &Document,
+    field_types: Option<&Value>,
+    require_fields: bool,
+) -> Result<(), MongoRuntimeError> {
+    let Some(Value::Array(field_types)) = field_types else {
+        return Err(MongoRuntimeError::invalid_operation());
+    };
+    let mut names = HashSet::with_capacity(field_types.len());
+    for field in field_types {
+        let name = field
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| valid_field_name(name))
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        let kind = field
+            .get("kind")
+            .and_then(Value::as_str)
+            .filter(|kind| {
+                matches!(
+                    *kind,
+                    "any"
+                        | "array"
+                        | "boolean"
+                        | "bytes"
+                        | "document"
+                        | "integer"
+                        | "instant"
+                        | "number"
+                        | "objectId"
+                        | "objectIdArray"
+                        | "string"
+                )
+            })
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        let nullable = field
+            .get("nullable")
+            .and_then(Value::as_bool)
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        let required = field
+            .get("required")
+            .and_then(Value::as_bool)
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        if !names.insert(name) {
+            return Err(MongoRuntimeError::invalid_operation());
+        }
+        if require_fields && required && !document.contains_key(name) {
+            return Err(MongoRuntimeError::invalid_model_value());
+        }
+        if let Some(value) = document.get(name)
+            && !(value == &Bson::Null && nullable)
+            && !bson_matches_model_kind(value, kind)
+        {
+            return Err(MongoRuntimeError::invalid_model_value());
+        }
+    }
+    if document.keys().any(|name| !names.contains(name.as_str())) {
+        return Err(MongoRuntimeError::invalid_model_value());
+    }
+    Ok(())
+}
+
+fn bson_matches_model_kind(value: &Bson, kind: &str) -> bool {
+    match kind {
+        "any" => true,
+        "array" => matches!(value, Bson::Array(_)),
+        "boolean" => matches!(value, Bson::Boolean(_)),
+        "bytes" => matches!(value, Bson::Binary(_)),
+        "document" => matches!(value, Bson::Document(_)),
+        "integer" => matches!(value, Bson::Int32(_) | Bson::Int64(_)),
+        "instant" => matches!(value, Bson::DateTime(_)),
+        "number" => matches!(value, Bson::Double(_) | Bson::Int32(_) | Bson::Int64(_)),
+        "objectId" => matches!(value, Bson::ObjectId(_)),
+        "objectIdArray" => {
+            matches!(value, Bson::Array(values) if values.iter().all(|item| matches!(item, Bson::ObjectId(_) | Bson::Null)))
+        }
+        "string" => matches!(value, Bson::String(_)),
+        _ => false,
+    }
+}
+
 fn sql_like_pattern(pattern: &str) -> String {
     let mut output = String::with_capacity(pattern.len() + 2);
     output.push('^');
@@ -916,6 +1020,33 @@ fn resolve_parameter(value: &Value, parameters: &[DbValue]) -> Result<Bson, Mong
         return mongodb::bson::oid::ObjectId::parse_str(value)
             .map(Bson::ObjectId)
             .map_err(|_| MongoRuntimeError::invalid_object_id());
+    }
+    if let Some(index) = object
+        .get("$tyrusObjectIdArrayParam")
+        .and_then(Value::as_u64)
+        .and_then(|index| usize::try_from(index).ok())
+    {
+        let Some(value) = parameters.get(index) else {
+            return Err(MongoRuntimeError::invalid_object_id());
+        };
+        let DbValue::Json(Value::Array(values)) = value else {
+            return if matches!(value, DbValue::Null) {
+                Ok(Bson::Null)
+            } else {
+                Err(MongoRuntimeError::invalid_object_id())
+            };
+        };
+        let values = values
+            .iter()
+            .map(|value| match value {
+                Value::String(value) => mongodb::bson::oid::ObjectId::parse_str(value)
+                    .map(Bson::ObjectId)
+                    .map_err(|_| MongoRuntimeError::invalid_object_id()),
+                Value::Null => Ok(Bson::Null),
+                _ => Err(MongoRuntimeError::invalid_object_id()),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(Bson::Array(values));
     }
     let Some(index) = object
         .get("$tyrusParam")
@@ -1014,12 +1145,17 @@ fn json_value_to_bson(value: &Value, depth: usize) -> Result<Bson, MongoRuntimeE
 
 fn document_to_json(
     document: &Document,
-    mappings: &[(String, String, bool)],
+    mappings: &[(String, String, bool, bool)],
 ) -> Result<Value, MongoRuntimeError> {
     let mut object = Map::new();
-    for (logical, stored, object_id) in mappings {
+    for (logical, stored, object_id, object_id_array) in mappings {
         if let Some(value) = document.get(stored) {
             if *object_id && !matches!(value, Bson::ObjectId(_) | Bson::Null) {
+                return Err(MongoRuntimeError::unsupported_value());
+            }
+            if *object_id_array
+                && !matches!(value, Bson::Array(items) if items.iter().all(|item| matches!(item, Bson::ObjectId(_) | Bson::Null)))
+            {
                 return Err(MongoRuntimeError::unsupported_value());
             }
             object.insert(logical.clone(), bson_to_json(value)?);

@@ -44,3 +44,4 @@ Las operaciones de base devuelven `Promise<Result<T, DbError>>`. Espera cada lla
 | `ERR_DB_DOCUMENT_TOO_LARGE` | Un documento BSON o filtro MongoDB serializado supera los 16 MiB. |
 | `ERR_DB_VALUE_TOO_DEEP` | Un valor estructurado de MongoDB supera los 100 niveles de anidamiento. |
 | `ERR_DB_INVALID_TEMPORAL_VALUE` | Un `Instant` de MongoDB tiene campos `seconds` o `nanoseconds` no válidos. |
+| `ERR_DB_INVALID_MODEL_VALUE` | Un valor de Model de MongoDB omite un campo obligatorio o no coincide con el tipo declarado. |

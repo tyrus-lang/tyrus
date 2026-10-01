@@ -44,3 +44,4 @@ Database operations return `Promise<Result<T, DbError>>`. Await each call to rec
 | `ERR_DB_DOCUMENT_TOO_LARGE` | A serialized MongoDB BSON document or filter exceeds 16 MiB. |
 | `ERR_DB_VALUE_TOO_DEEP` | A MongoDB structured value exceeds 100 nested levels. |
 | `ERR_DB_INVALID_TEMPORAL_VALUE` | A MongoDB `Instant` has invalid `seconds` or `nanoseconds` fields. |
+| `ERR_DB_INVALID_MODEL_VALUE` | A MongoDB Model value is missing a required field or does not match its declared field type. |

@@ -55,6 +55,7 @@ pub fn mongo_model_read(
                     "logical": field.field,
                     "document": mongo_field_name(field),
                     "objectId": field_uses_object_id(field),
+                    "objectIdArray": field_uses_object_id_array(field),
                 })
             })
             .collect::<Vec<_>>();
@@ -94,6 +95,25 @@ pub fn mongo_model_mutation(
     let mut descriptor = serde_json::Map::new();
     descriptor.insert("kind".to_string(), Value::String(operation.to_string()));
     descriptor.insert("collection".to_string(), Value::String(model.table.clone()));
+    descriptor.insert(
+        "fieldTypes".to_string(),
+        Value::Array(
+            model
+                .fields
+                .iter()
+                .map(|field| {
+                    json!({
+                        "name": mongo_field_name(field),
+                        "kind": mongo_bson_kind(&field.ty),
+                        "nullable": mongo_type_is_optional(&field.ty),
+                        "required": !field.id
+                            && field.default_value.is_none()
+                            && !mongo_type_is_optional(&field.ty),
+                    })
+                })
+                .collect(),
+        ),
+    );
     match operation {
         "insertOne" => {
             collect_document_parameter_fields(model, &arguments[0], &mut parameter_fields)?;
@@ -296,7 +316,11 @@ fn encode_document(
             .iter()
             .find(|field| field.field == *name)
             .ok_or_else(|| format!("unknown model mutation field `{name}`"))?;
-        let encoded = parameter_ref(value, parameters, field_is_object_id(field));
+        let encoded = if field_uses_object_id_array(field) {
+            parameter_ref_object_id_array(value, parameters)
+        } else {
+            parameter_ref(value, parameters, field_is_object_id(field))
+        };
         if output
             .insert(mongo_field_name(field).to_string(), encoded)
             .is_some()
@@ -311,6 +335,47 @@ fn mongo_field_name(field: &DbModelFieldMetadata) -> &str {
     if field.id { "_id" } else { &field.column }
 }
 
+fn mongo_bson_kind(ty: &Type) -> &'static str {
+    fn base_type(ty: &Type) -> &Type {
+        match ty {
+            Type::Optional(inner) | Type::Readonly(inner) => base_type(inner),
+            ty => ty,
+        }
+    }
+    match base_type(ty) {
+        Type::Bool => "boolean",
+        Type::I8
+        | Type::I16
+        | Type::I32
+        | Type::I64
+        | Type::I128
+        | Type::Isize
+        | Type::U8
+        | Type::U16
+        | Type::U32
+        | Type::U64
+        | Type::U128
+        | Type::Usize => "integer",
+        Type::F32 | Type::F64 | Type::F128 | Type::Decimal => "number",
+        Type::Char | Type::Str | Type::Regex => "string",
+        Type::Array(element) if matches!(element.as_ref(), Type::U8) => "bytes",
+        Type::Array(element) if field_has_object_id_scalar(element) => "objectIdArray",
+        Type::Array(_) | Type::Tuple(_) => "array",
+        Type::Object(_) => "document",
+        Type::Named(name) if name == "ObjectId" => "objectId",
+        Type::Named(name) if name == "Instant" => "instant",
+        _ => "any",
+    }
+}
+
+fn mongo_type_is_optional(ty: &Type) -> bool {
+    match ty {
+        Type::Optional(_) => true,
+        Type::Readonly(inner) => mongo_type_is_optional(inner),
+        _ => false,
+    }
+}
+
 fn field_is_object_id(field: &DbModelFieldMetadata) -> bool {
     field_is_model_id(field) || field_uses_object_id(field)
 }
@@ -320,14 +385,26 @@ fn field_is_model_id(field: &DbModelFieldMetadata) -> bool {
 }
 
 fn field_uses_object_id(field: &DbModelFieldMetadata) -> bool {
-    fn is_object_id(ty: &Type) -> bool {
+    field_is_model_id(field) || field_has_object_id_scalar(&field.ty)
+}
+
+fn field_has_object_id_scalar(ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) => name == "ObjectId",
+        Type::Optional(inner) | Type::Readonly(inner) => field_has_object_id_scalar(inner),
+        _ => false,
+    }
+}
+
+fn field_uses_object_id_array(field: &DbModelFieldMetadata) -> bool {
+    fn is_object_id_array(ty: &Type) -> bool {
         match ty {
-            Type::Named(name) => name == "ObjectId",
-            Type::Optional(inner) => is_object_id(inner),
+            Type::Array(inner) => field_has_object_id_scalar(inner),
+            Type::Optional(inner) | Type::Readonly(inner) => is_object_id_array(inner),
             _ => false,
         }
     }
-    is_object_id(&field.ty)
+    is_object_id_array(&field.ty)
 }
 
 fn collect_document_parameter_fields(
@@ -424,12 +501,17 @@ fn encode_filter(
         let (document_name, condition) = if let Some(field) = field {
             (
                 mongo_field_name(field).to_string(),
-                encode_condition(value, parameters, field_is_object_id(field))?,
+                encode_condition(
+                    value,
+                    parameters,
+                    field_is_object_id(field),
+                    field_uses_object_id_array(field),
+                )?,
             )
         } else if name == "_id" {
             (
                 "_id".to_string(),
-                encode_condition(value, parameters, true)?,
+                encode_condition(value, parameters, true, false)?,
             )
         } else {
             return Err(format!("unknown model filter field `{name}`"));
@@ -445,12 +527,15 @@ fn encode_condition(
     value: &Expr,
     parameters: &mut Vec<Expr>,
     object_id: bool,
+    object_id_array: bool,
 ) -> Result<Value, String> {
     if let ExprKind::ObjectLit(operators) = value.kind() {
         if operators.is_empty() {
             return Err("comparison filters must contain at least one operator".to_string());
         }
-        if object_id && operators.iter().any(|(operator, _)| operator == "like") {
+        if (object_id || object_id_array)
+            && operators.iter().any(|(operator, _)| operator == "like")
+        {
             return Err("MongoDB ObjectId filters do not support `like`".to_string());
         }
         let mut output = Map::new();
@@ -476,9 +561,16 @@ fn encode_condition(
                 Value::Array(
                     values
                         .iter()
-                        .map(|value| parameter_ref(value, parameters, object_id))
+                        .map(|value| parameter_ref(value, parameters, object_id || object_id_array))
                         .collect(),
                 )
+            } else if object_id_array {
+                if !matches!(operator.as_str(), "eq" | "ne") {
+                    return Err(
+                        "ObjectId array filters support only `eq`, `ne`, and `in`".to_string()
+                    );
+                }
+                parameter_ref_object_id_array(operand, parameters)
             } else {
                 parameter_ref(operand, parameters, object_id)
             };
@@ -486,7 +578,11 @@ fn encode_condition(
         }
         Ok(Value::Object(output))
     } else {
-        Ok(parameter_ref(value, parameters, object_id))
+        if object_id_array {
+            Ok(parameter_ref_object_id_array(value, parameters))
+        } else {
+            Ok(parameter_ref(value, parameters, object_id))
+        }
     }
 }
 
@@ -498,4 +594,10 @@ fn parameter_ref(value: &Expr, parameters: &mut Vec<Expr>, object_id: bool) -> V
     } else {
         json!({"$tyrusParam": index})
     }
+}
+
+fn parameter_ref_object_id_array(value: &Expr, parameters: &mut Vec<Expr>) -> Value {
+    let index = parameters.len();
+    parameters.push(value.clone());
+    json!({"$tyrusObjectIdArrayParam": index})
 }
