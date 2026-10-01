@@ -945,6 +945,14 @@ impl TypeChecker {
                 | ("i64", crate::ast::Type::I32 | crate::ast::Type::I64)
                 | ("u64", crate::ast::Type::U32 | crate::ast::Type::U64)
                 | ("string", crate::ast::Type::Str) => true,
+                ("string", crate::ast::Type::Named(type_name))
+                    if type_name == "Instant"
+                        && model.timestamps
+                        && matches!(metadata.field.as_str(), "createdAt" | "updatedAt") =>
+                {
+                    true
+                }
+                ("instant", crate::ast::Type::Named(name)) if name == "Instant" => true,
                 _ => false,
             };
             if !compatible {
@@ -1010,17 +1018,21 @@ impl TypeChecker {
                     default
                         .trim_matches(|character| matches!(character, '(' | ')' | '\'' | '"'))
                         .eq_ignore_ascii_case("CURRENT_TIMESTAMP")
+                        || default
+                            .trim_matches(|character| matches!(character, '(' | ')' | '\'' | '"'))
+                            .to_ascii_lowercase()
+                            .starts_with("current_timestamp(")
                 })
             {
                 self.error_at_with_help(
                     "E3304",
                     format!(
-                        "timestamp field `{}.{}` must use the SQLite `CURRENT_TIMESTAMP` default",
+                        "timestamp field `{}.{}` must use a `CURRENT_TIMESTAMP` database default",
                         name, metadata.field
                     ),
                     metadata.span,
                     vec![
-                        "generate and apply a migration from the Model with `@timestamps`"
+                        "generate and apply a migration from the Model with automatic timestamps"
                             .to_string(),
                     ],
                 );
@@ -1041,7 +1053,7 @@ impl TypeChecker {
                 }
             }
         }
-        if model.timestamps {
+        if model.timestamps && self.db_backend == Some(crate::db::DatabaseBackend::Sqlite) {
             let trigger_name = format!(
                 "_tyrus_timestamps_{}_updated_at",
                 model.table.to_ascii_lowercase()

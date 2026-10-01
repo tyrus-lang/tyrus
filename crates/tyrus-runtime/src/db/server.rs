@@ -124,6 +124,16 @@ impl ServerDatabase {
                 .idle_timeout(Some(Duration::from_millis(options.idle_timeout_ms)))
                 .max_lifetime(Some(Duration::from_millis(options.max_lifetime_ms)))
                 .acquire_timeout(Duration::from_millis(options.acquire_timeout_ms))
+                .after_connect(move |connection, _| {
+                    Box::pin(async move {
+                        let timezone_sql = match backend {
+                            ServerBackend::Postgresql => "SET TIME ZONE 'UTC'",
+                            ServerBackend::Mysql => "SET time_zone = '+00:00'",
+                        };
+                        sqlx::query(timezone_sql).execute(connection).await?;
+                        Ok(())
+                    })
+                })
                 .connect(&connection_string),
         )
         .await;
@@ -145,6 +155,25 @@ impl ServerDatabase {
     ) -> Result<DbExecResult, DbRuntimeError> {
         let (sql, params) = statement.parts();
         let sql = prepare_sql(sql, self.backend)?;
+        if self.backend == ServerBackend::Postgresql && sql.contains("AS \"__tyrus_generated_id\"")
+        {
+            let row = tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
+                bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
+                    .fetch_optional(&self.pool)
+                    .await
+                    .map_err(|error| backend_operation_error(error, execute_error()))?
+                    .ok_or_else(execute_error)
+            })
+            .await
+            .map_err(|_| query_timeout_error())??;
+            let generated_id = row
+                .try_get::<i64, _>("__tyrus_generated_id")
+                .map_err(|_| DbRuntimeError::decode())?;
+            return Ok(DbExecResult {
+                rows_affected: 1,
+                last_insert_rowid: generated_id,
+            });
+        }
         let result = tokio::time::timeout(Duration::from_millis(self.query_timeout_ms), async {
             bind_params(sqlx::query::<Any>(AssertSqlSafe(sql)), params)?
                 .execute(&self.pool)

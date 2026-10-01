@@ -1632,15 +1632,6 @@ impl TypeChecker {
             );
             supported = false;
         }
-        if model.timestamps {
-            self.error_at_with_help(
-                "E3304",
-                format!("Model `{model_name}` uses `@timestamps`, which MongoDB does not manage yet"),
-                model.span,
-                vec![format!("remove `@timestamps` from Model `{model_name}` or select a backend with timestamp support")],
-            );
-            supported = false;
-        }
         supported
     }
 

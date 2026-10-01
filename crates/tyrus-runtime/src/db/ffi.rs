@@ -2,6 +2,7 @@ use super::service;
 use super::sqlite::DbRuntimeError;
 use super::{DbRow, DbValue};
 use crate::abi::DbErrorTaken;
+use jiff::Timestamp;
 use serde_json::Value;
 use tyrus_string::TyrusString;
 
@@ -265,10 +266,32 @@ pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, DbRuntimeE
 pub(super) fn row_json(row: &DbRow) -> Result<Value, DbRuntimeError> {
     let mut object = serde_json::Map::with_capacity(row.values().len());
     for (name, value) in row.columns().iter().zip(row.values()) {
+        if let Some(field) = name.strip_prefix("__tyrus_instant__") {
+            let instant = match value {
+                DbValue::Null => continue,
+                DbValue::Text(value) => decode_instant(value)?,
+                _ => return Err(INVALID_RESULT),
+            };
+            object.insert(field.to_string(), instant);
+            continue;
+        }
+        if let Some(field) = name.strip_prefix("__tyrus_instant__") {
+            let instant = match value {
+                DbValue::Null => continue,
+                DbValue::Text(value) => decode_instant(value)?,
+                _ => return Err(INVALID_RESULT),
+            };
+            object.insert(field.to_string(), instant);
+            continue;
+        }
         if let Some(field) = name.strip_prefix("__tyrus_json__") {
             let related = match value {
                 DbValue::Null => Value::Null,
-                DbValue::Text(value) => serde_json::from_str(value).map_err(|_| INVALID_RESULT)?,
+                DbValue::Text(value) => {
+                    let mut related = serde_json::from_str(value).map_err(|_| INVALID_RESULT)?;
+                    decode_related_instants(&mut related)?;
+                    related
+                }
                 _ => return Err(INVALID_RESULT),
             };
             object.insert(field.to_string(), related);
@@ -289,6 +312,57 @@ pub(super) fn row_json(row: &DbRow) -> Result<Value, DbRuntimeError> {
         object.insert(name.clone(), value);
     }
     Ok(Value::Object(object))
+}
+
+fn decode_related_instants(value: &mut Value) -> Result<(), DbRuntimeError> {
+    match value {
+        Value::Array(values) => {
+            for value in values {
+                decode_related_instants(value)?;
+            }
+        }
+        Value::Object(fields) => {
+            let instant_fields = fields
+                .keys()
+                .filter_map(|name| {
+                    name.strip_prefix("__tyrus_instant__")
+                        .map(|field| (name.clone(), field.to_string()))
+                })
+                .collect::<Vec<_>>();
+            for (encoded, field) in instant_fields {
+                let value = fields.remove(&encoded).ok_or(INVALID_RESULT)?;
+                let decoded = match value {
+                    Value::Null => Value::Null,
+                    Value::String(value) => decode_instant(&value)?,
+                    _ => return Err(INVALID_RESULT),
+                };
+                fields.insert(field, decoded);
+            }
+            for value in fields.values_mut() {
+                decode_related_instants(value)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn decode_instant(value: &str) -> Result<Value, DbRuntimeError> {
+    let normalized;
+    let value = if let Some(separator) = value.find(' ').filter(|_| !value.contains('T')) {
+        normalized = format!("{}T{}Z", &value[..separator], &value[separator + 1..]);
+        normalized.as_str()
+    } else {
+        value
+    };
+    let timestamp = value.parse::<Timestamp>().map_err(|_| INVALID_RESULT)?;
+    let mut instant = serde_json::Map::with_capacity(2);
+    instant.insert("seconds".to_string(), Value::from(timestamp.as_second()));
+    instant.insert(
+        "nanoseconds".to_string(),
+        Value::from(timestamp.subsec_nanosecond() as u32),
+    );
+    Ok(Value::Object(instant))
 }
 
 pub(super) fn encode_result(value: &Value) -> Result<TyrusString, DbRuntimeError> {

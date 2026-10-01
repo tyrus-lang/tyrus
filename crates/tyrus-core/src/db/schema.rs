@@ -11,7 +11,7 @@ pub const DB_SCHEMA_FORMAT_VERSION: u32 = 1;
 fn is_supported_logical_type(logical_type: &str) -> bool {
     matches!(
         logical_type,
-        "boolean" | "bytes" | "f64" | "i64" | "string" | "u64"
+        "boolean" | "bytes" | "f64" | "i64" | "instant" | "string" | "u64"
     )
 }
 

@@ -12,6 +12,7 @@ pub const MAX_BATCH_ROWS: usize = 500;
 pub const MAX_RELATION_ROWS: u64 = 500;
 
 pub const JSON_RELATION_ALIAS_PREFIX: &str = "__tyrus_json__";
+pub const INSTANT_ALIAS_PREFIX: &str = "__tyrus_instant__";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DbRelationInclude {
@@ -107,13 +108,7 @@ pub fn find_many_with_relations_query(
     let mut selected = model
         .fields
         .iter()
-        .map(|field| {
-            format!(
-                "{} AS {}",
-                qualified_column("__tyrus_root", &field.column),
-                quote_identifier(&field.field)
-            )
-        })
+        .map(|field| model_projection("__tyrus_root", field))
         .collect::<Vec<_>>();
     let mut joins = Vec::new();
     let mut parameters = Vec::new();
@@ -383,12 +378,40 @@ fn json_object_sql(model: &DbModelMetadata, alias: &str, projection: Option<&[St
                     .is_none_or(|projection| projection.iter().any(|name| name == &field.field))
             })
             .flat_map(|field| [
-                format!("'{}'", field.field.replace('\'', "''")),
+                format!(
+                    "'{}'",
+                    if is_instant_type(&field.ty) {
+                        format!("{INSTANT_ALIAS_PREFIX}{}", field.field).replace('\'', "''")
+                    } else {
+                        field.field.replace('\'', "''")
+                    }
+                ),
                 qualified_column(alias, &field.column),
             ])
             .collect::<Vec<_>>()
             .join(", ")
     )
+}
+
+fn model_projection(alias: &str, field: &crate::ast::DbModelFieldMetadata) -> String {
+    let result_name = if is_instant_type(&field.ty) {
+        format!("{INSTANT_ALIAS_PREFIX}{}", field.field)
+    } else {
+        field.field.clone()
+    };
+    format!(
+        "{} AS {}",
+        qualified_column(alias, &field.column),
+        quote_identifier(&result_name)
+    )
+}
+
+fn is_instant_type(ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) => name == "Instant",
+        Type::Optional(inner) | Type::Readonly(inner) => is_instant_type(inner),
+        _ => false,
+    }
 }
 
 fn append_model_ordering(sql: &mut String, model: &DbModelMetadata) -> Result<(), String> {
@@ -678,8 +701,25 @@ fn update_query(
         if field.id {
             return Err(format!("model id field `{name}` cannot be updated"));
         }
+        if model.timestamps && field.field == "updatedAt" {
+            return Err("Model field `updatedAt` is maintained automatically".to_string());
+        }
+        if model.timestamps && field.field == "createdAt" {
+            return Err("Model field `createdAt` cannot be changed".to_string());
+        }
         assignments.push(format!("{} = ?", quote_identifier(&field.column)));
         parameters.push(value.clone());
+    }
+    if model.timestamps {
+        let updated = model
+            .fields
+            .iter()
+            .find(|field| field.field == "updatedAt")
+            .ok_or_else(|| "timestamp-enabled Model has no `updatedAt` field".to_string())?;
+        assignments.push(format!(
+            "{} = CURRENT_TIMESTAMP",
+            quote_identifier(&updated.column)
+        ));
     }
     let predicates = append_required_filter(model, filter, &mut parameters)?;
     Ok(OrmSelect {
@@ -738,8 +778,18 @@ pub fn find_many_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSele
     };
     Ok(OrmSelect {
         sql: format!(
-            "SELECT * FROM {}{}",
-            quote_identifier(&model.table),
+            "SELECT {} FROM {}{}",
+            model
+                .fields
+                .iter()
+                .map(|field| model_projection("__tyrus_root", field))
+                .collect::<Vec<_>>()
+                .join(", "),
+            format!(
+                "{} AS {}",
+                quote_identifier(&model.table),
+                quote_identifier("__tyrus_root")
+            ),
             where_clause
         ),
         parameters,

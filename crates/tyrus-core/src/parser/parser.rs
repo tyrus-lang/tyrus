@@ -54,12 +54,18 @@ fn found<T: std::fmt::Debug>(token: &Option<T>) -> String {
 
 fn parse_db_model_decorator(
     decorator: ValidatorDecorator,
-    timestamps: bool,
+    legacy_timestamps: bool,
     fields: Vec<DbModelFieldMetadata>,
     relations: Vec<DbModelRelationMetadata>,
 ) -> Result<DbModelMetadata, String> {
-    let [argument] = decorator.args.as_slice() else {
-        return Err("`@model` requires one string literal table name".to_string());
+    let (argument, options) = match decorator.args.as_slice() {
+        [argument] => (argument, None),
+        [argument, options] => (argument, Some(options)),
+        _ => {
+            return Err(
+                "`@model` requires a string literal table name and optional options".to_string(),
+            );
+        }
     };
     let ExprKind::StrLit(table) = argument.kind() else {
         return Err("`@model` table name must be a string literal".to_string());
@@ -69,10 +75,42 @@ fn parse_db_model_decorator(
             "`@model` table name must be nonempty and contain no control characters".to_string(),
         );
     }
+    let mut timestamps = true;
+    let mut snake_case = false;
+    if let Some(options) = options {
+        let ExprKind::ObjectLit(options) = options.kind() else {
+            return Err("`@model` options must be an object literal".to_string());
+        };
+        let mut seen = HashSet::default();
+        for (name, value) in options {
+            if !seen.insert(name.as_str()) {
+                return Err(format!(
+                    "`@model` option `{name}` is specified more than once"
+                ));
+            }
+            match (name.as_str(), value.kind()) {
+                ("timestamps", ExprKind::BoolLit(value)) => timestamps = *value,
+                ("snakeCase", ExprKind::BoolLit(value)) => snake_case = *value,
+                ("timestamps" | "snakeCase", _) => {
+                    return Err(format!(
+                        "`@model` option `{name}` must be a boolean literal"
+                    ));
+                }
+                _ => return Err(format!("unknown `@model` option `{name}`")),
+            }
+        }
+    }
+    if legacy_timestamps && !timestamps {
+        return Err("`@timestamps` cannot be combined with `{ timestamps: false }`".to_string());
+    }
+    if snake_case && !timestamps {
+        return Err("`snakeCase` requires automatic Model timestamps".to_string());
+    }
     Ok(DbModelMetadata {
         table: table.clone(),
         span: decorator.span,
         timestamps,
+        snake_case,
         fields,
         relations,
     })
@@ -1557,7 +1595,7 @@ impl Parser {
             self.expect(&Token::RBrace)?;
             self.skip_semicolon();
             self.type_parameter_scopes.pop();
-            let db_model = model_decorator
+            let mut db_model = model_decorator
                 .map(|decorator| {
                     parse_db_model_decorator(
                         decorator,
@@ -1567,8 +1605,12 @@ impl Parser {
                     )
                 })
                 .transpose()?;
-            if let Some(model) = &db_model {
-                validate_db_model_timestamps(model, &fields)?;
+            if timestamps {
+                if let Some(model) = &db_model {
+                    validate_db_model_timestamps(model, &fields)?;
+                }
+            } else if let Some(model) = &mut db_model {
+                add_synthetic_timestamp_fields(model, &mut fields)?;
             }
             return Ok(Item::InterfaceDecl {
                 name,
@@ -2731,6 +2773,59 @@ fn validate_db_model_timestamps(model: &DbModelMetadata, fields: &[Field]) -> Re
                 "`@timestamps` field `{name}` cannot use `@id`, `@unique` or `@default`"
             ));
         }
+    }
+    Ok(())
+}
+
+fn add_synthetic_timestamp_fields(
+    model: &mut DbModelMetadata,
+    fields: &mut Vec<Field>,
+) -> Result<(), String> {
+    if !model.timestamps {
+        return Ok(());
+    }
+    for (name, column) in [
+        (
+            "createdAt",
+            if model.snake_case {
+                "created_at"
+            } else {
+                "createdAt"
+            },
+        ),
+        (
+            "updatedAt",
+            if model.snake_case {
+                "updated_at"
+            } else {
+                "updatedAt"
+            },
+        ),
+    ] {
+        if fields.iter().any(|field| field.name == name) {
+            return Err(format!(
+                "Model field `{name}` is generated automatically by `@model` timestamps; remove its declaration"
+            ));
+        }
+        let ty = Type::Named("Instant".to_string());
+        fields.push(Field {
+            name: name.to_string(),
+            ty: ty.clone(),
+            readonly: false,
+            optional: false,
+            decorators: Vec::new(),
+            span: model.span,
+        });
+        model.fields.push(DbModelFieldMetadata {
+            field: name.to_string(),
+            column: column.to_string(),
+            ty,
+            id: false,
+            unique: false,
+            default_value: None,
+            foreign_key: None,
+            span: model.span,
+        });
     }
     Ok(())
 }

@@ -236,7 +236,7 @@ impl MongoDatabase {
             | MongoReadOperation::CursorPage { .. } => {
                 let mappings = parse_field_mappings(descriptor.get("fields"))?;
                 let mut projection = Document::new();
-                for (_, field, _, _) in &mappings {
+                for (_, field, _, _, _) in &mappings {
                     projection.insert(field, 1);
                 }
                 if matches!(
@@ -280,7 +280,7 @@ impl MongoDatabase {
         collection: mongodb::Collection<Document>,
         mut filter: Document,
         projection: Document,
-        mappings: Vec<(String, String, bool, bool)>,
+        mappings: Vec<(String, String, bool, bool, bool)>,
         operation: MongoReadOperation,
         total: u64,
     ) -> Result<Value, MongoRuntimeError> {
@@ -418,7 +418,13 @@ impl MongoDatabase {
                     .get("document")
                     .and_then(Value::as_object)
                     .ok_or_else(MongoRuntimeError::invalid_operation)?;
-                let document = resolve_document(document, parameters)?;
+                let mut document = resolve_document(document, parameters)?;
+                apply_model_timestamps(
+                    &mut document,
+                    descriptor.get("timestamps"),
+                    descriptor.get("timestampFields"),
+                    false,
+                );
                 validate_model_document(&document, descriptor.get("fieldTypes"), true)?;
                 validate_document_size(&document)?;
                 collection
@@ -439,7 +445,13 @@ impl MongoDatabase {
                         document
                             .as_object()
                             .map(|document| {
-                                let document = resolve_document(document, parameters)?;
+                                let mut document = resolve_document(document, parameters)?;
+                                apply_model_timestamps(
+                                    &mut document,
+                                    descriptor.get("timestamps"),
+                                    descriptor.get("timestampFields"),
+                                    false,
+                                );
                                 validate_model_document(
                                     &document,
                                     descriptor.get("fieldTypes"),
@@ -470,7 +482,13 @@ impl MongoDatabase {
                     .and_then(Value::as_object)
                     .filter(|changes| !changes.is_empty())
                     .ok_or_else(MongoRuntimeError::invalid_operation)?;
-                let changes = resolve_document(changes, parameters)?;
+                let mut changes = resolve_document(changes, parameters)?;
+                apply_model_timestamps(
+                    &mut changes,
+                    descriptor.get("timestamps"),
+                    descriptor.get("timestampFields"),
+                    true,
+                );
                 validate_model_document(&changes, descriptor.get("fieldTypes"), false)?;
                 validate_document_size(&changes)?;
                 let update = doc! { "$set": changes };
@@ -759,7 +777,7 @@ fn valid_field_name(name: &str) -> bool {
 
 fn parse_field_mappings(
     value: Option<&Value>,
-) -> Result<Vec<(String, String, bool, bool)>, MongoRuntimeError> {
+) -> Result<Vec<(String, String, bool, bool, bool)>, MongoRuntimeError> {
     let Some(Value::Array(fields)) = value else {
         return Err(MongoRuntimeError::invalid_operation());
     };
@@ -789,11 +807,19 @@ fn parse_field_mappings(
                 .get("objectIdArray")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let object_id_array_nullable_items = field
+                .get("objectIdArrayNullableItems")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if object_id_array_nullable_items && !object_id_array {
+                return Err(MongoRuntimeError::invalid_operation());
+            }
             Ok((
                 logical.to_string(),
                 document.to_string(),
                 object_id,
                 object_id_array,
+                object_id_array_nullable_items,
             ))
         })
         .collect()
@@ -897,6 +923,34 @@ fn resolve_document(
     Ok(output)
 }
 
+fn apply_model_timestamps(
+    document: &mut Document,
+    enabled: Option<&Value>,
+    names: Option<&Value>,
+    updating: bool,
+) {
+    if enabled.and_then(Value::as_bool) != Some(true) {
+        return;
+    }
+    let field_name = |logical: &str| {
+        names
+            .and_then(Value::as_object)
+            .and_then(|fields| fields.get(logical))
+            .and_then(Value::as_str)
+            .unwrap_or(logical)
+            .to_string()
+    };
+    let created_at = field_name("createdAt");
+    let updated_at = field_name("updatedAt");
+    let now = Bson::DateTime(mongodb::bson::DateTime::now());
+    if updating {
+        document.insert(updated_at, now);
+    } else {
+        document.entry(created_at).or_insert_with(|| now.clone());
+        document.entry(updated_at).or_insert(now);
+    }
+}
+
 fn validate_document_size(document: &Document) -> Result<(), MongoRuntimeError> {
     let encoded =
         mongodb::bson::to_vec(document).map_err(|_| MongoRuntimeError::invalid_operation())?;
@@ -945,6 +999,10 @@ fn validate_model_document(
             .get("nullable")
             .and_then(Value::as_bool)
             .ok_or_else(MongoRuntimeError::invalid_operation)?;
+        let nullable_items = field
+            .get("nullableItems")
+            .and_then(Value::as_bool)
+            .ok_or_else(MongoRuntimeError::invalid_operation)?;
         let required = field
             .get("required")
             .and_then(Value::as_bool)
@@ -957,7 +1015,7 @@ fn validate_model_document(
         }
         if let Some(value) = document.get(name)
             && !(value == &Bson::Null && nullable)
-            && !bson_matches_model_kind(value, kind)
+            && !bson_matches_model_kind(value, kind, nullable_items)
         {
             return Err(MongoRuntimeError::invalid_model_value());
         }
@@ -968,7 +1026,7 @@ fn validate_model_document(
     Ok(())
 }
 
-fn bson_matches_model_kind(value: &Bson, kind: &str) -> bool {
+fn bson_matches_model_kind(value: &Bson, kind: &str, nullable_items: bool) -> bool {
     match kind {
         "any" => true,
         "array" => matches!(value, Bson::Array(_)),
@@ -980,7 +1038,7 @@ fn bson_matches_model_kind(value: &Bson, kind: &str) -> bool {
         "number" => matches!(value, Bson::Double(_) | Bson::Int32(_) | Bson::Int64(_)),
         "objectId" => matches!(value, Bson::ObjectId(_)),
         "objectIdArray" => {
-            matches!(value, Bson::Array(values) if values.iter().all(|item| matches!(item, Bson::ObjectId(_) | Bson::Null)))
+            matches!(value, Bson::Array(values) if values.iter().all(|item| matches!(item, Bson::ObjectId(_)) || (nullable_items && matches!(item, Bson::Null))))
         }
         "string" => matches!(value, Bson::String(_)),
         _ => false,
@@ -1145,16 +1203,16 @@ fn json_value_to_bson(value: &Value, depth: usize) -> Result<Bson, MongoRuntimeE
 
 fn document_to_json(
     document: &Document,
-    mappings: &[(String, String, bool, bool)],
+    mappings: &[(String, String, bool, bool, bool)],
 ) -> Result<Value, MongoRuntimeError> {
     let mut object = Map::new();
-    for (logical, stored, object_id, object_id_array) in mappings {
+    for (logical, stored, object_id, object_id_array, nullable_items) in mappings {
         if let Some(value) = document.get(stored) {
             if *object_id && !matches!(value, Bson::ObjectId(_) | Bson::Null) {
                 return Err(MongoRuntimeError::unsupported_value());
             }
             if *object_id_array
-                && !matches!(value, Bson::Array(items) if items.iter().all(|item| matches!(item, Bson::ObjectId(_) | Bson::Null)))
+                && !matches!(value, Bson::Array(items) if items.iter().all(|item| matches!(item, Bson::ObjectId(_)) || (*nullable_items && matches!(item, Bson::Null))))
             {
                 return Err(MongoRuntimeError::unsupported_value());
             }

@@ -10,6 +10,14 @@ impl<'ctx> Codegen<'ctx> {
             .is_some_and(|backend| backend == "mongodb")
     }
 
+    fn is_postgresql_database(&self) -> bool {
+        self.database_path
+            .as_deref()
+            .and_then(|target| serde_json::from_str::<serde_json::Value>(target).ok())
+            .and_then(|target| target.get("backend")?.as_str().map(str::to_owned))
+            .is_some_and(|backend| backend == "postgresql")
+    }
+
     fn mongodb_model_row_type(&self, model_name: &str) -> Result<Type, String> {
         let fields = self
             .declared_interfaces
@@ -855,8 +863,18 @@ impl<'ctx> Codegen<'ctx> {
                     )
                     .map(Some);
             }
-            let query = tyrus_core::db::mutation_query(operation, model, args)
+            let mut query = tyrus_core::db::mutation_query(operation, model, args)
                 .map_err(|_| "internal: checked model mutation arguments are invalid")?;
+            if operation == "insertOne"
+                && self.is_postgresql_database()
+                && let Some(id) = model.fields.iter().find(|field| field.id)
+                && matches!(id.ty, Type::I8 | Type::I16 | Type::I32 | Type::I64)
+            {
+                let quoted_id = format!("\"{}\"", id.column.replace('"', "\"\""));
+                query.sql.push_str(&format!(
+                    " RETURNING {quoted_id} AS \"__tyrus_generated_id\""
+                ));
+            }
             let synthetic_args = [
                 Expr::synthetic(ExprKind::StrLit(query.sql)),
                 Expr::synthetic(ExprKind::ArrayLit(query.parameters)),

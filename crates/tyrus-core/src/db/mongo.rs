@@ -25,7 +25,7 @@ pub fn mongo_model_result_type(model_fields: &[Field]) -> Type {
     if !fields.iter().any(|field| field.name == "_id") {
         fields.push(Field {
             name: "_id".to_string(),
-            ty: Type::Str,
+            ty: Type::Named("ObjectId".to_string()),
             readonly: true,
             optional: false,
             decorators: Vec::new(),
@@ -56,6 +56,7 @@ pub fn mongo_model_read(
                     "document": mongo_field_name(field),
                     "objectId": field_uses_object_id(field),
                     "objectIdArray": field_uses_object_id_array(field),
+                    "objectIdArrayNullableItems": mongo_object_id_array_nullable_items(&field.ty),
                 })
             })
             .collect::<Vec<_>>();
@@ -95,6 +96,19 @@ pub fn mongo_model_mutation(
     let mut descriptor = serde_json::Map::new();
     descriptor.insert("kind".to_string(), Value::String(operation.to_string()));
     descriptor.insert("collection".to_string(), Value::String(model.table.clone()));
+    descriptor.insert("timestamps".to_string(), Value::Bool(model.timestamps));
+    if model.timestamps {
+        let timestamp_fields = model
+            .fields
+            .iter()
+            .filter(|field| matches!(field.field.as_str(), "createdAt" | "updatedAt"))
+            .map(|field| (field.field.clone(), Value::String(field.column.clone())))
+            .collect::<serde_json::Map<_, _>>();
+        descriptor.insert(
+            "timestampFields".to_string(),
+            Value::Object(timestamp_fields),
+        );
+    }
     descriptor.insert(
         "fieldTypes".to_string(),
         Value::Array(
@@ -106,8 +120,10 @@ pub fn mongo_model_mutation(
                         "name": mongo_field_name(field),
                         "kind": mongo_bson_kind(&field.ty),
                         "nullable": mongo_type_is_optional(&field.ty),
+                        "nullableItems": mongo_object_id_array_nullable_items(&field.ty),
                         "required": !field.id
                             && field.default_value.is_none()
+                            && !(model.timestamps && matches!(field.field.as_str(), "createdAt" | "updatedAt"))
                             && !mongo_type_is_optional(&field.ty),
                     })
                 })
@@ -239,6 +255,14 @@ fn validate_mutation_arguments(
             let ExprKind::ObjectLit(changes) = arguments[1].kind() else {
                 return Err("update changes must be an object literal".to_string());
             };
+            if model.timestamps {
+                if changes.iter().any(|(name, _)| name == "updatedAt") {
+                    return Err("Model field `updatedAt` is maintained automatically".to_string());
+                }
+                if changes.iter().any(|(name, _)| name == "createdAt") {
+                    return Err("Model field `createdAt` cannot be changed".to_string());
+                }
+            }
             if changes.is_empty() {
                 return Err("update changes must contain at least one field".to_string());
             }
@@ -405,6 +429,23 @@ fn field_uses_object_id_array(field: &DbModelFieldMetadata) -> bool {
         }
     }
     is_object_id_array(&field.ty)
+}
+
+fn mongo_object_id_array_nullable_items(ty: &Type) -> bool {
+    fn is_optional(ty: &Type) -> bool {
+        match ty {
+            Type::Optional(_) => true,
+            Type::Readonly(inner) => is_optional(inner),
+            _ => false,
+        }
+    }
+    match ty {
+        Type::Array(element) => is_optional(element),
+        Type::Optional(inner) | Type::Readonly(inner) => {
+            mongo_object_id_array_nullable_items(inner)
+        }
+        _ => false,
+    }
 }
 
 fn collect_document_parameter_fields(

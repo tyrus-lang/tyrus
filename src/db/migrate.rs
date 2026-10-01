@@ -256,11 +256,6 @@ pub(super) fn generate_server_model_schema(
         else {
             continue;
         };
-        if model.timestamps {
-            return Err(format!(
-                "model `{name}` uses `@timestamps`, which is not supported by generated PostgreSQL/MySQL migrations yet"
-            ));
-        }
         if model.fields.is_empty() {
             return Err(format!("model `{name}` has no fields to generate"));
         }
@@ -344,6 +339,10 @@ pub(super) fn generate_server_model_schema(
                 };
                 column.push_str(" DEFAULT ");
                 column.push_str(&server_default(default.kind(), backend));
+            } else if model.timestamps
+                && matches!(metadata.field.as_str(), "createdAt" | "updatedAt")
+            {
+                column.push_str(" DEFAULT CURRENT_TIMESTAMP");
             }
             if !nullable {
                 column.push_str(" NOT NULL");
@@ -413,6 +412,11 @@ pub(super) fn server_sql_type(
         Type::I8 | Type::I16 => "SMALLINT",
         Type::I32 => "INTEGER",
         Type::I64 => "BIGINT",
+        Type::Named(name) if name == "Instant" => match backend {
+            DatabaseBackend::Postgresql => "TIMESTAMPTZ",
+            DatabaseBackend::Mysql => "DATETIME(3)",
+            _ => return None,
+        },
         Type::Bool if *backend == DatabaseBackend::Postgresql => "BOOLEAN",
         Type::F32 => "REAL",
         Type::F64 => match backend {
@@ -1535,6 +1539,7 @@ fn sqlite_type(ty: &tyrus_core::ast::Type) -> Option<&'static str> {
         Type::F32 | Type::F64 | Type::F128 => "REAL",
         Type::Decimal => "NUMERIC",
         Type::Str | Type::Char => "TEXT",
+        Type::Named(name) if name == "Instant" => "TEXT",
         Type::Array(element) if **element == Type::U8 => "BLOB",
         _ => return None,
     })

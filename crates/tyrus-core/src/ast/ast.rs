@@ -167,6 +167,7 @@ pub struct DbModelMetadata {
     pub table: String,
     pub span: Span,
     pub timestamps: bool,
+    pub snake_case: bool,
     pub fields: Vec<DbModelFieldMetadata>,
     pub relations: Vec<DbModelRelationMetadata>,
 }

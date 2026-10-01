@@ -1572,6 +1572,7 @@ fn logical_type(name: &str) -> Option<Type> {
         "boolean" => Some(Type::Bool),
         "bytes" => Some(Type::Array(Box::new(Type::U8))),
         "string" => Some(Type::Str),
+        "instant" => Some(Type::Named("Instant".to_string())),
         _ => None,
     }
 }

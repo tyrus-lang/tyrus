@@ -126,6 +126,7 @@ pub fn validate_exec_against_snapshot(
             "boolean" => Type::Bool,
             "bytes" => Type::Array(Box::new(Type::U8)),
             "string" => Type::Str,
+            "instant" => Type::Named("Instant".to_string()),
             other => {
                 return Err(error(
                     format!(

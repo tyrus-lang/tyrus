@@ -89,11 +89,6 @@ fn model_snapshot(items: &[Item], current: &DbSchemaSnapshot) -> Result<DbSchema
         else {
             continue;
         };
-        if model.timestamps {
-            return Err(format!(
-                "Model comparison for server backend does not support `@timestamps` on model `{name}` yet"
-            ));
-        }
         let mut columns = Vec::new();
         let mut primary_key = Vec::new();
         let mut unique = Vec::new();
@@ -118,22 +113,31 @@ fn model_snapshot(items: &[Item], current: &DbSchemaSnapshot) -> Result<DbSchema
                 "BOOLEAN" => "boolean",
                 "REAL" | "DOUBLE PRECISION" | "DOUBLE" => "f64",
                 "TEXT" | "LONGTEXT" => "string",
+                "TIMESTAMPTZ" | "DATETIME(3)" => "string",
                 "BYTEA" | "BLOB" => "bytes",
                 _ => return Err(format!("model `{name}` uses an unsupported server type")),
             };
-            let default = metadata.default_value.as_ref().map(|value| {
-                let literal = migrate::server_default(value.kind(), backend);
-                if *backend == DatabaseBackend::Postgresql
-                    && matches!(base_type, Type::Str | Type::Char)
-                    && matches!(value.kind(), ExprKind::StrLit(_))
-                {
-                    format!("{literal}::text")
-                } else if matches!(base_type, Type::Bool) {
-                    literal.to_ascii_lowercase()
-                } else {
-                    literal
-                }
-            });
+            let default = metadata
+                .default_value
+                .as_ref()
+                .map(|value| {
+                    let literal = migrate::server_default(value.kind(), backend);
+                    if *backend == DatabaseBackend::Postgresql
+                        && matches!(base_type, Type::Str | Type::Char)
+                        && matches!(value.kind(), ExprKind::StrLit(_))
+                    {
+                        format!("{literal}::text")
+                    } else if matches!(base_type, Type::Bool) {
+                        literal.to_ascii_lowercase()
+                    } else {
+                        literal
+                    }
+                })
+                .or_else(|| {
+                    (model.timestamps
+                        && matches!(metadata.field.as_str(), "createdAt" | "updatedAt"))
+                    .then(|| "CURRENT_TIMESTAMP".to_string())
+                });
             columns.push(DbColumnSchema {
                 name: metadata.column.clone(),
                 logical_type: logical_type.to_string(),
