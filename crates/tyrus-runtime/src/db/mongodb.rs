@@ -236,8 +236,8 @@ impl MongoDatabase {
             | MongoReadOperation::CursorPage { .. } => {
                 let mappings = parse_field_mappings(descriptor.get("fields"))?;
                 let mut projection = Document::new();
-                for (_, field, _, _, _) in &mappings {
-                    projection.insert(field, 1);
+                for field in &mappings {
+                    projection.insert(&field.document, 1);
                 }
                 if matches!(
                     operation,
@@ -280,7 +280,7 @@ impl MongoDatabase {
         collection: mongodb::Collection<Document>,
         mut filter: Document,
         projection: Document,
-        mappings: Vec<(String, String, bool, bool, bool)>,
+        mappings: Vec<MongoFieldMapping>,
         operation: MongoReadOperation,
         total: u64,
     ) -> Result<Value, MongoRuntimeError> {
@@ -775,9 +775,19 @@ fn valid_field_name(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('$') && !name.contains('.') && !name.contains('\0')
 }
 
+struct MongoFieldMapping {
+    logical: String,
+    document: String,
+    object_id: bool,
+    object_id_array: bool,
+    nullable_items: bool,
+    kind: Option<String>,
+    nullable: bool,
+}
+
 fn parse_field_mappings(
     value: Option<&Value>,
-) -> Result<Vec<(String, String, bool, bool, bool)>, MongoRuntimeError> {
+) -> Result<Vec<MongoFieldMapping>, MongoRuntimeError> {
     let Some(Value::Array(fields)) = value else {
         return Err(MongoRuntimeError::invalid_operation());
     };
@@ -814,13 +824,21 @@ fn parse_field_mappings(
             if object_id_array_nullable_items && !object_id_array {
                 return Err(MongoRuntimeError::invalid_operation());
             }
-            Ok((
-                logical.to_string(),
-                document.to_string(),
+            Ok(MongoFieldMapping {
+                logical: logical.to_string(),
+                document: document.to_string(),
                 object_id,
                 object_id_array,
-                object_id_array_nullable_items,
-            ))
+                nullable_items: object_id_array_nullable_items,
+                kind: field
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                nullable: field
+                    .get("nullable")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            })
         })
         .collect()
 }
@@ -1203,20 +1221,31 @@ fn json_value_to_bson(value: &Value, depth: usize) -> Result<Bson, MongoRuntimeE
 
 fn document_to_json(
     document: &Document,
-    mappings: &[(String, String, bool, bool, bool)],
+    mappings: &[MongoFieldMapping],
 ) -> Result<Value, MongoRuntimeError> {
     let mut object = Map::new();
-    for (logical, stored, object_id, object_id_array, nullable_items) in mappings {
-        if let Some(value) = document.get(stored) {
-            if *object_id && !matches!(value, Bson::ObjectId(_) | Bson::Null) {
+    for field in mappings {
+        if let Some(value) = document.get(&field.document) {
+            if *value == Bson::Null && !field.nullable {
+                return Err(MongoRuntimeError::invalid_model_value());
+            }
+            if field.object_id && !matches!(value, Bson::ObjectId(_) | Bson::Null) {
                 return Err(MongoRuntimeError::unsupported_value());
             }
-            if *object_id_array
-                && !matches!(value, Bson::Array(items) if items.iter().all(|item| matches!(item, Bson::ObjectId(_)) || (*nullable_items && matches!(item, Bson::Null))))
+            if field.object_id_array
+                && !matches!(value, Bson::Array(items) if items.iter().all(|item| matches!(item, Bson::ObjectId(_)) || (field.nullable_items && matches!(item, Bson::Null))))
             {
                 return Err(MongoRuntimeError::unsupported_value());
             }
-            object.insert(logical.clone(), bson_to_json(value)?);
+            if let Some(kind) = field.kind.as_deref()
+                && !(value == &Bson::Null && field.nullable)
+                && !bson_matches_model_kind(value, kind, field.nullable_items)
+            {
+                return Err(MongoRuntimeError::invalid_model_value());
+            }
+            object.insert(field.logical.clone(), bson_to_json(value)?);
+        } else if !field.nullable {
+            return Err(MongoRuntimeError::invalid_model_value());
         }
     }
     Ok(Value::Object(object))

@@ -57,11 +57,13 @@ pub fn mongo_model_read(
                     "objectId": field_uses_object_id(field),
                     "objectIdArray": field_uses_object_id_array(field),
                     "objectIdArrayNullableItems": mongo_object_id_array_nullable_items(&field.ty),
+                    "kind": mongo_bson_kind(&field.ty),
+                    "nullable": mongo_type_is_optional(&field.ty),
                 })
             })
             .collect::<Vec<_>>();
         if !model.fields.iter().any(|field| field.field == "_id") {
-            fields.push(json!({ "logical": "_id", "document": "_id", "objectId": true }));
+            fields.push(json!({ "logical": "_id", "document": "_id", "objectId": true, "kind": "objectId", "nullable": false }));
         }
         fields
     };
