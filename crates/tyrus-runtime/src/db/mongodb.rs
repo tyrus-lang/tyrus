@@ -782,6 +782,7 @@ struct MongoFieldMapping {
     object_id_array: bool,
     nullable_items: bool,
     kind: Option<String>,
+    schema: Option<Value>,
     nullable: bool,
 }
 
@@ -834,6 +835,7 @@ fn parse_field_mappings(
                     .get("kind")
                     .and_then(Value::as_str)
                     .map(str::to_string),
+                schema: field.get("schema").cloned(),
                 nullable: field
                     .get("nullable")
                     .and_then(Value::as_bool)
@@ -1031,17 +1033,110 @@ fn validate_model_document(
         if require_fields && required && !document.contains_key(name) {
             return Err(MongoRuntimeError::invalid_model_value());
         }
-        if let Some(value) = document.get(name)
-            && !(value == &Bson::Null && nullable)
-            && !bson_matches_model_kind(value, kind, nullable_items)
-        {
-            return Err(MongoRuntimeError::invalid_model_value());
+        if let Some(value) = document.get(name) {
+            let matches = field
+                .get("schema")
+                .map(|schema| {
+                    let definitions = schema.get("definitions").and_then(Value::as_object);
+                    bson_matches_model_schema(value, schema, definitions, 0)
+                })
+                .unwrap_or_else(|| {
+                    (value == &Bson::Null && nullable)
+                        || bson_matches_model_kind(value, kind, nullable_items)
+                });
+            if !matches {
+                return Err(MongoRuntimeError::invalid_model_value());
+            }
         }
     }
     if document.keys().any(|name| !names.contains(name.as_str())) {
         return Err(MongoRuntimeError::invalid_model_value());
     }
     Ok(())
+}
+
+fn bson_matches_model_schema(
+    value: &Bson,
+    schema: &Value,
+    definitions: Option<&Map<String, Value>>,
+    depth: usize,
+) -> bool {
+    if depth > 100 {
+        return false;
+    }
+    let Some(kind) = schema.get("kind").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(nullable) = schema.get("nullable").and_then(Value::as_bool) else {
+        return false;
+    };
+    if matches!(value, Bson::Null) {
+        return nullable;
+    }
+    match kind {
+        "reference" => {
+            let Some(name) = schema.get("name").and_then(Value::as_str) else {
+                return false;
+            };
+            let Some(definition) = definitions.and_then(|definitions| definitions.get(name)) else {
+                return false;
+            };
+            bson_matches_model_schema(value, definition, definitions, depth + 1)
+        }
+        "array" | "objectIdArray" => {
+            let Bson::Array(values) = value else {
+                return false;
+            };
+            let Some(items) = schema.get("items") else {
+                return bson_matches_model_kind(value, kind, false);
+            };
+            if schema.get("tuple").and_then(Value::as_bool) == Some(true) {
+                let Some(item_schemas) = items.as_array() else {
+                    return false;
+                };
+                values.len() == item_schemas.len()
+                    && values.iter().zip(item_schemas).all(|(item, item_schema)| {
+                        bson_matches_model_schema(item, item_schema, definitions, depth + 1)
+                    })
+            } else {
+                values
+                    .iter()
+                    .all(|item| bson_matches_model_schema(item, items, definitions, depth + 1))
+            }
+        }
+        "document" => {
+            let Bson::Document(document) = value else {
+                return false;
+            };
+            let Some(fields) = schema.get("fields").and_then(Value::as_array) else {
+                return true;
+            };
+            let mut names = HashSet::with_capacity(fields.len());
+            for field in fields {
+                let Some(name) = field.get("name").and_then(Value::as_str) else {
+                    return false;
+                };
+                let Some(required) = field.get("required").and_then(Value::as_bool) else {
+                    return false;
+                };
+                let Some(field_schema) = field.get("schema") else {
+                    return false;
+                };
+                if !names.insert(name) {
+                    return false;
+                }
+                if let Some(value) = document.get(name) {
+                    if !bson_matches_model_schema(value, field_schema, definitions, depth + 1) {
+                        return false;
+                    }
+                } else if required {
+                    return false;
+                }
+            }
+            document.keys().all(|name| names.contains(name.as_str()))
+        }
+        _ => bson_matches_model_kind(value, kind, false),
+    }
 }
 
 fn bson_matches_model_kind(value: &Bson, kind: &str, nullable_items: bool) -> bool {
@@ -1242,6 +1337,12 @@ fn document_to_json(
                 && !bson_matches_model_kind(value, kind, field.nullable_items)
             {
                 return Err(MongoRuntimeError::invalid_model_value());
+            }
+            if let Some(schema) = &field.schema {
+                let definitions = schema.get("definitions").and_then(Value::as_object);
+                if !bson_matches_model_schema(value, schema, definitions, 0) {
+                    return Err(MongoRuntimeError::invalid_model_value());
+                }
             }
             object.insert(field.logical.clone(), bson_to_json(value)?);
         } else if !field.nullable {

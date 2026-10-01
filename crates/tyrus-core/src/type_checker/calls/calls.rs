@@ -1078,6 +1078,7 @@ impl TypeChecker {
                 } else {
                     crate::db::MongoReadKind::FindMany
                 },
+                &self.interfaces,
             )
             .map(|query| query.parameter_fields)
             .unwrap_or_default()
@@ -1095,6 +1096,7 @@ impl TypeChecker {
                 } else {
                     crate::db::MongoReadKind::FindMany
                 },
+                &self.interfaces,
             )
             .map(|query| crate::db::OrmSelect {
                 sql: String::new(),
@@ -1400,7 +1402,7 @@ impl TypeChecker {
         }
         let mut mongo_parameter_fields = Vec::new();
         let query = match if mongo_backend {
-            crate::db::mongo_model_mutation(method, &model, args).map(|query| {
+            crate::db::mongo_model_mutation(method, &model, args, &self.interfaces).map(|query| {
                 mongo_parameter_fields = query.parameter_fields;
                 crate::db::OrmSelect {
                     sql: String::new(),

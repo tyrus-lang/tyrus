@@ -1,5 +1,7 @@
 use crate::ast::{DbModelFieldMetadata, DbModelMetadata, Expr, ExprKind, Field, Type};
+use crate::collections::HashMap;
 use serde_json::{Map, Value, json};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy)]
 pub enum MongoReadKind {
@@ -39,6 +41,7 @@ pub fn mongo_model_read(
     model: &DbModelMetadata,
     filter: &Expr,
     kind: MongoReadKind,
+    interfaces: &HashMap<String, Vec<Field>>,
 ) -> Result<MongoModelRead, String> {
     let mut parameters = Vec::new();
     let mut parameter_fields = Vec::new();
@@ -58,12 +61,13 @@ pub fn mongo_model_read(
                     "objectIdArray": field_uses_object_id_array(field),
                     "objectIdArrayNullableItems": mongo_object_id_array_nullable_items(&field.ty),
                     "kind": mongo_bson_kind(&field.ty),
+                    "schema": mongo_bson_schema(&field.ty, interfaces),
                     "nullable": mongo_type_is_optional(&field.ty),
                 })
             })
             .collect::<Vec<_>>();
         if !model.fields.iter().any(|field| field.field == "_id") {
-            fields.push(json!({ "logical": "_id", "document": "_id", "objectId": true, "kind": "objectId", "nullable": false }));
+            fields.push(json!({ "logical": "_id", "document": "_id", "objectId": true, "kind": "objectId", "schema": { "kind": "objectId", "nullable": false }, "nullable": false }));
         }
         fields
     };
@@ -91,6 +95,7 @@ pub fn mongo_model_mutation(
     operation: &str,
     model: &DbModelMetadata,
     arguments: &[Expr],
+    interfaces: &HashMap<String, Vec<Field>>,
 ) -> Result<MongoModelMutation, String> {
     validate_mutation_arguments(operation, model, arguments)?;
     let mut parameters = Vec::new();
@@ -121,6 +126,7 @@ pub fn mongo_model_mutation(
                     json!({
                         "name": mongo_field_name(field),
                         "kind": mongo_bson_kind(&field.ty),
+                        "schema": mongo_bson_schema(&field.ty, interfaces),
                         "nullable": mongo_type_is_optional(&field.ty),
                         "nullableItems": mongo_object_id_array_nullable_items(&field.ty),
                         "required": !field.id
@@ -383,6 +389,138 @@ fn mongo_bson_kind(ty: &Type) -> &'static str {
         Type::Named(name) if name == "Instant" => "instant",
         _ => "any",
     }
+}
+
+fn mongo_bson_schema(ty: &Type, interfaces: &HashMap<String, Vec<Field>>) -> Value {
+    fn object_fields_schema(
+        fields: &[Field],
+        interfaces: &HashMap<String, Vec<Field>>,
+        definitions: &mut serde_json::Map<String, Value>,
+        building: &mut HashSet<String>,
+        depth: usize,
+    ) -> Value {
+        Value::Array(
+            fields
+                .iter()
+                .map(|field| {
+                    json!({
+                        "name": field.name,
+                        "required": !field.optional && !mongo_type_is_optional(&field.ty),
+                        "schema": schema_with_definitions(
+                            &field.ty,
+                            interfaces,
+                            definitions,
+                            building,
+                            depth + 1,
+                        ),
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    fn schema_with_definitions(
+        ty: &Type,
+        interfaces: &HashMap<String, Vec<Field>>,
+        definitions: &mut serde_json::Map<String, Value>,
+        building: &mut HashSet<String>,
+        depth: usize,
+    ) -> Value {
+        if depth > 100 {
+            return json!({"kind": "any", "nullable": mongo_type_is_optional(ty)});
+        }
+        let mut base = ty;
+        let mut nullable = false;
+        loop {
+            match base {
+                Type::Optional(inner) => {
+                    nullable = true;
+                    base = inner;
+                }
+                Type::Readonly(inner) => base = inner,
+                _ => break,
+            }
+        }
+        let kind = match base {
+            Type::Named(name) if name != "ObjectId" && name != "Instant" => {
+                if let Some(fields) = interfaces.get(name) {
+                    if !definitions.contains_key(name) && building.insert(name.clone()) {
+                        let mut definition = serde_json::Map::new();
+                        definition
+                            .insert("kind".to_string(), Value::String("document".to_string()));
+                        definition.insert("nullable".to_string(), Value::Bool(false));
+                        definition.insert(
+                            "fields".to_string(),
+                            object_fields_schema(
+                                fields,
+                                interfaces,
+                                definitions,
+                                building,
+                                depth + 1,
+                            ),
+                        );
+                        definitions.insert(name.clone(), Value::Object(definition));
+                        building.remove(name);
+                    }
+                    let mut reference = serde_json::Map::new();
+                    reference.insert("kind".to_string(), Value::String("reference".to_string()));
+                    reference.insert("name".to_string(), Value::String(name.clone()));
+                    reference.insert("nullable".to_string(), Value::Bool(nullable));
+                    return Value::Object(reference);
+                }
+                "any"
+            }
+            _ => mongo_bson_kind(base),
+        };
+        let mut schema = serde_json::Map::new();
+        schema.insert("kind".to_string(), Value::String(kind.to_string()));
+        schema.insert("nullable".to_string(), Value::Bool(nullable));
+        match base {
+            Type::Array(element) if !matches!(element.as_ref(), Type::U8) => {
+                schema.insert(
+                    "items".to_string(),
+                    schema_with_definitions(element, interfaces, definitions, building, depth + 1),
+                );
+            }
+            Type::Tuple(elements) => {
+                schema.insert(
+                    "items".to_string(),
+                    Value::Array(
+                        elements
+                            .iter()
+                            .map(|element| {
+                                schema_with_definitions(
+                                    element,
+                                    interfaces,
+                                    definitions,
+                                    building,
+                                    depth + 1,
+                                )
+                            })
+                            .collect(),
+                    ),
+                );
+                schema.insert("tuple".to_string(), Value::Bool(true));
+            }
+            Type::Object(fields) => {
+                schema.insert(
+                    "fields".to_string(),
+                    object_fields_schema(fields, interfaces, definitions, building, depth + 1),
+                );
+            }
+            _ => {}
+        }
+        Value::Object(schema)
+    }
+    let mut definitions = serde_json::Map::new();
+    let schema = schema_with_definitions(ty, interfaces, &mut definitions, &mut HashSet::new(), 0);
+    if !definitions.is_empty()
+        && let Value::Object(mut schema) = schema
+    {
+        schema.insert("definitions".to_string(), Value::Object(definitions));
+        return Value::Object(schema);
+    }
+    schema
 }
 
 fn mongo_type_is_optional(ty: &Type) -> bool {

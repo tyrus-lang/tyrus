@@ -713,6 +713,7 @@ impl<'ctx> Codegen<'ctx> {
                     model,
                     &args[0],
                     tyrus_core::db::MongoReadKind::Count,
+                    &self.interfaces,
                 )
                 .map_err(|_| "internal: checked MongoDB model `count` filter is invalid")?;
                 let descriptor = Expr::synthetic(ExprKind::StrLit(query.descriptor));
@@ -777,6 +778,7 @@ impl<'ctx> Codegen<'ctx> {
                     model,
                     &args[0],
                     tyrus_core::db::MongoReadKind::FindOne,
+                    &self.interfaces,
                 )
                 .map_err(|_| "internal: checked MongoDB model `findOne` filter is invalid")?;
                 let descriptor = Expr::synthetic(ExprKind::StrLit(query.descriptor));
@@ -840,8 +842,9 @@ impl<'ctx> Codegen<'ctx> {
                 .get(model_name)
                 .ok_or("internal: checked model mutation metadata is unavailable")?;
             if self.is_mongodb_database() {
-                let mutation = tyrus_core::db::mongo_model_mutation(operation, model, args)
-                    .map_err(|_| "internal: checked MongoDB model mutation is invalid")?;
+                let mutation =
+                    tyrus_core::db::mongo_model_mutation(operation, model, args, &self.interfaces)
+                        .map_err(|_| "internal: checked MongoDB model mutation is invalid")?;
                 let descriptor = Expr::synthetic(ExprKind::StrLit(mutation.descriptor));
                 let result_type = Type::Result {
                     success: Box::new(Type::Named("ExecResult".to_string())),
@@ -953,6 +956,7 @@ impl<'ctx> Codegen<'ctx> {
                     &model,
                     &args[0],
                     tyrus_core::db::MongoReadKind::FindMany,
+                    &self.interfaces,
                 )
                 .map_err(|_| "internal: checked MongoDB model `findMany` filter is invalid")?;
                 let descriptor = Expr::synthetic(ExprKind::StrLit(query.descriptor));
