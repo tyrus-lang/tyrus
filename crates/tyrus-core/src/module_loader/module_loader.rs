@@ -923,6 +923,29 @@ impl ModuleLoader<'_> {
             }
         }
 
+        if !self.validate_db_models
+            && program.items.iter().any(|item| {
+                matches!(
+                    item,
+                    Item::InterfaceDecl {
+                        db_model: Some(model),
+                        ..
+                    } if model.timestamps
+                )
+            })
+            && let Some(instant) =
+                native_builtins("tyrus:temporal").and_then(|exports| exports.get("Instant"))
+        {
+            import_types
+                .entry("Instant".to_string())
+                .or_insert_with(|| instant.ty.clone());
+            if let Some(fields) = &instant.interface_fields {
+                import_interfaces
+                    .entry("Instant".to_string())
+                    .or_insert_with(|| fields.clone());
+            }
+        }
+
         let analyze = if self.validate_db_models {
             crate::analysis::analyze_parsed
         } else {

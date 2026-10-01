@@ -186,7 +186,7 @@ fn diff_reports_model_changes_against_snapshot_without_mutating_either() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -271,6 +271,9 @@ const main = async (): Promise<void> => {
     assert!(migration.contains("CREATE TABLE \"users\""));
     assert!(migration.contains("PRIMARY KEY (\"id\")"));
     assert!(migration.contains("DEFAULT 'Anonymous'"));
+    assert!(migration.contains("\"createdAt\" TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL"));
+    assert!(migration.contains("\"updatedAt\" TEXT DEFAULT CURRENT_TIMESTAMP NOT NULL"));
+    assert!(migration.contains("CREATE TRIGGER"));
     assert!(!project.database().exists());
 }
 
@@ -278,7 +281,7 @@ const main = async (): Promise<void> => {
 fn initial_migrations_validate_model_foreign_key_targets() {
     let cases = [
         (
-            r#"@model("users")
+            r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -289,12 +292,12 @@ interface User {
             "that table has no project Model",
         ),
         (
-            r#"@model("teams")
+            r#"@model("teams", { timestamps: false })
 interface Team {
     @id
     id: i64;
 }
-@model("users")
+@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -305,12 +308,12 @@ interface User {
             "references missing Model column",
         ),
         (
-            r#"@model("teams")
+            r#"@model("teams", { timestamps: false })
 interface Team {
     id: i64;
     name: string;
 }
-@model("users")
+@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -321,12 +324,12 @@ interface User {
             "must be a single-column primary key or unique column",
         ),
         (
-            r#"@model("teams")
+            r#"@model("teams", { timestamps: false })
 interface Team {
     @id
     id: string;
 }
-@model("users")
+@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -337,12 +340,12 @@ interface User {
             "has type `i64` but referenced Model column `teams.id` has type `string`",
         ),
         (
-            r#"@model("Teams")
+            r#"@model("Teams", { timestamps: false })
 interface Team {
     @id
     id: i64;
 }
-@model("teams")
+@model("teams", { timestamps: false })
 interface OtherTeam {
     @id
     id: i64;
@@ -351,7 +354,7 @@ interface OtherTeam {
             "multiple models map to table `teams`",
         ),
         (
-            r#"@model("users")
+            r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -388,12 +391,12 @@ interface User {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("Teams")
+        r#"@model("Teams", { timestamps: false })
 interface Team {
     @id
     ID: i64;
 }
-@model("users")
+@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -494,7 +497,7 @@ fn incremental_migrations_validate_foreign_key_targets_in_the_current_schema() {
         fs::write(
             project.path().join("src/main.tyr"),
             format!(
-                "@model(\"users\")\ninterface User {{\n    @id\n    id: i64;\n    {foreign_key}\n}}\nconst main = (): void => {{}};\n"
+                "@model(\"users\", {{ timestamps: false }})\ninterface User {{\n    @id\n    id: i64;\n    {foreign_key}\n}}\nconst main = (): void => {{}};\n"
             ),
         )
         .unwrap();
@@ -521,7 +524,7 @@ fn incremental_migrations_validate_foreign_key_targets_in_the_current_schema() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -552,7 +555,7 @@ const main = (): void => {};
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -609,7 +612,7 @@ const main = (): void => {};
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -641,7 +644,7 @@ fn model_migrations_match_existing_sqlite_identifiers_without_case_sensitivity()
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -672,7 +675,7 @@ const main = (): void => {};
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -706,7 +709,7 @@ const main = (): void => {};
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -755,7 +758,7 @@ interface UserRow {
     nickname: string;
 }
 
-@model("users")
+@model("users", { timestamps: false })
 export interface User {
     @id
     id: i64;
@@ -810,7 +813,7 @@ fn migrate_generate_adds_nullable_byte_array_columns_as_blobs() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("assets")
+        r#"@model("assets", { timestamps: false })
 export interface Asset {
     @id
     id: i64;
@@ -865,7 +868,7 @@ fn migrate_generate_rebuilds_removed_columns_and_preserves_existing_rows() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -936,7 +939,7 @@ fn migrate_generate_rebuilds_a_table_and_preserves_custom_indexes() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -998,7 +1001,7 @@ fn migrate_generate_refuses_to_remove_a_column_used_by_a_custom_index() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -1039,7 +1042,7 @@ fn migrate_generate_rebuilds_unique_constraints_and_preserves_rows() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -1126,7 +1129,7 @@ fn migrate_generate_rebuilds_a_primary_key_and_preserves_rows() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     id: i64;
     @id
@@ -1205,13 +1208,13 @@ fn migrate_generate_rebuilds_foreign_keys_and_preserves_rows() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("teams")
+        r#"@model("teams", { timestamps: false })
 interface Team {
     @id
     id: i64;
 }
 
-@model("users")
+@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -1282,13 +1285,13 @@ fn migrate_generate_refuses_rebuilding_a_referenced_table() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("teams")
+        r#"@model("teams", { timestamps: false })
 interface Team {
     @id
     id: i64;
 }
 
-@model("users")
+@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -1335,7 +1338,7 @@ fn migrate_generate_preserves_views_when_rebuilding_without_column_removal() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     id: i64;
     @id
@@ -1401,7 +1404,7 @@ fn migrate_generate_refuses_removing_columns_referenced_by_a_view() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -1446,7 +1449,7 @@ fn migrate_generate_allows_removed_columns_when_views_and_triggers_are_unrelated
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -1493,7 +1496,7 @@ fn migrate_generate_refuses_removed_columns_used_by_update_of_triggers() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -1533,7 +1536,7 @@ fn adding_unique_constraint_with_duplicate_data_rolls_back_the_rebuild() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -1593,7 +1596,7 @@ fn migrate_generate_refuses_a_required_column_without_a_default() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
@@ -1635,7 +1638,7 @@ fn migrate_generate_refuses_to_use_a_stale_schema_snapshot() {
     fs::create_dir_all(project.path().join("src")).unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"@model("users")
+        r#"@model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
