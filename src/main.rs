@@ -2417,6 +2417,7 @@ mod tests {
         assert_eq!(value["security"]["envFile"], ".env");
         assert_eq!(value["security"]["envSealed"], false);
         assert_eq!(value["imports"]["#"], "./src");
+        assert!(value.get("dependencies").is_none());
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -4,7 +4,7 @@
   "description": "Configuration schema for an tyrus project (tyrus.json).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["project", "scripts", "security", "dependencies"],
+  "required": ["project", "scripts", "security"],
   "properties": {
     "project": {
       "type": "object",
@@ -178,11 +178,6 @@
       "default": {
         "#": "./src"
       }
-    },
-    "dependencies": {
-      "type": "object",
-      "description": "Project dependencies.",
-      "additionalProperties": true
     }
   }
 }
