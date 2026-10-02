@@ -1138,24 +1138,24 @@ def serve(conn):
         path = request.split(" ")[1] if " " in request else "/"
         if path.startswith("/chunked"):
             # No content-length: the size only appears as it is read.
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n")
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
             for piece in (b"fi", b"rs", b"t"):
                 conn.sendall(b"%x\r\n%s\r\n" % (len(piece), piece))
             conn.sendall(b"0\r\n\r\n")
         elif path.startswith("/big"):
             body = b"x" * 200000
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(body) + body)
         elif path.startswith("/lies"):
             # Declares nothing and sends a lot: only the reading limit stops it.
             body = b"y" * 200000
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n")
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
             conn.sendall(b"%x\r\n%s\r\n" % (len(body), body))
             conn.sendall(b"0\r\n\r\n")
         elif path.startswith("/slow"):
             time.sleep(5)
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
         else:
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
     except Exception as error:
         # Never silent: a fixture that gives up has to say so, or its failure
         # is indistinguishable from the client's.
