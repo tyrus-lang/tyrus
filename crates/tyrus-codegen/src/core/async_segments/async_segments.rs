@@ -566,12 +566,14 @@ impl<'ctx> Codegen<'ctx> {
                     &binding_type,
                 )?
             };
-            self.builder
-                .build_call(promise_free, &[dependency.into()], "")
-                .unwrap();
-            self.builder
-                .build_store(dependency_pointer, pointer.const_null())
-                .unwrap();
+            if onfail_binding.is_none() {
+                self.builder
+                    .build_call(promise_free, &[dependency.into()], "")
+                    .unwrap();
+                self.builder
+                    .build_store(dependency_pointer, pointer.const_null())
+                    .unwrap();
+            }
             let free = self.declare_libc_fn("free", &[pointer.into()], None);
             self.builder
                 .build_call(free, &[awaited_payload.into()], "")
