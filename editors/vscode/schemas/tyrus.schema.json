@@ -72,6 +72,80 @@
         }
       }
     },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backend"],
+      "description": "Optional database connection and runtime configuration.",
+      "properties": {
+        "backend": {
+          "type": "string",
+          "enum": ["sqlite", "mysql", "postgresql", "mongodb"],
+          "description": "Database engine used by this project."
+        },
+        "path": {
+          "type": "string",
+          "description": "SQLite database file path, relative to the project root."
+        },
+        "connectionEnv": {
+          "type": "string",
+          "description": "Environment variable containing the database connection string for MySQL, PostgreSQL, or MongoDB."
+        },
+        "schema": {
+          "type": "string",
+          "description": "Path to the generated database schema snapshot. Defaults to tyrus-db-schema.json."
+        },
+        "pool": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional connection pool limits and timeouts for server databases.",
+          "properties": {
+            "maxConnections": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "connectTimeoutMs": { "type": "integer", "minimum": 1, "maximum": 120000 },
+            "acquireTimeoutMs": { "type": "integer", "minimum": 1, "maximum": 120000 },
+            "queryTimeoutMs": { "type": "integer", "minimum": 1, "maximum": 120000 },
+            "idleTimeoutMs": { "type": "integer", "minimum": 1, "maximum": 86400000 },
+            "maxLifetimeMs": { "type": "integer", "minimum": 1, "maximum": 86400000 }
+          }
+        },
+        "tls": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional TLS certificate files for server database connections.",
+          "properties": {
+            "caFile": { "type": "string" },
+            "certFile": { "type": "string" },
+            "keyFile": { "type": "string" }
+          }
+        },
+        "sqlite": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional SQLite journal and synchronization settings.",
+          "properties": {
+            "journalMode": { "type": "string", "enum": ["wal", "delete"] },
+            "synchronous": { "type": "string", "enum": ["full", "normal"] },
+            "busyTimeoutMs": { "type": "integer", "minimum": 1, "maximum": 120000 }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "backend": { "const": "sqlite" } }, "required": ["backend"] },
+          "then": {
+            "required": ["path"],
+            "not": { "anyOf": [{ "required": ["connectionEnv"] }, { "required": ["pool"] }, { "required": ["tls"] }] }
+          }
+        },
+        {
+          "if": { "properties": { "backend": { "enum": ["mysql", "postgresql", "mongodb"] } }, "required": ["backend"] },
+          "then": {
+            "required": ["connectionEnv"],
+            "not": { "anyOf": [{ "required": ["path"] }, { "required": ["sqlite"] }] }
+          }
+        }
+      ]
+    },
     "scripts": {
       "type": "object",
       "description": "Named scripts runnable through the tyrus CLI.",
