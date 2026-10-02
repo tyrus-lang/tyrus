@@ -826,7 +826,7 @@ fn rollback_failed_operation(
 
 fn next_transaction_id() -> Result<u64, DbRuntimeError> {
     NEXT_TRANSACTION_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
             next.checked_add(1)
         })
         .map_err(|_| transaction_limit_reached())
