@@ -277,9 +277,20 @@ fn a_multipart_body_is_read_into_parts_and_bad_ones_are_refused() {
 
     let (status, answer) = accepted.expect("the server never answered");
     assert_eq!(status, 200, "a valid upload was refused");
+    let actual: serde_json::Value =
+        serde_json::from_slice(&answer).expect("the valid multipart response should contain JSON");
     assert_eq!(
-        String::from_utf8_lossy(&answer),
-        "{\"count\": 2,\"firstByte\": 137,\"firstFile\": \"pic.png\",\"firstName\": \"avatar\",\"firstSize\": 6,\"firstType\": \"image/png\",\"secondFile\": \"<none>\",\"secondName\": \"nickname\"}",
+        actual,
+        serde_json::json!({
+            "count": 2,
+            "firstName": "avatar",
+            "firstFile": "pic.png",
+            "firstType": "image/png",
+            "firstSize": 6,
+            "firstByte": 137,
+            "secondName": "nickname",
+            "secondFile": "<none>"
+        }),
         "the parts did not arrive as they were sent"
     );
 

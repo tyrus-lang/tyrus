@@ -994,7 +994,7 @@ interface Point {
 describe("objects", () => {
     it("equal", () => {
         const left: Point = { x: 1, y: 2 };
-        const right: Point = { x: 1, y: 2 };
+        const right: Point = { y: 2, x: 1 };
         expect(left).toEqual(right);
     });
     it("differ", () => {
@@ -1160,7 +1160,7 @@ interface Point {
 describe("arrays of objects", () => {
     it("equal", () => {
         const left: Point[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
-        const right: Point[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+        const right: Point[] = [{ y: 2, x: 1 }, { y: 4, x: 3 }];
         expect(left).toEqual(right);
     });
     it("a field differs", () => {
