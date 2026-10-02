@@ -189,6 +189,10 @@ fn db_explicit_select_columns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         }
         let columns = fields
             .iter()
+            .filter(|field| {
+                !(db_model.is_some_and(|model| model.timestamps)
+                    && matches!(field.name.as_str(), "createdAt" | "updatedAt"))
+            })
             .map(|field| {
                 let name = db_model
                     .and_then(|model| model.fields.iter().find(|meta| meta.field == field.name))
