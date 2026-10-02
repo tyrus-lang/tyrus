@@ -82,8 +82,8 @@ percent-encoding = "2"
 httpdate = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "sync"] }
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "any", "postgres", "mysql", "tls-rustls-ring-native-roots"] }
-mongodb = { version = "3.9.1", default-features = false, features = ["dns-resolver", "rustls-tls", "compat-3-0-0"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "any", "postgres", "mysql", "tls-rustls-aws-lc-rs"] }
+mongodb = { version = "3.9.1", default-features = false, features = ["dns-resolver", "rustls-tls-aws-lc", "compat-3-0-0"] }
 axum = { version = "0.8.9", features = ["ws"] }
 # The WebSocket client. The server side is axum's own `ws` feature, which uses
 # this same crate, so both ends speak one implementation.
