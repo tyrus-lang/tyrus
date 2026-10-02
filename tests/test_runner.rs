@@ -42,8 +42,25 @@ fn write(root: &Path, relative: &str, source: &str) {
     fs::write(path, source).unwrap();
 }
 
+fn tyrus_command() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tyrus"));
+    if std::env::var_os("TYRUS_LINK_ADDRESS_SANITIZER").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+    {
+        let mut lsan_options = std::env::var("LSAN_OPTIONS")
+            .unwrap_or_default()
+            .split(':')
+            .filter(|option| !option.starts_with("detect_leaks="))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        lsan_options.insert(0, "detect_leaks=0".to_string());
+        command.env("LSAN_OPTIONS", lsan_options.join(":"));
+    }
+    command
+}
+
 fn tyrus_test(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_tyrus"))
+    tyrus_command()
         .arg("test")
         .args(args)
         .current_dir(root)
@@ -351,7 +368,7 @@ const main = (): void => {};
 "##,
     );
 
-    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+    let build = tyrus_command()
         .arg("build")
         .current_dir(&root)
         .output()
@@ -376,7 +393,7 @@ const main = (): void => {};
 it("runs under tyrus test", () => { expect(1).toBe(1); });
 "##,
     );
-    let ran = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+    let ran = tyrus_command()
         .args(["run", "__tests__/suite.test.tyr"])
         .current_dir(&root)
         .output()
@@ -862,7 +879,7 @@ fn a_new_project_ships_a_passing_test() {
             .as_nanos()
     ));
     fs::create_dir_all(&parent).unwrap();
-    let created = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+    let created = tyrus_command()
         .args(["new", "scaffolded"])
         .current_dir(&parent)
         .output()
@@ -878,7 +895,7 @@ fn a_new_project_ships_a_passing_test() {
     assert!(text.contains("✓ greets by name"), "{text}");
     assert!(text.ends_with("1 passed, 0 failed"), "{text}");
 
-    let ran = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+    let ran = tyrus_command()
         .arg("run")
         .current_dir(&root)
         .output()
