@@ -1634,28 +1634,21 @@ async function main(): Promise<void> {
 
 #[test]
 fn spawn_runs_multiple_tasks_in_parallel_rather_than_sequentially() {
-    // Two tasks each sleeping 400ms, joined one after the other, finish in
-    // close to 400ms total when `spawn` actually schedules them concurrently
-    // on the executor instead of only starting the second one after the
-    // first has been awaited (which would take close to 800ms).
-    //
-    // The elapsed time covers process startup as well as the tasks, so the
-    // budget has to hold both. At 200ms sleeps and a 350ms limit it did not:
-    // the run under AddressSanitizer, where startup is dearer and the machine
-    // is loaded by the rest of the suite, spent more than the 150ms that left
-    // and failed a concurrency claim that was true. Doubling the sleeps buys
-    // 250ms of headroom while staying 150ms clear of the sequential 800ms, so
-    // the assertion still separates the two schedules it exists to tell apart.
+    // Two tasks each sleeping 2s, joined one after the other, finish in close
+    // to 2s total when `spawn` schedules them concurrently, and close to 4s
+    // when execution is sequential. The elapsed time includes process startup,
+    // so the 3.2s limit leaves room for sanitizer overhead while preserving an
+    // 800ms gap from the sequential schedule.
     let project = AsyncProject::new(
         r#"import { spawn, sleepAsync } from "tyrus:task";
 
 async function main(): Promise<void> {
     const first = spawn(async (): Promise<i32> => {
-        await sleepAsync(400);
+        await sleepAsync(2000);
         return 1;
     });
     const second = spawn(async (): Promise<i32> => {
-        await sleepAsync(400);
+        await sleepAsync(2000);
         return 2;
     });
     const a = await first.join();
@@ -1682,8 +1675,8 @@ async function main(): Promise<void> {
     );
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "3\n");
     assert!(
-        elapsed < std::time::Duration::from_millis(650),
-        "two 400ms tasks took {elapsed:?}; spawn does not appear to run them concurrently"
+        elapsed < std::time::Duration::from_millis(3200),
+        "two 2s tasks took {elapsed:?}; spawn does not appear to run them concurrently"
     );
 }
 
@@ -1744,7 +1737,7 @@ fn join_handle_abort_cancels_the_task_before_it_completes() {
 
 async function main(): Promise<void> {
     const handle = spawn(async (): Promise<i32> => {
-        await sleepAsync(2000);
+        await sleepAsync(5000);
         return 42;
     });
     handle.abort();
@@ -1778,8 +1771,8 @@ async function main(): Promise<void> {
         "Aborted by caller\n"
     );
     assert!(
-        elapsed < std::time::Duration::from_millis(1000),
-        "abort() did not cancel the 2s sleep before it completed: took {elapsed:?}"
+        elapsed < std::time::Duration::from_millis(3000),
+        "abort() did not cancel the 5s sleep before it completed: took {elapsed:?}"
     );
 }
 
