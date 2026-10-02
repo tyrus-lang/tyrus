@@ -416,6 +416,9 @@ impl LintConfig {
             .map_err(|error| format!("invalid tyrus-lint.json: {error}"))?;
         let mut config = LintConfig::default();
         for (name, severity) in overrides {
+            if name == "api-prefer-plural-resources" {
+                continue;
+            }
             let Some(meta) = rule_meta(&name) else {
                 return Err(format!("unknown lint rule `{name}` in tyrus-lint.json"));
             };

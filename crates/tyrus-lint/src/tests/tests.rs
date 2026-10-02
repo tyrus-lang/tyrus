@@ -697,6 +697,13 @@ fn unknown_rule_name_rejected() {
 }
 
 #[test]
+fn removed_route_plural_rule_setting_is_ignored() {
+    let config = LintConfig::from_json(r#"{"api-prefer-plural-resources": "info"}"#)
+        .expect("a removed rule setting should not break existing project configs");
+    assert!(!config.is_enabled("api-prefer-plural-resources"));
+}
+
+#[test]
 fn invalid_severity_rejected() {
     let result = LintConfig::from_json(r#"{"no-unused-vars": "super-warn"}"#);
     assert!(result.is_err(), "expected error for invalid severity");
