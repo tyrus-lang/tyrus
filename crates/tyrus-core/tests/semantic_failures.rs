@@ -1852,9 +1852,16 @@ fn rejects_bare_void_result_return_and_requires_ok() {
 }
 
 #[test]
-fn rejects_optional_result_payloads() {
-    let codes = error_codes("function invalid(): Result<string?, string> { return Ok(\"x\"); }");
+fn rejects_optional_result_error_types() {
+    let codes = error_codes("function invalid(): Result<string, string?> { return Ok(\"x\"); }");
     assert!(codes.contains(&"E3072"), "got: {codes:?}");
+}
+
+#[test]
+fn accepts_optional_result_success_types() {
+    let codes =
+        error_codes("function find(): Result<string?, string> { return Err(\"missing\"); }");
+    assert!(codes.is_empty(), "got: {codes:?}");
 }
 
 #[test]
