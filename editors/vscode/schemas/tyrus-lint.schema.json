@@ -35,6 +35,16 @@
       "default": "warn",
       "description": "Warns when HTTP controllers catch expected errors instead of letting services map them."
     },
+    "db-explicit-select-columns": {
+      "$ref": "#/$defs/severity",
+      "default": "info",
+      "description": "Encourages explicit SELECT projections and can expand them from the local result interface."
+    },
+    "db-no-extra-select-columns": {
+      "$ref": "#/$defs/severity",
+      "default": "info",
+      "description": "Warns when a SQL SELECT projects columns that the result interface does not use."
+    },
     "exhaustive-match": {
       "$ref": "#/$defs/severity",
       "default": "error",

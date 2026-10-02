@@ -62,6 +62,8 @@ Example:
 - [`controller-must-send-response`](#controller-must-send-response)
 - [`controller-no-db-access`](#controller-no-db-access)
 - [`controller-no-try-catch`](#controller-no-try-catch)
+- [`db-explicit-select-columns`](#db-explicit-select-columns)
+- [`db-no-extra-select-columns`](#db-no-extra-select-columns)
 - [`exhaustive-match`](#exhaustive-match)
 - [`http-no-raw-status-code`](#http-no-raw-status-code)
 - [`no-duplicate-case`](#no-duplicate-case)
@@ -156,6 +158,26 @@ Warns when HTTP controllers catch expected errors instead of letting services ma
 | Default | Category      | Autofix |
 |---------|---------------|---------|
 | `warn`  | safety        | no      |
+
+---
+
+## `db-explicit-select-columns`
+
+Encourages explicit `SELECT` projections and can expand them from the local result interface.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `info`  | style         | yes     |
+
+---
+
+## `db-no-extra-select-columns`
+
+Warns when a SQL `SELECT` projects columns that the result interface does not use.
+
+| Default | Category      | Autofix |
+|---------|---------------|---------|
+| `info`  | performance   | no      |
 
 ---
 
