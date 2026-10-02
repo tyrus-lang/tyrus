@@ -939,6 +939,27 @@ const main = (): void => {
 }
 
 #[test]
+fn use_caught_error_recognizes_template_interpolation_not_property_names() {
+    let source = r#"
+const main = (): void => {
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        printError(`${error.code}: ${error.message}`);
+    }
+    try {
+        console.log("ok");
+    } catch (error: Error) {
+        console.error("failed");
+    }
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    let caught_error = codes(&diagnostics, "use-caught-error");
+    assert_eq!(caught_error.len(), 1);
+}
+
+#[test]
 fn no_duplicate_case_fires_for_switch_and_match() {
     let switch = r#"
 const main = (x: i32): void => {

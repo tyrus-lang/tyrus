@@ -1531,9 +1531,13 @@ fn use_caught_error(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         let Some((open, close)) = brace_block_after(tokens, index) else {
             continue;
         };
-        let used = tokens[open + 1..close]
-            .iter()
-            .any(|token| matches!(&token.token, Token::Ident(other) if other == name));
+        let body_start = tokens[open].range.end;
+        let body_end = tokens[close].range.start;
+        let used = ctx.analysis.references.iter().any(|reference| {
+            reference.name == *name
+                && body_start <= reference.range.start
+                && reference.range.end <= body_end
+        });
         if !used {
             diagnostics.push(RuleDiagnostic {
                 range: binding.range.clone(),
