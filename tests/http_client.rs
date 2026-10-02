@@ -1205,7 +1205,7 @@ async function main(): Promise<void> {
         const b: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/big", { maxBodySize: "1mb" });
         console.log("large", b.status(), b.text().length as i32);
         b.close();
-    } catch (error: HttpError) { console.log("large", error.code); }
+    } catch (error: HttpError) { console.log("large", error.code, error.message); }
     try {
         const c: HttpClientResponse = await fetch("http://127.0.0.1:EDGE_PORT/big", { maxBodySize: "1kb" });
         console.log("too-large", c.status());
