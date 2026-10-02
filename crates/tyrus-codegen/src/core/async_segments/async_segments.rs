@@ -573,11 +573,11 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_store(dependency_pointer, pointer.const_null())
                     .unwrap();
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[awaited_payload.into()], "")
+                    .unwrap();
             }
-            let free = self.declare_libc_fn("free", &[pointer.into()], None);
-            self.builder
-                .build_call(free, &[awaited_payload.into()], "")
-                .unwrap();
             let nested_action = match &await_site.kind {
                 AsyncAwaitKind::WhileBody { action, .. }
                 | AsyncAwaitKind::DoWhileBody { action, .. }
