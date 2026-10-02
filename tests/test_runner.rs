@@ -42,25 +42,8 @@ fn write(root: &Path, relative: &str, source: &str) {
     fs::write(path, source).unwrap();
 }
 
-fn tyrus_command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tyrus"));
-    if std::env::var_os("TYRUS_LINK_ADDRESS_SANITIZER").as_deref()
-        == Some(std::ffi::OsStr::new("1"))
-    {
-        let mut lsan_options = std::env::var("LSAN_OPTIONS")
-            .unwrap_or_default()
-            .split(':')
-            .filter(|option| !option.starts_with("detect_leaks="))
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        lsan_options.insert(0, "detect_leaks=0".to_string());
-        command.env("LSAN_OPTIONS", lsan_options.join(":"));
-    }
-    command
-}
-
 fn tyrus_test(root: &Path, args: &[&str]) -> Output {
-    tyrus_command()
+    Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("test")
         .args(args)
         .current_dir(root)
@@ -81,14 +64,27 @@ fn stdout(output: &Output) -> String {
         .collect()
 }
 
-/// The report with the timing-dependent summary suffix removed, so the rest of
-/// it can be compared exactly.
+/// Remove variable per-test and summary durations before comparing the report.
 fn report(output: &Output) -> String {
     stdout(output)
         .lines()
-        .map(|line| match line.rfind(" (") {
-            Some(index) if line.ends_with("s)") => &line[..index],
-            _ => line,
+        .map(|line| {
+            let line = match line.rfind(" (") {
+                Some(index) if line.ends_with("s)") => &line[..index],
+                _ => line,
+            };
+            let Some((text, duration)) = line.rsplit_once(' ') else {
+                return line;
+            };
+            let is_passed_test = text.trim_start().starts_with("✓ ");
+            let elapsed = duration
+                .strip_suffix("ms")
+                .or_else(|| duration.strip_suffix('s'));
+            if is_passed_test && elapsed.is_some_and(|value| value.parse::<f64>().is_ok()) {
+                text
+            } else {
+                line
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -368,7 +364,7 @@ const main = (): void => {};
 "##,
     );
 
-    let build = tyrus_command()
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("build")
         .current_dir(&root)
         .output()
@@ -393,7 +389,7 @@ const main = (): void => {};
 it("runs under tyrus test", () => { expect(1).toBe(1); });
 "##,
     );
-    let ran = tyrus_command()
+    let ran = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .args(["run", "__tests__/suite.test.tyr"])
         .current_dir(&root)
         .output()
@@ -879,7 +875,7 @@ fn a_new_project_ships_a_passing_test() {
             .as_nanos()
     ));
     fs::create_dir_all(&parent).unwrap();
-    let created = tyrus_command()
+    let created = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .args(["new", "scaffolded"])
         .current_dir(&parent)
         .output()
@@ -895,7 +891,7 @@ fn a_new_project_ships_a_passing_test() {
     assert!(text.contains("✓ greets by name"), "{text}");
     assert!(text.ends_with("1 passed, 0 failed"), "{text}");
 
-    let ran = tyrus_command()
+    let ran = Command::new(env!("CARGO_BIN_EXE_tyrus"))
         .arg("run")
         .current_dir(&root)
         .output()
