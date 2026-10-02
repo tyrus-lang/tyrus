@@ -211,20 +211,6 @@ const describe = (): string => {
 }
 
 #[test]
-fn ordinary_get_calls_are_not_treated_as_http_routes() {
-    let source = r#"
-const readScore = (scores: Map<string, i32>): i32? => {
-    return scores.get("ada");
-};
-"#;
-    let diagnostics = lint_source(source, &LintConfig::default());
-    assert!(
-        codes(&diagnostics, "api-prefer-plural-resources").is_empty(),
-        "ordinary collection getters must not be interpreted as routes: {diagnostics:#?}"
-    );
-}
-
-#[test]
 fn prefer_const_recognizes_mutation_through_a_field() {
     let source = r#"
 const increment = (): i32 => {
@@ -411,21 +397,6 @@ const registerRoutes = (app: HttpRouter): void => {
     let hits = codes(&diagnostics, "api-prefer-resource-nouns");
     assert_eq!(hits.len(), 1);
     assert_eq!(&source[hits[0].range.clone()], "\"/createUser\"");
-}
-
-#[test]
-fn api_prefer_plural_resources_fires_on_singular_resource() {
-    let source = r#"
-const registerRoutes = (app: HttpRouter): void => {
-    app.get("/user/:id", { response: { 200: UserResponse }, handler: getUserController });
-    app.get("/users", { response: { 200: UserResponse }, handler: listUsersController });
-    app.get("/health", { response: { 200: HealthResponse }, handler: healthController });
-};
-"#;
-    let diagnostics = lint_source(source, &LintConfig::default());
-    let hits = codes(&diagnostics, "api-prefer-plural-resources");
-    assert_eq!(hits.len(), 1, "diagnostics: {diagnostics:#?}");
-    assert_eq!(&source[hits[0].range.clone()], "\"/user/:id\"");
 }
 
 #[test]

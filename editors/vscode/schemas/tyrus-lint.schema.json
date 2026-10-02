@@ -10,11 +10,6 @@
       "default": "warn",
       "description": "Warns when an HTTP route path uses action verbs instead of resource-oriented paths."
     },
-    "api-prefer-plural-resources": {
-      "$ref": "#/$defs/severity",
-      "default": "info",
-      "description": "Suggests plural resource names in HTTP route paths."
-    },
     "api-prefer-resource-nouns": {
       "$ref": "#/$defs/severity",
       "default": "warn",

@@ -841,7 +841,6 @@ fn api_lint_config_json() -> String {
     concat!(
         "{\n",
         "    \"api-no-verb-in-path\": \"warn\",\n",
-        "    \"api-prefer-plural-resources\": \"info\",\n",
         "    \"api-prefer-resource-nouns\": \"warn\",\n",
         "    \"controller-must-send-response\": \"error\",\n",
         "    \"controller-no-db-access\": \"error\",\n",

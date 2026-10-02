@@ -8,7 +8,6 @@ use tyrus_core::lexer::Token;
 pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
     match rule {
         "api-no-verb-in-path" => api_no_verb_in_path(ctx),
-        "api-prefer-plural-resources" => api_prefer_plural_resources(ctx),
         "api-prefer-resource-nouns" => api_prefer_resource_nouns(ctx),
         "controller-no-try-catch" => controller_no_try_catch(ctx),
         "db-explicit-select-columns" => db_explicit_select_columns(ctx),
@@ -233,10 +232,6 @@ const PATH_VERBS: &[&str] = &[
     "update",
 ];
 
-const SINGLETON_RESOURCES: &[&str] = &[
-    "auth", "health", "login", "logout", "me", "metrics", "ping", "profile", "status",
-];
-
 #[derive(Debug, Clone)]
 struct RoutePath<'a> {
     path: &'a str,
@@ -333,31 +328,6 @@ fn api_prefer_resource_nouns(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                 range: route.range,
                 message: format!("HTTP route path should start with a resource noun, not `{verb}`"),
                 help: Some("prefer paths such as `/users`, `/products`, or `/orders`".to_string()),
-                note: None,
-                fix: None,
-            })
-        })
-        .collect()
-}
-
-fn api_prefer_plural_resources(ctx: &LintContext) -> Vec<RuleDiagnostic> {
-    route_paths(ctx)
-        .into_iter()
-        .filter_map(|route| {
-            let first = route_static_segments(route.path).into_iter().next()?;
-            let lower = first.to_ascii_lowercase();
-            if lower.ends_with('s')
-                || SINGLETON_RESOURCES.contains(&lower.as_str())
-                || segment_starts_with_verb(first).is_some()
-            {
-                return None;
-            }
-            Some(RuleDiagnostic {
-                range: route.range,
-                message: format!("prefer plural resource name `{first}s` in HTTP route path"),
-                help: Some(
-                    "use plural collection names such as `/users` for REST resources".to_string(),
-                ),
                 note: None,
                 fix: None,
             })

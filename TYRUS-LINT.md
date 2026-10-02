@@ -57,7 +57,6 @@ Example:
 ---
 
 - [`api-no-verb-in-path`](#api-no-verb-in-path)
-- [`api-prefer-plural-resources`](#api-prefer-plural-resources)
 - [`api-prefer-resource-nouns`](#api-prefer-resource-nouns)
 - [`controller-must-send-response`](#controller-must-send-response)
 - [`controller-no-db-access`](#controller-no-db-access)
@@ -108,16 +107,6 @@ Warns when an HTTP route path uses action verbs instead of resource-oriented pat
 | Default | Category      | Autofix |
 |---------|---------------|---------|
 | `warn`  | style         | no      |
-
----
-
-## `api-prefer-plural-resources`
-
-Suggests plural resource names in HTTP route paths.
-
-| Default | Category      | Autofix |
-|---------|---------------|---------|
-| `info`  | style         | no      |
 
 ---
 

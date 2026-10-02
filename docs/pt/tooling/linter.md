@@ -31,7 +31,6 @@ O arquivo é um objeto JSON plano que mapeia nomes de regras para severidades. N
 | Regra | Default | Categoria | Autofix | Resumo |
 |-------|---------|-----------|---------|--------|
 | `api-no-verb-in-path` | `warn` | style | no | Avisa quando paths de rota usam verbos de ação em vez de paths orientados a recurso. |
-| `api-prefer-plural-resources` | `info` | style | no | Sugere nomes de recurso no plural em paths de rota. |
 | `api-prefer-resource-nouns` | `warn` | style | no | Avisa quando paths de rota não parecem substantivos de recurso. |
 | `controller-must-send-response` | `error` | correctness | no | Exige que todo caminho de sucesso do controller envie uma resposta. |
 | `controller-no-db-access` | `error` | safety | no | Proíbe acesso direto ao banco em controllers. |

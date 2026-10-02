@@ -31,7 +31,6 @@ El archivo es un objeto JSON plano que mapea nombres de reglas a severidades. No
 | Regla | Default | Categoría | Autofix | Resumen |
 |-------|---------|-----------|---------|---------|
 | `api-no-verb-in-path` | `warn` | style | no | Avisa cuando paths de ruta usan verbos de acción en lugar de paths orientados a recurso. |
-| `api-prefer-plural-resources` | `info` | style | no | Sugiere nombres de recurso en plural en paths de ruta. |
 | `api-prefer-resource-nouns` | `warn` | style | no | Avisa cuando paths de ruta no parecen sustantivos de recurso. |
 | `controller-must-send-response` | `error` | correctness | no | Exige que todo camino exitoso del controller envíe una respuesta. |
 | `controller-no-db-access` | `error` | safety | no | Prohíbe acceso directo a la base de datos en controllers. |

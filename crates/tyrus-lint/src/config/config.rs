@@ -64,14 +64,6 @@ pub static RULES: &[RuleMeta] = &[
         description: "Warns when an HTTP route path uses action verbs instead of resource-oriented paths.",
     },
     RuleMeta {
-        name: "api-prefer-plural-resources",
-        default: Severity::Info,
-        category: Category::Style,
-        fixable: false,
-        implemented: true,
-        description: "Suggests plural resource names in HTTP route paths.",
-    },
-    RuleMeta {
         name: "api-prefer-resource-nouns",
         default: Severity::Warn,
         category: Category::Style,

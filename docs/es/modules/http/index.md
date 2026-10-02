@@ -16,6 +16,7 @@ description: APIs HTTP nativas para services tyrus y proyectos API generados.
 | Ítem | Firma | Finalidad |
 |------|-------|-----------|
 | [`createRouter`](./create-router.md) | `() => HttpRouter` | Crea un router HTTP nativo. |
+| [`listen`](./listen.md) | `app.listen(port, options?)` | Inicia el servidor y bloquea hasta que se detiene. |
 | [`HttpStatus`](./http-status.md) | `enum HttpStatus` | Códigos HTTP nombrados. |
 | [`HttpReply`](./http-reply.md) | `type HttpReply<T>` | API de reply tipada para controllers. |
 | [`StreamBody`](./stream-body.md) | `type StreamBody` | Stream de bytes limitado y opt-in para un cuerpo o respuesta de ruta. |
@@ -30,7 +31,7 @@ description: APIs HTTP nativas para services tyrus y proyectos API generados.
 | [`CsrfOptions`](./csrf-options.md) | `interface CsrfOptions` | Nombres de cookie y cabecera double-submit pasados a `app.csrf(...)`. |
 | [`CookieOptions`](./cookie-options.md) | `interface CookieOptions` | Atributos opcionales pasados a `reply.setCookie(...)`. |
 | [`HttpCookie`](./cookie-options.md) | `interface HttpCookie` | Una cookie de `reply.setCookies([...])`: `name`, `value` y `options` opcional. |
-| `ServerOptions` | `interface ServerOptions` | Host, límites, configuración de ciclo de vida y logging opcional pasados a `app.listen(...)`. |
+| [`ServerOptions`](./server-options.md) | `interface ServerOptions` | Host, límites, configuración del ciclo de vida, logging opcional y TLS que se pasan a `app.listen(...)`. |
 | `HttpError` | `interface HttpError` | Fallo recuperable lanzado por `app.listen(...)`, con un `code` estable y un `message` legible. |
 | `HttpServer` | `type HttpServer` | Servidor en ejecución devuelto por `app.start(...)`, con `port()`, `close()` y `closed()`. |
 | [`WebSocket`](./websocket.md) | `type WebSocket` | Una conexión WebSocket abierta, con `stream()`, `receive()`, `sendText(text)`, `sendBytes(data)`, `close()`, `protocol()` y `closeCode()`. |

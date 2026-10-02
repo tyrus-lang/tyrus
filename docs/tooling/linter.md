@@ -31,7 +31,6 @@ The file is a flat JSON object that maps rule names to severities. There is no `
 | Rule | Default | Category | Autofix | Summary |
 |------|---------|----------|---------|---------|
 | `api-no-verb-in-path` | `warn` | style | no | Warns when route paths use action verbs instead of resource-oriented paths. |
-| `api-prefer-plural-resources` | `info` | style | no | Suggests plural resource names in route paths. |
 | `api-prefer-resource-nouns` | `warn` | style | no | Warns when route paths do not look like resource nouns. |
 | `controller-must-send-response` | `error` | correctness | no | Requires every controller success path to send a response. |
 | `controller-no-db-access` | `error` | safety | no | Forbids direct database access from controllers. |

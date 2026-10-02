@@ -16,6 +16,7 @@ description: Native HTTP APIs for tyrus services and generated API projects.
 | Item | Signature | Purpose |
 |------|-----------|---------|
 | [`createRouter`](./create-router.md) | `() => HttpRouter` | Creates a native HTTP router. |
+| [`listen`](./listen.md) | `app.listen(port, options?)` | Starts the server and blocks until it stops. |
 | [`HttpStatus`](./http-status.md) | `enum HttpStatus` | Named HTTP status codes. |
 | [`HttpReply`](./http-reply.md) | `type HttpReply<T>` | Typed reply API for controllers. |
 | [`StreamBody`](./stream-body.md) | `type StreamBody` | Opt-in bounded byte stream for a route body or response. |
@@ -30,7 +31,7 @@ description: Native HTTP APIs for tyrus services and generated API projects.
 | [`CsrfOptions`](./csrf-options.md) | `interface CsrfOptions` | Double-submit cookie and header names passed to `app.csrf(...)`. |
 | [`CookieOptions`](./cookie-options.md) | `interface CookieOptions` | Optional attributes passed to `reply.setCookie(...)`. |
 | [`HttpCookie`](./cookie-options.md) | `interface HttpCookie` | One cookie of `reply.setCookies([...])`: `name`, `value`, and optional `options`. |
-| `ServerOptions` | `interface ServerOptions` | Host, limits, lifecycle settings, and optional access logging passed to `app.listen(...)`. |
+| [`ServerOptions`](./server-options.md) | `interface ServerOptions` | Host, limits, lifecycle settings, optional access logging, and TLS passed to `app.listen(...)`. |
 | `HttpError` | `interface HttpError` | Recoverable failure thrown by `app.listen(...)`, with a stable `code` and a readable `message`. |
 | `HttpServer` | `type HttpServer` | Running server returned by `app.start(...)`, with `port()`, `close()` and `closed()`. |
 | [`WebSocket`](./websocket.md) | `type WebSocket` | An open WebSocket connection, with `stream()`, `receive()`, `sendText(text)`, `sendBytes(data)`, `close()`, `protocol()` and `closeCode()`. |
