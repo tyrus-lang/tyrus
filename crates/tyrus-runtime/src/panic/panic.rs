@@ -25,8 +25,11 @@ pub(crate) unsafe fn abort_with(message: TyrusString, fallback: &str) -> ! {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        crate::output::write_stderr(text.as_bytes());
-        crate::output::write_stderr(b"\n");
+        // SAFETY: both slices remain live until their writes complete.
+        unsafe {
+            crate::output::write_stderr(text.as_bytes());
+            crate::output::write_stderr(b"\n");
+        }
         core::arch::wasm32::unreachable()
     }
 }
