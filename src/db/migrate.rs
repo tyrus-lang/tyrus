@@ -34,7 +34,6 @@ struct Migration {
 
 struct Seed {
     name: String,
-    sql: String,
     checksum: String,
 }
 
@@ -140,13 +139,226 @@ pub(super) fn create_with_sql(project_root: &Path, name: &str, sql: &str) -> Res
 
 pub(super) fn run_seed(project_root: &Path, args: &[String]) -> Result<(), String> {
     match args {
-        [command, name] if command == "create" => create_seed(project_root, name),
-        [command] if command == "status" => run_seed_async(project_root, false, None),
-        [command, name] if command == "status" => run_seed_async(project_root, false, Some(name)),
-        [command] if command == "apply" => run_seed_async(project_root, true, None),
-        [command, name] if command == "apply" => run_seed_async(project_root, true, Some(name)),
-        _ => Err("usage: tyrus db seed <create <name>|status [name]|apply [name]>".to_string()),
+        [command] if command == "status" => run_seed_async(project_root, None),
+        [command, name] if command == "status" => run_seed_async(project_root, Some(name)),
+        _ => Err(
+            "usage: tyrus db seed status [name]; use `tyrus db apply <name.tyr>` to run a seed"
+                .to_string(),
+        ),
     }
+}
+
+pub(super) fn apply_seed_file(project_root: &Path, file_name: &str) -> Result<(), String> {
+    let name = file_name
+        .strip_suffix(".tyr")
+        .ok_or_else(|| "seed file must use the `.tyr` extension".to_string())?;
+    validate_name(name)
+        .map_err(|_| "seed file must be a name such as `default_roles.tyr`".to_string())?;
+    let seeds = load_seeds(&seed_dir(project_root)?)?;
+    let seed = seeds
+        .iter()
+        .find(|seed| seed.name == name)
+        .ok_or_else(|| format!("seed `{file_name}` was not found in db/seeds"))?;
+    let config = load_database_config(project_root)?;
+    match config.backend {
+        tyrus_core::db::DatabaseBackend::Sqlite => {
+            let (_, path, _) = resolve_config(project_root)?;
+            if path == Path::new(":memory:") || !path.is_file() {
+                return Err("apply database migrations before applying a seed".to_string());
+            }
+            run_tyr_seed_sqlite(project_root, &path, &seeds, seed)
+        }
+        tyrus_core::db::DatabaseBackend::Postgresql | tyrus_core::db::DatabaseBackend::Mysql =>
+            run_tyr_seed_server(project_root, config, &seeds, seed),
+        tyrus_core::db::DatabaseBackend::Mongodb => Err(
+            "Tyrus seed history is not available for MongoDB yet; use the application's database API directly".to_string(),
+        ),
+    }
+}
+
+fn run_seed_program(project_root: &Path, name: &str) -> Result<(), String> {
+    let executable = std::env::current_exe()
+        .map_err(|_| "could not locate the running Tyrus executable".to_string())?;
+    let file = format!("db/seeds/{name}.tyr");
+    let status = std::process::Command::new(executable)
+        .arg("run")
+        .arg(file)
+        .current_dir(project_root)
+        .status()
+        .map_err(|_| "could not start the Tyrus seed program".to_string())?;
+    if !status.success() {
+        return Err(format!(
+            "seed `{name}.tyr` failed with {}; its history remains incomplete, inspect the database before retrying",
+            status.code().map_or_else(
+                || "a signal".to_string(),
+                |code| format!("exit code {code}")
+            )
+        ));
+    }
+    Ok(())
+}
+
+fn run_tyr_seed_sqlite(
+    project_root: &Path,
+    path: &Path,
+    seeds: &[Seed],
+    seed: &Seed,
+) -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "could not initialize SQLite seed history".to_string())?;
+    runtime.block_on(async {
+        let mut connection = SqliteConnection::connect_with(&connect_options(path, true))
+            .await.map_err(|_| "could not open SQLite database for seed history".to_string())?;
+        let migrations = load_migrations(&migration_dir(project_root)?)?;
+        if !migrations.is_empty() {
+            let applied = history(&mut connection).await?;
+            verify_history(&migrations, &applied)?;
+            if applied.len() != migrations.len() {
+                return Err("apply all pending migrations before applying seeds".to_string());
+            }
+        }
+        sqlx::query("CREATE TABLE IF NOT EXISTS _tyrus_seeds (name TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            .execute(&mut connection).await.map_err(|_| "could not create SQLite seed history".to_string())?;
+        let applied = seed_history(&mut connection).await?;
+        verify_seed_history(seeds, &applied)?;
+        if let Some(checksum) = applied.get(&seed.name) {
+            if checksum == &seed.checksum { return Err(format!("seed `{}` is already applied", seed.name)); }
+            if checksum == &format!("started:{}", seed.checksum) {
+                return Err(format!("seed `{}` is in an incomplete state; inspect the database before retrying", seed.name));
+            }
+            return Err(format!("applied seed `{}` has changed; restore its original file and add a new seed", seed.name));
+        }
+        let started = format!("started:{}", seed.checksum);
+        sqlx::query("INSERT INTO _tyrus_seeds (name, checksum) VALUES (?, ?)")
+            .bind(&seed.name).bind(&started).execute(&mut connection).await
+            .map_err(|_| "could not reserve SQLite seed history; another seed operation may be running".to_string())?;
+        connection.close().await.map_err(|_| "could not close SQLite seed history connection".to_string())?;
+        run_seed_program(project_root, &seed.name)?;
+        let mut connection = SqliteConnection::connect_with(&connect_options(path, true))
+            .await.map_err(|_| "could not reopen SQLite database to finalize seed history".to_string())?;
+        let finalized = sqlx::query("UPDATE _tyrus_seeds SET checksum = ?, applied_at = CURRENT_TIMESTAMP WHERE name = ? AND checksum = ?")
+            .bind(&seed.checksum).bind(&seed.name).bind(&started).execute(&mut connection).await
+            .map_err(|_| "could not finalize SQLite seed history".to_string())?;
+        if finalized.rows_affected() != 1 {
+            return Err("SQLite seed history changed while the seed program was running".to_string());
+        }
+        connection.close().await.map_err(|_| "could not close SQLite seed history connection".to_string())?;
+        println!("applied: {}", seed.name);
+        Ok(())
+    })
+}
+
+fn run_tyr_seed_server(
+    project_root: &Path,
+    database_config: tyrus_core::db::DatabaseConfig,
+    seeds: &[Seed],
+    seed: &Seed,
+) -> Result<(), String> {
+    let backend = match database_config.backend {
+        tyrus_core::db::DatabaseBackend::Postgresql => ServerMigrationBackend::Postgresql,
+        tyrus_core::db::DatabaseBackend::Mysql => ServerMigrationBackend::Mysql,
+        _ => unreachable!(),
+    };
+    let connection_string =
+        zeroize::Zeroizing::new(server_connection_string(project_root, &database_config)?);
+    let runtime_target: serde_json::Value =
+        serde_json::from_str(&database_config.runtime_target(project_root)?)
+            .map_err(|_| "could not resolve server database settings".to_string())?;
+    let tls = runtime_target.get("tls");
+    let ca_file = tls
+        .and_then(|value| value.get("caFile"))
+        .and_then(serde_json::Value::as_str);
+    let cert_file = tls
+        .and_then(|value| value.get("certFile"))
+        .and_then(serde_json::Value::as_str);
+    let key_file = tls
+        .and_then(|value| value.get("keyFile"))
+        .and_then(serde_json::Value::as_str);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "could not initialize server seed history".to_string())?;
+    runtime.block_on(async {
+        let pool = open_server_migration_pool(
+            backend,
+            &connection_string,
+            database_config.pool.as_ref(),
+            ca_file,
+            cert_file,
+            key_file,
+        )
+        .await?;
+        let migrations = load_migrations(&migration_dir(project_root)?)?;
+        let result = async {
+            let mut connection = pool.acquire().await
+                .map_err(|_| "could not acquire server seed history connection".to_string())?;
+            verify_server_migrations_applied(&mut connection, backend, &migrations).await?;
+            sqlx::query("CREATE TABLE IF NOT EXISTS _tyrus_seeds (name VARCHAR(255) PRIMARY KEY, checksum CHAR(64) NOT NULL, state VARCHAR(16) NOT NULL DEFAULT 'applied', applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+                .execute(&mut *connection).await
+                .map_err(|_| "could not create server seed history".to_string())?;
+            let rows = sqlx::query("SELECT name, checksum, state FROM _tyrus_seeds ORDER BY name")
+                .fetch_all(&mut *connection).await
+                .map_err(|_| "could not read server seed history".to_string())?;
+            let mut applied = BTreeMap::new();
+            for row in rows {
+                let name: String = row.try_get("name").map_err(|_| "invalid server seed name".to_string())?;
+                let checksum: String = row.try_get("checksum").map_err(|_| "invalid server seed checksum".to_string())?;
+                let state: String = row.try_get("state").map_err(|_| "invalid server seed state".to_string())?;
+                if state != "applied" {
+                    return Err(format!("seed '{}' is in an incomplete state; inspect the database before retrying", name));
+                }
+                if applied.insert(name, checksum).is_some() {
+                    return Err("server seed history contains duplicate names".to_string());
+                }
+            }
+            verify_seed_history(seeds, &applied)?;
+            let row = sqlx::query("SELECT checksum, state FROM _tyrus_seeds WHERE name = ?")
+                .bind(&seed.name).fetch_optional(&mut *connection).await
+                .map_err(|_| "could not read server seed history".to_string())?;
+            if let Some(row) = row {
+                let checksum: String = row.try_get("checksum")
+                    .map_err(|_| "invalid server seed checksum".to_string())?;
+                let state: String = row.try_get("state")
+                    .map_err(|_| "invalid server seed state".to_string())?;
+                if state != "applied" {
+                    return Err(format!("seed '{}' is in an incomplete state; inspect the database before retrying", seed.name));
+                }
+                if checksum == seed.checksum {
+                    return Err(format!("seed '{}' is already applied", seed.name));
+                }
+                return Err(format!("applied seed '{}' has changed; restore its original file and add a new seed", seed.name));
+            }
+            let (reserve_sql, finish_sql) = match backend {
+                ServerMigrationBackend::Postgresql => (
+                    "INSERT INTO _tyrus_seeds (name, checksum, state) VALUES ($1, $2, 'started')",
+                    "UPDATE _tyrus_seeds SET state = 'applied', applied_at = CURRENT_TIMESTAMP WHERE name = $1 AND checksum = $2",
+                ),
+                ServerMigrationBackend::Mysql => (
+                    "INSERT INTO _tyrus_seeds (name, checksum, state) VALUES (?, ?, 'started')",
+                    "UPDATE _tyrus_seeds SET state = 'applied', applied_at = CURRENT_TIMESTAMP WHERE name = ? AND checksum = ?",
+                ),
+            };
+            sqlx::query(reserve_sql).bind(&seed.name).bind(&seed.checksum)
+                .execute(&mut *connection).await
+                .map_err(|_| "could not reserve server seed history; another seed operation may be running".to_string())?;
+            drop(connection);
+            run_seed_program(project_root, &seed.name)?;
+            let mut connection = pool.acquire().await
+                .map_err(|_| "could not reacquire server seed history connection".to_string())?;
+            let finalized = sqlx::query(finish_sql).bind(&seed.name).bind(&seed.checksum)
+                .execute(&mut *connection).await
+                .map_err(|_| "could not finalize server seed history".to_string())?;
+            if finalized.rows_affected() != 1 {
+                return Err("server seed history changed while the seed program was running".to_string());
+            }
+            println!("applied: {}", seed.name);
+            Ok(())
+        }.await;
+        pool.close().await;
+        result
+    })
 }
 
 fn migration_dir(project_root: &Path) -> Result<PathBuf, String> {
@@ -301,32 +513,6 @@ fn load_migrations(dir: &Path) -> Result<Vec<Migration>, String> {
     Ok(migrations.into_values().collect())
 }
 
-fn create_seed(project_root: &Path, name: &str) -> Result<(), String> {
-    let config = load_database_config(project_root)?;
-    if config.backend == tyrus_core::db::DatabaseBackend::Mongodb {
-        return Err("seeds are not available for MongoDB".to_string());
-    }
-    validate_name(name)?;
-    let dir = seed_dir(project_root)?;
-    fs::create_dir_all(&dir).map_err(|_| "could not create seeds directory".to_string())?;
-    let path = dir.join(format!("{name}.sql"));
-    let header = match config.backend {
-        tyrus_core::db::DatabaseBackend::Sqlite => {
-            "-- Write idempotent SQLite seed statements here.\n"
-        }
-        tyrus_core::db::DatabaseBackend::Postgresql => {
-            "-- Write idempotent PostgreSQL seed statements here.\n"
-        }
-        tyrus_core::db::DatabaseBackend::Mysql => {
-            "-- Write idempotent MySQL seed statements here.\n"
-        }
-        tyrus_core::db::DatabaseBackend::Mongodb => unreachable!(),
-    };
-    write_new_file_atomically(&path, header.as_bytes(), "seed")?;
-    println!("Created seed: {}", path.display());
-    Ok(())
-}
-
 fn write_new_file_atomically(path: &Path, contents: &[u8], kind: &str) -> Result<(), String> {
     use std::io::Write;
 
@@ -402,10 +588,10 @@ fn load_seeds(dir: &Path) -> Result<Vec<Seed>, String> {
         let Some(file_name) = file_name.to_str() else {
             return Err("seed file name must be UTF-8".to_string());
         };
-        if !file_name.ends_with(".sql") {
+        if !file_name.ends_with(".tyr") {
             continue;
         }
-        let name = file_name.strip_suffix(".sql").unwrap_or_default();
+        let name = file_name.strip_suffix(".tyr").unwrap_or_default();
         validate_name(name).map_err(|_| format!("invalid seed file name `{file_name}`"))?;
         let metadata =
             fs::symlink_metadata(&path).map_err(|_| "could not inspect seed file".to_string())?;
@@ -414,20 +600,20 @@ fn load_seeds(dir: &Path) -> Result<Vec<Seed>, String> {
             || metadata.len() > MAX_MIGRATION_BYTES
         {
             return Err(format!(
-                "seed `{file_name}` must be a regular SQL file no larger than 4 MiB"
+                "seed `{file_name}` must be a regular Tyrus file no larger than 4 MiB"
             ));
         }
-        let sql = fs::read_to_string(path)
-            .map_err(|_| format!("could not read seed `{file_name}` as UTF-8"))?;
-        let checksum = Sha256::digest(sql.as_bytes())
+        let source = fs::read(path).map_err(|_| format!("could not read seed `{file_name}`"))?;
+        let checksum = Sha256::digest(&source)
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
+        std::str::from_utf8(&source)
+            .map_err(|_| format!("seed `{file_name}` must contain UTF-8 source"))?;
         seeds.insert(
             name.to_string(),
             Seed {
                 name: name.to_string(),
-                sql,
                 checksum,
             },
         );
@@ -435,61 +621,36 @@ fn load_seeds(dir: &Path) -> Result<Vec<Seed>, String> {
     Ok(seeds.into_values().collect())
 }
 
-fn run_seed_async(
-    project_root: &Path,
-    apply: bool,
-    selected_seed: Option<&str>,
-) -> Result<(), String> {
+fn run_seed_async(project_root: &Path, selected_seed: Option<&str>) -> Result<(), String> {
     if let Some(name) = selected_seed {
         validate_name(name)?;
     }
     let database_config = load_database_config(project_root)?;
     match database_config.backend {
         tyrus_core::db::DatabaseBackend::Postgresql | tyrus_core::db::DatabaseBackend::Mysql => {
-            return run_server_seed_async(project_root, database_config, apply, selected_seed);
+            return run_server_seed_async(project_root, database_config, selected_seed);
         }
         tyrus_core::db::DatabaseBackend::Mongodb => {
             return Err("seeds are not available for MongoDB".to_string());
         }
         tyrus_core::db::DatabaseBackend::Sqlite => {}
     }
-    let (config, database_path, _) = resolve_config(project_root)?;
+    let (_, database_path, _) = resolve_config(project_root)?;
     if database_path == Path::new(":memory:") {
         return Err("seeds require a persistent SQLite database".to_string());
     }
     let seeds = load_seeds(&seed_dir(project_root)?)?;
-    let migrations = load_migrations(&migration_dir(project_root)?)?;
     validate_selected_seed(&seeds, selected_seed)?;
-    if apply && seeds.is_empty() {
-        return Err("no seeds found in db/seeds".to_string());
-    }
-    if apply {
-        let parent = database_path
-            .parent()
-            .ok_or_else(|| "database path has no parent directory".to_string())?;
-        fs::create_dir_all(parent)
-            .map_err(|_| "could not create SQLite database directory".to_string())?;
-        if config.resolve_database_path(project_root)? != database_path {
-            return Err("database path changed while creating its directory".to_string());
-        }
-    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|_| "could not initialize SQLite seeds".to_string())?;
-    runtime.block_on(async move {
-        if apply {
-            apply_seeds(&database_path, &seeds, &migrations, selected_seed).await
-        } else {
-            seed_status(&database_path, &seeds, selected_seed).await
-        }
-    })
+    runtime.block_on(async move { seed_status(&database_path, &seeds, selected_seed).await })
 }
 
 fn run_server_seed_async(
     project_root: &Path,
     database_config: tyrus_core::db::DatabaseConfig,
-    apply: bool,
     selected_seed: Option<&str>,
 ) -> Result<(), String> {
     let backend = match database_config.backend {
@@ -499,10 +660,6 @@ fn run_server_seed_async(
     };
     let seeds = load_seeds(&seed_dir(project_root)?)?;
     validate_selected_seed(&seeds, selected_seed)?;
-    let migrations = load_migrations(&migration_dir(project_root)?)?;
-    if apply && seeds.is_empty() {
-        return Err("no seeds found in db/seeds".to_string());
-    }
     let connection_string =
         zeroize::Zeroizing::new(server_connection_string(project_root, &database_config)?);
     let runtime_target: serde_json::Value =
@@ -550,11 +707,7 @@ fn run_server_seed_async(
             key_file.as_deref(),
         )
         .await?;
-        let result = if apply {
-            apply_server_seeds(&pool, backend, &seeds, &migrations, selected_seed).await
-        } else {
-            server_seed_status(&pool, backend, &seeds, selected_seed).await
-        };
+        let result = server_seed_status(&pool, backend, &seeds, selected_seed).await;
         pool.close().await;
         result
     })
@@ -611,6 +764,15 @@ fn verify_seed_history(seeds: &[Seed], applied: &BTreeMap<String, String>) -> Re
     for seed in seeds {
         if applied
             .get(&seed.name)
+            .is_some_and(|checksum| checksum == &format!("started:{}", seed.checksum))
+        {
+            return Err(format!(
+                "seed '{}' is in an incomplete state; inspect the database before retrying",
+                seed.name
+            ));
+        }
+        if applied
+            .get(&seed.name)
             .is_some_and(|checksum| checksum != &seed.checksum)
         {
             return Err(format!(
@@ -658,93 +820,6 @@ async fn seed_status(
         displayed.len() - displayed_applied
     );
     Ok(())
-}
-
-async fn apply_seeds(
-    path: &Path,
-    seeds: &[Seed],
-    migrations: &[Migration],
-    selected_seed: Option<&str>,
-) -> Result<(), String> {
-    let mut connection = SqliteConnection::connect_with(&connect_options(path, true))
-        .await
-        .map_err(|_| "could not open SQLite database for seeds".to_string())?;
-    sqlx::query("BEGIN IMMEDIATE")
-        .execute(&mut connection)
-        .await
-        .map_err(|_| "could not acquire SQLite seed lock".to_string())?;
-    let result = apply_seeds_locked(&mut connection, seeds, migrations, selected_seed).await;
-    match result {
-        Ok(applied) => {
-            sqlx::query("COMMIT")
-                .execute(&mut connection)
-                .await
-                .map_err(|_| "could not commit SQLite seeds".to_string())?;
-            for name in &applied {
-                println!("applied: {name}");
-            }
-            println!("{} seed(s) applied", applied.len());
-            Ok(())
-        }
-        Err(error) => {
-            sqlx::query("ROLLBACK")
-                .execute(&mut connection)
-                .await
-                .map_err(|_| format!("{error}; SQLite rollback also failed"))?;
-            Err(error)
-        }
-    }
-}
-
-async fn apply_seeds_locked(
-    connection: &mut SqliteConnection,
-    seeds: &[Seed],
-    migrations: &[Migration],
-    selected_seed: Option<&str>,
-) -> Result<Vec<String>, String> {
-    if !migrations.is_empty() {
-        let applied_migrations = history(connection).await?;
-        verify_history(migrations, &applied_migrations)?;
-        if applied_migrations.len() != migrations.len() {
-            return Err("apply all pending migrations before applying seeds".to_string());
-        }
-    }
-    sqlx::query("CREATE TABLE IF NOT EXISTS _tyrus_seeds (name TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
-        .execute(&mut *connection).await
-        .map_err(|_| "could not create SQLite seed history".to_string())?;
-    let applied = seed_history(connection).await?;
-    verify_seed_history(seeds, &applied)?;
-    let mut completed = Vec::new();
-    for seed in seeds
-        .iter()
-        .filter(|seed| selected_seed.is_none_or(|name| seed.name == name))
-    {
-        if applied.contains_key(&seed.name) {
-            continue;
-        }
-        let has_statement = validate_migration_sql(&seed.sql, None)
-            .map_err(|detail| format!("seed `{}`: {detail}", seed.name))?;
-        if !has_statement {
-            return Err(format!("seed `{}` contains no SQL statement", seed.name));
-        }
-        sqlx::raw_sql(sqlx::AssertSqlSafe(seed.sql.clone()))
-            .execute(&mut *connection)
-            .await
-            .map_err(|_| {
-                format!(
-                    "seed `{}` failed; all pending seeds will be rolled back",
-                    seed.name
-                )
-            })?;
-        sqlx::query("INSERT INTO _tyrus_seeds (name, checksum) VALUES (?, ?)")
-            .bind(&seed.name)
-            .bind(&seed.checksum)
-            .execute(&mut *connection)
-            .await
-            .map_err(|_| "could not record seed history".to_string())?;
-        completed.push(seed.name.clone());
-    }
-    Ok(completed)
 }
 
 async fn server_seed_status(
@@ -829,181 +904,6 @@ async fn server_seed_history(
         }
     }
     Ok(applied)
-}
-
-async fn apply_server_seeds(
-    pool: &Pool<Any>,
-    backend: ServerMigrationBackend,
-    seeds: &[Seed],
-    migrations: &[Migration],
-    selected_seed: Option<&str>,
-) -> Result<(), String> {
-    match backend {
-        ServerMigrationBackend::Postgresql => {
-            let mut transaction = pool
-                .begin()
-                .await
-                .map_err(|_| "could not begin PostgreSQL seed transaction".to_string())?;
-            sqlx::query("SELECT pg_advisory_xact_lock(6172137290162)")
-                .execute(&mut *transaction)
-                .await
-                .map_err(|_| "could not acquire PostgreSQL seed lock".to_string())?;
-            let result = apply_server_seeds_locked(
-                &mut *transaction,
-                backend,
-                seeds,
-                migrations,
-                selected_seed,
-                true,
-            )
-            .await;
-            match result {
-                Ok(completed) => {
-                    transaction
-                        .commit()
-                        .await
-                        .map_err(|_| "could not commit PostgreSQL seeds".to_string())?;
-                    report_seeds_applied(&completed);
-                    Ok(())
-                }
-                Err(error) => {
-                    transaction
-                        .rollback()
-                        .await
-                        .map_err(|_| format!("{error}; PostgreSQL seed rollback failed"))?;
-                    Err(error)
-                }
-            }
-        }
-        ServerMigrationBackend::Mysql => {
-            let mut connection = pool
-                .acquire()
-                .await
-                .map_err(|_| "could not acquire MySQL seed connection".to_string())?;
-            let lock: Option<i64> = sqlx::query_scalar("SELECT GET_LOCK('_tyrus_seeds', 10)")
-                .fetch_one(&mut *connection)
-                .await
-                .map_err(|_| "could not acquire MySQL seed lock".to_string())?;
-            if lock != Some(1) {
-                return Err("could not acquire MySQL seed lock".to_string());
-            }
-            let result = apply_server_seeds_locked(
-                &mut connection,
-                backend,
-                seeds,
-                migrations,
-                selected_seed,
-                false,
-            )
-            .await;
-            let unlock =
-                sqlx::query_scalar::<_, Option<i64>>("SELECT RELEASE_LOCK('_tyrus_seeds')")
-                    .fetch_one(&mut *connection)
-                    .await;
-            if !matches!(unlock, Ok(Some(1))) {
-                let _ = connection.close().await;
-                return Err("could not release MySQL seed lock".to_string());
-            }
-            let completed = result?;
-            report_seeds_applied(&completed);
-            Ok(())
-        }
-    }
-}
-
-fn report_seeds_applied(completed: &[String]) {
-    for name in completed {
-        println!("applied: {name}");
-    }
-    println!("{} seed(s) applied", completed.len());
-}
-
-async fn apply_server_seeds_locked(
-    connection: &mut sqlx::AnyConnection,
-    backend: ServerMigrationBackend,
-    seeds: &[Seed],
-    migrations: &[Migration],
-    selected_seed: Option<&str>,
-    transactional: bool,
-) -> Result<Vec<String>, String> {
-    verify_server_migrations_applied(connection, backend, migrations).await?;
-    sqlx::query("CREATE TABLE IF NOT EXISTS _tyrus_seeds (name VARCHAR(255) PRIMARY KEY, checksum CHAR(64) NOT NULL, state VARCHAR(16) NOT NULL DEFAULT 'applied', applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")
-        .execute(&mut *connection)
-        .await
-        .map_err(|_| "could not create server seed history".to_string())?;
-    let rows = sqlx::query("SELECT name, checksum, state FROM _tyrus_seeds ORDER BY name")
-        .fetch_all(&mut *connection)
-        .await
-        .map_err(|_| "could not read server seed history".to_string())?;
-    let mut applied = BTreeMap::new();
-    for row in rows {
-        let name: String = row
-            .try_get("name")
-            .map_err(|_| "invalid server seed history".to_string())?;
-        let checksum: String = row
-            .try_get("checksum")
-            .map_err(|_| "invalid server seed history".to_string())?;
-        let state: String = row
-            .try_get("state")
-            .map_err(|_| "invalid server seed history".to_string())?;
-        if state != "applied" {
-            return Err(format!(
-                "seed `{name}` is in an incomplete state; inspect the database and seed file before retrying"
-            ));
-        }
-        if applied.insert(name, checksum).is_some() {
-            return Err("server seed history contains duplicate names".to_string());
-        }
-    }
-    verify_seed_history(seeds, &applied)?;
-    let mut completed = Vec::new();
-    for seed in seeds
-        .iter()
-        .filter(|seed| selected_seed.is_none_or(|name| seed.name == name))
-    {
-        if applied.contains_key(&seed.name) {
-            continue;
-        }
-        let has_statement = validate_migration_sql(&seed.sql, Some(backend))
-            .map_err(|detail| format!("seed `{}`: {detail}", seed.name))?;
-        if !has_statement {
-            return Err(format!("seed `{}` contains no SQL statement", seed.name));
-        }
-        let (insert_sql, update_sql) = match backend {
-            ServerMigrationBackend::Postgresql => (
-                "INSERT INTO _tyrus_seeds (name, checksum, state) VALUES ($1, $2, 'started')",
-                "UPDATE _tyrus_seeds SET state = 'applied', applied_at = CURRENT_TIMESTAMP WHERE name = $1 AND checksum = $2",
-            ),
-            ServerMigrationBackend::Mysql => (
-                "INSERT INTO _tyrus_seeds (name, checksum, state) VALUES (?, ?, 'started')",
-                "UPDATE _tyrus_seeds SET state = 'applied', applied_at = CURRENT_TIMESTAMP WHERE name = ? AND checksum = ?",
-            ),
-        };
-        sqlx::query(insert_sql)
-            .bind(&seed.name)
-            .bind(&seed.checksum)
-            .execute(&mut *connection)
-            .await
-            .map_err(|_| "could not reserve server seed history".to_string())?;
-        sqlx::raw_sql(sqlx::AssertSqlSafe(seed.sql.clone()))
-            .execute(&mut *connection)
-            .await
-            .map_err(|_| {
-                if transactional {
-                    format!("seed `{}` failed; the PostgreSQL batch will be rolled back", seed.name)
-                } else {
-                    format!("seed `{}` failed and may have partially changed MySQL; inspect it before retrying", seed.name)
-                }
-            })?;
-        sqlx::query(update_sql)
-            .bind(&seed.name)
-            .bind(&seed.checksum)
-            .execute(&mut *connection)
-            .await
-            .map_err(|_| "could not finalize server seed history".to_string())?;
-        completed.push(seed.name.clone());
-    }
-    Ok(completed)
 }
 
 async fn verify_server_migrations_applied(

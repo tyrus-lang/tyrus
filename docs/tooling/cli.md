@@ -49,9 +49,8 @@ Use `--target` when you already know the project shape.
 | `tyrus db migrate generate <name>` | Generates SQLite migrations from `@model` declarations, or an initial PostgreSQL/MySQL migration from supported Model fields. Review the SQL before applying it. |
 | `tyrus db migrate status` | Lists applied and pending migrations for SQLite, PostgreSQL, or MySQL without changing the database. |
 | `tyrus db migrate apply` | Applies pending migrations with a SQLite/PostgreSQL transaction or a MySQL recovery marker, and records checksums. |
-| `tyrus db seed create <name>` | Creates a named SQL seed in `db/seeds/`. |
-| `tyrus db seed status` | Lists applied and pending seeds without changing the database. |
-| `tyrus db seed apply` | Applies pending seeds inside one SQLite transaction and records their checksums. |
+| `tyrus db seed status [name]` | Lists applied and pending Tyrus seed programs without changing the database. |
+| `tyrus db apply <name.tyr>` | Runs one seed program from `db/seeds/` and records its checksum. |
 
 Pass a source path to `tyrus run` to execute a separate file without changing `src/main.tyr`. This is useful for quick experiments and examples that contain top-level statements:
 
@@ -89,7 +88,7 @@ For PostgreSQL and MySQL, `tyrus db migrate generate <name>` writes initial sche
 
 Migration files use names such as `0001_add_users.sql`. Each file can contain multiple SQLite statements. The CLI records a SHA-256 checksum in `_tyrus_migrations`, rejects changed or missing applied files and pending versions older than an applied version, and serializes concurrent application with a SQLite write lock. A failed migration rolls back the whole pending batch. `status` opens an existing database read-only; neither `status` nor a build applies migrations. Files must be regular UTF-8 files no larger than 4 MiB. Managed migrations do not accept transaction commands, `PRAGMA`, `ATTACH`, `DETACH`, or `VACUUM`; keep transaction control with the CLI. Migrations require a persistent SQLite path and have no automatic downgrade.
 
-Seeds use named files such as `default_roles.sql`. Apply all migrations before seeds. The CLI applies pending files once, records a SHA-256 checksum in `_tyrus_seeds`, and rejects changed or missing applied files. Seed SQL should be idempotent, for example by using SQLite `INSERT ... ON CONFLICT`; the ledger prevents the same unchanged seed from running twice. A failed seed rolls back the entire pending batch. Use a new seed file for later data changes.
+Create seed programs manually as `.tyr` files under `db/seeds/`. Seed history is supported for SQLite, PostgreSQL, and MySQL; MongoDB does not yet support CLI-managed seed history. A seed can use the Model API or `db.query`; run one file with `tyrus db apply default_roles.tyr` after applying migrations. `tyrus db seed status [name]` lists seed states. The CLI records a SHA-256 checksum in `_tyrus_seeds` and refuses to run an applied file again or accept changed or missing applied files. The seed program runs as a separate Tyrus process, so the CLI cannot wrap its arbitrary operations in one database transaction; use the database transaction API when several changes must be atomic. A failed or interrupted program remains marked `started` and blocks retries. Inspect the database, repair or undo partial changes, then remove that seed's `_tyrus_seeds` row before retrying; create a new seed file for later data changes.
 
 ## Tooling Commands
 

@@ -49,9 +49,8 @@ O `tyrus new` também escreve `__tests__/` com um teste que passa, então o `tyr
 | `tyrus db migrate generate <name>` | Gera migrations SQLite a partir de declarações `@model` ou a migration inicial PostgreSQL/MySQL a partir de campos Model aceitos. Revise o SQL antes de aplicá-la. |
 | `tyrus db migrate status` | Lista migrations aplicadas e pendentes em SQLite, PostgreSQL ou MySQL sem alterar o banco. |
 | `tyrus db migrate apply` | Aplica migrations pendentes em transação SQLite/PostgreSQL ou com marcador de recuperação no MySQL, e registra checksums. |
-| `tyrus db seed create <name>` | Cria uma seed SQL nomeada em `db/seeds/`. |
-| `tyrus db seed status` | Lista seeds aplicadas e pendentes sem alterar o banco. |
-| `tyrus db seed apply` | Aplica seeds pendentes em uma transação SQLite e registra seus checksums. |
+| `tyrus db seed status [name]` | Lista programas de seed Tyrus aplicados e pendentes sem alterar o banco. |
+| `tyrus db apply <name.tyr>` | Executa um programa de seed de `db/seeds/` e registra seu checksum. |
 
 Passe um caminho de fonte para `tyrus run` para executar um arquivo separado sem alterar `src/main.tyr`. Isso é útil para experimentos rápidos e exemplos que contêm statements de topo:
 
@@ -89,7 +88,7 @@ Para PostgreSQL e MySQL, `tyrus db migrate generate <name>` grava schemas inicia
 
 Os arquivos usam nomes como `0001_add_users.sql`. Cada arquivo pode conter várias instruções SQLite. A CLI registra um checksum SHA-256 em `_tyrus_migrations`, recusa arquivos aplicados alterados ou ausentes e versões pendentes anteriores a uma versão aplicada, além de serializar aplicações concorrentes com um lock de escrita do SQLite. Uma falha reverte todo o lote pendente. `status` abre um banco existente em modo somente leitura; nem `status` nem um build aplica migrations. Os arquivos devem ser arquivos regulares UTF-8 de até 4 MiB. Migrations gerenciadas não aceitam comandos de transação, `PRAGMA`, `ATTACH`, `DETACH` ou `VACUUM`; o controle de transação pertence à CLI. Migrations exigem um caminho SQLite persistente e não têm downgrade automático.
 
-Seeds usam arquivos nomeados como `default_roles.sql`. Aplique todas as migrations antes das seeds. A CLI aplica arquivos pendentes uma vez, registra um checksum SHA-256 em `_tyrus_seeds` e recusa arquivos aplicados alterados ou ausentes. O SQL de seed deve ser idempotente, por exemplo usando SQLite `INSERT ... ON CONFLICT`; o ledger impede que a mesma seed inalterada execute novamente. Uma seed que falha reverte todo o lote pendente. Use um novo arquivo de seed para mudanças posteriores nos dados.
+Crie programas de seed manualmente como arquivos `.tyr` em `db/seeds/`. O histórico de seeds é compatível com SQLite, PostgreSQL e MySQL; o MongoDB ainda não oferece histórico de seeds gerenciado pela CLI. Uma seed pode usar a API de Model ou `db.query`; execute um arquivo com `tyrus db apply default_roles.tyr` depois de aplicar as migrations. `tyrus db seed status [name]` lista os estados das seeds. A CLI registra um checksum SHA-256 em `_tyrus_seeds` e recusa executar novamente um arquivo aplicado, aceitar alterações ou arquivos aplicados ausentes. O programa de seed roda em um processo Tyrus separado, portanto a CLI não pode envolver operações arbitrárias em uma única transação do banco; use a API de transação do banco quando várias alterações precisarem ser atômicas. Um programa que falhar ou for interrompido permanece como `started` e bloqueia novas tentativas. Inspecione o banco, corrija ou reverta alterações parciais e então remova a linha correspondente em `_tyrus_seeds` antes de tentar novamente; crie um novo arquivo de seed para mudanças posteriores nos dados.
 
 ## Comandos de tooling
 

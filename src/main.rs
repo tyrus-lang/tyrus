@@ -36,9 +36,8 @@ Usage:
   tyrus db migrate generate <name> Generate a SQLite or initial PostgreSQL/MySQL migration from @model declarations
   tyrus db migrate status         Show applied and pending SQLite migrations
   tyrus db migrate apply          Apply pending SQLite migrations atomically
-  tyrus db seed create <name>     Create a named SQLite seed file
-  tyrus db seed status            Show applied and pending seeds
-  tyrus db seed apply             Apply pending seeds atomically
+  tyrus db seed status [name]     Show applied and pending Tyrus seeds
+  tyrus db apply <name.tyr>       Run one Tyrus seed from db/seeds/
   tyrus build [--release] [--rotate-seal-key] [--sandbox] [--compile-target native|wasm]
                [--pgo-generate | --pgo-use]
                             Compile the project in the current directory

@@ -2048,3 +2048,51 @@ const main = async (): Promise<void> => {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn db_apply_runs_one_tyr_seed_and_records_its_checksum() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(&project.database(), ""));
+    let seeds = project.path().join("db/seeds");
+    fs::create_dir_all(&seeds).unwrap();
+    fs::write(seeds.join("sample_data.tyr"), r#"print("seed ran");"#).unwrap();
+
+    let apply = project.command(&["db", "apply", "sample_data.tyr"]);
+    assert!(
+        apply.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&apply.stdout),
+        String::from_utf8_lossy(&apply.stderr)
+    );
+    assert!(String::from_utf8_lossy(&apply.stdout).contains("seed ran"));
+    assert!(String::from_utf8_lossy(&apply.stdout).contains("applied: sample_data"));
+
+    let repeated = project.command(&["db", "apply", "sample_data.tyr"]);
+    assert!(!repeated.status.success());
+    assert!(String::from_utf8_lossy(&repeated.stderr).contains("already applied"));
+
+    fs::write(seeds.join("sample_data.tyr"), r#"print("changed seed");"#).unwrap();
+    let changed = project.command(&["db", "apply", "sample_data.tyr"]);
+    assert!(!changed.status.success());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("has changed"));
+}
+
+#[test]
+fn db_apply_rejects_sql_seed_files_and_paths_outside_the_seed_directory() {
+    let project = TestProject::new();
+    let seeds = project.path().join("db/seeds");
+    fs::create_dir_all(&seeds).unwrap();
+    fs::write(seeds.join("legacy.sql"), "SELECT 1;").unwrap();
+
+    let sql = project.command(&["db", "apply", "legacy.sql"]);
+    assert!(!sql.status.success());
+    assert!(String::from_utf8_lossy(&sql.stderr).contains(".tyr"));
+
+    let traversal = project.command(&["db", "apply", "../legacy.tyr"]);
+    assert!(!traversal.status.success());
+    assert!(String::from_utf8_lossy(&traversal.stderr).contains("name such as"));
+}

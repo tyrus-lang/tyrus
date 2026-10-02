@@ -5,8 +5,7 @@ tyrus db migrate create add_users
 tyrus db migrate status
 tyrus db migrate apply
 tyrus db introspect
-# Replace `default_roles` with a descriptive name for this seed.
-tyrus db seed create default_roles
 tyrus db seed status
-tyrus db seed apply
+# Create db/seeds/default_roles.tyr manually, then edit and run it.
+tyrus db apply default_roles.tyr
 ```

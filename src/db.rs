@@ -33,8 +33,9 @@ pub fn run(project_root: &Path, args: &[String]) {
         "explain-sql" if args.len() == 2 => explain_sql::run(project_root, Some(&args[1])),
         "migrate" => migrate::run(project_root, &args[1..]),
         "seed" => migrate::run_seed(project_root, &args[1..]),
+        "apply" if args.len() == 2 => migrate::apply_seed_file(project_root, &args[1]),
         _ => Err(
-            "usage: tyrus db <introspect|check|diff|explain-sql [SQL]|migrate|seed>".to_string(),
+            "usage: tyrus db <introspect|check|diff|explain-sql [SQL]|migrate|seed status [name]|apply <name.tyr>".to_string(),
         ),
     };
     if let Err(error) = result {
@@ -44,7 +45,9 @@ pub fn run(project_root: &Path, args: &[String]) {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: tyrus db <introspect|check|diff|explain-sql [SQL]|migrate|seed>");
+    eprintln!(
+        "usage: tyrus db <introspect|check|diff|explain-sql [SQL]|migrate|seed status [name]|apply <name.tyr>"
+    );
     process::exit(1);
 }
 
