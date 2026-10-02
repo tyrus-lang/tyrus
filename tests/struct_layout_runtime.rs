@@ -422,29 +422,56 @@ function main(): void {{
     let server_output = server.wait_with_output().unwrap();
     fs::remove_dir_all(root).unwrap();
 
-    // The body carries each field's own value. The keys come out in
-    // alphabetical order rather than declaration order, because the response
-    // builder holds them in a sorted map, so the body is already independent
-    // of the order the fields are stored in, and this asserts that it stays so.
+    // JSON object members have no semantic order, so compare the decoded
+    // fields instead of depending on the serializer's key order.
+    let body = body.expect("the response body should arrive");
+    let actual: serde_json::Value =
+        serde_json::from_str(&body).expect("the response body should contain JSON");
     assert_eq!(
-        body.as_deref(),
-        Some(
-            r#"{"amount": 2.5,"count": 77,"flag": true,"id": 900000000001,"label": "edge","ok": false,"small": 251}"#
-        ),
+        actual,
+        serde_json::json!({
+            "small": 251,
+            "ok": false,
+            "label": "edge",
+            "id": 900000000001_i64,
+            "flag": true,
+            "count": 77,
+            "amount": 2.5
+        }),
         "unexpected response body\nstderr:\n{}",
         String::from_utf8_lossy(&server_output.stderr)
     );
     let tag_body = tag_body.expect("tag response should arrive");
-    assert!(
-        tag_body.contains(r#""count": 3"#)
-            && tag_body.contains(r#""tags": ["first","second","third"]"#)
-            // A `decimal` crosses the wire in the same notation it prints in.
-            && tag_body.contains(r#""weight": 2.5"#)
-            && tag_body.contains(r#""weights": [1.25,2.5]"#)
-            && tag_body.contains(r#""metadata": {"priority": 2,"source": "form"}"#)
-            && tag_body.contains(r#""related": [{"priority": 1,"source": "cache"},{"priority": 3,"source": "import"}]"#),
-        "unexpected nested HTTP response body `{tag_body}`\nstderr:\n{}",
-        String::from_utf8_lossy(&server_output.stderr)
+    let tag_json: serde_json::Value =
+        serde_json::from_str(&tag_body).expect("the tag response should contain JSON");
+    assert_eq!(tag_json["count"], 3, "unexpected tag response: {tag_body}");
+    assert_eq!(
+        tag_json["tags"],
+        serde_json::json!(["first", "second", "third"]),
+        "unexpected tag response: {tag_body}"
+    );
+    // A `decimal` crosses the wire in the same notation it prints in.
+    assert_eq!(
+        tag_json["weight"], 2.5,
+        "unexpected tag response: {tag_body}"
+    );
+    assert_eq!(
+        tag_json["weights"],
+        serde_json::json!([1.25, 2.5]),
+        "unexpected tag response: {tag_body}"
+    );
+    assert_eq!(
+        tag_json["metadata"],
+        serde_json::json!({ "priority": 2, "source": "form" }),
+        "unexpected tag response: {tag_body}"
+    );
+    assert_eq!(
+        tag_json["related"],
+        serde_json::json!([
+            { "priority": 1, "source": "cache" },
+            { "priority": 3, "source": "import" }
+        ]),
+        "unexpected tag response: {tag_body}"
     );
     let binary_response = binary_response.expect("binary response should arrive");
     assert!(
