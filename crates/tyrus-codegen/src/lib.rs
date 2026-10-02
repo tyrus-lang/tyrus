@@ -203,6 +203,7 @@ pub struct Codegen<'ctx> {
     /// skipped the claim for a buffer that ended up on the heap would leak it.
     array_literal_on_stack: bool,
     fns: HashMap<String, FunctionValue<'ctx>>,
+    auto_route_exports: Vec<String>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
     user_validator_names: HashSet<String>,
     extension_methods: Vec<ExtensionMethod>,

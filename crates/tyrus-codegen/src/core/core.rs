@@ -140,6 +140,7 @@ impl<'ctx> Codegen<'ctx> {
             stack_array_pending: false,
             array_literal_on_stack: false,
             fns: HashMap::default(),
+            auto_route_exports: Vec::new(),
             fn_signatures: HashMap::default(),
             user_validator_names: HashSet::default(),
             extension_methods: Vec::new(),
@@ -3395,6 +3396,7 @@ impl<'ctx> Codegen<'ctx> {
             self.declare_libc_fn("free", &[pointer.into()], None);
         }
         let mut program = program.clone();
+        self.auto_route_exports = program.auto_route_exports.clone();
         tyrus_core::type_resolve::normalize_program_for_backend(&mut program);
         let native_behavior_items = program
             .imports

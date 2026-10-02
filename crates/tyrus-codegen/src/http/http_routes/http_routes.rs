@@ -17,6 +17,16 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap();
+        for route_export in self.auto_route_exports.clone() {
+            let route_fn = self.fns.get(&route_export).copied().ok_or_else(|| {
+                format!(
+                    "internal: auto-discovered route function `{route_export}` was not declared"
+                )
+            })?;
+            self.builder
+                .build_call(route_fn, &[router.into()], "http_auto_route")
+                .map_err(|error| error.to_string())?;
+        }
         if self.async_results.is_empty() {
             self.record_owned_native_result(router, Type::Named("HttpRouter".to_string()));
         }

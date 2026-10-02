@@ -550,10 +550,29 @@ fn load_program_with_db_model_validation(
         ..ModuleLoader::default()
     };
     loader.resolve_module(&entry, true)?;
+    if crate::project::is_entry_module(&entry) {
+        let mut route_modules = Vec::new();
+        collect_route_modules(&loader.root.join("src").join("routes"), &mut route_modules)?;
+        route_modules.sort();
+        for route_module in route_modules {
+            let exports = loader.resolve_module(&route_module, false)?;
+            let Some(route_export) = exports.get(DEFAULT_EXPORT) else {
+                continue;
+            };
+            if !is_http_route_plugin(&route_export.ty) {
+                return Err(format!(
+                    "error: default export in route module `{}` must have type `(router: HttpRouter) => void`",
+                    route_module.display()
+                ));
+            }
+            loader.auto_route_exports.push(route_export.target.clone());
+        }
+    }
     Ok(Program {
         imports: Vec::new(),
         exports: Vec::new(),
         items: loader.items,
+        auto_route_exports: loader.auto_route_exports,
     })
 }
 
@@ -578,6 +597,7 @@ struct ModuleLoader<'a> {
     imports: ImportMap,
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
+    auto_route_exports: Vec<String>,
     next_module_id: usize,
     validator_targets: HashSet<String>,
 
@@ -1173,6 +1193,53 @@ impl ModuleLoader<'_> {
         self.cache.insert(path.to_path_buf(), exports.clone());
         Ok(exports)
     }
+}
+
+fn is_http_route_plugin(ty: &Type) -> bool {
+    let Type::Function { params, ret } = ty else {
+        return false;
+    };
+    matches!(params.as_slice(), [Type::Named(name)] if name == "HttpRouter")
+        && matches!(ret.as_ref(), Type::Void)
+}
+
+fn collect_route_modules(directory: &Path, modules: &mut Vec<PathBuf>) -> Result<(), String> {
+    if !directory.exists() {
+        return Ok(());
+    }
+    let entries = fs::read_dir(directory).map_err(|error| {
+        format!(
+            "error: could not read route directory `{}`: {error}",
+            directory.display()
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            format!(
+                "error: could not read an entry in route directory `{}`: {error}",
+                directory.display()
+            )
+        })?;
+        let file_type = entry.file_type().map_err(|error| {
+            format!(
+                "error: could not inspect `{}`: {error}",
+                entry.path().display()
+            )
+        })?;
+        let path = entry.path();
+        if file_type.is_dir() {
+            collect_route_modules(&path, modules)?;
+        } else if file_type.is_file()
+            && path.extension().is_some_and(|extension| extension == "tyr")
+            && !path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.ends_with(".test"))
+        {
+            modules.push(path);
+        }
+    }
+    Ok(())
 }
 
 fn ensure_tyrus_source(path: &Path) -> Result<(), String> {

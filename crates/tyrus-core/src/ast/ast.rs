@@ -1361,6 +1361,7 @@ pub struct Program {
     pub imports: Vec<ImportDecl>,
     pub exports: Vec<ExportDecl>,
     pub items: Vec<Item>,
+    pub auto_route_exports: Vec<String>,
 }
 
 pub const DEFAULT_EXPORT: &str = "default";

@@ -1301,6 +1301,7 @@ impl Parser {
             imports,
             exports,
             items,
+            auto_route_exports: Vec::new(),
         })
     }
 

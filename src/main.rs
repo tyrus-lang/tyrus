@@ -705,11 +705,9 @@ fn write_target_sources(root: &Path, target: Target) {
                 root.join("src/main.tyr"),
                 concat!(
                     "import { createRouter, HttpError, HttpRouter } from \"tyrus:http\";\n",
-                    "import { registerUserRoutes } from \"./routes/user\";\n",
                     "\n",
                     "const main = (): void => {\n",
                     "    const app: HttpRouter = createRouter();\n",
-                    "    registerUserRoutes(app);\n",
                     "    try {\n",
                     "        app.listen(3000);\n",
                     "    } catch (error: HttpError) {\n",
@@ -726,14 +724,14 @@ fn write_target_sources(root: &Path, target: Target) {
                     "import { createUserController, getUserController } from \"../controllers/user\";\n",
                     "import { CreateUserBody, CreateUserRequest, GetUserRequest, UserParams, UserResponse } from \"../schemas/user\";\n",
                     "\n",
-                    "export const registerUserRoutes = (app: HttpRouter): void => {\n",
-                    "    app.get(\"/users/:id\", {\n",
+                    "export default (router: HttpRouter): void => {\n",
+                    "    router.get(\"/users/:id\", {\n",
                     "        params: UserParams,\n",
                     "        response: { 200: UserResponse },\n",
                     "        handler: getUserController,\n",
                     "    });\n",
                     "\n",
-                    "    app.post(\"/users\", {\n",
+                    "    router.post(\"/users\", {\n",
                     "        body: CreateUserBody,\n",
                     "        response: { 201: UserResponse },\n",
                     "        handler: createUserController,\n",
@@ -2445,7 +2443,7 @@ mod tests {
         let main = fs::read_to_string(root.join("src/main.tyr")).unwrap();
         assert!(main.contains("from \"tyrus:http\""));
         assert!(main.contains("createRouter"));
-        assert!(main.contains("registerUserRoutes(app);"));
+        assert!(!main.contains("registerUserRoutes"));
         for layer in [
             "routes",
             "controllers",
@@ -2458,8 +2456,9 @@ mod tests {
             assert!(root.join("src").join(layer).join("user.tyr").is_file());
         }
         let routes = fs::read_to_string(root.join("src/routes/user.tyr")).unwrap();
-        assert!(routes.contains("app.get(\"/users/:id\""));
-        assert!(routes.contains("app.post(\"/users\""));
+        assert!(routes.contains("export default (router: HttpRouter): void =>"));
+        assert!(routes.contains("router.get(\"/users/:id\""));
+        assert!(routes.contains("router.post(\"/users\""));
         assert!(routes.contains("params: UserParams"));
         assert!(routes.contains("body: CreateUserBody"));
         assert!(routes.contains("handler: getUserController"));

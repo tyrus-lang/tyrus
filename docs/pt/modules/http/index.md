@@ -16,6 +16,7 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 | Item | Assinatura | Finalidade |
 |------|------------|------------|
 | [`createRouter`](./create-router.md) | `() => HttpRouter` | Cria um router HTTP nativo. |
+| [Registro automático de rotas](./automatic-routes.md) | Descobre módulos de rota em `src/routes/` sem um registro manual. |
 | [`listen`](./listen.md) | `app.listen(port, options?)` | Inicia o servidor e bloqueia até ele parar. |
 | [`HttpStatus`](./http-status.md) | `enum HttpStatus` | Códigos HTTP nomeados. |
 | [`HttpReply`](./http-reply.md) | `type HttpReply<T>` | API de reply tipada para controllers. |
