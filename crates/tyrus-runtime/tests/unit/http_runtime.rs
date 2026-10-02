@@ -954,8 +954,12 @@ async fn enforces_per_route_body_limit() {
     assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
-        std::str::from_utf8(body.as_ref()).unwrap(),
-        r#"{"code":"payload_too_large","message":"Request body is too large","statusCode":413}"#
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({
+            "code": "payload_too_large",
+            "message": "Request body is too large",
+            "statusCode": 413
+        })
     );
 
     let response = app
@@ -1306,8 +1310,12 @@ async fn rate_limit_rejects_before_reading_the_request_body() {
     assert_eq!(response.headers().get("retry-after").unwrap(), "60");
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
-        std::str::from_utf8(body.as_ref()).unwrap(),
-        r#"{"code":"rate_limit_exceeded","message":"Too many requests","statusCode":429}"#
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({
+            "code": "rate_limit_exceeded",
+            "message": "Too many requests",
+            "statusCode": 429
+        })
     );
 
     unsafe { tyrus_http_router_free(router) };
@@ -2179,8 +2187,12 @@ async fn hides_unexpected_handler_errors_behind_internal_server_error() {
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     assert_eq!(
-        std::str::from_utf8(body.as_ref()).unwrap(),
-        r#"{"code":"internal_server_error","message":"Internal server error","statusCode":500}"#
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({
+            "code": "internal_server_error",
+            "message": "Internal server error",
+            "statusCode": 500
+        })
     );
 
     unsafe { tyrus_http_router_free(router) };
