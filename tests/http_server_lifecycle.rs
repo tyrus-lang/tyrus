@@ -809,7 +809,13 @@ fn a_termination_signal_drains_the_server_and_ends_the_process() {
     let output = server.into_output();
     let _ = fs::remove_dir_all(&root);
 
-    let slow = slow.expect("the request in flight was dropped by the signal");
+    let slow = slow.unwrap_or_else(|| {
+        panic!(
+            "the request in flight was dropped by the signal; status: {status:?}; stdout: {}; stderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    });
     assert_eq!(slow.status, 200, "body: {}", slow.body);
     assert_eq!(status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);

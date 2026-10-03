@@ -20,6 +20,7 @@ const MIN_COMPRESSIBLE_RESPONSE_BYTES: usize = 1024;
 const HTTP_STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
+static SIGNAL_SHUTDOWN_STARTED: AtomicBool = AtomicBool::new(false);
 #[derive(Clone)]
 pub(crate) struct RequestId(pub(crate) String);
 
@@ -121,6 +122,31 @@ impl ResponseObservation {
 struct ObservedBody {
     body: Body,
     observation: Option<ResponseObservation>,
+}
+
+struct InFlightBody {
+    body: Body,
+    _guard: crate::types::InFlightGuard,
+}
+
+impl AxumHttpBody for InFlightBody {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        Pin::new(&mut self.get_mut().body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
 }
 
 impl ObservedBody {
@@ -1304,14 +1330,13 @@ async fn invoke_with_timeout(
     request: Request,
 ) -> Response<Body> {
     let is_head = request.method() == Method::HEAD;
-    let (limit, in_flight) = match config.read() {
-        Ok(config) => (config.request_timeout, Arc::clone(&config.in_flight)),
+    let limit = match config.read() {
+        Ok(config) => config.request_timeout,
         Err(poisoned) => {
             let config = poisoned.into_inner();
-            (config.request_timeout, Arc::clone(&config.in_flight))
+            config.request_timeout
         }
     };
-    let _counted = in_flight.enter();
     let running = invoke(
         handler,
         route_params,
@@ -2692,11 +2717,13 @@ async fn serve_http_connection(
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
     settings: ConnectionSettings,
+    in_flight: Arc<crate::types::InFlight>,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
     mut hard_stop: tokio::sync::watch::Receiver<bool>,
 ) {
     let _permit = permit;
-    let connection = serve_one_http_connection(app, response_hooks, stream, peer, settings);
+    let connection =
+        serve_one_http_connection(app, response_hooks, stream, peer, settings, in_flight);
     tokio::select! {
         () = connection => {}
         _ = hard_stop.changed() => {}
@@ -2709,6 +2736,7 @@ async fn serve_one_http_connection(
     stream: tokio::net::TcpStream,
     peer: SocketAddr,
     settings: ConnectionSettings,
+    in_flight: Arc<crate::types::InFlight>,
 ) {
     match settings.tls.clone() {
         Some(acceptor) => {
@@ -2717,9 +2745,9 @@ async fn serve_one_http_connection(
             let Ok(Ok(stream)) = handshake.await else {
                 return;
             };
-            serve_http_io(app, response_hooks, stream, peer, settings).await;
+            serve_http_io(app, response_hooks, stream, peer, settings, in_flight).await;
         }
-        None => serve_http_io(app, response_hooks, stream, peer, settings).await,
+        None => serve_http_io(app, response_hooks, stream, peer, settings, in_flight).await,
     }
 }
 
@@ -2729,11 +2757,13 @@ async fn serve_http_io<I>(
     io: I,
     peer: SocketAddr,
     settings: ConnectionSettings,
+    in_flight: Arc<crate::types::InFlight>,
 ) where
     I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let logger = settings.logger;
     let service = hyper::service::service_fn(move |request: Request<hyper::body::Incoming>| {
+        let counted = Arc::clone(&in_flight).enter();
         let request_id = next_request_id();
         let observe = should_observe_response(logger, &response_hooks);
         let observation = observe.then(|| {
@@ -2752,6 +2782,14 @@ async fn serve_http_io<I>(
         let app = app.clone();
         async move {
             let response = tower::Service::call(&mut app.clone(), request).await?;
+            let (parts, body) = response.into_parts();
+            let response = Response::from_parts(
+                parts,
+                Body::new(InFlightBody {
+                    body,
+                    _guard: counted,
+                }),
+            );
             let response = match observation {
                 Some((started, method, path, hooks)) => observe_response(
                     response,
@@ -2828,6 +2866,7 @@ unsafe fn spawn_http_server(
     let (stopped_tx, _) = tokio::sync::watch::channel(false);
     let (hard_stop_tx, hard_stop_rx) = tokio::sync::watch::channel(false);
     let stopped_for_task = stopped_tx.clone();
+    let server_in_flight = Arc::clone(&in_flight);
     let task = executor().spawn(async move {
         let listener = match tokio::net::TcpListener::from_std(listener) {
             Ok(listener) => listener,
@@ -2887,6 +2926,7 @@ unsafe fn spawn_http_server(
                 stream,
                 peer,
                 settings.clone(),
+                Arc::clone(&in_flight),
                 permit,
                 hard_stop_rx.clone(),
             ));
@@ -2902,7 +2942,7 @@ unsafe fn spawn_http_server(
         _task: task,
         hard_stop: hard_stop_tx,
         shutdown_timeout,
-        in_flight,
+        in_flight: server_in_flight,
         websocket_going_away,
         port: address.port(),
     });
@@ -3016,6 +3056,10 @@ fn exit_now(code: i32) -> ! {
 
 pub(crate) fn wait_for_servers() {
     loop {
+        if SIGNAL_SHUTDOWN_STARTED.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(20));
+            continue;
+        }
         let running = {
             let mut servers = match RUNNING_SERVERS.lock() {
                 Ok(servers) => servers,
@@ -3070,6 +3114,7 @@ async fn watch_shutdown_signals() {
         _ = interrupt.recv() => "SIGINT",
         _ = terminate.recv() => "SIGTERM",
     };
+    SIGNAL_SHUTDOWN_STARTED.store(true, Ordering::Release);
     let second = async move {
         tokio::select! {
             _ = interrupt.recv() => 130,
@@ -3084,6 +3129,7 @@ async fn watch_shutdown_signals() {
     if tokio::signal::ctrl_c().await.is_err() {
         return;
     }
+    SIGNAL_SHUTDOWN_STARTED.store(true, Ordering::Release);
     let second = async {
         let _ = tokio::signal::ctrl_c().await;
         130
