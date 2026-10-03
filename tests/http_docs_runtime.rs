@@ -69,7 +69,10 @@ async function main(): Promise<void> {
         },
     });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const base: string = `http://127.0.0.1:${server.port()}`;
         const document: HttpClientResponse = await fetch(`${base}/docs/openapi.json`);
         console.log("document", document.status());
@@ -181,7 +184,10 @@ async function main(): Promise<void> {
         },
     });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const base: string = `http://127.0.0.1:${server.port()}`;
         const document: HttpClientResponse = await fetch(`${base}/docs/openapi.json`);
         const text: string = document.text();

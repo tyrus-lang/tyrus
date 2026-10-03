@@ -17,7 +17,7 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 |------|------------|------------|
 | [`createRouter`](./create-router.md) | `() => HttpRouter` | Cria um router HTTP nativo. |
 | [Registro automático de rotas](./automatic-routes.md) | Descobre módulos de rota em `src/routes/` sem um registro manual. |
-| [`listen`](./listen.md) | `app.listen(port, options?)` | Inicia o servidor e bloqueia até ele parar. |
+| [`listen`](./listen.md) | `app.listen(port, options?)` | Inicia o servidor e retorna `Result<HttpServer, HttpError>`. O runtime o mantém ativo depois que `main` retorna. |
 | [`HttpStatus`](./http-status.md) | `enum HttpStatus` | Códigos HTTP nomeados. |
 | [`HttpReply`](./http-reply.md) | `type HttpReply<T>` | API de reply tipada para controllers. |
 | [`StreamBody`](./stream-body.md) | `type StreamBody` | Stream de bytes limitado e opt-in para corpo ou resposta de rota. |
@@ -33,8 +33,8 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 | [`CookieOptions`](./cookie-options.md) | `interface CookieOptions` | Atributos opcionais passados para `reply.setCookie(...)`. |
 | [`HttpCookie`](./cookie-options.md) | `interface HttpCookie` | Um cookie de `reply.setCookies([...])`: `name`, `value` e `options` opcional. |
 | [`ServerOptions`](./server-options.md) | `interface ServerOptions` | Host, limites, ciclo de vida, logging opcional e TLS passados para `app.listen(...)`. |
-| `HttpError` | `interface HttpError` | Falha recuperável lançada por `app.listen(...)`, com um `code` estável e uma `message` legível. |
-| `HttpServer` | `type HttpServer` | Servidor em execução devolvido por `app.start(...)`, com `port()`, `close()` e `closed()`. |
+| `HttpError` | `interface HttpError` | Falha recuperável de inicialização retornada por `app.listen(...)`, com um `code` estável e uma `message` legível. |
+| `HttpServer` | `type HttpServer` | Servidor em execução devolvido por `app.listen(...)`, com `port()` e `close()`. |
 | [`WebSocket`](./websocket.md) | `type WebSocket` | Uma conexão WebSocket aberta, com `stream()`, `receive()`, `sendText(text)`, `sendBytes(data)`, `close()`, `protocol()` e `closeCode()`. |
 | `WebSocketMessage` | `interface WebSocketMessage` | Uma mensagem WebSocket inteira: `binary`, e seu `text` ou seus `bytes`. |
 | [`connectWebSocket`](./websocket.md) | `(url: string, protocols?: string[]) => Promise<WebSocket> throws HttpError` | Abre uma conexão WebSocket para uma URL `ws://` ou `wss://`. |
@@ -57,7 +57,7 @@ Um corpo de requisição em stream só pode ser consumido uma vez e não pode se
 
 Os verbos penduram no próprio `fetch`: `fetch.get(url)`, `fetch.post(url, options)`, e o mesmo para `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` e `trace`. Eles não são exportados sozinhos, porque `import { get, post }` traria esses nomes para o escopo de todo arquivo que quisesse um, e `get` é um nome que um programa tem usos próprios para. O verbo é a única forma de nomear um método: `FetchOptions` não tem campo `method`, então um `fetch(url, options)` simples envia `GET` e todo o resto é verbo. Escrever `method` mesmo assim é recusado com uma mensagem que nomeia o verbo a usar. Um programa é livre para nomear um valor seu de `fetch`, e aí os métodos são dele.
 
-Toda resposta do servidor recebe um cabeçalho `x-request-id` com um ID de requisição Base64URL compacto sem padding. O access log vem desligado por padrão: passe `{ logger: true }` para `app.listen(...)` ou `app.start(...)` para escrever um evento estruturado em stderr sem dados da requisição. Quando desligado, o servidor não serializa nem escreve um evento de acesso. Registre `app.onResponse(...)` apenas quando o código da aplicação precisar de métricas próprias, registro de auditoria, integração de tracing ou outro trabalho após a resposta. O callback roda uma vez quando o servidor termina de produzir ou descarta o corpo, inclusive em um corpo em stream, e não pode alterar a resposta. Importe `Duration` de `tyrus:temporal` ao acessar `access.duration`.
+Toda resposta do servidor recebe um cabeçalho `x-request-id` com um ID de requisição Base64URL compacto sem padding. O access log vem desligado por padrão: passe `{ logger: true }` para `app.listen(...)` para escrever um evento estruturado em stderr sem dados da requisição. Quando desligado, o servidor não serializa nem escreve um evento de acesso. Registre `app.onResponse(...)` apenas quando o código da aplicação precisar de métricas próprias, registro de auditoria, integração de tracing ou outro trabalho após a resposta. O callback roda uma vez quando o servidor termina de produzir ou descarta o corpo, inclusive em um corpo em stream, e não pode alterar a resposta. Importe `Duration` de `tyrus:temporal` ao acessar `access.duration`.
 
 ## Início rápido
 

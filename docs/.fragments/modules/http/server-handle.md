@@ -1,20 +1,12 @@
 ```tyrus
-import { createRouter, HttpError, HttpRouter, HttpServer, ServerOptions } from "tyrus:http";
-
-const startServer = (): HttpServer => {
-    const app: HttpRouter = createRouter();
-
-    try {
-        return app.start(3000, { host: "127.0.0.1", shutdownTimeout: "10s" });
-    } catch (error: HttpError) {
-        console.error(`${error.code}: ${error.message}`);
-        process.exit(1);
-    }
-};
+import { createRouter, HttpError, HttpRouter, HttpServer } from "tyrus:http";
 
 const main = async (): Promise<void> => {
-    const server: HttpServer = startServer();
-    console.log(server.port());
+    const app: HttpRouter = createRouter();
+    const server = app.listen(3000, { shutdownTimeout: "10s" }) onfail {
+        printError(`${server.code}: ${server.message}`);
+    };
+    print(`Server listening on port ${server.port()}`);
     await server.close();
 };
 ```

@@ -5,7 +5,7 @@ description: Observe respostas concluídas de tyrus:http na configuração do se
 
 # HttpRouter.onResponse
 
-`app.onResponse(hook)` registra um callback síncrono nomeado para cada resposta servida por esse roteador. Registre-o na configuração do servidor antes de `app.listen(...)` ou `app.start(...)`, e não dentro de uma rota.
+`app.onResponse(hook)` registra um callback síncrono nomeado para cada resposta servida por esse roteador. Registre-o na configuração do servidor antes de `app.listen(...)`, e não dentro de uma rota.
 
 ## Assinatura
 

@@ -6007,11 +6007,11 @@ async function main(): Promise<void> {
         },
     });
     let server: HttpServer?;
-    try {
-        server = app.start(0, { host: "127.0.0.1" });
-    } catch (error: HttpError) {
-        console.log("start failed", error.code);
-    }
+    const started = app.listen(0, { host: "127.0.0.1" }) onfail {
+        console.log("start failed", started.code);
+        return;
+    };
+    server = started;
     await sleepAsync(1);
     if (server) {
         await server.close();
@@ -6069,7 +6069,10 @@ async function main(): Promise<void> {
         },
     });
     try {
-        const server: HttpServer = app.start(0, { host: "127.0.0.1" });
+        const server = app.listen(0, { host: "127.0.0.1" }) onfail {
+            console.log("start failed", server.code);
+            return;
+        };
         await sleepAsync(1);
         await server.close();
         console.log("served");
@@ -6218,11 +6221,11 @@ async function main(): Promise<void> {
         },
     });
     let server: HttpServer?;
-    try {
-        server = app.start(0, { host: "127.0.0.1" });
-    } catch (error: HttpError) {
-        console.log("start failed", error.code);
-    }
+    const started = app.listen(0, { host: "127.0.0.1" }) onfail {
+        console.log("start failed", started.code);
+        return;
+    };
+    server = started;
     await sleepAsync(1);
     if (server) {
         await server.close();

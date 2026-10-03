@@ -489,6 +489,7 @@ fn accepts_http_router_configuration() {
             interface RateLimit { max: i32; timeWindow: string; }
             interface TlsOptions { cert: string; key: string; }
             interface HttpError { code: string; message: string; }
+            interface HttpServer {}
             interface CorsOptions { origin: string[]; methods: string[]; allowedHeaders: string[]; exposedHeaders: string[]; credentials: boolean; maxAge: i32; }
             interface HttpReply<T> {}
             interface HttpRouter {}
@@ -527,22 +528,14 @@ fn accepts_http_router_configuration() {
                 config: { bodyLimit: "off" },
                 handler: health
             });
-            try {
-                app.rateLimit({ max: 100, globalMax: 500, ban: 3, banWindow: "15 minutes", timeWindow: "1 minute" });
-                app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024, headerTimeout: "10s", maxHeaderSize: "32kib", maxConnections: 512, keepAlive: true, tls: { cert: "certs/server.crt", key: "certs/server.key" } });
-            } catch (error: HttpError) {
-                console.log(error.code);
-            }
+            app.rateLimit({ max: 100, globalMax: 500, ban: 3, banWindow: "15 minutes", timeWindow: "1 minute" });
+            app.listen(3000, { host: "127.0.0.1", requestTimeout: "30s", maxConcurrentRequests: 1024, headerTimeout: "10s", maxHeaderSize: "32kib", maxConnections: 512, keepAlive: true, tls: { cert: "certs/server.crt", key: "certs/server.key" } });
             app.head("/health", { response: { 200: HealthResponse }, handler: health });
             app.options("/health", { response: { 200: HealthResponse }, handler: health });
             app.connect("/health", { response: { 200: HealthResponse }, handler: health });
             app.query("/health", { response: { 200: HealthResponse }, handler: health });
             app.trace("/health", { response: { 200: HealthResponse }, handler: health });
-            try {
-                app.listen(3000);
-            } catch (error: HttpError) {
-                console.log(error.message);
-            }
+            app.listen(3000);
         "#,
     );
 }
@@ -562,20 +555,13 @@ fn accepts_the_http_server_lifecycle_handle() {
                 reply.status(HttpStatus.Ok).send({ status: "ok" });
             };
             interface HealthRequest {}
-            const start = (): HttpServer => {
+            const run = async (): Promise<void> => {
                 const app: HttpRouter = __tyrus_http_createRouter();
                 app.get("/health", { response: { 200: HealthResponse }, handler: health });
-                try {
-                    return app.start(3000, { host: "127.0.0.1", shutdownTimeout: "10s" });
-                } catch (error: HttpError) {
-                    console.error(error.code);
-                    process.exit(1);
-                }
-            };
-            const run = async (): Promise<void> => {
-                const server: HttpServer = start();
+                const server = app.listen(3000, { host: "127.0.0.1", shutdownTimeout: "10s" }) onfail {
+                    printError(server.code);
+                };
                 console.log(server.port());
-                await server.closed();
                 await server.close();
             };
         "#,

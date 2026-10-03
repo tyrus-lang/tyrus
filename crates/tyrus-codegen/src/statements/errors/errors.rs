@@ -77,12 +77,19 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         if !self.current_block_terminated() {
-            let implicit_error_return =
+            let returns_void = self
+                .return_types
+                .last()
+                .is_some_and(|ty| matches!(self.resolve_type(ty), Type::Void));
+            let implicit_error_return = if returns_void {
+                Stmt::synthetic(StmtKind::Return(None))
+            } else {
                 Stmt::synthetic(StmtKind::Return(Some(Expr::synthetic(ExprKind::FnCall {
                     callee: "Err".to_string(),
                     type_args: Vec::new(),
                     args: vec![Expr::synthetic(ExprKind::Ident(name.to_string()))],
-                }))));
+                }))))
+            };
             self.emit_stmt_kind(&implicit_error_return, fn_val)?;
         }
         self.pop_scope();

@@ -70,7 +70,10 @@ async function main(): Promise<void> {
         },
     });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const base: string = `http://127.0.0.1:${server.port()}`;
         const withCookies: HttpClientResponse = await fetch(`${base}/session`, {
             headers: [{ name: "cookie", value: "old=1; stale=2; old=3" }],

@@ -5,7 +5,7 @@ description: Configura la asociación, los límites, el cierre, el logging y TLS
 
 # ServerOptions
 
-`ServerOptions` configura el listener que se pasa a `app.listen(...)` o `app.start(...)`. Pase las opciones como objeto, directamente en la llamada o mediante un valor tipado como `ServerOptions`.
+`ServerOptions` configura el listener que se pasa a `app.listen(...)`. Pase las opciones como objeto, directamente en la llamada o mediante un valor tipado como `ServerOptions`.
 
 <SignatureBlock>interface ServerOptions</SignatureBlock>
 

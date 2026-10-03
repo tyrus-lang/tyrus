@@ -105,7 +105,10 @@ async function main(): Promise<void> {
     const app: HttpRouter = createRouter();
     app.ws("/echo", { handler: echo, subprotocols: ["chat"] });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const port: i32 = server.port();
         const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${port}/echo`, ["chat"]);
         console.log("protocol", socket.protocol());
@@ -154,7 +157,10 @@ async function main(): Promise<void> {
     const app: HttpRouter = createRouter();
     app.ws("/echo", { handler: echo });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/echo`);
         const duplex: DuplexStream<u8[], u8[]> = await socket.stream();
         await duplex.writable.write([4, 5, 6]);
@@ -189,7 +195,10 @@ async function main(): Promise<void> {
         },
     });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/bye`);
         const message: WebSocketMessage? = await socket.receive();
         console.log("closed", message ? false : true);
@@ -219,7 +228,10 @@ async function main(): Promise<void> {
     const app: HttpRouter = createRouter();
     app.ws("/pending", { handler: waitForClose });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/pending`);
         await server.close();
         const message: WebSocketMessage? = await socket.receive();
@@ -275,7 +287,10 @@ async function main(): Promise<void> {
         },
     });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/bye`);
         const message: WebSocketMessage? = await socket.receive();
         console.log("closed", message ? false : true);
@@ -316,7 +331,10 @@ async function main(): Promise<void> {
         },
     });
     try {
-        const server: HttpServer = app.start(0);
+        const server = app.listen(0) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         try {
             const socket: WebSocket = await connectWebSocket(`ws://127.0.0.1:${server.port()}/private`);
             console.log("connected");

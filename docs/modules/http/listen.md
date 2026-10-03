@@ -5,18 +5,22 @@ description: Start an HTTP server and handle startup errors.
 
 # listen
 
-`app.listen(port, options?)` binds the router to a port and blocks until the server stops. If startup fails, it throws `HttpError`, which you can catch to report or handle the failure.
+`app.listen(port, options?)` binds the router and returns `Result<HttpServer, HttpError>`. The server starts accepting requests immediately, and `main` can continue running setup code. Use `onfail` to handle a bind or TLS startup error; in a `void` function the failure branch returns from that function.
 
-<SignatureBlock>app.listen(port: i32, options?: ServerOptions): void</SignatureBlock>
+<SignatureBlock>app.listen(port: i32, options?: ServerOptions): Result&lt;HttpServer, HttpError&gt;</SignatureBlock>
 
 ## Print the bound port
 
-Code after `app.listen(...)` runs only after the server stops. Use `app.start(...)` when startup code needs to print the port while the server is running. It returns an `HttpServer` after a successful bind, so `server.port()` reports the actual port, including when the requested port was `0`.
+`listen` returns the bound server handle on success, so `server.port()` reports the actual port, including when the requested port was `0`. The runtime keeps the listener active after `main` returns and waits for an operating-system shutdown signal; call `server.close()` when the application needs to stop it earlier.
 
 <!-- @include: ../../.fragments/modules/http/listen-example.md -->
 
-`app.start(port, options?)` accepts the same options and reports startup failures through `HttpError`. `server.closed()` keeps the async entry point alive until the server shuts down.
+## Handle startup failure
+
+The `onfail` binding contains `HttpError`, with a stable `code` and a readable `message`. It handles the error without throwing; the branch returns from this `void` function after reporting it.
+
+<!-- @include: ../../.fragments/modules/http/listen-catch.md -->
 
 ## Options
 
-Pass a `ServerOptions` object as the second argument to `listen` or `start`. See [ServerOptions](./server-options.md) for the available settings.
+Pass a `ServerOptions` object as the second argument to `listen`. See [ServerOptions](./server-options.md) for the available settings.

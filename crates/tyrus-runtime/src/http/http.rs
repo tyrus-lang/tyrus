@@ -2919,24 +2919,6 @@ unsafe fn server_shutdown_timeout(options: *const HttpServerOptions) -> Option<D
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_http_router_start(
-    router: *mut HttpRouter,
-    port: i32,
-    options: *const HttpServerOptions,
-) -> *const TyrusHttpServer {
-    let Some(router) = (unsafe { router.as_ref() }) else {
-        set_http_error("ERR_HTTP_LISTEN", "the router was not created");
-        return std::ptr::null();
-    };
-    let Some((listener, address)) = (unsafe { bind_http_server(router, port, options) }) else {
-        return std::ptr::null();
-    };
-    let shutdown_timeout = unsafe { server_shutdown_timeout(options) };
-    let server = unsafe { spawn_http_server(router, listener, address, shutdown_timeout, None) };
-    Arc::into_raw(server)
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tyrus_http_server_port(server: *const TyrusHttpServer) -> i32 {
     let Some(server) = (unsafe { server.as_ref() }) else {
         return -1;
@@ -2959,33 +2941,6 @@ pub unsafe extern "C" fn tyrus_http_server_free(server: *const TyrusHttpServer) 
     if !server.is_null() {
         drop(unsafe { Arc::from_raw(server) });
     }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn tyrus_http_server_closed(
-    server: *const TyrusHttpServer,
-) -> *mut TyrusPromise {
-    let promise = crate::tyrus_promise_pending();
-    unsafe { crate::tyrus_promise_retain(promise) };
-    let owner = crate::executor::PromiseTaskOwner {
-        promise: promise as usize,
-    };
-    let Some(handle) = (unsafe { server.as_ref() }) else {
-        unsafe {
-            owner.reject_structured("ERR_HTTP_SHUTDOWN", "the server handle was not created");
-        };
-        return promise;
-    };
-    let mut stopped = handle.stopped.subscribe();
-    executor().spawn(async move {
-        while !*stopped.borrow_and_update() {
-            if stopped.changed().await.is_err() {
-                break;
-            }
-        }
-        unsafe { owner.fulfill_void() };
-    });
-    promise
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -3034,10 +2989,8 @@ fn begin_close(
     }
 }
 
-static RUNNING_SERVERS: LazyLock<Mutex<Vec<std::sync::Weak<TyrusHttpServer>>>> =
+static RUNNING_SERVERS: LazyLock<Mutex<Vec<Arc<TyrusHttpServer>>>> =
     LazyLock::new(|| Mutex::new(Vec::new()));
-
-static SHUTTING_DOWN_ON_SIGNAL: AtomicBool = AtomicBool::new(false);
 
 fn register_for_shutdown_signals(server: &Arc<TyrusHttpServer>) {
     {
@@ -3045,8 +2998,8 @@ fn register_for_shutdown_signals(server: &Arc<TyrusHttpServer>) {
             Ok(servers) => servers,
             Err(poisoned) => poisoned.into_inner(),
         };
-        servers.retain(|server| server.strong_count() > 0);
-        servers.push(Arc::downgrade(server));
+        servers.retain(|server| !*server.stopped.borrow());
+        servers.push(Arc::clone(server));
     }
     static WATCHER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     WATCHER.get_or_init(|| {
@@ -3061,6 +3014,23 @@ fn exit_now(code: i32) -> ! {
     std::process::exit(code)
 }
 
+pub(crate) fn wait_for_servers() {
+    loop {
+        let running = {
+            let mut servers = match RUNNING_SERVERS.lock() {
+                Ok(servers) => servers,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            servers.retain(|server| !*server.stopped.borrow());
+            !servers.is_empty()
+        };
+        if !running {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 async fn shut_down_on_signal<F>(name: &str, second: F)
 where
     F: std::future::Future<Output = i32>,
@@ -3070,15 +3040,11 @@ where
             Ok(servers) => servers,
             Err(poisoned) => poisoned.into_inner(),
         };
-        servers
-            .iter()
-            .filter_map(std::sync::Weak::upgrade)
-            .collect()
+        servers.clone()
     };
     if servers.is_empty() {
         exit_now(if name == "SIGTERM" { 143 } else { 130 });
     }
-    SHUTTING_DOWN_ON_SIGNAL.store(true, Ordering::Release);
     eprintln!("Received {name}, shutting down");
     let closing: Vec<_> = servers.iter().map(|server| begin_close(server)).collect();
     drop(servers);
@@ -3158,36 +3124,18 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
     router: *mut HttpRouter,
     port: i32,
     options: *const HttpServerOptions,
-) -> i32 {
+) -> *const TyrusHttpServer {
+    LAST_HTTP_ERROR.with(|slot| slot.set(None));
     let Some(router) = (unsafe { router.as_ref() }) else {
         set_http_error("ERR_HTTP_LISTEN", "the router was not created");
-        return -1;
+        return std::ptr::null();
     };
     let Some((listener, address)) = (unsafe { bind_http_server(router, port, options) }) else {
-        return -1;
+        return std::ptr::null();
     };
-    let scheme = match router.config.read() {
-        Ok(config) => config.tls.is_some(),
-        Err(poisoned) => poisoned.into_inner().tls.is_some(),
-    };
-    let scheme = if scheme { "https" } else { "http" };
-    eprintln!("Server started at {scheme}://{address}");
     let shutdown_timeout = unsafe { server_shutdown_timeout(options) };
-    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-    let server =
-        unsafe { spawn_http_server(router, listener, address, shutdown_timeout, Some(stop_tx)) };
-    let _ = stop_rx.recv();
-    while SHUTTING_DOWN_ON_SIGNAL.load(Ordering::Acquire) {
-        std::thread::park_timeout(Duration::from_millis(200));
-    }
-    drop(server);
-    let failed = LAST_HTTP_ERROR.with(|slot| {
-        let pending = slot.take();
-        let failed = pending.is_some();
-        slot.set(pending);
-        failed
-    });
-    if failed { -1 } else { 0 }
+    let server = unsafe { spawn_http_server(router, listener, address, shutdown_timeout, None) };
+    Arc::into_raw(server)
 }
 
 /// Allocates the optional `content_type` box the response ABI expects.

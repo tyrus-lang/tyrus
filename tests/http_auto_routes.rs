@@ -52,7 +52,10 @@ impl AutoRouteProject {
 async function main(): Promise<void> {
     try {
         const app: HttpRouter = createRouter();
-        const server: HttpServer = app.start(0, { host: "127.0.0.1" });
+        const server = app.listen(0, { host: "127.0.0.1" }) onfail {
+            printError(`${server.code}: ${server.message}`);
+            return;
+        };
         const response: HttpClientResponse = await fetch(`http://127.0.0.1:${server.port()}/health`);
         console.log(response.status());
         console.log(response.text());

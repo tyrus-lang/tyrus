@@ -1,5 +1,5 @@
 ```tyrus
-import { createRouter, HttpError, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
+import { createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus } from "tyrus:http";
 
 interface TodoItem {
     id: i64;
@@ -42,9 +42,10 @@ app.post("/todos", {
     },
 });
 
-try {
-    app.listen(3000);
-} catch (error: HttpError) {
-    printError(`${error.code}: ${error.message}`);
-}
+const main = (): void => {
+    const server = app.listen(3000) onfail {
+        printError(`${server.code}: ${server.message}`);
+    };
+    print(`Server listening on port ${server.port()}`);
+};
 ```

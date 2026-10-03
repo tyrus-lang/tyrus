@@ -1779,7 +1779,7 @@ The prompt UI renders on **stderr** (interactive chrome, like `git`/`npm`), keep
 The native `tyrus:http` module provides a method-aware router. Routes use declarative option objects: schemas live in ordinary tyrus interfaces, the route points at those schemas, and the native runtime handles routing and concurrent HTTP connections asynchronously.
 
 ```typescript
-import { CorsOptions, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus } from "tyrus:http";
+import { CorsOptions, createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus } from "tyrus:http";
 
 interface HealthResponse {
     status: string;
@@ -1803,16 +1803,17 @@ app.get("/health", {
         reply.status(HttpStatus.Ok).send({ status: "ok" });
     }
 });
-try {
-    app.listen(3333);
-} catch (error: HttpError) {
-    console.error(`${error.code}: ${error.message}`);
-}
+const main = (): void => {
+    const server = app.listen(3333) onfail {
+        printError(`${server.code}: ${server.message}`);
+    };
+    print(`Server listening on port ${server.port()}`);
+};
 ```
 
 API entrypoints automatically discover route modules under `src/routes/`, including nested directories. Each route module may default-export a synchronous `(router: HttpRouter) => void` plugin; Tyrus calls it when `createRouter()` runs, so `main.tyr` needs no route imports or `index.tyr`. A module without a default export is available as a helper and is not invoked, a mismatched default export in `src/routes/` is rejected, and default exports elsewhere are never auto-registered. Files ending in `.test.tyr` are excluded. See [Automatic Route Registration](docs/modules/http/automatic-routes.md) for the full example.
 
-`app.listen(port)` blocks until the server stops. Binding a port fails for reasons a program can see coming (the address is taken, the port is privileged), so a failed start throws `HttpError` rather than ending the process, and the caller decides between another port and giving up. `HttpError` carries a stable `code` to compare against and a readable `message` that is never parsed; both are fixed text, so neither allocates on the failure path. The codes are `ERR_HTTP_LISTEN` for a start that never bound, `ERR_HTTP_TLS` for a certificate or key that could not be used, `ERR_HTTP_CONNECTION` for a server that stopped accepting connections, and `ERR_HTTP_SHUTDOWN` / `ERR_HTTP_SHUTDOWN_TIMEOUT` for a close that could not be performed or had to cut live requests. Import `HttpError` to catch it. A rejected `app.cors(...)` configuration still ends the process, because serving with no CORS layer is not a state the caller can choose.
+`app.listen(port)` returns `Result<HttpServer, HttpError>` after it binds successfully. Use `onfail` to handle a bind or TLS startup failure with the stable `HttpError.code` and readable `HttpError.message`; the failure branch exits its enclosing `void` function. A successful call returns the running handle, and `server.port()` reports the actual port, including when the requested port was `0`. The runtime keeps the listener alive after `main` returns and waits for SIGINT or SIGTERM, while `server.close()` stops it explicitly after active requests finish. The operational codes include `ERR_HTTP_LISTEN`, `ERR_HTTP_TLS`, `ERR_HTTP_CONNECTION`, `ERR_HTTP_SHUTDOWN` and `ERR_HTTP_SHUTDOWN_TIMEOUT`. A rejected `app.cors(...)` configuration still ends the process, because serving with no CORS layer is not a state the caller can choose.
 
 `app.listen(port, options)` takes a `ServerOptions` literal. `host` is the address to bind, defaulting to every interface; `"127.0.0.1"` is how a program that should only answer locally says so. `requestTimeout` is a duration string bounding one request end to end, covering the body read and the handler, after which the client receives `503` and the handler is abandoned. `maxConcurrentRequests` bounds how many requests run at once; an arriving request waits for a permit, and `requestTimeout` is what keeps that wait finite. `maxConnections` bounds how many connections are open at once, which is a different number: a connection costs a descriptor, a read buffer and a task from the moment it is accepted, before it has sent anything a request limit could count, and past the limit the server stops accepting, leaving the waiting connections in the operating system's backlog rather than in the server. It is unset by default, unlike the header clock and cap, because the number that is generous on one machine exhausts the descriptor limit on another. `shutdownTimeout` bounds how long a close waits for the requests still running. `headerTimeout` and `maxHeaderSize` bound the connection rather than the request, and both are already on without being written (10 seconds and 64 KiB): a client that opens a connection and sends its headers one byte at a time never produces a request, so nothing a route or `requestTimeout` can see ever runs while the connection slot stays occupied, and a few hundred of those exhaust a server that answers real traffic in milliseconds. The clock covers only the header block, because a slow body is already bounded by `requestTimeout`; the size cap covers the request line and the headers together. Neither accepts a value that turns it off, because the disabled state of each is the attack it exists to stop, and `maxHeaderSize` has a floor of `"8kib"`, the smallest header block the parser will run with. `keepAlive` decides whether a connection may carry more than one request and is on without being written; turning it off answers every request with `Connection: close`, which is worth doing behind a proxy that pools its own connections. There is no separate idle timeout, because `headerTimeout` covers every request on a connection rather than only the first and so already bounds an idle one. `tls` serves HTTPS from a certificate chain and private key given as paths, both read when the server starts, so a missing file, an unreadable one, or a key that does not belong to its certificate stops the server with `ERR_HTTP_TLS` before the port is bound rather than after clients start failing to connect; the protocol floor is TLS 1.2 by construction, since the versions below it are not implemented at all. When `tyrus.json` sets `"development": { "https": true }` and the program runs with `TYRUS_ENV=development`, a server started without `tls` serves HTTPS with a `localhost` certificate signed by a local development certificate authority, created once in the user configuration directory (`tyrus/dev-https`, or `TYRUS_DEV_HTTPS_DIR`), announced on stderr and reused, so it only has to be trusted once; installing it as trusted is left to the developer, and in any other environment the setting does nothing. The options are written inline because the duration format is parsed during compilation, next to `bodyLimit` and the route's own `rateLimit.timeWindow`.
 
@@ -1873,26 +1874,7 @@ app.listen(3000, {
 
 Security headers are written the way every other response header is, with `reply.header(name, value)`. There is no preset that adds them, so what a browser receives is what the handler wrote. The four worth knowing are `x-content-type-options: nosniff`, which stops a browser from second-guessing the content type and so from treating a JSON response as script; `referrer-policy: no-referrer`, which keeps request paths, and the identifiers an API puts in them, out of the `Referer` sent to whatever the response links to; `x-frame-options: DENY`, which refuses framing so the response cannot be the invisible layer of a clickjacking page; and `cross-origin-resource-policy: same-origin`, which refuses embedding by another origin. The editor offers all four by name, with their values, inside `reply.header("`. Two more are offered but left to the application: `content-security-policy`, because a policy generic enough for every application either protects nothing or breaks the page, and `strict-transport-security`, because it is a promise about TLS and sending it over plain HTTP asks a browser to refuse the connection that works. None of this makes an application safe from cross-site scripting: these headers reduce what a browser does with a response, not what the application puts in one. A response the router produced on its own, such as a `404` for an unmatched path, ran no handler and so carries none of them.
 
-`app.start(port, options?)` binds the same way and fails the same way, but returns an `HttpServer` instead of blocking, which is what makes a server stoppable from inside the program. `server.port()` is the port actually bound, the only way to learn it after asking for `0`; `server.close()` stops accepting new connections and settles once the requests already running have finished; `server.closed()` settles the same way without asking for the close. `shutdownTimeout` bounds how long `close` waits, and bounds the requests themselves: past the deadline the connections still open are ended, which truncates whatever they were sending. The cut is deliberate, because a request that has passed the deadline is one that did not finish in the time the program allowed, and the alternative to cutting it is a process a single stuck handler can keep alive forever. Without a `shutdownTimeout` the wait is unbounded and nothing is cut. A close that had to cut requests rejects with `HttpError` carrying `ERR_HTTP_SHUTDOWN_TIMEOUT`: a shutdown that ended live requests is not the graceful stop the program asked for, and a program setting an exit code or reporting to an orchestrator has no other way to learn the difference. Not catching it stops the program there, with the code and message on stderr and a non-zero exit status. Releasing the handle does not stop the server, so a handle that goes out of scope leaves the process serving, exactly as `listen` does. A running server, started with `listen` or `start`, also closes this way on its own when the process receives SIGINT or SIGTERM, then the process ends with `0` when every request finished or `1` when `shutdownTimeout` cut some; a second signal ends it at once with `130` or `143`, and a program that serves nothing keeps the default.
-
-```typescript
-const startServer = (): HttpServer => {
-    const app: HttpRouter = createRouter();
-
-    try {
-        return app.start(3000, { host: "127.0.0.1", shutdownTimeout: "10s" });
-    } catch (error: HttpError) {
-        console.error(`${error.code}: ${error.message}`);
-        process.exit(1);
-    }
-};
-
-const main = async (): Promise<void> => {
-    const server: HttpServer = startServer();
-    console.log(server.port());
-    await server.close();
-};
-```
+`server.close()` returns a promise that settles after active requests finish. `shutdownTimeout` bounds that wait; past the deadline, connections still open are ended and close reports `ERR_HTTP_SHUTDOWN_TIMEOUT`. Without the option, the wait is unbounded. A running server closes this way on SIGINT or SIGTERM, then the process exits with `0` when requests drain or `1` when the deadline cuts some; a second signal ends it immediately with `130` or `143`.
 
 `HttpStatus` is a native enum exported by `tyrus:http`. It provides named HTTP status constants such as `HttpStatus.Ok`, `HttpStatus.Created`, `HttpStatus.NoContent`, `HttpStatus.BadRequest`, `HttpStatus.NotFound`, and `HttpStatus.InternalServerError`.
 

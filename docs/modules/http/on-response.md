@@ -5,7 +5,7 @@ description: Observe completed tyrus:http responses from server setup.
 
 # HttpRouter.onResponse
 
-`app.onResponse(hook)` registers a named synchronous callback for every response served by that router. Register it in server setup before `app.listen(...)` or `app.start(...)`, not inside a route.
+`app.onResponse(hook)` registers a named synchronous callback for every response served by that router. Register it in server setup before `app.listen(...)`, not inside a route.
 
 ## Signature
 

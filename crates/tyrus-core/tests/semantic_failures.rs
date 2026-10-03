@@ -334,12 +334,16 @@ fn rejects_semantically_invalid_programs() {
             "E0308",
         ),
         (
-            "interface HttpServer {} const app: HttpRouter = __tyrus_http_createRouter(); const run = (): void => { const server: HttpServer = app.start(3000); server.stop(); };",
+            "interface HttpServer {} interface HttpError { code: string; message: string; } const app: HttpRouter = __tyrus_http_createRouter(); const run = (): void => { const server = app.listen(3000) onfail { return; }; server.stop(); };",
             "E0599",
         ),
         (
-            "const app: HttpRouter = __tyrus_http_createRouter(); app.listen(3000);",
-            "E3011",
+            "const app: HttpRouter = __tyrus_http_createRouter(); app.start(3000);",
+            "E0599",
+        ),
+        (
+            "interface HttpServer {} interface HttpError { code: string; message: string; } const app: HttpRouter = __tyrus_http_createRouter(); const main = (): void => { const server = app.listen(3000) onfail { return; }; server.closed(); };",
+            "E0599",
         ),
         (
             "interface HttpError { code: string; message: string; } const app: HttpRouter = __tyrus_http_createRouter(); app.listen(70000);",

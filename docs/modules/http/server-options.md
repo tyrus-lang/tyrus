@@ -5,7 +5,7 @@ description: Configure HTTP server binding, limits, shutdown, logging, and TLS.
 
 # ServerOptions
 
-`ServerOptions` configures the listener passed to `app.listen(...)` or `app.start(...)`. Pass the options as an object, either inline or through a value typed as `ServerOptions`.
+`ServerOptions` configures the listener passed to `app.listen(...)`. Pass the options as an object, either inline or through a value typed as `ServerOptions`.
 
 <SignatureBlock>interface ServerOptions</SignatureBlock>
 

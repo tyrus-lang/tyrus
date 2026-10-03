@@ -1349,6 +1349,15 @@ impl TypeChecker {
         success: Type,
         error: Type,
     ) -> ValueType {
+        if matches!(&error, Type::Named(name) if name == "HttpError")
+            && !self.interfaces.contains_key("HttpError")
+        {
+            self.error_at(
+                "E0412",
+                "cannot find type `HttpError` in this scope".to_string(),
+                onfail.span,
+            );
+        }
         match self.expected_return.as_ref() {
             Some(Type::Result { error: expected_error, .. }) if error == **expected_error => {}
             Some(Type::Result { error: expected_error, .. }) => self.error_at(
@@ -1356,9 +1365,10 @@ impl TypeChecker {
                 format!("`onfail` handles `{error}`, but the enclosing function returns `{expected_error}` as its error type"),
                 onfail.span,
             ),
+            Some(Type::Void) => {}
             _ => self.error_at(
                 "E0277",
-                "`onfail` on a `Result<T, E>` requires the enclosing function to return `Result<U, E>`".to_string(),
+                "`onfail` on a `Result<T, E>` requires the enclosing function to return `Result<U, E>` or `void`".to_string(),
                 onfail.span,
             ),
         }

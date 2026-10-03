@@ -649,14 +649,17 @@ impl Codegen<'_> {
                     }
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "HttpRouter")
-                    && method == "start"
+                    && method == "listen"
                 {
-                    return Some(Type::Named("HttpServer".to_string()));
+                    return Some(Type::Result {
+                        success: Box::new(Type::Named("HttpServer".to_string())),
+                        error: Box::new(Type::Named("HttpError".to_string())),
+                    });
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Named(name) if name == "HttpServer")
                 {
                     return match method.as_str() {
-                        "close" | "closed" => Some(Type::Apply {
+                        "close" => Some(Type::Apply {
                             name: "Promise".to_string(),
                             args: vec![Type::Void],
                         }),

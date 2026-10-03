@@ -1,15 +1,11 @@
 ```tyrus
 import { createRouter, HttpError, HttpRouter, HttpServer } from "tyrus:http";
 
-const main = async (): Promise<void> => {
+const main = (): void => {
     const app: HttpRouter = createRouter();
-
-    try {
-        const server: HttpServer = app.start(3000);
-        print(`Server listening on port ${server.port()}`);
-        await server.closed();
-    } catch (error: HttpError) {
-        printError(`${error.code}: ${error.message}`);
-    }
+    const server = app.listen(3000) onfail {
+        printError(`${server.code}: ${server.message}`);
+    };
+    print(`Server listening on port ${server.port()}`);
 };
 ```

@@ -17,7 +17,7 @@ description: Native HTTP APIs for tyrus services and generated API projects.
 |------|-----------|---------|
 | [`createRouter`](./create-router.md) | `() => HttpRouter` | Creates a native HTTP router. |
 | [Automatic route registration](./automatic-routes.md) | Discovers route modules in `src/routes/` without a manual registry. |
-| [`listen`](./listen.md) | `app.listen(port, options?)` | Starts the server and blocks until it stops. |
+| [`listen`](./listen.md) | `app.listen(port, options?)` | Starts the server and returns `Result<HttpServer, HttpError>`. The runtime keeps it alive after `main` returns. |
 | [`HttpStatus`](./http-status.md) | `enum HttpStatus` | Named HTTP status codes. |
 | [`HttpReply`](./http-reply.md) | `type HttpReply<T>` | Typed reply API for controllers. |
 | [`StreamBody`](./stream-body.md) | `type StreamBody` | Opt-in bounded byte stream for a route body or response. |
@@ -33,8 +33,8 @@ description: Native HTTP APIs for tyrus services and generated API projects.
 | [`CookieOptions`](./cookie-options.md) | `interface CookieOptions` | Optional attributes passed to `reply.setCookie(...)`. |
 | [`HttpCookie`](./cookie-options.md) | `interface HttpCookie` | One cookie of `reply.setCookies([...])`: `name`, `value`, and optional `options`. |
 | [`ServerOptions`](./server-options.md) | `interface ServerOptions` | Host, limits, lifecycle settings, optional access logging, and TLS passed to `app.listen(...)`. |
-| `HttpError` | `interface HttpError` | Recoverable failure thrown by `app.listen(...)`, with a stable `code` and a readable `message`. |
-| `HttpServer` | `type HttpServer` | Running server returned by `app.start(...)`, with `port()`, `close()` and `closed()`. |
+| `HttpError` | `interface HttpError` | Recoverable startup failure returned by `app.listen(...)`, with a stable `code` and a readable `message`. |
+| `HttpServer` | `type HttpServer` | Running server returned by `app.listen(...)`, with `port()` and `close()`. |
 | [`WebSocket`](./websocket.md) | `type WebSocket` | An open WebSocket connection, with `stream()`, `receive()`, `sendText(text)`, `sendBytes(data)`, `close()`, `protocol()` and `closeCode()`. |
 | `WebSocketMessage` | `interface WebSocketMessage` | One whole WebSocket message: `binary`, and its `text` or its `bytes`. |
 | [`connectWebSocket`](./websocket.md) | `(url: string, protocols?: string[]) => Promise<WebSocket> throws HttpError` | Opens a WebSocket connection to a `ws://` or `wss://` URL. |
@@ -57,7 +57,7 @@ A streamed request body is one-shot and cannot be replayed. If `fetch.stream(...
 
 The verbs hang off `fetch` itself: `fetch.get(url)`, `fetch.post(url, options)`, and the same for `put`, `patch`, `delete`, `head`, `options`, `connect`, `query` and `trace`. They are not exported on their own, because `import { get, post }` would put those names in the scope of every file that wanted one, and `get` is a name a program has its own uses for. The verb is the only way to name a method: `FetchOptions` has no `method` field, so a plain `fetch(url, options)` sends `GET` and everything else is a verb. Writing `method` anyway is refused with a message that names the verb to use. A program is free to name its own value `fetch`, and then the methods are its own.
 
-Every server response receives an `x-request-id` header with a compact unpadded Base64URL request ID. Access logging is disabled by default: pass `{ logger: true }` to `app.listen(...)` or `app.start(...)` to write a structured event to stderr without request data. When disabled, the server does not serialize or write an access event. Register `app.onResponse(...)` in the server setup only when application code needs its own metrics, audit record, tracing bridge, or other response-side work. The callback runs once after the server finishes producing the body or discards it, including a streamed body; it cannot change the response. Import `Duration` from `tyrus:temporal` when accessing `access.duration`.
+Every server response receives an `x-request-id` header with a compact unpadded Base64URL request ID. Access logging is disabled by default: pass `{ logger: true }` to `app.listen(...)` to write a structured event to stderr without request data. When disabled, the server does not serialize or write an access event. Register `app.onResponse(...)` in the server setup only when application code needs its own metrics, audit record, tracing bridge, or other response-side work. The callback runs once after the server finishes producing the body or discards it, including a streamed body; it cannot change the response. Import `Duration` from `tyrus:temporal` when accessing `access.duration`.
 
 ## Quick Start
 

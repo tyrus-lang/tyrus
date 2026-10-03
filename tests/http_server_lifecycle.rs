@@ -137,7 +137,7 @@ interface Health {{
     readonly ok: boolean;
 }}
 
-const startServer = (): HttpServer => {{
+const startServer = (): Result<HttpServer, HttpError> => {{
     const app: HttpRouter = createRouter();
     app.get("/health", {{
         response: {{ 200: Health }},
@@ -145,16 +145,14 @@ const startServer = (): HttpServer => {{
             reply.status(HttpStatus.Ok).send({{ ok: true }});
         }},
     }});
-    try {{
-        return app.start({port}, {{ host: "127.0.0.1", shutdownTimeout: "10s" }});
-    }} catch (error: HttpError) {{
-        console.error(`${{error.code}}: ${{error.message}}`);
-        process.exit(1);
-    }}
+    return app.listen({port}, {{ host: "127.0.0.1", shutdownTimeout: "10s" }});
 }};
 
 const main = async (): Promise<void> => {{
-    const server: HttpServer = startServer();
+    const server = startServer() onfail {{
+        printError(`${{server.code}}: ${{server.message}}`);
+        return;
+    }};
     console.log("port", server.port());
     await sleepAsync(3000);
     await server.close();
@@ -224,7 +222,7 @@ interface Slow {{
     readonly done: boolean;
 }}
 
-const startServer = (): HttpServer => {{
+const startServer = (): Result<HttpServer, HttpError> => {{
     const app: HttpRouter = createRouter();
     app.get("/slow", {{
         response: {{ 200: Slow }},
@@ -239,16 +237,14 @@ const startServer = (): HttpServer => {{
             reply.status(HttpStatus.Ok).send({{ done: true }});
         }},
     }});
-    try {{
-        return app.start({port}, {{ host: "127.0.0.1" }});
-    }} catch (error: HttpError) {{
-        console.error(`${{error.code}}: ${{error.message}}`);
-        process.exit(1);
-    }}
+    return app.listen({port}, {{ host: "127.0.0.1" }});
 }};
 
 const main = async (): Promise<void> => {{
-    const server: HttpServer = startServer();
+    const server = startServer() onfail {{
+        printError(`${{server.code}}: ${{server.message}}`);
+        return;
+    }};
     // Short enough that the slow request below is still running when the
     // close arrives: that overlap is the whole point of the test.
     await sleepAsync(1200);
@@ -301,7 +297,7 @@ interface Slow {{
     readonly done: boolean;
 }}
 
-const startServer = (): HttpServer => {{
+const startServer = (): Result<HttpServer, HttpError> => {{
     const app: HttpRouter = createRouter();
     app.get("/slow", {{
         response: {{ 200: Slow }},
@@ -316,16 +312,14 @@ const startServer = (): HttpServer => {{
             reply.status(HttpStatus.Ok).send({{ done: true }});
         }},
     }});
-    try {{
-        return app.start({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
-    }} catch (error: HttpError) {{
-        console.error(`${{error.code}}: ${{error.message}}`);
-        process.exit(1);
-    }}
+    return app.listen({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
 }};
 
 const main = async (): Promise<void> => {{
-    const server: HttpServer = startServer();
+    const server = startServer() onfail {{
+        printError(`${{server.code}}: ${{server.message}}`);
+        return;
+    }};
     await sleepAsync(1200);
     await server.close();
     process.exit(0);
@@ -386,7 +380,7 @@ interface Slow {{
     readonly done: boolean;
 }}
 
-const startServer = (): HttpServer => {{
+const startServer = (): Result<HttpServer, HttpError> => {{
     const app: HttpRouter = createRouter();
     app.get("/slow", {{
         response: {{ 200: Slow }},
@@ -401,16 +395,14 @@ const startServer = (): HttpServer => {{
             reply.status(HttpStatus.Ok).send({{ done: true }});
         }},
     }});
-    try {{
-        return app.start({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
-    }} catch (error: HttpError) {{
-        console.error(`${{error.code}}: ${{error.message}}`);
-        process.exit(1);
-    }}
+    return app.listen({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
 }};
 
 const main = async (): Promise<void> => {{
-    const server: HttpServer = startServer();
+    const server = startServer() onfail {{
+        printError(`${{server.code}}: ${{server.message}}`);
+        return;
+    }};
     await sleepAsync(1200);
     await server.close();
     // The process outlives the close by a wide margin, so nothing but the
@@ -456,7 +448,7 @@ const main = async (): Promise<void> => {{
 ///
 /// The field exists in the struct whether or not the program wrote it, so
 /// "absent" arrives as an empty string. Reading that as an address made
-/// `app.start(port, { requestTimeout: "30s" })` refuse to start, complaining
+/// `app.listen(port, { requestTimeout: "30s" })` refuse to start, complaining
 /// about an address the program had never written.
 #[test]
 fn options_without_a_host_bind_every_interface() {
@@ -473,7 +465,7 @@ interface Ready {{
     readonly done: boolean;
 }}
 
-const startServer = (): HttpServer => {{
+const startServer = (): Result<HttpServer, HttpError> => {{
     const app: HttpRouter = createRouter();
     app.get("/ready", {{
         response: {{ 200: Ready }},
@@ -481,16 +473,14 @@ const startServer = (): HttpServer => {{
             reply.status(HttpStatus.Ok).send({{ done: true }});
         }},
     }});
-    try {{
-        return app.start({port}, {{ requestTimeout: "30s" }});
-    }} catch (error: HttpError) {{
-        console.error(`${{error.code}}: ${{error.message}}`);
-        process.exit(1);
-    }}
+    return app.listen({port}, {{ requestTimeout: "30s" }});
 }};
 
 const main = async (): Promise<void> => {{
-    const server: HttpServer = startServer();
+    const server = startServer() onfail {{
+        printError(`${{server.code}}: ${{server.message}}`);
+        return;
+    }};
     await sleepAsync(20000);
     await server.close();
 }};
@@ -533,7 +523,7 @@ interface Slow {{
     readonly done: boolean;
 }}
 
-const startServer = (): HttpServer => {{
+const startServer = (): Result<HttpServer, HttpError> => {{
     const app: HttpRouter = createRouter();
     app.get("/slow", {{
         response: {{ 200: Slow }},
@@ -548,16 +538,14 @@ const startServer = (): HttpServer => {{
             reply.status(HttpStatus.Ok).send({{ done: true }});
         }},
     }});
-    try {{
-        return app.start({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
-    }} catch (error: HttpError) {{
-        console.error(`${{error.code}}: ${{error.message}}`);
-        process.exit(1);
-    }}
+    return app.listen({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
 }};
 
 const main = async (): Promise<void> => {{
-    const server: HttpServer = startServer();
+    const server = startServer() onfail {{
+        printError(`${{server.code}}: ${{server.message}}`);
+        return;
+    }};
     // Long enough for the test to get its slow request in flight first.
     await sleepAsync(4000);
     try {{
@@ -622,7 +610,7 @@ interface Slow {{
     readonly done: boolean;
 }}
 
-const startServer = (): HttpServer => {{
+const startServer = (): Result<HttpServer, HttpError> => {{
     const app: HttpRouter = createRouter();
     app.get("/slow", {{
         response: {{ 200: Slow }},
@@ -637,16 +625,14 @@ const startServer = (): HttpServer => {{
             reply.status(HttpStatus.Ok).send({{ done: true }});
         }},
     }});
-    try {{
-        return app.start({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
-    }} catch (error: HttpError) {{
-        console.error(`${{error.code}}: ${{error.message}}`);
-        process.exit(1);
-    }}
+    return app.listen({port}, {{ host: "127.0.0.1", shutdownTimeout: "1s" }});
 }};
 
 const main = async (): Promise<void> => {{
-    const server: HttpServer = startServer();
+    const server = startServer() onfail {{
+        printError(`${{server.code}}: ${{server.message}}`);
+        return;
+    }};
     await sleepAsync(4000);
     await server.close();
     console.log("after close");
@@ -735,7 +721,7 @@ impl Drop for ServerProcess {
 fn signal_server_source(port: u16, slow_millis: u64) -> String {
     format!(
         r#"
-import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, ServerOptions }} from "tyrus:http";
+import {{ createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, ServerOptions }} from "tyrus:http";
 import {{ sleepAsync }} from "tyrus:task";
 
 interface Slow {{
@@ -757,12 +743,11 @@ const main = (): void => {{
             reply.status(HttpStatus.Ok).send({{ done: true }});
         }},
     }});
-    try {{
-        app.listen({port}, {{ host: "127.0.0.1" }});
-        console.log("after listen");
-    }} catch (error: HttpError) {{
-        console.error(`${{error.code}}: ${{error.message}}`);
-    }}
+    const server = app.listen({port}, {{ host: "127.0.0.1" }}) onfail {{
+        printError(`${{server.code}}: ${{server.message}}`);
+        return;
+    }};
+    console.log("after listen", server.port());
 }};
 "#
     )
@@ -800,7 +785,7 @@ fn wait_for_exit(server: &mut ServerProcess, within: Duration) -> std::process::
 
 /// A SIGTERM closes a `listen` server the way `close()` does: the request
 /// already running is answered, and the process ends with `0` once it has,
-/// without running the code written after `listen`.
+/// after running the code written after `listen`.
 #[cfg(unix)]
 #[test]
 fn a_termination_signal_drains_the_server_and_ends_the_process() {
@@ -828,7 +813,7 @@ fn a_termination_signal_drains_the_server_and_ends_the_process() {
     assert_eq!(slow.status, 200, "body: {}", slow.body);
     assert_eq!(status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(!stdout.contains("after listen"), "stdout: {stdout}");
+    assert!(stdout.contains("after listen"), "stdout: {stdout}");
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("Received SIGTERM, shutting down"),
         "stderr: {}",

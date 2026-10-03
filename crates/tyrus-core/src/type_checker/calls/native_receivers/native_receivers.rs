@@ -16,8 +16,15 @@ impl TypeChecker {
             optional: optional_receiver,
         } = receiver;
         if matches!(object_ty, ValueType::Known(Type::Named(name)) if name == "HttpServer") {
+            if !self.interfaces.contains_key("HttpServer") {
+                self.error(
+                    "E0412",
+                    "cannot find type `HttpServer` in this scope".to_string(),
+                    Some(method),
+                );
+            }
             let return_type = match method {
-                "close" | "closed" => Some(Type::Apply {
+                "close" => Some(Type::Apply {
                     name: "Promise".to_string(),
                     args: vec![Type::Void],
                 }),
@@ -292,33 +299,12 @@ impl TypeChecker {
                 self.check_http_rate_limit(&args[0], "server");
                 return Some(ValueType::Known(Type::Void));
             }
-            if method == "start" {
-                self.check_http_listen(args);
-                if !self.interfaces.contains_key("HttpServer") {
-                    self.error(
-                        "E0412",
-                        "cannot find type `HttpServer` in this scope".to_string(),
-                        Some(method),
-                    );
-                    return Some(ValueType::Error);
-                }
-                self.check_unhandled_effect(
-                    &Type::Named("HttpError".to_string()),
-                    "call to `start`",
-                    method_span.unwrap_or(object.span),
-                    true,
-                );
-                return Some(ValueType::Known(Type::Named("HttpServer".to_string())));
-            }
             if method == "listen" {
                 self.check_http_listen(args);
-                self.check_unhandled_effect(
-                    &Type::Named("HttpError".to_string()),
-                    "call to `listen`",
-                    method_span.unwrap_or(object.span),
-                    true,
-                );
-                return Some(ValueType::Known(Type::Void));
+                return Some(ValueType::Known(Type::Result {
+                    success: Box::new(Type::Named("HttpServer".to_string())),
+                    error: Box::new(Type::Named("HttpError".to_string())),
+                }));
             }
             let expected = match method {
                 "cors" => Some(vec![Type::Named("CorsOptions".to_string())]),

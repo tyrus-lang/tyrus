@@ -205,6 +205,48 @@ function main(): void {
 }
 
 #[test]
+fn onfail_returns_from_a_void_function_after_a_result_error() {
+    let project = ResultProject::new(
+        r#"
+function load(ok: boolean): Result<i32, string> {
+    console.log("load");
+    if (ok) { return Ok(41); }
+    return Err("failed".toUpperCase());
+}
+
+function work(ok: boolean): void {
+    const value = load(ok) onfail {
+        console.log(value);
+    };
+    console.log("after onfail", value + 1);
+}
+
+function main(): void {
+    work(true);
+    work(false);
+    console.log("after work");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "load\nafter onfail 42\nload\nFAILED\nafter work\n"
+    );
+}
+
+#[test]
 fn onfail_handles_a_synchronous_throwing_call_in_a_void_function() {
     let project = ResultProject::new(
         r#"

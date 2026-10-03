@@ -1612,10 +1612,10 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             Some(format!("const options: {local} = {{ cache }};"))
         }
         ("tyrus:http", "HttpServer") => Some(format!(
-            "const server: {local} = app.start(3000); await server.close();"
+            "const server: {local} = app.listen(3000) onfail {{ return; }}; await server.close();"
         )),
         ("tyrus:http", "HttpError") => Some(format!(
-            "try {{ app.listen(3000); }} catch (error: {local}) {{ console.error(error.code); }}"
+            "const server = app.listen(3000) onfail {{ console.error(server.code); return; }};"
         )),
         ("tyrus:http", "ServerOptions") => Some(format!(
             "const options: {local} = {{ host: \"127.0.0.1\", requestTimeout: \"30s\", maxConcurrentRequests: 1024 }};"

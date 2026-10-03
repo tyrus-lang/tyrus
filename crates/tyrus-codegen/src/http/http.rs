@@ -286,7 +286,6 @@ impl<'ctx> Codegen<'ctx> {
         let server = self.emit_expr(object)?.into_pointer_value();
         let symbol = match method {
             "close" => "tyrus_http_server_close",
-            "closed" => "tyrus_http_server_closed",
             "port" => "tyrus_http_server_port",
             _ => return Err(format!("error: unsupported HttpServer method `{method}`")),
         };

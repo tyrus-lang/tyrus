@@ -4191,10 +4191,6 @@ impl<'ctx> Codegen<'ctx> {
         self.guard_module_runtime_error("os", "OsError", ThrownValue::Coded("OsError"), true)
     }
 
-    pub(super) fn guard_http_runtime_error(&mut self) -> Result<(), String> {
-        self.guard_module_runtime_error("http", "HttpError", ThrownValue::Coded("OsError"), true)
-    }
-
     /// The one implementation of the recoverable native error check that
     /// `AGENTS.md` mandates: take the last error the module recorded, and throw
     /// `<Module>Error` when it is present. Every `guard_<module>_runtime_error`
