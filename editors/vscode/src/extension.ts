@@ -173,6 +173,28 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       await vscode.workspace.applyEdit(workspaceEdit);
     }),
+    vscode.commands.registerCommand(
+      "tyrus.restartLanguageServer",
+      async () => {
+        if (!client) {
+          void vscode.window.showErrorMessage(
+            "The tyrus Language Server is not running.",
+          );
+          return;
+        }
+        try {
+          await client.restart();
+          void vscode.window.showInformationMessage(
+            "The tyrus Language Server was restarted.",
+          );
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          void vscode.window.showErrorMessage(
+            `Could not restart the tyrus Language Server: ${message}`,
+          );
+        }
+      },
+    ),
   );
   try {
     await client.start();
