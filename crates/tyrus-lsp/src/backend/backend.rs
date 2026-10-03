@@ -379,6 +379,28 @@ impl Backend {
         ) = self
             .add_import_diagnostics(uri, source, &mut analysis)
             .await;
+        let has_automatic_model_timestamps = tyrus_core::parser::Parser::from_source(source)
+            .ok()
+            .and_then(|mut parser| parser.parse_program().ok())
+            .is_some_and(|program| {
+                program.items.iter().any(|item| {
+                    matches!(
+                        item,
+                        tyrus_core::ast::Item::InterfaceDecl {
+                            db_model: Some(model),
+                            ..
+                        } if model.timestamps
+                    )
+                })
+            });
+        if has_automatic_model_timestamps {
+            import_types
+                .entry("Instant".to_string())
+                .or_insert_with(|| tyrus_core::ast::Type::Named("Instant".to_string()));
+            import_interfaces
+                .entry("Instant".to_string())
+                .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
+        }
         if !import_types.is_empty()
             || !import_interfaces.is_empty()
             || !import_behaviors.is_empty()
