@@ -366,8 +366,8 @@ impl Backend {
             },
         );
         let (
-            import_types,
-            import_interfaces,
+            mut import_types,
+            mut import_interfaces,
             import_behaviors,
             import_type_aliases,
             import_enums,
