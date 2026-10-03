@@ -6202,10 +6202,9 @@ async function main(): Promise<void> {
 
 /// Starting a server hands back a reference the program has to end up owning.
 ///
-/// Widening it into `HttpServer?` allocated a box the frame then cloned by
-/// retaining the handle inside, and the source box was released under the plan
-/// the widening recorded -- the box, and nothing reachable through it -- so the
-/// reference the call produced was left with no owner.
+/// A listen result widened into `HttpServer?` retains the handle in the async
+/// frame and releases the temporary optional box without dropping the handle
+/// still owned by the source binding.
 #[test]
 fn a_server_widened_into_an_optional_keeps_one_reference() {
     let project = AsyncProject::new(
@@ -6222,7 +6221,7 @@ async function main(): Promise<void> {
     });
     let server: HttpServer?;
     const started = app.listen(0, { host: "127.0.0.1" }) onfail {
-        console.log("start failed", started.code);
+        console.log("listen failed", started.code);
         return;
     };
     server = started;
@@ -6242,6 +6241,18 @@ async function main(): Promise<void> {
         "build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
+    let ir = project.emitted_ir();
+    let poll = async_poll_function(&ir, "main");
+    assert!(
+        poll.contains(
+            "async.closure.capture.http_server.retain = call ptr @tyrus_http_server_retain"
+        ),
+        "widening the handle must retain a reference for the optional frame slot:\n{poll}"
+    );
+    assert!(
+        poll.contains("call void @free(ptr %optional_storage)"),
+        "widening the handle must release the temporary optional box without freeing the retained handle:\n{poll}"
+    );
     let run = project.run();
     assert!(
         run.status.success(),
@@ -6249,12 +6260,6 @@ async function main(): Promise<void> {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "closed\n");
-    let ir = project.emitted_ir();
-    let poll = async_poll_function(&ir, "main");
-    assert!(
-        poll.contains("async.source.http_server.release"),
-        "the reference `start` produced must be released once the frame has retained its own:\n{poll}"
-    );
 }
 
 /// An optional bound across a suspension narrows inside a branch that awaits.

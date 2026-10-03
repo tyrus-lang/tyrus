@@ -76,7 +76,10 @@ impl Drop for ServerProcess {
 /// Sends a request whose body is written byte for byte, and returns the status
 /// and the body.
 fn post(port: u16, path: &str, content_type: &str, body: &[u8]) -> Option<(u16, String)> {
-    let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    let mut socket = match std::net::TcpStream::connect(("127.0.0.1", port)) {
+        Ok(socket) => socket,
+        Err(_) => return None,
+    };
     socket
         .set_read_timeout(Some(Duration::from_secs(10)))
         .ok()?;
@@ -87,7 +90,7 @@ fn post(port: u16, path: &str, content_type: &str, body: &[u8]) -> Option<(u16, 
     socket.write_all(head.as_bytes()).ok()?;
     socket.write_all(body).ok()?;
     let mut raw = Vec::new();
-    let _ = socket.read_to_end(&mut raw);
+    socket.read_to_end(&mut raw).ok()?;
     if raw.is_empty() {
         return None;
     }
@@ -130,7 +133,7 @@ fn abandon(port: u16, path: &str, announced: usize, sent: usize) {
 }
 
 const SOURCE: &str = r#"
-import { BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpStatus, MultipartBody, MultipartPart, ServerOptions, TextBody } from "tyrus:http";
+import { BytesBody, createRouter, HttpError, HttpReply, HttpRouter, HttpServer, HttpStatus, MultipartBody, MultipartPart, ServerOptions, TextBody } from "tyrus:http";
 
 interface Measured {
     size: i32;
@@ -175,11 +178,10 @@ const main = (): void => {
             reply.status(HttpStatus.Ok).send({ size: size, first: size > 0 ? parts[0].bytes.length as i32 : -1 });
         },
     });
-    try {
-        app.listen(PORT, { host: "127.0.0.1" });
-    } catch (error: HttpError) {
-        console.error(`${error.code}: ${error.message}`);
-    }
+    const server: HttpServer = app.listen(PORT, { host: "127.0.0.1" }) onfail {
+        printError(`${server.code}: ${server.message}`);
+    };
+    print(`Server listening on port ${server.port()}`);
 };
 "#;
 

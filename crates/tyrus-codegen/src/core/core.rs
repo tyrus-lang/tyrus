@@ -5607,10 +5607,20 @@ impl<'ctx> Codegen<'ctx> {
         let Some(block) = block else {
             return;
         };
-        if block.get_terminator().is_none() {
+        let terminator = block.get_terminator();
+        if terminator.is_some_and(|instruction| {
+            instruction.get_opcode() != inkwell::values::InstructionOpcode::Return
+        }) {
+            return;
+        }
+        if let Some(terminator) = terminator {
+            self.builder.position_before(&terminator);
+        } else {
             self.builder.position_at_end(block);
-            self.emit_owned_native_cleanups_in_scope(0, None);
-            self.emit_runtime_shutdown();
+        }
+        self.emit_owned_native_cleanups_in_scope(0, None);
+        self.emit_runtime_shutdown();
+        if terminator.is_none() {
             self.builder
                 .build_return(Some(&self.context.i32_type().const_zero()))
                 .unwrap();
