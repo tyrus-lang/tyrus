@@ -91,11 +91,10 @@ const main = (): void => {{
             reply.status(HttpStatus.Ok).send({{ ok: true }});
         }},
     }});
-    try {{
-        app.listen({port}, {{ host: "127.0.0.1"{options} }});
-    }} catch (error: HttpError) {{
-        console.error(`${{error.code}}: ${{error.message}}`);
-    }}
+    const server = app.listen({port}, {{ host: "127.0.0.1"{options} }}) onfail {{
+        printError(`${{server.code}}: ${{server.message}}`);
+        return;
+    }};
 }};
 "#
         ),

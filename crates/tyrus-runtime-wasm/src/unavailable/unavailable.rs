@@ -599,7 +599,7 @@ pub unsafe extern "C" fn tyrus_http_router_listen(
     router: *mut HttpRouter,
     port: i32,
     options: *const HttpServerOptions,
-) -> i32 {
+) -> *const TyrusHttpServer {
     // SAFETY: the message is a static C string literal.
     unsafe {
         tyrus_panic(
