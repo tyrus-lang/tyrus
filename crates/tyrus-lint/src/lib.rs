@@ -152,9 +152,27 @@ fn analyze_file_source_inner(
     visiting: &mut HashSet<std::path::PathBuf>,
 ) -> DocumentAnalysis {
     let entry_point = tyrus_core::project::is_entry_module(file);
-    let db_backend = tyrus_core::project::find_project_root(file)
-        .and_then(|root| tyrus_core::project::load_project(&root).ok())
-        .and_then(|project| project.database.map(|database| database.backend));
+    let project_root = tyrus_core::project::find_project_root(file);
+    let project_database = project_root
+        .as_deref()
+        .and_then(|root| tyrus_core::project::load_project(root).ok())
+        .and_then(|project| project.database);
+    let db_backend = project_database
+        .as_ref()
+        .map(|database| database.backend.clone());
+    let db_schema_path = project_root
+        .as_deref()
+        .zip(project_database.as_ref())
+        .map(|(root, database)| root.join(&database.schema));
+    let db_schema_result = db_schema_path
+        .as_deref()
+        .map(tyrus_core::db::DbSchemaSnapshot::load);
+    let db_schema = db_schema_result
+        .as_ref()
+        .and_then(|result| result.as_ref().ok());
+    let db_schema_error = db_schema_result
+        .as_ref()
+        .and_then(|result| result.as_ref().err());
     if !visiting.insert(file.to_path_buf()) {
         return analyze_with_context(
             source,
@@ -177,8 +195,21 @@ fn analyze_file_source_inner(
     let mut import_interfaces = HashMap::default();
     let mut import_type_aliases = HashMap::default();
     let mut import_enums = HashMap::default();
+    let mut import_db_models = HashMap::default();
     let mut reachable_interfaces = HashMap::default();
     let mut import_diagnostics = Vec::new();
+    let has_implicit_timestamps =
+        tyrus_core::analysis::parse_for_analysis(source).is_ok_and(|(_, program)| {
+            program.items.iter().any(|item| {
+                matches!(
+                    item,
+                    Item::InterfaceDecl {
+                        db_model: Some(model),
+                        ..
+                    } if model.timestamps
+                )
+            })
+        });
 
     for import in analysis
         .symbols
@@ -247,10 +278,26 @@ fn analyze_file_source_inner(
             &mut import_interfaces,
             &mut import_type_aliases,
             &mut import_enums,
+            &mut import_db_models,
             &mut reachable_interfaces,
             &mut import_diagnostics,
             env_schema,
             visiting,
+        );
+    }
+
+    if has_implicit_timestamps
+        && let Some((ty, fields, alias_ty)) =
+            tyrus_core::module_loader::native_export_info("tyrus:temporal", "Instant")
+    {
+        insert_import_info(
+            "Instant",
+            ty,
+            fields,
+            alias_ty,
+            &mut import_types,
+            &mut import_interfaces,
+            &mut import_type_aliases,
         );
     }
 
@@ -270,12 +317,12 @@ fn analyze_file_source_inner(
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
                 import_throws: None,
-                import_db_models: None,
+                import_db_models: Some(&import_db_models),
                 import_validators: None,
                 reachable_interfaces: Some(&reachable_interfaces),
                 env_schema,
-                db_schema: None,
-                db_schema_error: None,
+                db_schema,
+                db_schema_error: db_schema_error.map(String::as_str),
                 db_backend: db_backend.as_ref(),
             },
         );
@@ -386,6 +433,7 @@ fn add_local_import_info(
     import_interfaces: &mut HashMap<String, Vec<Field>>,
     import_type_aliases: &mut HashMap<String, Type>,
     import_enums: &mut HashMap<String, tyrus_core::ast::ResolvedEnum>,
+    import_db_models: &mut HashMap<String, tyrus_core::ast::DbModelMetadata>,
     reachable_interfaces: &mut HashMap<String, Vec<Field>>,
     import_diagnostics: &mut Vec<AnalysisDiagnostic>,
     env_schema: Option<&tyrus_core::env::EnvSchema>,
@@ -462,6 +510,18 @@ fn add_local_import_info(
     };
 
     if target_symbol.kind == SymbolKind::Interface {
+        if let Some(model) = target_program.as_ref().and_then(|program| {
+            program.items.iter().find_map(|item| match item {
+                Item::InterfaceDecl {
+                    name,
+                    db_model: Some(model),
+                    ..
+                } if name == imported => Some(model.clone()),
+                _ => None,
+            })
+        }) {
+            import_db_models.insert(local.to_string(), model);
+        }
         if let Some(Type::Object(fields)) = &target_symbol.semantic_type {
             import_interfaces.insert(local.to_string(), fields.clone());
             import_types.insert(local.to_string(), Type::Named(imported.to_string()));

@@ -105,6 +105,35 @@ fn project_lint_resolves_native_imports_before_reporting_compiler_diagnostics() 
 }
 
 #[test]
+fn project_lint_resolves_implicit_model_timestamp_types() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-lint-implicit-model-timestamps-{}",
+        std::process::id()
+    ));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("main.tyr"),
+        "@model(\"users\")\nexport interface User {\n    @id id: i64;\n    name: string;\n}\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .collect::<Vec<_>>();
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "E0412"),
+        "implicit Model timestamps should resolve `Instant` without a user import: {diagnostics:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn project_lint_resolves_native_enums_and_imported_http_handlers() {
     let root = std::env::temp_dir().join(format!("tyrus-lint-http-imports-{}", std::process::id()));
     let src = root.join("src");

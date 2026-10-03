@@ -943,18 +943,16 @@ impl ModuleLoader<'_> {
             }
         }
 
-        if !self.validate_db_models
-            && program.items.iter().any(|item| {
-                matches!(
-                    item,
-                    Item::InterfaceDecl {
-                        db_model: Some(model),
-                        ..
-                    } if model.timestamps
-                )
-            })
-            && let Some(instant) =
-                native_builtins("tyrus:temporal").and_then(|exports| exports.get("Instant"))
+        if program.items.iter().any(|item| {
+            matches!(
+                item,
+                Item::InterfaceDecl {
+                    db_model: Some(model),
+                    ..
+                } if model.timestamps
+            )
+        }) && let Some(instant) =
+            native_builtins("tyrus:temporal").and_then(|exports| exports.get("Instant"))
         {
             import_types
                 .entry("Instant".to_string())

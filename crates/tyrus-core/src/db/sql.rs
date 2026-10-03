@@ -986,7 +986,8 @@ pub fn validate_select_against_snapshot_with_mappings(
                         .unwrap_or_else(|| projection.span.clone()),
                 ));
             }
-            if result_fields.iter().all(|field| field.name != output_name) {
+            let result_name = model_result_field_name(output_name);
+            if result_fields.iter().all(|field| field.name != result_name) {
                 return Err(sql_error(
                     &format!("selected column `{output_name}` is not present in the result type"),
                     projection.span.clone(),
@@ -1043,7 +1044,8 @@ pub fn validate_select_against_snapshot_with_mappings(
                 if query.select_all {
                     *index == field_index
                 } else {
-                    projection_output_name(&query.projections[*index]) == field.name
+                    model_result_field_name(projection_output_name(&query.projections[*index]))
+                        == field.name
                 }
             })
             .ok_or_else(|| {
@@ -1064,13 +1066,24 @@ pub fn validate_select_against_snapshot_with_mappings(
             query
                 .projections
                 .iter()
-                .find(|projection| projection_output_name(projection) == field.name)
+                .find(|projection| {
+                    model_result_field_name(projection_output_name(projection)) == field.name
+                })
                 .map_or_else(
                     || query.table_span.clone(),
                     |projection| projection.span.clone(),
                 )
         };
-        validate_column_type(column, &field.ty, span.clone())?;
+        let is_model_instant_projection = !query.select_all
+            && model_result_field_name(projection_output_name(
+                &query.projections[selected_ordinal],
+            )) != projection_output_name(&query.projections[selected_ordinal]);
+        let validation_type = if is_model_instant_projection {
+            Type::Str
+        } else {
+            field.ty.clone()
+        };
+        validate_column_type(column, &validation_type, span.clone())?;
         let result_ordinal = if query.select_all && !query.joins.is_empty() {
             let preceding_columns = tables
                 .iter()
@@ -1518,6 +1531,12 @@ fn projection_output_name(projection: &SqlProjection) -> &str {
     })
 }
 
+fn model_result_field_name(output_name: &str) -> &str {
+    output_name
+        .strip_prefix(super::orm::INSTANT_ALIAS_PREFIX)
+        .unwrap_or(output_name)
+}
+
 fn column_span(query: &SqlSelect, ordinal: usize) -> Range<usize> {
     query.projections.get(ordinal).map_or_else(
         || query.table_span.clone(),
@@ -1613,6 +1632,44 @@ mod tests {
             decorators: Vec::new(),
             span: crate::span::Span::DUMMY,
         }
+    }
+
+    #[test]
+    fn validates_internal_instant_aliases_against_model_result_fields() {
+        let snapshot = DbSchemaSnapshot::new(
+            "./app.db".to_string(),
+            1,
+            vec![DbTableSchema {
+                name: "users".to_string(),
+                engine: None,
+                columns: vec![DbColumnSchema {
+                    name: "createdAt".to_string(),
+                    logical_type: "string".to_string(),
+                    nullable: false,
+                    ordinal: 0,
+                    default: None,
+                    native_type: None,
+                }],
+                primary_key: Vec::new(),
+                unique: Vec::new(),
+                foreign_keys: Vec::new(),
+                indexes: Vec::new(),
+                triggers: Vec::new(),
+            }],
+        );
+        let sql = "SELECT createdAt AS \"__tyrus_instant__createdAt\" FROM users";
+        let query = parse_select_sql(sql).unwrap();
+        let validated = validate_select_against_snapshot(
+            &snapshot,
+            &query,
+            &[field("createdAt", Type::Named("Instant".to_string()))],
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(validated.decoder_fields[0].field_name, "createdAt");
+        assert_eq!(validated.decoder_fields[0].column_name, "createdAt");
+        assert_eq!(validated.decoder_fields[0].result_ordinal, 0);
     }
 
     #[test]
