@@ -929,6 +929,13 @@ fn no_shadow(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .collect();
     let mut diagnostics = Vec::new();
     for inner in &bindings {
+        let is_onfail_binding = ctx
+            .source
+            .get(inner.declaration.clone())
+            .is_some_and(|text| text.trim_start().starts_with("onfail"));
+        if is_onfail_binding {
+            continue;
+        }
         let outer = bindings.iter().find(|outer| {
             outer.name == inner.name
                 && outer.declaration != inner.declaration

@@ -134,6 +134,26 @@ fn project_lint_resolves_implicit_model_timestamp_types() {
 }
 
 #[test]
+fn no_shadow_does_not_report_the_onfail_error_binding() {
+    let source = r#"
+const load = async (): Promise<Result<i32, string>> => Ok(1);
+export const seed = async (): Promise<Result<i32, string>> => {
+    const data = await load() onfail {
+        return Err(data);
+    };
+    return Ok(data);
+};
+"#;
+    let diagnostics = lint_source(source, &LintConfig::default());
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "no-shadow"),
+        "the `onfail` payload intentionally reuses its initializer binding name: {diagnostics:#?}"
+    );
+}
+
+#[test]
 fn project_lint_resolves_native_enums_and_imported_http_handlers() {
     let root = std::env::temp_dir().join(format!("tyrus-lint-http-imports-{}", std::process::id()));
     let src = root.join("src");
