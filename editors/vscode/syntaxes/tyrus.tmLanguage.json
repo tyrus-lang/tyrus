@@ -379,6 +379,7 @@
         { "name": "keyword.control.exception.tyr", "match": "\\b(?:throw|throws|try|catch|finally)\\b" },
         { "name": "keyword.control.match.tyr", "match": "\\b(?:match|when)\\b" },
         { "name": "keyword.control.import.tyr", "match": "\\b(?:import|from|as)\\b" },
+        { "name": "keyword.control.import.tyr", "match": "\\bawait\\b" },
         { "name": "keyword.control.export.tyr", "match": "\\bexport\\b" },
         { "name": "keyword.control.function.tyr", "match": "\\b(?:function|async)\\b" },
         { "name": "storage.type.interface.tyr", "match": "\\b(?:interface|type|enum)\\b" },
