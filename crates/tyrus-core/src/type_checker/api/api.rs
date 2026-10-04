@@ -1131,7 +1131,7 @@ impl TypeChecker {
             };
             let strategy = metadata.id_strategy.as_deref().unwrap_or(match &backend {
                 DatabaseBackend::Postgresql => "identity",
-                DatabaseBackend::Mysql => "",
+                DatabaseBackend::Mysql => "auto_increment",
                 DatabaseBackend::Sqlite => "rowid",
                 DatabaseBackend::Mongodb => unreachable!(),
             });
@@ -1151,7 +1151,7 @@ impl TypeChecker {
             if !compatible {
                 let help = match &backend {
                     DatabaseBackend::Mysql => {
-                        "choose `auto_increment` with a signed integer, `uuid` with `Uuid`, or `uuid_short` with `u64`"
+                        "use the default `auto_increment` strategy with `i64`, or choose `uuid` with `Uuid` or `uuid_short` with `u64`"
                     }
                     DatabaseBackend::Postgresql => {
                         "choose `identity` with a signed integer, `uuid` with `Uuid`, or `uuid7` with `Uuid7`"
@@ -1161,17 +1161,10 @@ impl TypeChecker {
                     }
                     DatabaseBackend::Mongodb => unreachable!(),
                 };
-                let message = if backend == DatabaseBackend::Mysql && strategy.is_empty() {
-                    format!(
-                        "MySQL model `{model_name}` must choose an ID generation strategy for field `{}`",
-                        metadata.field
-                    )
-                } else {
-                    format!(
-                        "model `{model_name}` ID field `{}` uses strategy `{strategy}` with incompatible type `{}`",
-                        metadata.field, field.ty
-                    )
-                };
+                let message = format!(
+                    "model `{model_name}` ID field `{}` uses strategy `{strategy}` with incompatible type `{}`",
+                    metadata.field, field.ty
+                );
                 self.error_at_with_help("E3304", message, metadata.span, vec![help.to_string()]);
             }
             if matches!(field.ty, Type::Optional(_)) {

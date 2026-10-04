@@ -1198,7 +1198,14 @@ fn apply_backend_model_defaults(
     program: &mut Program,
     backend: Option<&crate::db::DatabaseBackend>,
 ) {
-    if backend != Some(&crate::db::DatabaseBackend::Sqlite) {
+    if !matches!(
+        backend,
+        Some(
+            crate::db::DatabaseBackend::Sqlite
+                | crate::db::DatabaseBackend::Mysql
+                | crate::db::DatabaseBackend::Postgresql
+        )
+    ) {
         return;
     }
     for item in &mut program.items {
@@ -2333,16 +2340,54 @@ mod implicit_id_tests {
         let id = fields
             .iter()
             .find(|field| field.name == "id")
-            .expect("SQLite should synthesize the id property");
+            .expect("SQL backend should synthesize the id property");
         assert_eq!(id.ty, Type::I64);
         assert!(id.readonly);
         let id_metadata = model
             .fields
             .iter()
             .find(|field| field.field == "id")
-            .expect("SQLite should synthesize ID metadata");
+            .expect("SQL backend should synthesize ID metadata");
         assert!(id_metadata.id);
         assert_eq!(id_metadata.column, "id");
+    }
+
+    #[test]
+    fn server_sql_models_receive_the_default_implicit_i64_id() {
+        for backend in [
+            crate::db::DatabaseBackend::Mysql,
+            crate::db::DatabaseBackend::Postgresql,
+        ] {
+            let mut program = crate::parser::Parser::from_source(
+                "@model(\"users\") export interface User { name: string; }",
+            )
+            .expect("model source should lex")
+            .parse_program()
+            .expect("model source should parse");
+            apply_backend_model_defaults(&mut program, Some(&backend));
+
+            let Item::InterfaceDecl {
+                fields,
+                db_model: Some(model),
+                ..
+            } = &program.items[0]
+            else {
+                panic!("expected a database Model declaration");
+            };
+            let id = fields
+                .iter()
+                .find(|field| field.name == "id")
+                .expect("server SQL backend should synthesize id");
+            assert_eq!(id.ty, Type::I64);
+            assert!(id.readonly);
+            let id_metadata = model
+                .fields
+                .iter()
+                .find(|field| field.field == "id")
+                .expect("server SQL backend should synthesize ID metadata");
+            assert!(id_metadata.id);
+            assert!(id_metadata.id_strategy.is_none());
+        }
     }
 
     #[test]

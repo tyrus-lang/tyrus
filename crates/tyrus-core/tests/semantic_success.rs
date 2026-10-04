@@ -75,11 +75,19 @@ fn accepts_native_identifier_declarations_for_each_database_backend() {
         tyrus_core::db::DatabaseBackend::Mysql,
     );
     assert_db_backend_well_typed(
+        r#"@model("users") interface User { name: string; }"#,
+        tyrus_core::db::DatabaseBackend::Mysql,
+    );
+    assert_db_backend_well_typed(
         r#"interface Uuid {}
 interface Uuid7 {}
 @model("identity_users") interface IdentityUser { @id id: i64; }
 @model("uuid_users") interface UuidUser { @id({ strategy: "uuid" }) id: Uuid; }
 @model("uuid7_users") interface Uuid7User { @id({ strategy: "uuid7" }) id: Uuid7; }"#,
+        tyrus_core::db::DatabaseBackend::Postgresql,
+    );
+    assert_db_backend_well_typed(
+        r#"@model("users") interface User { name: string; }"#,
         tyrus_core::db::DatabaseBackend::Postgresql,
     );
 }

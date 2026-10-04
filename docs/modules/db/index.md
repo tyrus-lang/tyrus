@@ -20,8 +20,7 @@ description: SQL and ORM/ODM for SQLite, PostgreSQL, and MySQL with offline sche
 - [`Model.deleteMany(filter)`](./delete-many.md) deletes every row matching a non-empty filter.
 - [`Model.count(filter)`](./count.md) returns the number of matching records as `Promise<Result<u64, DbError>>` and accepts `{}` to count all records.
 - [`Page<T>`](./page.md) documents the explicitly imported pagination result type.
-- [`ObjectId`](./models.md#mongodb-objectid) is the explicit identifier type for MongoDB Models.
-- [`Uuid`](./models.md) and [`Uuid7`](./models.md) are public Model field types for relational UUID strategies.
+- [`ObjectId`](./models.md#objectid), [`Uuid`](./models.md#uuid), and [`Uuid7`](./models.md#uuid7) are public Model field types for MongoDB and relational ID strategies.
 - [Database models](./models.md) declare and validate explicit relational table and column mappings.
 - [Migrations](./migrations.md) explain how to generate, review, and apply schema migrations and seeds.
 - [Database transactions](./transactions.md) document explicit transactions for `db.query` on SQL backends.

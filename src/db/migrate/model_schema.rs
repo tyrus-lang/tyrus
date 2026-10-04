@@ -351,7 +351,7 @@ fn resolve_server_id_strategy(
 
     let strategy = metadata.id_strategy.as_deref().unwrap_or(match backend {
         DatabaseBackend::Postgresql => "identity",
-        DatabaseBackend::Mysql => "",
+        DatabaseBackend::Mysql => "auto_increment",
         _ => return Ok(String::new()),
     });
     let valid = match (backend, strategy) {
@@ -1646,7 +1646,7 @@ export interface User {
         use tyrus_core::db::DatabaseBackend;
 
         let mysql_models = parse_items(
-            r#"@model("auto_users") interface AutoUser { @id({ strategy: "auto_increment" }) id: i64; }
+            r#"@model("auto_users") interface AutoUser { @id id: i64; }
 @model("uuid_users") interface UuidUser { @id({ strategy: "uuid" }) id: Uuid; }
 @model("short_users") interface ShortUser { @id({ strategy: "uuid_short" }) id: u64; }"#,
         );

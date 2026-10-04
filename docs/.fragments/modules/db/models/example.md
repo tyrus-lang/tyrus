@@ -1,12 +1,9 @@
 ```tyrus
-// This example uses PostgreSQL's default identity ID strategy.
+// The default PostgreSQL identity ID is added to the Model automatically.
 import { Instant } from "tyrus:temporal";
 
 @model("users")
 export interface User {
-    @id
-    id: i64;
-
     @email()
     @unique
     email: string;
