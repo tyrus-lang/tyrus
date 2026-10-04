@@ -404,6 +404,25 @@ impl Backend {
                 .entry("Instant".to_string())
                 .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
         }
+        let contextual_program = uri
+            .to_file_path()
+            .ok()
+            .and_then(|path| {
+                let (tokens, mut program) = tyrus_core::analysis::parse_for_analysis(source).ok()?;
+                let interfaces =
+                    tyrus_core::module_loader::contextualize_http_controller(&path, &mut program)
+                        .ok()?;
+                if interfaces.is_empty() {
+                    return None;
+                }
+                for (name, fields) in interfaces {
+                    import_types
+                        .entry(name.clone())
+                        .or_insert_with(|| tyrus_core::ast::Type::Named(name.clone()));
+                    import_interfaces.entry(name).or_insert(fields);
+                }
+                Some((tokens, program))
+            });
         if !import_types.is_empty()
             || !import_interfaces.is_empty()
             || !import_behaviors.is_empty()
@@ -420,9 +439,7 @@ impl Backend {
                 .filter(|diagnostic| matches!(diagnostic.code.as_str(), "E0432" | "E0583"))
                 .cloned()
                 .collect::<Vec<_>>();
-            analysis = analyze_with_context(
-                source,
-                AnalyzeContext {
+            let context = AnalyzeContext {
                     import_types: Some(&import_types),
                     import_targets: Some(&import_targets),
                     entry_point,
@@ -438,8 +455,12 @@ impl Backend {
                     db_schema: db_schema.as_deref(),
                     db_schema_error: db_schema_error.as_deref(),
                     db_backend: db_backend.as_ref(),
-                },
-            );
+                };
+            analysis = if let Some((tokens, program)) = contextual_program {
+                tyrus_core::analysis::analyze_parsed(source, tokens, program, context)
+            } else {
+                analyze_with_context(source, context)
+            };
             analysis.diagnostics.extend(import_diagnostics);
         }
         self.add_object_interface_match_hints(uri, source, &mut analysis)

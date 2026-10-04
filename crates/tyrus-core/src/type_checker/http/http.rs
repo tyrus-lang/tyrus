@@ -1124,6 +1124,9 @@ impl TypeChecker {
     }
 
     pub(super) fn http_reply_parameter_matches(&self, expected: &Type, actual: &Type) -> bool {
+        if expected == actual {
+            return true;
+        }
         if self.is_assignable(expected, &ValueType::Known(actual.clone())) {
             return true;
         }

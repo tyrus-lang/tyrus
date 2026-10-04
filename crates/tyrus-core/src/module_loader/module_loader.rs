@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 
 #[path = "native_modules/native_modules.rs"]
 mod native_modules;
+#[path = "http_handler_context/http_handler_context.rs"]
+mod http_handler_context;
+use http_handler_context::HandlerContext;
 pub(crate) use native_modules::*;
 pub use native_modules::{
     native_export_behavior, native_export_enum, native_export_info, native_export_names,
@@ -496,6 +499,46 @@ pub fn load_program_for_db_migrations(entry: &Path) -> Result<Program, String> {
     load_program_with_db_model_validation(entry, None, ModuleRestriction::None, false)
 }
 
+pub fn contextualize_http_controller(
+    path: &Path,
+    program: &mut Program,
+) -> Result<HashMap<String, Vec<Field>>, String> {
+    let path = path.canonicalize().map_err(|error| error.to_string())?;
+    let root = project_root(&path);
+    let mut loader = ModuleLoader {
+        imports: ImportMap::load(&root)?,
+        root: root.clone(),
+        validate_db_models: false,
+        db_backend: crate::project::load_project(&root)
+            .ok()
+            .and_then(|project| project.database.map(|database| database.backend)),
+        ..ModuleLoader::default()
+    };
+    let mut routes = Vec::new();
+    collect_route_modules(&root.join("src/routes"), &mut routes)?;
+    for route in routes {
+        let source = fs::read_to_string(&route).map_err(|error| error.to_string())?;
+        let (_, route_program) = crate::analysis::parse_for_analysis(&source)
+            .map_err(|_| format!("error: could not parse HTTP route module `{}`", route.display()))?;
+        loader.prepare_http_handler_contexts(&route, &route_program)?;
+    }
+    let Some(contexts) = loader.handler_contexts.get(&path) else {
+        return Ok(HashMap::default());
+    };
+    http_handler_context::apply_handler_contexts(program, contexts);
+    let mut interfaces = HashMap::default();
+    for context in contexts.values() {
+        interfaces.extend(context.interfaces.clone());
+    }
+    if let Some(reply) = native_builtins("tyrus:http")
+        .and_then(|exports| exports.get("HttpReply"))
+        .and_then(|export| export.interface_fields.clone())
+    {
+        interfaces.insert("HttpReply".to_string(), reply);
+    }
+    Ok(interfaces)
+}
+
 fn load_program_with_db_model_validation(
     entry: &Path,
     env_schema: Option<&EnvSchema>,
@@ -598,6 +641,7 @@ struct ModuleLoader<'a> {
     visiting: Vec<PathBuf>,
     items: Vec<Item>,
     auto_route_exports: Vec<String>,
+    handler_contexts: HashMap<PathBuf, HashMap<String, HandlerContext>>,
     next_module_id: usize,
     validator_targets: HashSet<String>,
 
@@ -776,6 +820,10 @@ impl ModuleLoader<'_> {
                 }
             })?;
         crate::db::apply_backend_model_defaults(&mut program, self.db_backend.as_ref());
+        self.prepare_http_handler_contexts(path, &program)?;
+        if let Some(contexts) = self.handler_contexts.get(path) {
+            http_handler_context::apply_handler_contexts(&mut program, contexts);
+        }
         let analysis_program = program.clone();
         desugar_namespace_imports(&mut program);
 
@@ -793,6 +841,24 @@ impl ModuleLoader<'_> {
         let mut validator_bindings = HashSet::default();
         let mut reachable_interfaces = HashMap::default();
         let mut occupied = HashSet::default();
+
+        if let Some(contexts) = self.handler_contexts.get(path) {
+            for context in contexts.values() {
+                for (name, fields) in &context.interfaces {
+                    import_types.entry(name.clone()).or_insert_with(|| Type::Named(name.clone()));
+                    import_interfaces.entry(name.clone()).or_insert_with(|| fields.clone());
+                }
+                for (name, target) in &context.targets {
+                    symbols.entry(name.clone()).or_insert_with(|| target.clone());
+                }
+            }
+            if let Some(reply) = native_builtins("tyrus:http").and_then(|exports| exports.get("HttpReply")) {
+                import_types.entry("HttpReply".to_string()).or_insert_with(|| reply.ty.clone());
+                if let Some(fields) = &reply.interface_fields {
+                    import_interfaces.entry("HttpReply".to_string()).or_insert_with(|| fields.clone());
+                }
+            }
+        }
 
         for import in &program.imports {
             let is_native = import.source.starts_with("tyrus:");
@@ -944,6 +1010,13 @@ impl ModuleLoader<'_> {
             }
         }
 
+        if import_db_models.values().any(|model| model.timestamps) {
+            reachable_interfaces
+                .entry("Instant".to_string())
+                .or_insert_with(crate::builtin_interfaces::instant_fields);
+        }
+
+
         if program.items.iter().any(|item| {
             matches!(
                 item,
@@ -1066,7 +1139,9 @@ impl ModuleLoader<'_> {
             let Some(mut ty) = item_type(item) else {
                 continue;
             };
-            if matches!(ty, Type::Infer) {
+            if matches!(ty, Type::Infer)
+                || matches!(&ty, Type::Function { ret, .. } if matches!(ret.as_ref(), Type::Infer))
+            {
                 if let Some(inferred) = inferred_types.get(name.as_str()) {
                     ty = (*inferred).clone();
                 }
