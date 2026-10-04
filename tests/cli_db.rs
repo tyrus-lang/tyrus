@@ -2199,3 +2199,63 @@ fn db_apply_rejects_sql_seed_files_and_paths_outside_the_seed_directory() {
     assert!(!traversal.status.success());
     assert!(String::from_utf8_lossy(&traversal.stderr).contains("name such as"));
 }
+
+#[test]
+fn db_query_result_survives_repository_and_service_return_forwarding() {
+    let project = TestProject::new();
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+    ));
+    let introspect = project.command(&["db", "introspect"]);
+    assert!(
+        introspect.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspect.stderr)
+    );
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"
+import { db, DbError } from "tyrus:db";
+
+interface User {
+    readonly id: i64;
+    readonly name: string;
+}
+
+function findUsersRepository(): Promise<Result<User[], DbError>> {
+    return db.query<User>("SELECT id, name FROM users", []);
+}
+
+function findUsersService(): Promise<Result<User[], DbError>> {
+    return findUsersRepository();
+}
+
+const main = async (): Promise<void> => {
+    const result = await findUsersService();
+    match (result) {
+        Ok(users) => { print(users.length); }
+        Err(error) => { printError(error.code); }
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let output = project.command(&["run", "src/main.tyr"]);
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).ends_with("0\n"),
+        "the forwarded database promise must decode into an empty successful Result"
+    );
+}

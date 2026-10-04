@@ -210,6 +210,7 @@ pub struct Codegen<'ctx> {
     behavior_targets: HashMap<String, Vec<Type>>,
     fn_owned_returns: HashSet<String>,
     fn_conditionally_owned_returns: HashSet<String>,
+    fn_db_async_returns: HashSet<String>,
     fn_throws: HashMap<String, Vec<Type>>,
     throw_frames: Vec<crate::statements::ThrowFrame>,
     error_subtypes: std::collections::HashSet<String>,

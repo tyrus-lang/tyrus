@@ -545,6 +545,15 @@ impl Parser {
                 self.parse_expr_from_ident(name.to_string())
             }
 
+            Some(Token::TyString | Token::TyBool) => {
+                let name = match self.advance() {
+                    Some(Token::TyString) => "string",
+                    Some(Token::TyBool) => "boolean",
+                    _ => unreachable!(),
+                };
+                self.parse_expr_from_ident(name.to_string())
+            }
+
             Some(Token::If) => {
                 self.advance();
                 self.expect(&Token::LParen)?;

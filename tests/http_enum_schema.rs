@@ -101,6 +101,23 @@ interface UserResponse {{
     readonly level: Level;
 }}
 
+interface User {{
+    readonly id: i64;
+    readonly name: string;
+}}
+
+interface ApiError {{
+    readonly message: string;
+}}
+
+interface UsersResponse {{
+    readonly users: User[];
+}}
+
+const listUsers = (request: {{}}, reply: HttpReply<User[] | ApiError>): void => {{
+    reply.status(HttpStatus.Ok).send([]);
+}};
+
 const main = (): void => {{
     const app: HttpRouter = createRouter();
     app.post("/user", {{
@@ -112,6 +129,22 @@ const main = (): void => {{
                 role: request.body.role,
                 level: request.body.level,
             }});
+        }},
+    }});
+    app.get("/users", {{
+        response: {{ 200: User[], 500: ApiError }},
+        handler: listUsers,
+    }});
+    app.get("/health-text", {{
+        response: {{ 200: string }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send("ok");
+        }},
+    }});
+    app.get("/users-object", {{
+        response: {{ 200: UsersResponse }},
+        handler: (request, reply): void => {{
+            reply.status(HttpStatus.Ok).send({{ users: [] }});
         }},
     }});
     try {{
@@ -158,6 +191,16 @@ fn post(port: u16, body: &str) -> Option<String> {
     if raw.is_empty() { None } else { Some(raw) }
 }
 
+fn get(port: u16, path: &str) -> Option<String> {
+    let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    socket.write_all(request.as_bytes()).ok()?;
+    let mut raw = String::new();
+    let _ = socket.read_to_string(&mut raw);
+    if raw.is_empty() { None } else { Some(raw) }
+}
+
 fn wait_until_serving(port: u16) {
     let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
@@ -193,6 +236,57 @@ fn an_enum_field_round_trips_as_its_declared_value() {
     assert!(
         response.contains("\"level\": 1"),
         "the integer enum did not come back as its declared number:\n{response}"
+    );
+}
+
+#[test]
+fn an_empty_array_response_is_serialized_as_an_empty_json_array() {
+    let port = test_port();
+    let (root, server) = build_server("http-empty-array-response", port);
+    wait_until_serving(port);
+
+    let response = get(port, "/users").expect("the server answers the users request");
+    drop(server);
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(response.contains("200"), "expected a 200, got:\n{response}");
+    assert!(
+        response.ends_with("\r\n\r\n[]"),
+        "an empty array response must be JSON `[]`, got:\n{response}"
+    );
+}
+
+#[test]
+fn a_primitive_response_schema_is_serialized_as_json() {
+    let port = test_port();
+    let (root, server) = build_server("http-primitive-response", port);
+    wait_until_serving(port);
+
+    let response = get(port, "/health-text").expect("the server answers the health request");
+    drop(server);
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(response.contains("200"), "expected a 200, got:\n{response}");
+    assert!(
+        response.ends_with("\r\n\r\n\"ok\""),
+        "a string response must use JSON encoding, got:\n{response}"
+    );
+}
+
+#[test]
+fn an_empty_array_field_in_an_object_response_is_serialized_as_empty() {
+    let port = test_port();
+    let (root, server) = build_server("http-empty-array-field-response", port);
+    wait_until_serving(port);
+
+    let response = get(port, "/users-object").expect("the server answers the users request");
+    drop(server);
+    let _ = fs::remove_dir_all(&root);
+
+    assert!(response.contains("200"), "expected a 200, got:\n{response}");
+    assert!(
+        response.ends_with("\r\n\r\n{\"users\": []}"),
+        "an empty array field must be serialized as an empty JSON array, got:\n{response}"
     );
 }
 

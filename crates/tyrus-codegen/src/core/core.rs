@@ -146,6 +146,7 @@ impl<'ctx> Codegen<'ctx> {
             extension_methods: Vec::new(),
             behavior_targets: HashMap::default(),
             fn_owned_returns: HashSet::default(),
+            fn_db_async_returns: HashSet::default(),
             for_of_iterable_cleanups: Vec::new(),
             interned_strings: std::cell::RefCell::new(HashMap::default()),
             fn_conditionally_owned_returns: HashSet::default(),
@@ -3576,6 +3577,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+        self.fn_db_async_returns = db_async_returning_functions(&program.items);
         validate_async_codegen_support(program)?;
         let mut generic_defs = tyrus_core::type_resolve::GenericDefs::collect(program);
         if self.interfaces.contains_key("Page") {
@@ -5890,6 +5892,100 @@ fn returns_owned_container_analysis(
         &mut bits,
     )
     .then_some(bits)
+}
+
+fn db_async_returning_functions(items: &[Item]) -> HashSet<String> {
+    fn collect_returns<'a>(statements: &'a [Stmt], returns: &mut Vec<&'a Expr>) {
+        for statement in statements {
+            match statement.kind() {
+                StmtKind::Return(Some(expression)) => returns.push(expression),
+                StmtKind::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                } => {
+                    collect_returns(try_body, returns);
+                    collect_returns(catch_body, returns);
+                    if let Some(finally_body) = finally_body {
+                        collect_returns(finally_body, returns);
+                    }
+                }
+                StmtKind::While { body, .. }
+                | StmtKind::DoWhile { body, .. }
+                | StmtKind::ForOf { body, .. }
+                | StmtKind::ForIn { body, .. }
+                | StmtKind::Defer { body, .. } => collect_returns(body, returns),
+                StmtKind::For { body, .. } => collect_returns(body, returns),
+                StmtKind::Switch { cases, default, .. } => {
+                    for case in cases {
+                        collect_returns(&case.body, returns);
+                    }
+                    if let Some(default) = default {
+                        collect_returns(default, returns);
+                    }
+                }
+                StmtKind::Match { arms, default, .. } => {
+                    for arm in arms {
+                        collect_returns(&arm.body, returns);
+                    }
+                    if let Some(default) = default {
+                        collect_returns(default, returns);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn is_db_async_call(expression: &Expr, forwarded: &HashSet<String>) -> bool {
+        let ExprKind::FnCall { callee, .. } = expression.kind() else {
+            return false;
+        };
+        forwarded.contains(callee)
+            || matches!(
+                callee.as_str(),
+                tyrus_core::db::QUERY_TARGET
+                    | tyrus_core::db::FIND_MANY_TARGET
+                    | tyrus_core::db::FIND_ONE_TARGET
+                    | tyrus_core::db::COUNT_TARGET
+                    | tyrus_core::db::INSERT_ONE_TARGET
+                    | tyrus_core::db::INSERT_MANY_TARGET
+                    | tyrus_core::db::UPDATE_ONE_TARGET
+                    | tyrus_core::db::UPDATE_MANY_TARGET
+                    | tyrus_core::db::DELETE_ONE_TARGET
+                    | tyrus_core::db::DELETE_MANY_TARGET
+                    | tyrus_core::db::BEGIN_TRANSACTION_TARGET
+                    | tyrus_core::db::COMMIT_TRANSACTION_TARGET
+                    | tyrus_core::db::ROLLBACK_TRANSACTION_TARGET
+            )
+    }
+
+    let functions: Vec<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::FnDecl { name, body, .. } => Some((name, body)),
+            _ => None,
+        })
+        .collect();
+    let mut forwarded = HashSet::default();
+    loop {
+        let previous_len = forwarded.len();
+        for (name, body) in &functions {
+            let mut returns = Vec::new();
+            collect_returns(body, &mut returns);
+            if !returns.is_empty()
+                && returns
+                    .iter()
+                    .all(|expression| is_db_async_call(expression, &forwarded))
+            {
+                forwarded.insert((*name).clone());
+            }
+        }
+        if forwarded.len() == previous_len {
+            return forwarded;
+        }
+    }
 }
 
 fn validate_async_codegen_support(program: &Program) -> Result<(), String> {

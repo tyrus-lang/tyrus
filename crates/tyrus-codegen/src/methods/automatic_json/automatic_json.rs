@@ -1,6 +1,49 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    pub(crate) fn emit_automatic_json_value_encode(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> Result<StructValue<'ctx>, String> {
+        let ty = self.resolve_type(ty);
+        if let Type::Named(name) = transparent_codegen_type(&ty)
+            && let Some(repr) = self.http_schema_enum_repr(name)
+        {
+            return self.emit_automatic_json_value_encode(value, &repr);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let create =
+            self.declare_libc_fn("tyrus_json_array_builder_new", &[], Some(pointer.into()));
+        let builder = self
+            .builder
+            .build_call(create, &[], "automatic.json.value.builder")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: automatic JSON value builder did not return a handle")?
+            .into_pointer_value();
+        self.emit_automatic_json_array_add(builder, value, &ty)?;
+        let finish = self.declare_libc_fn(
+            "tyrus_json_array_builder_finish_value",
+            &[pointer.into()],
+            Some(self.string_abi_type()),
+        );
+        let text = self
+            .builder
+            .build_call(finish, &[builder.into()], "automatic.json.value.finish")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: automatic JSON value encoder did not return text")?
+            .into_struct_value();
+        let free = self.declare_libc_fn("tyrus_json_array_builder_free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[builder.into()], "automatic.json.value.builder.free")
+            .map_err(|error| error.to_string())?;
+        Ok(text)
+    }
+
     pub(crate) fn emit_automatic_json_encode(
         &mut self,
         value: StructValue<'ctx>,
@@ -175,11 +218,7 @@ impl<'ctx> Codegen<'ctx> {
                         variant,
                         "automatic.json.union.value",
                     )?;
-                    let text = self.emit_automatic_json_encode(
-                        payload.into_struct_value(),
-                        variant,
-                        false,
-                    )?;
+                    let text = self.emit_automatic_json_value_encode(payload, variant)?;
                     let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                     let add = self.declare_libc_fn(
                         "tyrus_json_builder_add_raw",
@@ -497,11 +536,7 @@ impl<'ctx> Codegen<'ctx> {
                         variant,
                         "automatic.json.union.value",
                     )?;
-                    let text = self.emit_automatic_json_encode(
-                        payload.into_struct_value(),
-                        variant,
-                        false,
-                    )?;
+                    let text = self.emit_automatic_json_value_encode(payload, variant)?;
                     let add = self.declare_libc_fn(
                         "tyrus_json_array_builder_add_raw",
                         &[pointer.into(), self.string_abi_type()],

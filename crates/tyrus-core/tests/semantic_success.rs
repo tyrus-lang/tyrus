@@ -541,6 +541,45 @@ fn accepts_a_named_handler_whose_reply_unions_the_declared_responses() {
 }
 
 #[test]
+fn accepts_array_and_primitive_http_response_schemas() {
+    assert_well_typed(
+        r#"
+            interface HttpReply<T> {}
+            interface HttpRouter {}
+            interface User { id: i64; name: string; }
+            interface Health { ok: boolean; }
+            interface ApiError { message: string; }
+            enum HttpStatus { Ok = 200, InternalServerError = 500 }
+            const listUsers = (request: {}, reply: HttpReply<User[]>): void => {
+                reply.status(HttpStatus.Ok).send([]);
+            };
+            const getHealth = (request: {}, reply: HttpReply<string>): void => {
+                reply.status(HttpStatus.Ok).send("ok");
+            };
+            const listUsersWithError = (
+                request: {},
+                reply: HttpReply<User[] | ApiError>
+            ): void => {
+                reply.status(HttpStatus.Ok).send([]);
+            };
+            const main = (): void => {
+                const app: HttpRouter = __tyrus_http_createRouter();
+                app.get("/users", { response: { 200: User[] }, handler: listUsers });
+                app.get("/users-with-error", {
+                    response: { 200: User[], 500: ApiError },
+                    handler: listUsersWithError
+                });
+                app.get("/health", { response: { 200: string }, handler: getHealth });
+                app.get("/health-object", {
+                    response: { 200: Health },
+                    handler: (request, reply) => reply.status(HttpStatus.Ok).send({ ok: true })
+                });
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_optional_scalar_fields_in_a_request_schema() {
     assert_well_typed(
         r#"

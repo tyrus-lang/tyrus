@@ -1179,7 +1179,11 @@ impl<'ctx> Codegen<'ctx> {
                     Expr {
                         kind: ExprKind::Ident(schema),
                         ..
-                    } => responses.push((200, Type::Named(schema.clone()))),
+                    } => responses.push((200, http_response_type_from_name(schema))),
+                    Expr {
+                        kind: ExprKind::TypeAssert { ty, .. },
+                        ..
+                    } => responses.push((200, ty.clone())),
                     Expr {
                         kind: ExprKind::ObjectLit(entries),
                         ..
@@ -1189,11 +1193,11 @@ impl<'ctx> Codegen<'ctx> {
                                 format!("error: HTTP response key `{status}` must be numeric")
                             })?;
                             let ty = match schema.kind() {
-                                ExprKind::Ident(schema) if schema == "void" => Type::Void,
-                                ExprKind::Ident(schema) => Type::Named(schema.clone()),
+                                ExprKind::Ident(schema) => http_response_type_from_name(schema),
+                                ExprKind::TypeAssert { ty, .. } => ty.clone(),
                                 _ => {
                                     return Err(
-                                        "error: HTTP response schema must be a named interface or `void`"
+                                        "error: HTTP response schema must be an interface, array type, supported primitive, or `void`"
                                             .to_string(),
                                     );
                                 }
@@ -1393,5 +1397,23 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(true);
         }
         Err("error: HTTP route handler must accept `(request, reply)` and return `void` or `Promise<void>`".to_string())
+    }
+}
+
+fn http_response_type_from_name(name: &str) -> Type {
+    match name {
+        "void" => Type::Void,
+        "string" => Type::Str,
+        "boolean" => Type::Bool,
+        "i32" => Type::I32,
+        "i64" => Type::I64,
+        "isize" => Type::Isize,
+        "u32" => Type::U32,
+        "u64" => Type::U64,
+        "usize" => Type::Usize,
+        "f32" => Type::F32,
+        "f64" => Type::F64,
+        "decimal" => Type::Decimal,
+        _ => Type::Named(name.to_string()),
     }
 }

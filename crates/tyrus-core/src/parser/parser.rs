@@ -2495,6 +2495,37 @@ impl Parser {
                 }
                 Some(Token::LBracket) => {
                     self.advance();
+                    if matches!(self.peek(), Some(Token::RBracket)) {
+                        self.advance();
+                        let element_type = match expr.kind() {
+                            ExprKind::TypeAssert { ty, .. } => ty.clone(),
+                            ExprKind::Ident(name) => match name.as_str() {
+                                "string" => Type::Str,
+                                "boolean" => Type::Bool,
+                                "i32" => Type::I32,
+                                "i64" => Type::I64,
+                                "isize" => Type::Isize,
+                                "u32" => Type::U32,
+                                "u64" => Type::U64,
+                                "usize" => Type::Usize,
+                                "f32" => Type::F32,
+                                "f64" => Type::F64,
+                                "decimal" => Type::Decimal,
+                                _ => Type::Named(name.clone()),
+                            },
+                            _ => {
+                                return Err(
+                                    "an array response type must start with a type name".into()
+                                );
+                            }
+                        };
+                        expr = ExprKind::TypeAssert {
+                            value: Box::new(expr),
+                            ty: Type::Array(Box::new(element_type)),
+                        }
+                        .spanned(self.finish_span(__start));
+                        continue;
+                    }
                     if let Some((start, end, inclusive)) = self.try_parse_slice_spec() {
                         self.advance();
                         let args = match (start, end) {

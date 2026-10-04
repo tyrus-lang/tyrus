@@ -451,11 +451,25 @@ impl<'ctx> Codegen<'ctx> {
             .into_pointer_value();
         let awaited_db_result = self
             .expr_type_hint(&await_site.dependency)
-            .and_then(|promise| match transparent_codegen_type(&promise) {
-                Type::Apply { name, args } if name == "DbPromise" && args.len() == 1 => {
-                    args.first().cloned()
+            .and_then(|promise| {
+                let forwarded_db_call = match await_site.dependency.kind() {
+                    ExprKind::FnCall { callee, .. } => {
+                        self.fn_db_async_returns.contains(callee)
+                            || self
+                                .fn_db_async_returns
+                                .contains(tyrus_core::module_loader::original_global_name(callee))
+                    }
+                    _ => false,
+                };
+                match transparent_codegen_type(&promise) {
+                    Type::Apply { name, args }
+                        if (name == "DbPromise" || (name == "Promise" && forwarded_db_call))
+                            && args.len() == 1 =>
+                    {
+                        args.first().cloned()
+                    }
+                    _ => None,
                 }
-                _ => None,
             })
             .map(|ty| self.resolve_type(&ty));
         if let Some(binding_type) = binding_type {

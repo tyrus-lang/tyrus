@@ -1130,6 +1130,24 @@ pub unsafe extern "C" fn tyrus_json_array_builder_finish(
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tyrus_json_array_builder_finish_value(
+    builder: *mut TyrusJsonArrayBuilder,
+) -> TyrusString {
+    unsafe {
+        let Some(value) = builder
+            .as_ref()
+            .and_then(|builder| (builder.values.len() == 1).then(|| &builder.values[0]))
+        else {
+            return TyrusString::null();
+        };
+        serde_json::to_string(value).map_or_else(
+            |_| TyrusString::null(),
+            |text| crate::strings::alloc_string(&text),
+        )
+    }
+}
+
 fn compact_json_with_spaces(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut in_string = false;
@@ -1666,6 +1684,29 @@ mod tests {
             tyrus_json_array_builder_free(builder);
             tyrus_json_array_free(array);
             tyrus_json_document_free(document);
+        }
+    }
+
+    #[test]
+    fn serializes_one_array_builder_value_as_a_json_scalar() {
+        let builder = tyrus_json_array_builder_new();
+        unsafe {
+            assert_eq!(tyrus_json_array_builder_add_i64(builder, 42), 0);
+            let output = tyrus_json_array_builder_finish_value(builder);
+            assert_eq!(text(&output).unwrap(), "42");
+            output.release();
+            tyrus_json_array_builder_free(builder);
+        }
+    }
+
+    #[test]
+    fn serializes_an_empty_array_builder_as_an_empty_json_array() {
+        let builder = tyrus_json_array_builder_new();
+        unsafe {
+            let output = tyrus_json_array_builder_finish(builder);
+            assert_eq!(text(&output).unwrap(), "[]");
+            output.release();
+            tyrus_json_array_builder_free(builder);
         }
     }
 
