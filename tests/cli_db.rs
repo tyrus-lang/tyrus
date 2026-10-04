@@ -278,6 +278,108 @@ const main = async (): Promise<void> => {
 }
 
 #[test]
+fn sqlite_migration_generation_creates_an_implicit_id_for_models_without_one() {
+    let project = TestProject::new();
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"@model("users", { timestamps: false })
+export interface User {
+    name: string;
+}
+
+const main = (): void => {};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "initial_users"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let migration =
+        fs::read_to_string(project.path().join("db/migrations/0001_initial_users.sql")).unwrap();
+    assert!(migration.contains("\"id\" INTEGER NOT NULL"), "{migration}");
+    assert!(migration.contains("PRIMARY KEY (\"id\")"), "{migration}");
+    assert!(migration.contains("\"name\" TEXT NOT NULL"), "{migration}");
+}
+
+#[test]
+fn sqlite_model_insert_and_read_use_the_implicit_id() {
+    let project = TestProject::new();
+    fs::create_dir_all(project.path().join("src")).unwrap();
+    fs::create_dir_all(project.path().join("src/models")).unwrap();
+    fs::write(
+        project.path().join("src/models/User.tyr"),
+        r#"@model("users", { timestamps: false })
+export interface User {
+    name: string;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("src/main.tyr"),
+        r#"import { DbError, ExecResult } from "tyrus:db";
+import { User } from "./models/User";
+
+const main = async (): Promise<void> => {
+    const inserted: ExecResult = await User.insertOne({ name: "Ada" }) onfail {
+        printError(inserted.code);
+        return;
+    };
+    print(inserted.lastInsertRowId);
+
+    const user = await User.findOne({ id: inserted.lastInsertRowId }) onfail {
+        printError(user.code);
+        return;
+    };
+    if (user) {
+        print(user.id);
+        print(user.name);
+    }
+};
+"#,
+    )
+    .unwrap();
+
+    let generated = project.command(&["db", "migrate", "generate", "initial_users"]);
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    let applied = project.command(&["db", "migrate", "apply"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let introspected = project.command(&["db", "introspect"]);
+    assert!(
+        introspected.status.success(),
+        "{}",
+        String::from_utf8_lossy(&introspected.stderr)
+    );
+
+    let output = project.command(&["run", "src/main.tyr"]);
+    assert!(
+        output.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).ends_with("1\n1\nAda\n"),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn initial_migrations_validate_model_foreign_key_targets() {
     let cases = [
         (
@@ -311,14 +413,14 @@ interface User {
             r#"@model("teams", { timestamps: false })
 interface Team {
     id: i64;
-    name: string;
+    code: i64;
 }
 @model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
-    @foreignKey("teams", "id")
-    teamId: i64?;
+    @foreignKey("teams", "code")
+    teamCode: i64?;
 }
 "#,
             "must be a single-column primary key or unique column",
@@ -326,18 +428,19 @@ interface User {
         (
             r#"@model("teams", { timestamps: false })
 interface Team {
-    @id
-    id: string;
+    id: i64;
+    @unique
+    email: string;
 }
 @model("users", { timestamps: false })
 interface User {
     @id
     id: i64;
-    @foreignKey("teams", "id")
+    @foreignKey("teams", "email")
     teamId: i64?;
 }
 "#,
-            "has type `i64` but referenced Model column `teams.id` has type `string`",
+            "has type `i64` but referenced Model column `teams.email` has type `string`",
         ),
         (
             r#"@model("Teams", { timestamps: false })

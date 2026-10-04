@@ -4,6 +4,8 @@ use sqlx::any::{AnyPoolOptions, AnyTypeInfoKind};
 use sqlx::{Any, AssertSqlSafe, Column, Connection, Row, Transaction, ValueRef};
 use std::time::Duration;
 
+const UUID_PARAMETER_MARKER: &str = "?/*__tyrus_uuid_parameter__*/";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ServerBackend {
     Postgresql,
@@ -575,10 +577,13 @@ fn bind_params<'q>(
             DbValue::Null => query.bind(Option::<String>::None),
             DbValue::Bool(value) => query.bind(*value),
             DbValue::Signed(value) => query.bind(*value),
+            DbValue::Unsigned(value) if backend == ServerBackend::Mysql => {
+                query.bind(value.to_string())
+            }
             DbValue::Unsigned(value) => {
                 query.bind(i64::try_from(*value).map_err(|_| DbRuntimeError {
                     code: "ERR_DB_VALUE_OUT_OF_RANGE",
-                    message: "unsigned integer exceeds the server driver integer range",
+                    message: "unsigned integer exceeds the PostgreSQL driver integer range",
                 })?)
             }
             DbValue::Real(value) => query.bind(*value),
@@ -767,8 +772,14 @@ fn prepare_sql(
                 }
                 b'?' => {
                     parameter += 1;
-                    match backend {
-                        ServerBackend::Postgresql => {
+                    let uuid_parameter = sql[index..].starts_with(UUID_PARAMETER_MARKER);
+                    match (backend, uuid_parameter) {
+                        (ServerBackend::Postgresql, true) => {
+                            output.extend_from_slice(b"CAST($");
+                            output.extend_from_slice(parameter.to_string().as_bytes());
+                            output.extend_from_slice(b" AS UUID)");
+                        }
+                        (ServerBackend::Postgresql, false) => {
                             if matches!(params.get(parameter - 1), Some(DbValue::Instant { .. })) {
                                 output.extend_from_slice(b"CAST($");
                                 output.extend_from_slice(parameter.to_string().as_bytes());
@@ -778,7 +789,8 @@ fn prepare_sql(
                                 output.extend_from_slice(parameter.to_string().as_bytes());
                             }
                         }
-                        ServerBackend::Mysql => {
+                        (ServerBackend::Mysql, true) => output.push(b'?'),
+                        (ServerBackend::Mysql, false) => {
                             if matches!(params.get(parameter - 1), Some(DbValue::Instant { .. })) {
                                 output.extend_from_slice(b"CAST(? AS DATETIME(3))");
                             } else {
@@ -786,7 +798,11 @@ fn prepare_sql(
                             }
                         }
                     }
-                    index += 1;
+                    if uuid_parameter {
+                        index += UUID_PARAMETER_MARKER.len();
+                    } else {
+                        index += 1;
+                    }
                 }
                 _ => {
                     output.push(byte);
@@ -1020,6 +1036,7 @@ mod tests {
             .unwrap_or_default()
             .as_nanos();
         let table = format!("tyrus_db_check_{}_{}", std::process::id(), suffix);
+        let identifier_table = format!("{table}_ids");
         let (create_sql, query_sql, temporal_insert, temporal_match_sql) = match backend {
             ServerBackend::Postgresql => (
                 format!(
@@ -1165,9 +1182,108 @@ mod tests {
             if page.len() != 1 || total != 1 {
                 return Err(DbRuntimeError::decode());
             }
+
+            let (identifier_schema, insert_identifier, select_identifiers, lookup_uuid) =
+                match backend {
+                    ServerBackend::Postgresql => {
+                        let version = database
+                            .query_one(&statement(
+                                "SELECT current_setting('server_version_num')::BIGINT".into(),
+                                Vec::new(),
+                            ))
+                            .await?
+                            .and_then(|row| match row.values().first() {
+                                Some(DbValue::Signed(version)) => Some(*version),
+                                _ => None,
+                            })
+                            .ok_or_else(DbRuntimeError::decode)?;
+                        let (uuid7_column, uuid7_projection) = if version >= 180_000 {
+                            (
+                                ", uuid7_id UUID NOT NULL DEFAULT uuidv7()",
+                                ", CAST(uuid7_id AS TEXT) AS uuid7_id",
+                            )
+                        } else {
+                            ("", "")
+                        };
+                        (
+                            format!("CREATE TABLE {identifier_table} (uuid_id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY{uuid7_column})"),
+                            format!("INSERT INTO {identifier_table} DEFAULT VALUES"),
+                            format!("SELECT CAST(uuid_id AS TEXT) AS uuid_id{uuid7_projection} FROM {identifier_table}"),
+                            format!("SELECT CAST(uuid_id AS TEXT) FROM {identifier_table} WHERE uuid_id = ?/*__tyrus_uuid_parameter__*/"),
+                        )
+                    }
+                    ServerBackend::Mysql => (
+                        format!("CREATE TABLE {identifier_table} (uuid_id CHAR(36) NOT NULL DEFAULT (UUID()) PRIMARY KEY, short_id BIGINT UNSIGNED NOT NULL DEFAULT (UUID_SHORT()) UNIQUE)"),
+                        format!("INSERT INTO {identifier_table} () VALUES ()"),
+                        format!("SELECT uuid_id, CAST(short_id AS CHAR) AS short_id FROM {identifier_table}"),
+                        format!("SELECT uuid_id FROM {identifier_table} WHERE uuid_id = ?/*__tyrus_uuid_parameter__*/"),
+                    ),
+                };
+            database
+                .execute(&statement(identifier_schema, Vec::new()))
+                .await?;
+            database
+                .execute(&statement(insert_identifier, Vec::new()))
+                .await?;
+            let identifier_row = database
+                .query_one(&statement(select_identifiers, Vec::new()))
+                .await?
+                .ok_or_else(DbRuntimeError::decode)?;
+            let uuid = match identifier_row.values().first() {
+                Some(DbValue::Text(uuid)) if is_canonical_uuid(uuid) => uuid.clone(),
+                _ => return Err(DbRuntimeError::decode()),
+            };
+            if backend == ServerBackend::Mysql {
+                if uuid.as_bytes().get(14) != Some(&b'1') {
+                    return Err(DbRuntimeError::decode());
+                }
+                let short_id = match identifier_row.values().get(1) {
+                    Some(DbValue::Text(value)) => value
+                        .parse::<u64>()
+                        .map_err(|_| DbRuntimeError::decode())?,
+                    _ => return Err(DbRuntimeError::decode()),
+                };
+                if short_id == 0 {
+                    return Err(DbRuntimeError::decode());
+                }
+            } else {
+                if uuid.as_bytes().get(14) != Some(&b'4') {
+                    return Err(DbRuntimeError::decode());
+                }
+                if identifier_row.values().get(1).is_some() {
+                    let uuid7 = match identifier_row.values().get(1) {
+                        Some(DbValue::Text(value)) if is_canonical_uuid(value) => value,
+                        _ => return Err(DbRuntimeError::decode()),
+                    };
+                    if uuid7.as_bytes().get(14) != Some(&b'7') {
+                        return Err(DbRuntimeError::decode());
+                    }
+                }
+            }
+            database
+                .execute(&statement(
+                    format!(
+                        "UPDATE {identifier_table} SET uuid_id = ?/*__tyrus_uuid_parameter__*/ WHERE uuid_id = ?/*__tyrus_uuid_parameter__*/"
+                    ),
+                    vec![DbValue::Text(uuid.clone()), DbValue::Text(uuid.clone())],
+                ))
+                .await?;
+            let matched_uuid = database
+                .query_one(&statement(lookup_uuid, vec![DbValue::Text(uuid)]))
+                .await?
+                .ok_or_else(DbRuntimeError::decode)?;
+            if matched_uuid.values().len() != 1 {
+                return Err(DbRuntimeError::decode());
+            }
             Ok(())
         }
         .await;
+        let identifier_cleanup = database
+            .execute(&statement(
+                format!("DROP TABLE IF EXISTS {identifier_table}"),
+                Vec::new(),
+            ))
+            .await;
         let cleanup = database
             .execute(&statement(
                 format!("DROP TABLE IF EXISTS {table}"),
@@ -1176,6 +1292,7 @@ mod tests {
             .await;
         database.close().await;
         result?;
+        identifier_cleanup.map_err(|_| DbRuntimeError::decode())?;
         cleanup.map(|_| ())
     }
 
@@ -1210,6 +1327,58 @@ mod tests {
             prepare_sql("SELECT ?", ServerBackend::Mysql, &instant).unwrap(),
             "SELECT CAST(? AS DATETIME(3))"
         );
+    }
+
+    #[test]
+    fn server_uuid_placeholders_cast_postgresql_parameters_and_strip_mysql_markers() {
+        let uuid = [DbValue::Text(
+            "0194f2b2-7b3a-7c01-8a53-76fe2c70603c".to_string(),
+        )];
+        assert_eq!(
+            prepare_sql(
+                "INSERT INTO users (id) VALUES (?/*__tyrus_uuid_parameter__*/)",
+                ServerBackend::Postgresql,
+                &uuid
+            )
+            .unwrap(),
+            "INSERT INTO users (id) VALUES (CAST($1 AS UUID))"
+        );
+        assert_eq!(
+            prepare_sql(
+                "SELECT * FROM users WHERE id = ?/*__tyrus_uuid_parameter__*/",
+                ServerBackend::Mysql,
+                &uuid
+            )
+            .unwrap(),
+            "SELECT * FROM users WHERE id = ?"
+        );
+    }
+
+    #[test]
+    fn mysql_accepts_full_u64_bind_values_while_postgresql_checks_its_signed_range() {
+        let mysql = bind_params(
+            sqlx::query::<Any>("SELECT ?"),
+            &[DbValue::Unsigned(u64::MAX)],
+            ServerBackend::Mysql,
+        );
+        assert!(mysql.is_ok());
+
+        let postgresql = match bind_params(
+            sqlx::query::<Any>("SELECT $1"),
+            &[DbValue::Unsigned(u64::MAX)],
+            ServerBackend::Postgresql,
+        ) {
+            Ok(_) => panic!("PostgreSQL accepted a u64 above its signed range"),
+            Err(error) => error,
+        };
+        assert_eq!(postgresql.code, "ERR_DB_VALUE_OUT_OF_RANGE");
+    }
+
+    #[test]
+    fn server_identifier_uuid_validation_requires_canonical_hex_shape() {
+        assert!(is_canonical_uuid("6ccd780c-baba-1026-9564-5b8c656024db"));
+        assert!(!is_canonical_uuid("6ccd780cbaba102695645b8c656024db"));
+        assert!(!is_canonical_uuid("6ccd780c-baba-1026-9564-5b8c656024dg"));
     }
 
     #[test]
@@ -1374,5 +1543,16 @@ mod tests {
                 .await
                 .unwrap_or_else(|error| panic!("{backend:?} integration failed: {error:?}"));
         }
+    }
+
+    fn is_canonical_uuid(value: &str) -> bool {
+        value.len() == 36
+            && value.bytes().enumerate().all(|(index, byte)| {
+                if matches!(index, 8 | 13 | 18 | 23) {
+                    byte == b'-'
+                } else {
+                    byte.is_ascii_hexdigit()
+                }
+            })
     }
 }

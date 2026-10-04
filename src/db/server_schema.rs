@@ -367,3 +367,57 @@ fn logical_type(backend: ServerMigrationBackend, data_type: &str, native_type: &
     }
     .to_string()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uuid_identifier_columns_keep_string_logical_types_and_native_types_in_snapshots() {
+        let postgres_native = "uuid";
+        let mysql_uuid_native = "char(36)";
+        let mysql_short_native = "bigint unsigned";
+        let postgres = DbSchemaSnapshot::new_for_backend(
+            DatabaseBackend::Postgresql,
+            "./database".to_string(),
+            1,
+            vec![DbTableSchema {
+                name: "users".to_string(),
+                engine: None,
+                columns: vec![DbColumnSchema {
+                    name: "id".to_string(),
+                    logical_type: logical_type(
+                        ServerMigrationBackend::Postgresql,
+                        "uuid",
+                        postgres_native,
+                    ),
+                    nullable: false,
+                    ordinal: 0,
+                    default: Some("gen_random_uuid()".to_string()),
+                    native_type: Some(postgres_native.to_string()),
+                }],
+                primary_key: vec!["id".to_string()],
+                unique: Vec::new(),
+                foreign_keys: Vec::new(),
+                indexes: Vec::new(),
+                triggers: Vec::new(),
+            }],
+        );
+        assert!(postgres.validate().is_ok());
+        assert_eq!(postgres.tables[0].columns[0].logical_type, "string");
+        assert_eq!(
+            postgres.tables[0].columns[0].native_type.as_deref(),
+            Some("uuid")
+        );
+
+        for (native_type, data_type, expected) in [
+            (mysql_uuid_native, "char", "string"),
+            (mysql_short_native, "bigint", "u64"),
+        ] {
+            assert_eq!(
+                logical_type(ServerMigrationBackend::Mysql, data_type, native_type),
+                expected
+            );
+        }
+    }
+}

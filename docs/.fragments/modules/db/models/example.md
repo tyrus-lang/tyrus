@@ -1,4 +1,5 @@
 ```tyrus
+// This example uses PostgreSQL's default identity ID strategy.
 import { Instant } from "tyrus:temporal";
 
 @model("users")

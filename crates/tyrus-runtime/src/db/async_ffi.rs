@@ -402,16 +402,20 @@ fn cursor_page_json(
 ) -> Result<Value, DbRuntimeError> {
     let next_cursor = if has_more {
         let row = rows.last().ok_or(INVALID_CURSOR)?;
+        let unsigned_cursor_field = format!("__tyrus_u64__{cursor_field}");
         let index = row
             .columns()
             .iter()
-            .position(|column| column == cursor_field)
+            .position(|column| column == cursor_field || column == &unsigned_cursor_field)
             .ok_or(INVALID_CURSOR)?;
         let value = row.values().get(index).ok_or(INVALID_CURSOR)?;
         let value = match value {
             DbValue::Bool(value) => Value::Bool(*value),
             DbValue::Signed(value) => Value::from(*value),
             DbValue::Unsigned(value) => Value::from(*value),
+            DbValue::Text(value) if row.columns()[index].starts_with("__tyrus_u64__") => {
+                Value::from(value.parse::<u64>().map_err(|_| INVALID_CURSOR)?)
+            }
             DbValue::Real(value) => serde_json::Number::from_f64(*value)
                 .map(Value::Number)
                 .ok_or(INVALID_CURSOR)?,
@@ -475,6 +479,17 @@ unsafe extern "C" fn drop_payload(payload: *mut c_void) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsigned_cursor_tokens_preserve_full_u64_values() {
+        let row = DbRow::with_columns(
+            vec!["__tyrus_u64__id".to_string()],
+            vec![DbValue::Text(u64::MAX.to_string())],
+        );
+        let page = cursor_page_json(vec![row], 1, 1, true, "id").unwrap();
+        assert_eq!(page["nextCursor"], serde_json::json!(u64::MAX.to_string()));
+        assert_eq!(page["items"][0]["id"], serde_json::json!(u64::MAX));
+    }
 
     fn lock_database_service() -> std::sync::MutexGuard<'static, ()> {
         crate::db::TEST_SERVICE_LOCK

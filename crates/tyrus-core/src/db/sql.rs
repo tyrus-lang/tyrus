@@ -166,6 +166,18 @@ pub fn tokenize_sql(source: &str) -> Result<Vec<SqlToken>, SqlParseError> {
             cursor += 1;
             continue;
         }
+        if byte == b'/' && bytes.get(cursor + 1) == Some(&b'*') {
+            cursor += 2;
+            while cursor + 1 < bytes.len() && !(bytes[cursor] == b'*' && bytes[cursor + 1] == b'/')
+            {
+                cursor += 1;
+            }
+            if cursor + 1 >= bytes.len() {
+                return Err(sql_error("unterminated SQL comment", start..bytes.len()));
+            }
+            cursor += 2;
+            continue;
+        }
         let kind = match byte {
             b'*' => {
                 cursor += 1;

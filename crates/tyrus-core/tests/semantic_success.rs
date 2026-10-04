@@ -43,6 +43,47 @@ fn assert_has_error(source: &str, expected_code: &str) {
     );
 }
 
+fn assert_db_backend_well_typed(source: &str, backend: tyrus_core::db::DatabaseBackend) {
+    let source = format!("interface Instant {{ seconds: i64; nanoseconds: u32; }}\n{source}");
+    let tokens = tyrus_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = TypeChecker::new();
+    checker.set_db_backend(Some(backend));
+    let errors = checker
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn accepts_native_identifier_declarations_for_each_database_backend() {
+    assert_db_backend_well_typed(
+        r#"@model("users") interface User { name: string; }"#,
+        tyrus_core::db::DatabaseBackend::Sqlite,
+    );
+    assert_db_backend_well_typed(
+        r#"@model("users") interface User { name: string; }"#,
+        tyrus_core::db::DatabaseBackend::Mongodb,
+    );
+    assert_db_backend_well_typed(
+        r#"interface Uuid {}
+@model("auto_users") interface AutoUser { @id({ strategy: "auto_increment" }) id: i64; }
+@model("uuid_users") interface UuidUser { @id({ strategy: "uuid" }) id: Uuid; }
+@model("short_users") interface ShortUser { @id({ strategy: "uuid_short" }) id: u64; }"#,
+        tyrus_core::db::DatabaseBackend::Mysql,
+    );
+    assert_db_backend_well_typed(
+        r#"interface Uuid {}
+interface Uuid7 {}
+@model("identity_users") interface IdentityUser { @id id: i64; }
+@model("uuid_users") interface UuidUser { @id({ strategy: "uuid" }) id: Uuid; }
+@model("uuid7_users") interface Uuid7User { @id({ strategy: "uuid7" }) id: Uuid7; }"#,
+        tyrus_core::db::DatabaseBackend::Postgresql,
+    );
+}
+
 #[test]
 fn accepts_none_as_explicit_optional_absence() {
     assert_well_typed(

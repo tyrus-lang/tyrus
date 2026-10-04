@@ -198,6 +198,7 @@ pub struct DbModelFieldMetadata {
     pub column: String,
     pub ty: Type,
     pub id: bool,
+    pub id_strategy: Option<String>,
     pub unique: bool,
     pub default_value: Option<Expr>,
     pub foreign_key: Option<(String, String)>,

@@ -775,6 +775,7 @@ impl ModuleLoader<'_> {
                     render_parse_error(path, &source, &error)
                 }
             })?;
+        apply_backend_model_defaults(&mut program, self.db_backend.as_ref());
         let analysis_program = program.clone();
         desugar_namespace_imports(&mut program);
 
@@ -1190,6 +1191,73 @@ impl ModuleLoader<'_> {
         self.visiting.pop();
         self.cache.insert(path.to_path_buf(), exports.clone());
         Ok(exports)
+    }
+}
+
+fn apply_backend_model_defaults(
+    program: &mut Program,
+    backend: Option<&crate::db::DatabaseBackend>,
+) {
+    if backend != Some(&crate::db::DatabaseBackend::Sqlite) {
+        return;
+    }
+    for item in &mut program.items {
+        let Item::InterfaceDecl {
+            fields,
+            db_model: Some(model),
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if model.fields.iter().any(|field| field.id) {
+            continue;
+        }
+        if let Some(field) = fields.iter().find(|field| field.name == "id") {
+            if let Some(metadata) = model
+                .fields
+                .iter_mut()
+                .find(|metadata| metadata.field == "id")
+            {
+                metadata.id = true;
+            } else {
+                model.fields.push(DbModelFieldMetadata {
+                    field: "id".to_string(),
+                    column: "id".to_string(),
+                    ty: field.ty.clone(),
+                    id: true,
+                    id_strategy: None,
+                    unique: false,
+                    default_value: None,
+                    foreign_key: None,
+                    span: field.span,
+                });
+            }
+            if let Some(field) = fields.iter_mut().find(|field| field.name == "id") {
+                field.readonly = true;
+            }
+            continue;
+        }
+        let span = Span::DUMMY;
+        fields.push(Field {
+            name: "id".to_string(),
+            ty: Type::I64,
+            readonly: true,
+            optional: false,
+            decorators: Vec::new(),
+            span,
+        });
+        model.fields.push(DbModelFieldMetadata {
+            field: "id".to_string(),
+            column: "id".to_string(),
+            ty: Type::I64,
+            id: true,
+            id_strategy: None,
+            unique: false,
+            default_value: None,
+            foreign_key: None,
+            span,
+        });
     }
 }
 
@@ -2239,3 +2307,62 @@ impl Renamer {
 #[cfg(test)]
 #[path = "../../tests/unit/module_loader.rs"]
 mod tests;
+
+#[cfg(test)]
+mod implicit_id_tests {
+    use super::*;
+
+    #[test]
+    fn sqlite_models_receive_an_implicit_readonly_i64_id() {
+        let mut program = crate::parser::Parser::from_source(
+            "@model(\"users\") export interface User { name: string; }",
+        )
+        .expect("model source should lex")
+        .parse_program()
+        .expect("model source should parse");
+        apply_backend_model_defaults(&mut program, Some(&crate::db::DatabaseBackend::Sqlite));
+
+        let Item::InterfaceDecl {
+            fields,
+            db_model: Some(model),
+            ..
+        } = &program.items[0]
+        else {
+            panic!("expected a database Model declaration");
+        };
+        let id = fields
+            .iter()
+            .find(|field| field.name == "id")
+            .expect("SQLite should synthesize the id property");
+        assert_eq!(id.ty, Type::I64);
+        assert!(id.readonly);
+        let id_metadata = model
+            .fields
+            .iter()
+            .find(|field| field.field == "id")
+            .expect("SQLite should synthesize ID metadata");
+        assert!(id_metadata.id);
+        assert_eq!(id_metadata.column, "id");
+    }
+
+    #[test]
+    fn mongodb_model_results_include_an_implicit_readonly_object_id() {
+        let result = crate::db::mongo_model_result_type(&[Field {
+            name: "email".to_string(),
+            ty: Type::Str,
+            readonly: false,
+            optional: false,
+            decorators: Vec::new(),
+            span: Span::DUMMY,
+        }]);
+        let Type::Object(fields) = result else {
+            panic!("MongoDB Model result should be an object type");
+        };
+        let id = fields
+            .iter()
+            .find(|field| field.name == "_id")
+            .expect("MongoDB Model result should include _id");
+        assert_eq!(id.ty, Type::Named("ObjectId".to_string()));
+        assert!(id.readonly);
+    }
+}

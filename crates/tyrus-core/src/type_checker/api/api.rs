@@ -800,6 +800,7 @@ impl TypeChecker {
         fields: &[crate::ast::Field],
         model: &crate::ast::DbModelMetadata,
     ) {
+        self.validate_db_model_id_strategies(name, fields, model);
         for metadata in &model.fields {
             let Some(default) = &metadata.default_value else {
                 continue;
@@ -946,6 +947,11 @@ impl TypeChecker {
                 | ("u64", crate::ast::Type::U32 | crate::ast::Type::U64)
                 | ("string", crate::ast::Type::Str) => true,
                 ("string", crate::ast::Type::Named(type_name))
+                    if type_name == "Uuid" || type_name == "Uuid7" =>
+                {
+                    true
+                }
+                ("string", crate::ast::Type::Named(type_name))
                     if type_name == "Instant"
                         && model.timestamps
                         && matches!(metadata.field.as_str(), "createdAt" | "updatedAt") =>
@@ -1085,6 +1091,108 @@ impl TypeChecker {
                 model.span,
                 vec!["add `@id` to the field mapped to the table's single primary key".to_string()],
             );
+        }
+    }
+
+    fn validate_db_model_id_strategies(
+        &mut self,
+        model_name: &str,
+        fields: &[crate::ast::Field],
+        model: &crate::ast::DbModelMetadata,
+    ) {
+        use crate::ast::Type;
+        use crate::db::DatabaseBackend;
+
+        let Some(backend) = self.db_backend.clone() else {
+            return;
+        };
+        if backend == DatabaseBackend::Mongodb {
+            for metadata in model
+                .fields
+                .iter()
+                .filter(|field| field.id_strategy.is_some())
+            {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("MongoDB generates `_id` automatically and does not accept an ID strategy on model field `{model_name}.{}`", metadata.field),
+                    metadata.span,
+                    vec!["remove the `strategy` option from `@id` or omit the declared ID field".to_string()],
+                );
+            }
+            return;
+        }
+        for metadata in model.fields.iter().filter(|field| field.id) {
+            let Some(field) = fields.iter().find(|field| field.name == metadata.field) else {
+                continue;
+            };
+            let ty = match &field.ty {
+                Type::Optional(inner) => inner.as_ref(),
+                ty => ty,
+            };
+            let strategy = metadata.id_strategy.as_deref().unwrap_or(match &backend {
+                DatabaseBackend::Postgresql => "identity",
+                DatabaseBackend::Mysql => "",
+                DatabaseBackend::Sqlite => "rowid",
+                DatabaseBackend::Mongodb => unreachable!(),
+            });
+            let compatible = match (&backend, strategy) {
+                (DatabaseBackend::Sqlite, "rowid") => *ty == Type::I64,
+                (DatabaseBackend::Mysql, "auto_increment")
+                | (DatabaseBackend::Postgresql, "identity") => *ty == Type::I64,
+                (DatabaseBackend::Mysql, "uuid") | (DatabaseBackend::Postgresql, "uuid") => {
+                    matches!(ty, Type::Named(name) if name == "Uuid")
+                }
+                (DatabaseBackend::Mysql, "uuid_short") => *ty == Type::U64,
+                (DatabaseBackend::Postgresql, "uuid7") => {
+                    matches!(ty, Type::Named(name) if name == "Uuid7")
+                }
+                _ => false,
+            };
+            if !compatible {
+                let help = match &backend {
+                    DatabaseBackend::Mysql => {
+                        "choose `auto_increment` with a signed integer, `uuid` with `Uuid`, or `uuid_short` with `u64`"
+                    }
+                    DatabaseBackend::Postgresql => {
+                        "choose `identity` with a signed integer, `uuid` with `Uuid`, or `uuid7` with `Uuid7`"
+                    }
+                    DatabaseBackend::Sqlite => {
+                        "SQLite generates its implicit `id: i64`; remove `@id` and the declared id field"
+                    }
+                    DatabaseBackend::Mongodb => unreachable!(),
+                };
+                let message = if backend == DatabaseBackend::Mysql && strategy.is_empty() {
+                    format!(
+                        "MySQL model `{model_name}` must choose an ID generation strategy for field `{}`",
+                        metadata.field
+                    )
+                } else {
+                    format!(
+                        "model `{model_name}` ID field `{}` uses strategy `{strategy}` with incompatible type `{}`",
+                        metadata.field, field.ty
+                    )
+                };
+                self.error_at_with_help("E3304", message, metadata.span, vec![help.to_string()]);
+            }
+            if matches!(field.ty, Type::Optional(_)) {
+                self.error_at_with_help(
+                    "E3304",
+                    format!(
+                        "model `{model_name}` primary-key field `{}` cannot be optional",
+                        metadata.field
+                    ),
+                    field.span,
+                    vec!["remove `?` from the primary-key field type".to_string()],
+                );
+            }
+            if metadata.default_value.is_some() && metadata.id_strategy.is_some() {
+                self.error_at_with_help(
+                    "E3304",
+                    format!("model ID field `{model_name}.{}` cannot combine `@default` with an ID strategy", metadata.field),
+                    metadata.span,
+                    vec!["remove `@default` or the `@id` strategy".to_string()],
+                );
+            }
         }
     }
 

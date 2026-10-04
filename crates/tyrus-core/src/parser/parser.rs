@@ -133,19 +133,45 @@ fn parse_db_model_field_decorators(
     let mut column = field.to_string();
     let mut has_column = false;
     let mut id = false;
+    let mut id_strategy = None;
     let mut unique = false;
     let mut default_value = None;
     let mut foreign_key = None;
     let mut relation = None;
     for decorator in decorators {
         match decorator.name.as_str() {
-            "id" if decorator.args.is_empty() => {
+            "id" => {
                 if id {
                     return Err(format!(
                         "field `{field}` has more than one `@id` decoration"
                     ));
                 }
                 id = true;
+                match decorator.args.as_slice() {
+                    [] => {}
+                    [options] => {
+                        let ExprKind::ObjectLit(options) = options.kind() else {
+                            return Err("`@id` options must be an object literal".to_string());
+                        };
+                        let mut seen = HashSet::default();
+                        for (name, value) in options {
+                            if !seen.insert(name.as_str()) {
+                                return Err(format!("`@id` option `{name}` is specified more than once"));
+                            }
+                            if name != "strategy" {
+                                return Err(format!("unknown `@id` option `{name}`"));
+                            }
+                            let ExprKind::StrLit(strategy) = value.kind() else {
+                                return Err("`@id` option `strategy` must be a string literal".to_string());
+                            };
+                            id_strategy = Some(strategy.clone());
+                        }
+                        if id_strategy.is_none() {
+                            return Err("`@id` options require `strategy`".to_string());
+                        }
+                    }
+                    _ => return Err("`@id` accepts no arguments or one options object: `@id({ strategy: \"...\" })`".to_string()),
+                }
             }
             "unique" if decorator.args.is_empty() => {
                 if unique {
@@ -308,7 +334,6 @@ fn parse_db_model_field_decorators(
                     pivot,
                 ));
             }
-            "id" => return Err("`@id` does not accept arguments".to_string()),
             _ => remaining.push(decorator),
         }
     }
@@ -345,6 +370,7 @@ fn parse_db_model_field_decorators(
             column,
             ty: field_type.clone(),
             id,
+            id_strategy,
             unique,
             default_value,
             foreign_key,
@@ -2790,6 +2816,7 @@ fn add_synthetic_timestamp_fields(
             column: column.to_string(),
             ty,
             id: false,
+            id_strategy: None,
             unique: false,
             default_value: None,
             foreign_key: None,

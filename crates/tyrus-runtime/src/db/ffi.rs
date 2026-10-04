@@ -294,6 +294,17 @@ pub(super) fn decode_parameters(source: &str) -> Result<Vec<DbValue>, DbRuntimeE
 pub(super) fn row_json(row: &DbRow) -> Result<Value, DbRuntimeError> {
     let mut object = serde_json::Map::with_capacity(row.values().len());
     for (name, value) in row.columns().iter().zip(row.values()) {
+        if let Some(field) = name.strip_prefix("__tyrus_u64__") {
+            let number = match value {
+                DbValue::Null => continue,
+                DbValue::Signed(value) => u64::try_from(*value).map_err(|_| INVALID_RESULT)?,
+                DbValue::Unsigned(value) => *value,
+                DbValue::Text(value) => value.parse::<u64>().map_err(|_| INVALID_RESULT)?,
+                _ => return Err(INVALID_RESULT),
+            };
+            object.insert(field.to_string(), Value::from(number));
+            continue;
+        }
         if let Some(field) = name.strip_prefix("__tyrus_instant__") {
             let instant = match value {
                 DbValue::Null => continue,
@@ -439,6 +450,15 @@ mod tests {
             vec![DbValue::Signed(0), DbValue::Null],
         );
         assert_eq!(row_json(&row).unwrap().to_string(), "{\"total\":0}");
+    }
+
+    #[test]
+    fn typed_unsigned_projection_decodes_the_full_u64_range() {
+        let row = DbRow::with_columns(
+            vec!["__tyrus_u64__id".to_string()],
+            vec![DbValue::Text(u64::MAX.to_string())],
+        );
+        assert_eq!(row_json(&row).unwrap(), serde_json::json!({"id": u64::MAX}));
     }
 
     fn error_slot() -> DbErrorTaken {

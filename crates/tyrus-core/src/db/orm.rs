@@ -13,6 +13,16 @@ pub const MAX_RELATION_ROWS: u64 = 500;
 
 pub const JSON_RELATION_ALIAS_PREFIX: &str = "__tyrus_json__";
 pub const INSTANT_ALIAS_PREFIX: &str = "__tyrus_instant__";
+pub const UNSIGNED_ALIAS_PREFIX: &str = "__tyrus_u64__";
+const POSTGRES_UUID_PARAMETER: &str = "?/*__tyrus_uuid_parameter__*/";
+
+fn model_field_uses_uuid(field: &crate::ast::DbModelFieldMetadata) -> bool {
+    matches!(&field.ty, Type::Named(name) if name == "Uuid" || name == "Uuid7")
+}
+
+fn model_parameter_placeholder(uuid: bool) -> &'static str {
+    if uuid { POSTGRES_UUID_PARAMETER } else { "?" }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DbRelationInclude {
@@ -483,6 +493,7 @@ fn append_filter_qualified(
             value,
             output,
             parameters,
+            model_field_uses_uuid(metadata),
         )?;
     }
     Ok(())
@@ -493,7 +504,9 @@ fn append_qualified_field_filter(
     value: &Expr,
     output: &mut Vec<String>,
     parameters: &mut Vec<Expr>,
+    uuid: bool,
 ) -> Result<(), String> {
+    let placeholder = model_parameter_placeholder(uuid);
     if let ExprKind::ObjectLit(operators) = value.kind() {
         if operators.is_empty() {
             return Err("comparison filters must contain at least one operator".to_string());
@@ -510,7 +523,7 @@ fn append_qualified_field_filter(
                         "lte" => "<=",
                         _ => unreachable!(),
                     };
-                    output.push(format!("{column} {op} ?"));
+                    output.push(format!("{column} {op} {placeholder}"));
                     parameters.push(operand.clone());
                 }
                 "in" => {
@@ -526,19 +539,19 @@ fn append_qualified_field_filter(
                     }
                     output.push(format!(
                         "{column} IN ({})",
-                        vec!["?"; values.len()].join(", ")
+                        vec![placeholder; values.len()].join(", ")
                     ));
                     parameters.extend(values.iter().cloned());
                 }
                 "like" => {
-                    output.push(format!("{column} LIKE ?"));
+                    output.push(format!("{column} LIKE {placeholder}"));
                     parameters.push(operand.clone());
                 }
                 _ => return Err(format!("unsupported filter operator `{operator}`")),
             }
         }
     } else {
-        output.push(format!("{column} = ?"));
+        output.push(format!("{column} = {placeholder}"));
         parameters.push(value.clone());
     }
     Ok(())
@@ -643,7 +656,7 @@ fn insert_many_query(model: &DbModelMetadata, rows: &[Expr]) -> Result<OrmSelect
                 .find(|field| field.field == *name)
                 .ok_or_else(|| format!("unknown model insert field `{name}`"))?;
             row_columns.push(field.column.as_str());
-            row_values.push("?");
+            row_values.push(model_parameter_placeholder(model_field_uses_uuid(field)));
             parameters.push(value.clone());
         }
         if let Some(expected) = &columns {
@@ -707,7 +720,11 @@ fn update_query(
         if model.timestamps && field.field == "createdAt" {
             return Err("Model field `createdAt` cannot be changed".to_string());
         }
-        assignments.push(format!("{} = ?", quote_identifier(&field.column)));
+        assignments.push(format!(
+            "{} = {}",
+            quote_identifier(&field.column),
+            model_parameter_placeholder(model_field_uses_uuid(field))
+        ));
         parameters.push(value.clone());
     }
     if model.timestamps {
@@ -814,7 +831,11 @@ pub fn find_many_cursor_query(model: &DbModelMetadata, filter: &Expr) -> Result<
         "cursor pagination requires a model `@id` field for stable ordering".to_string()
     })?;
     let mut query = find_many_query(model, filter)?;
-    let cursor_predicate = format!("(? = 0 OR {} > ?)", quote_identifier(&primary_key.column));
+    let cursor_predicate = format!(
+        "(? = 0 OR {} > {})",
+        quote_identifier(&primary_key.column),
+        model_parameter_placeholder(model_field_uses_uuid(primary_key))
+    );
     if query.sql.contains(" WHERE ") {
         query.sql.push_str(" AND ");
         query.sql.push_str(&cursor_predicate);
@@ -893,7 +914,13 @@ fn append_filter(
             .iter()
             .find(|field| field.field == *name)
             .ok_or_else(|| format!("unknown model filter field `{name}`"))?;
-        append_field_filter(&metadata.column, value, output, parameters)?;
+        append_field_filter(
+            &metadata.column,
+            value,
+            output,
+            parameters,
+            model_field_uses_uuid(metadata),
+        )?;
     }
     Ok(())
 }
@@ -903,8 +930,10 @@ fn append_field_filter(
     value: &Expr,
     output: &mut Vec<String>,
     parameters: &mut Vec<Expr>,
+    uuid: bool,
 ) -> Result<(), String> {
     let quoted = quote_identifier(column);
+    let placeholder = model_parameter_placeholder(uuid);
     if let ExprKind::ObjectLit(operators) = value.kind() {
         if operators.is_empty() {
             return Err("comparison filters must contain at least one operator".to_string());
@@ -921,7 +950,7 @@ fn append_field_filter(
                         "lte" => "<=",
                         _ => unreachable!(),
                     };
-                    output.push(format!("{quoted} {sql_operator} ?"));
+                    output.push(format!("{quoted} {sql_operator} {placeholder}"));
                     parameters.push(operand.clone());
                 }
                 "in" => {
@@ -937,20 +966,20 @@ fn append_field_filter(
                         .iter()
                         .map(|value| {
                             parameters.push(value.clone());
-                            format!("{quoted} = ?")
+                            format!("{quoted} = {placeholder}")
                         })
                         .collect::<Vec<_>>();
                     output.push(format!("({})", alternatives.join(" OR ")));
                 }
                 "like" => {
-                    output.push(format!("{quoted} LIKE ?"));
+                    output.push(format!("{quoted} LIKE {placeholder}"));
                     parameters.push(operand.clone());
                 }
                 _ => return Err(format!("unsupported filter operator `{operator}`")),
             }
         }
     } else {
-        output.push(format!("{quoted} = ?"));
+        output.push(format!("{quoted} = {placeholder}"));
         parameters.push(value.clone());
     }
     Ok(())

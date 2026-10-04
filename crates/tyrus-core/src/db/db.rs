@@ -27,9 +27,9 @@ pub use mongo::{
 };
 pub use orm::{
     DbRelationInclude, INSTANT_ALIAS_PREFIX, JSON_RELATION_ALIAS_PREFIX, MAX_BATCH_ROWS,
-    MAX_RELATION_ROWS, OrmSelect, count_query, find_many_cursor_query, find_many_page_query,
-    find_many_query, find_many_with_relations_query, find_one_query, mutation_query,
-    project_model_result_type,
+    MAX_RELATION_ROWS, OrmSelect, UNSIGNED_ALIAS_PREFIX, count_query, find_many_cursor_query,
+    find_many_page_query, find_many_query, find_many_with_relations_query, find_one_query,
+    mutation_query, project_model_result_type,
 };
 pub use schema::{
     DB_SCHEMA_FORMAT_VERSION, DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache,
@@ -149,6 +149,32 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: "ObjectId".to_string(),
                 ty: Type::Named("ObjectId".to_string()),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: Some(Type::Str),
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Uuid".to_string(),
+            ExportInfo {
+                target: "Uuid".to_string(),
+                ty: Type::Named("Uuid".to_string()),
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: Some(Type::Str),
+                enum_info: None,
+                throws: Vec::new(),
+                db_model: None,
+            },
+        ),
+        (
+            "Uuid7".to_string(),
+            ExportInfo {
+                target: "Uuid7".to_string(),
+                ty: Type::Named("Uuid7".to_string()),
                 interface_fields: None,
                 behavior_info: None,
                 type_alias_ty: Some(Type::Str),

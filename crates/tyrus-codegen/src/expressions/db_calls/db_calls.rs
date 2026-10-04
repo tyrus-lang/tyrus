@@ -18,6 +18,14 @@ impl<'ctx> Codegen<'ctx> {
             .is_some_and(|backend| backend == "postgresql")
     }
 
+    fn is_mysql_database(&self) -> bool {
+        self.database_path
+            .as_deref()
+            .and_then(|target| serde_json::from_str::<serde_json::Value>(target).ok())
+            .and_then(|target| target.get("backend")?.as_str().map(str::to_owned))
+            .is_some_and(|backend| backend == "mysql")
+    }
+
     fn mongodb_model_row_type(&self, model_name: &str) -> Result<Type, String> {
         let fields = self
             .declared_interfaces
@@ -84,10 +92,23 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             self.emit_db_encode_parameters(count_parameters, "db.async.count.params")?
         };
+        let sql = match sql.kind() {
+            ExprKind::StrLit(value) if value.contains("?/*__tyrus_uuid_parameter__*/") => {
+                let replacement = if self.is_postgresql_database() {
+                    "CAST(? AS UUID)"
+                } else {
+                    "?"
+                };
+                Expr::synthetic(ExprKind::StrLit(
+                    value.replace("?/*__tyrus_uuid_parameter__*/", replacement),
+                ))
+            }
+            _ => sql.clone(),
+        };
         let sql = if let Some(row_type) = row_type {
-            self.emit_db_read_sql(sql, row_type, "db.async.sql")?
+            self.emit_db_read_sql(&sql, row_type, "db.async.sql")?
         } else {
-            self.emit_expr_as(sql, &Type::Str)?.into_struct_value()
+            self.emit_expr_as(&sql, &Type::Str)?.into_struct_value()
         };
         let path = self.const_string_abi(&target, "db.async.target");
         let count_sql = self.const_string_abi(count_sql.unwrap_or(""), "db.async.count.sql");
@@ -681,11 +702,6 @@ impl<'ctx> Codegen<'ctx> {
                 error.message
             )
         })?;
-        if !query.select_all {
-            return Ok(self
-                .emit_expr_as(expression, &Type::Str)?
-                .into_struct_value());
-        }
         let fields = self
             .declared_fields(result_type)
             .ok_or("internal: SELECT result interface fields are unavailable")?;
@@ -700,14 +716,6 @@ impl<'ctx> Codegen<'ctx> {
                 error.message
             )
         })?;
-        let star = tokens
-            .windows(2)
-            .find(|pair| {
-                pair[0].text.eq_ignore_ascii_case("SELECT")
-                    && pair[1].kind == tyrus_core::db::SqlTokenKind::Star
-            })
-            .map(|pair| pair[1].span.clone())
-            .ok_or("internal: SELECT * token is missing after successful validation")?;
         let model = match result_type {
             Type::Named(type_name) => self
                 .db_models
@@ -715,37 +723,118 @@ impl<'ctx> Codegen<'ctx> {
                 .filter(|model| model.table == query.table && query.joins.is_empty()),
             _ => None,
         };
-        let projection = fields
-            .iter()
-            .map(|field| {
-                let column = model
-                    .and_then(|model| {
-                        model
-                            .fields
-                            .iter()
-                            .find(|mapped| mapped.field == field.name)
-                    })
-                    .map_or(field.name.as_str(), |mapped| mapped.column.as_str());
-                let quoted_column = format!("\"{}\"", column.replace('"', "\"\""));
-                let instant_field = is_db_instant_type(&field.ty);
-                let result_name = if instant_field {
-                    format!("{}{}", tyrus_core::db::INSTANT_ALIAS_PREFIX, field.name)
-                } else {
-                    field.name.clone()
+        let sql = if query.select_all {
+            let star = tokens
+                .windows(2)
+                .find(|pair| {
+                    pair[0].text.eq_ignore_ascii_case("SELECT")
+                        && pair[1].kind == tyrus_core::db::SqlTokenKind::Star
+                })
+                .map(|pair| pair[1].span.clone())
+                .ok_or("internal: SELECT * token is missing after successful validation")?;
+            let projection = fields
+                .iter()
+                .map(|field| {
+                    let column = model
+                        .and_then(|model| {
+                            model
+                                .fields
+                                .iter()
+                                .find(|mapped| mapped.field == field.name)
+                        })
+                        .map_or(field.name.as_str(), |mapped| mapped.column.as_str());
+                    let quoted_column = format!("\"{}\"", column.replace('"', "\"\""));
+                    let instant_field = is_db_instant_type(&field.ty);
+                    let unsigned_field = is_db_u64_type(&field.ty);
+                    let result_name = if unsigned_field {
+                        format!("{}{}", tyrus_core::db::UNSIGNED_ALIAS_PREFIX, field.name)
+                    } else if instant_field {
+                        format!("{}{}", tyrus_core::db::INSTANT_ALIAS_PREFIX, field.name)
+                    } else {
+                        field.name.clone()
+                    };
+                    if unsigned_field && self.is_mysql_database() {
+                        format!(
+                            "CAST({quoted_column} AS CHAR) AS \"{}\"",
+                            result_name.replace('"', "\"\"")
+                        )
+                    } else if is_db_uuid_type(&field.ty) && self.is_postgresql_database() {
+                        cast_uuid_projection(&quoted_column, &result_name)
+                    } else if column == result_name {
+                        quoted_column
+                    } else {
+                        format!(
+                            "{quoted_column} AS \"{}\"",
+                            result_name.replace('"', "\"\"")
+                        )
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{}{}{}", &sql[..star.start], projection, &sql[star.end..])
+        } else {
+            let mut replacements = Vec::new();
+            for projection in &query.projections {
+                let projected_name = projection.alias.as_deref().unwrap_or(&projection.name);
+                let field = fields
+                    .iter()
+                    .find(|field| field.name == projected_name)
+                    .or_else(|| {
+                        model.and_then(|model| {
+                            model
+                                .fields
+                                .iter()
+                                .find(|mapped| {
+                                    mapped.column == projection.name
+                                        && fields.iter().any(|field| {
+                                            field.name == mapped.field
+                                                && (is_db_u64_type(&field.ty)
+                                                    || is_db_uuid_type(&field.ty))
+                                        })
+                                })
+                                .and_then(|mapped| {
+                                    fields.iter().find(|field| field.name == mapped.field)
+                                })
+                        })
+                    });
+                let Some(field) =
+                    field.filter(|field| is_db_u64_type(&field.ty) || is_db_uuid_type(&field.ty))
+                else {
+                    continue;
                 };
-                if column == result_name {
-                    quoted_column
-                } else {
-                    format!(
-                        "{quoted_column} AS \"{}\"",
-                        result_name.replace('"', "\"\"")
-                    )
+                let source = &sql[projection.span.clone()];
+                if is_db_uuid_type(&field.ty) {
+                    if self.is_postgresql_database() {
+                        let end = projection
+                            .alias_span
+                            .as_ref()
+                            .map_or(projection.span.end, |span| span.end);
+                        replacements.push((
+                            projection.span.start..end,
+                            cast_uuid_projection(source, &field.name),
+                        ));
+                    }
+                    continue;
                 }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let rewritten = format!("{}{}{}", &sql[..star.start], projection, &sql[star.end..]);
-        Ok(self.const_string_abi(&rewritten, name).into_struct_value())
+                let alias = format!("{}{}", tyrus_core::db::UNSIGNED_ALIAS_PREFIX, field.name);
+                let cast = if self.is_mysql_database() {
+                    format!("CAST({source} AS CHAR)")
+                } else {
+                    source.to_string()
+                };
+                let end = projection
+                    .alias_span
+                    .as_ref()
+                    .map_or(projection.span.end, |span| span.end);
+                replacements.push((projection.span.start..end, format!("{cast} AS \"{alias}\"")));
+            }
+            let mut rewritten = sql.to_string();
+            for (range, replacement) in replacements.into_iter().rev() {
+                rewritten.replace_range(range, &replacement);
+            }
+            rewritten
+        };
+        Ok(self.const_string_abi(&sql, name).into_struct_value())
     }
 
     pub(crate) fn emit_db_call(
@@ -1421,5 +1510,52 @@ fn is_db_instant_type(ty: &Type) -> bool {
         Type::Named(name) => name == "Instant",
         Type::Optional(inner) | Type::Readonly(inner) => is_db_instant_type(inner),
         _ => false,
+    }
+}
+
+fn is_db_u64_type(ty: &Type) -> bool {
+    match ty {
+        Type::U64 => true,
+        Type::Optional(inner) | Type::Readonly(inner) => is_db_u64_type(inner),
+        _ => false,
+    }
+}
+
+fn is_db_uuid_type(ty: &Type) -> bool {
+    match ty {
+        Type::Named(name) => name == "Uuid" || name == "Uuid7",
+        Type::Optional(inner) | Type::Readonly(inner) => is_db_uuid_type(inner),
+        _ => false,
+    }
+}
+
+fn cast_uuid_projection(source: &str, alias: &str) -> String {
+    format!(
+        "CAST({source} AS TEXT) AS \"{}\"",
+        alias.replace('"', "\"\"")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cast_uuid_projection, is_db_uuid_type};
+    use tyrus_core::ast::Type;
+
+    #[test]
+    fn postgres_uuid_projection_is_cast_to_text_and_keeps_its_result_name() {
+        assert_eq!(
+            cast_uuid_projection("\"user_id\"", "id"),
+            "CAST(\"user_id\" AS TEXT) AS \"id\""
+        );
+        assert_eq!(
+            cast_uuid_projection("\"user_id\"", "user\"id"),
+            "CAST(\"user_id\" AS TEXT) AS \"user\"\"id\""
+        );
+        assert!(is_db_uuid_type(&Type::Named("Uuid".to_string())));
+        assert!(is_db_uuid_type(&Type::Named("Uuid7".to_string())));
+        assert!(is_db_uuid_type(&Type::Optional(Box::new(Type::Named(
+            "Uuid".to_string()
+        )))));
+        assert!(!is_db_uuid_type(&Type::Str));
     }
 }
