@@ -93,6 +93,60 @@ interface Uuid7 {}
 }
 
 #[test]
+fn direct_analysis_applies_sqlite_implicit_model_id_before_schema_validation() {
+    use tyrus_core::analysis::{AnalyzeContext, analyze_with_context};
+    use tyrus_core::db::{DatabaseBackend, DbColumnSchema, DbSchemaSnapshot, DbTableSchema};
+
+    let schema = DbSchemaSnapshot::new_for_backend(
+        DatabaseBackend::Sqlite,
+        "data/app.db".to_string(),
+        1,
+        vec![DbTableSchema {
+            name: "users".to_string(),
+            engine: None,
+            columns: vec![
+                DbColumnSchema {
+                    name: "id".to_string(),
+                    logical_type: "i64".to_string(),
+                    nullable: false,
+                    ordinal: 0,
+                    default: None,
+                    native_type: Some("INTEGER".to_string()),
+                },
+                DbColumnSchema {
+                    name: "name".to_string(),
+                    logical_type: "string".to_string(),
+                    nullable: false,
+                    ordinal: 1,
+                    default: None,
+                    native_type: Some("TEXT".to_string()),
+                },
+            ],
+            primary_key: vec!["id".to_string()],
+            unique: Vec::new(),
+            foreign_keys: Vec::new(),
+            indexes: Vec::new(),
+            triggers: Vec::new(),
+        }],
+    );
+    let source = "@model(\"users\", { timestamps: false }) export interface User { name: string; }";
+    let analysis = analyze_with_context(
+        source,
+        AnalyzeContext {
+            db_schema: Some(&schema),
+            db_backend: Some(&DatabaseBackend::Sqlite),
+            ..AnalyzeContext::default()
+        },
+    );
+
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "SQLite Models may omit the generated id field: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn accepts_none_as_explicit_optional_absence() {
     assert_well_typed(
         r#"

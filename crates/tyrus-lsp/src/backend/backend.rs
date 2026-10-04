@@ -362,6 +362,9 @@ impl Backend {
             AnalyzeContext {
                 entry_point,
                 env_schema: env_schema.as_ref(),
+                db_schema: db_schema.as_deref(),
+                db_schema_error: db_schema_error.as_deref(),
+                db_backend: db_backend.as_ref(),
                 ..AnalyzeContext::default()
             },
         );

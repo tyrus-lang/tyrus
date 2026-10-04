@@ -775,7 +775,7 @@ impl ModuleLoader<'_> {
                     render_parse_error(path, &source, &error)
                 }
             })?;
-        apply_backend_model_defaults(&mut program, self.db_backend.as_ref());
+        crate::db::apply_backend_model_defaults(&mut program, self.db_backend.as_ref());
         let analysis_program = program.clone();
         desugar_namespace_imports(&mut program);
 
@@ -1191,80 +1191,6 @@ impl ModuleLoader<'_> {
         self.visiting.pop();
         self.cache.insert(path.to_path_buf(), exports.clone());
         Ok(exports)
-    }
-}
-
-fn apply_backend_model_defaults(
-    program: &mut Program,
-    backend: Option<&crate::db::DatabaseBackend>,
-) {
-    if !matches!(
-        backend,
-        Some(
-            crate::db::DatabaseBackend::Sqlite
-                | crate::db::DatabaseBackend::Mysql
-                | crate::db::DatabaseBackend::Postgresql
-        )
-    ) {
-        return;
-    }
-    for item in &mut program.items {
-        let Item::InterfaceDecl {
-            fields,
-            db_model: Some(model),
-            ..
-        } = item
-        else {
-            continue;
-        };
-        if model.fields.iter().any(|field| field.id) {
-            continue;
-        }
-        if let Some(field) = fields.iter().find(|field| field.name == "id") {
-            if let Some(metadata) = model
-                .fields
-                .iter_mut()
-                .find(|metadata| metadata.field == "id")
-            {
-                metadata.id = true;
-            } else {
-                model.fields.push(DbModelFieldMetadata {
-                    field: "id".to_string(),
-                    column: "id".to_string(),
-                    ty: field.ty.clone(),
-                    id: true,
-                    id_strategy: None,
-                    unique: false,
-                    default_value: None,
-                    foreign_key: None,
-                    span: field.span,
-                });
-            }
-            if let Some(field) = fields.iter_mut().find(|field| field.name == "id") {
-                field.readonly = true;
-            }
-            continue;
-        }
-        let span = Span::DUMMY;
-        fields.push(Field {
-            name: "id".to_string(),
-            ty: Type::I64,
-            readonly: true,
-            optional: false,
-            decorators: Vec::new(),
-            span,
-        });
-        model.fields.push(DbModelFieldMetadata {
-            field: "id".to_string(),
-            column: "id".to_string(),
-            ty: Type::I64,
-            id: true,
-            id_strategy: None,
-            unique: false,
-            default_value: None,
-            foreign_key: None,
-            span,
-        });
     }
 }
 
@@ -2327,7 +2253,10 @@ mod implicit_id_tests {
         .expect("model source should lex")
         .parse_program()
         .expect("model source should parse");
-        apply_backend_model_defaults(&mut program, Some(&crate::db::DatabaseBackend::Sqlite));
+        crate::db::apply_backend_model_defaults(
+            &mut program,
+            Some(&crate::db::DatabaseBackend::Sqlite),
+        );
 
         let Item::InterfaceDecl {
             fields,
@@ -2364,7 +2293,7 @@ mod implicit_id_tests {
             .expect("model source should lex")
             .parse_program()
             .expect("model source should parse");
-            apply_backend_model_defaults(&mut program, Some(&backend));
+            crate::db::apply_backend_model_defaults(&mut program, Some(&backend));
 
             let Item::InterfaceDecl {
                 fields,

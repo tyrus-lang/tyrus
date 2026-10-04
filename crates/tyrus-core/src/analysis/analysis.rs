@@ -347,7 +347,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     };
 
     let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);
-    let program = match parser.parse_program() {
+    let mut program = match parser.parse_program() {
         Ok(program) => program,
         Err(error) => {
             let range = error
@@ -368,6 +368,10 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             };
         }
     };
+
+    if let Some(backend) = context.db_backend {
+        crate::db::apply_backend_model_defaults(&mut program, Some(backend));
+    }
 
     // The parser is done with the stream, so the tokens move out instead of
     // being cloned; the passes below need the same tokens with their ranges.

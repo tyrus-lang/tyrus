@@ -1,6 +1,7 @@
-use crate::ast::{Field, Type, TypeParam};
+use crate::ast::{DbModelFieldMetadata, Field, Item, Program, Type, TypeParam};
 use crate::collections::HashMap;
 use crate::module_loader::ExportInfo;
+use crate::span::Span;
 
 #[path = "call.rs"]
 mod call;
@@ -44,6 +45,73 @@ pub use sql::{
 
 pub fn db_error_fields() -> Vec<Field> {
     crate::builtin_interfaces::db_error_fields()
+}
+
+pub fn apply_backend_model_defaults(program: &mut Program, backend: Option<&DatabaseBackend>) {
+    if !matches!(
+        backend,
+        Some(DatabaseBackend::Sqlite | DatabaseBackend::Mysql | DatabaseBackend::Postgresql)
+    ) {
+        return;
+    }
+    for item in &mut program.items {
+        let Item::InterfaceDecl {
+            fields,
+            db_model: Some(model),
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if model.fields.iter().any(|field| field.id) {
+            continue;
+        }
+        if let Some(field) = fields.iter().find(|field| field.name == "id") {
+            if let Some(metadata) = model
+                .fields
+                .iter_mut()
+                .find(|metadata| metadata.field == "id")
+            {
+                metadata.id = true;
+            } else {
+                model.fields.push(DbModelFieldMetadata {
+                    field: "id".to_string(),
+                    column: "id".to_string(),
+                    ty: field.ty.clone(),
+                    id: true,
+                    id_strategy: None,
+                    unique: false,
+                    default_value: None,
+                    foreign_key: None,
+                    span: field.span,
+                });
+            }
+            if let Some(field) = fields.iter_mut().find(|field| field.name == "id") {
+                field.readonly = true;
+            }
+            continue;
+        }
+        let span = Span::DUMMY;
+        fields.push(Field {
+            name: "id".to_string(),
+            ty: Type::I64,
+            readonly: true,
+            optional: false,
+            decorators: Vec::new(),
+            span,
+        });
+        model.fields.push(DbModelFieldMetadata {
+            field: "id".to_string(),
+            column: "id".to_string(),
+            ty: Type::I64,
+            id: true,
+            id_strategy: None,
+            unique: false,
+            default_value: None,
+            foreign_key: None,
+            span,
+        });
+    }
 }
 
 pub const QUERY_TARGET: &str = "__tyrus_db_query";
