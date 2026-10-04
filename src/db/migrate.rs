@@ -764,7 +764,7 @@ fn verify_seed_history(seeds: &[Seed], applied: &BTreeMap<String, String>) -> Re
     for seed in seeds {
         if applied
             .get(&seed.name)
-            .is_some_and(|checksum| checksum == &format!("started:{}", seed.checksum))
+            .is_some_and(|checksum| checksum.starts_with("started:"))
         {
             return Err(format!(
                 "seed '{}' is in an incomplete state; inspect the database before retrying",

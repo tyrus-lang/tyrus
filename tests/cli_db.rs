@@ -2185,6 +2185,42 @@ fn db_apply_runs_one_tyr_seed_and_records_its_checksum() {
 }
 
 #[test]
+fn db_apply_reports_changed_started_seed_as_incomplete() {
+    let project = TestProject::new();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(create_database(
+        &project.database(),
+        "CREATE TABLE _tyrus_seeds (name TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+    ));
+    runtime.block_on(async {
+        let options = SqliteConnectOptions::new().filename(project.database());
+        let mut connection = SqliteConnection::connect_with(&options).await.unwrap();
+        sqlx::query("INSERT INTO _tyrus_seeds (name, checksum) VALUES (?, ?)")
+            .bind("sample_data")
+            .bind("started:previous-checksum")
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        connection.close().await.unwrap();
+    });
+    let seeds = project.path().join("db/seeds");
+    fs::create_dir_all(&seeds).unwrap();
+    fs::write(seeds.join("sample_data.tyr"), r#"print("updated seed");"#).unwrap();
+
+    let apply = project.command(&["db", "apply", "sample_data.tyr"]);
+    assert!(!apply.status.success());
+    let stderr = String::from_utf8_lossy(&apply.stderr);
+    assert!(stderr.contains("incomplete state"), "{stderr}");
+    assert!(
+        !stderr.contains("applied seed `sample_data` has changed"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn db_apply_rejects_sql_seed_files_and_paths_outside_the_seed_directory() {
     let project = TestProject::new();
     let seeds = project.path().join("db/seeds");
