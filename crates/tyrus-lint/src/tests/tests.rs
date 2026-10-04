@@ -739,6 +739,37 @@ const main = (): void => {
 }
 
 #[test]
+fn no_unused_vars_counts_a_used_onfail_error_as_use_of_its_initializer_binding() {
+    let used_in_handler = r#"
+function load(): Result<i32, string> { return Ok(1); }
+function run(): void {
+    const data = load() onfail {
+        console.log(data);
+    };
+}
+"#;
+    let diagnostics = lint_source(used_in_handler, &LintConfig::default());
+    assert!(
+        codes(&diagnostics, "no-unused-vars").is_empty(),
+        "the initializer binding is used as the `onfail` error payload: {diagnostics:#?}"
+    );
+
+    let unused_in_handler = r#"
+function load(): Result<i32, string> { return Ok(1); }
+function run(): void {
+    const data = load() onfail {
+        console.log("failed");
+    };
+}
+"#;
+    let diagnostics = lint_source(unused_in_handler, &LintConfig::default());
+    assert!(
+        !codes(&diagnostics, "no-unused-vars").is_empty(),
+        "an unused initializer result should still be reported: {diagnostics:#?}"
+    );
+}
+
+#[test]
 fn unknown_rule_name_rejected() {
     let result = LintConfig::from_json(r#"{"does-not-exist": "warn"}"#);
     assert!(result.is_err(), "expected error for unknown rule");

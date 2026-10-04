@@ -530,6 +530,114 @@ fn is_used(ctx: &LintContext, declaration: &Range<usize>) -> bool {
         .any(|reference| reference.definition.as_ref() == Some(declaration))
 }
 
+fn onfail_uses_initializer_binding(
+    ctx: &LintContext,
+    binding: &tyrus_core::analysis::Symbol,
+) -> bool {
+    fn visit(
+        ctx: &LintContext,
+        statements: &[tyrus_core::ast::Stmt],
+        binding: &tyrus_core::analysis::Symbol,
+    ) -> bool {
+        for statement in statements {
+            if let StmtKind::VarDecl {
+                name,
+                onfail: Some(onfail),
+                ..
+            } = statement.kind()
+            {
+                let statement_range = statement.span.to_range();
+                let handler_range = onfail.span.to_range();
+                if name == &binding.name
+                    && statement_range.start <= binding.declaration.start
+                    && binding.declaration.end <= statement_range.end
+                    && ctx.analysis.symbols.iter().any(|handler_binding| {
+                        handler_binding.name == binding.name
+                            && handler_binding.declaration == handler_range
+                            && is_used(ctx, &handler_binding.declaration)
+                    })
+                {
+                    return true;
+                }
+            }
+
+            let nested_used = match statement.kind() {
+                StmtKind::Defer { body, .. }
+                | StmtKind::While { body, .. }
+                | StmtKind::DoWhile { body, .. }
+                | StmtKind::ForOf { body, .. }
+                | StmtKind::ForIn { body, .. } => visit(ctx, body, binding),
+                StmtKind::For {
+                    init, update, body, ..
+                } => {
+                    visit(ctx, std::slice::from_ref(init), binding)
+                        || visit(ctx, std::slice::from_ref(update), binding)
+                        || visit(ctx, body, binding)
+                }
+                StmtKind::Switch { cases, default, .. } => {
+                    cases.iter().any(|case| visit(ctx, &case.body, binding))
+                        || default
+                            .as_ref()
+                            .is_some_and(|body| visit(ctx, body, binding))
+                }
+                StmtKind::Match { arms, default, .. } => {
+                    arms.iter().any(|arm| visit(ctx, &arm.body, binding))
+                        || default
+                            .as_ref()
+                            .is_some_and(|body| visit(ctx, body, binding))
+                }
+                StmtKind::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                } => {
+                    visit(ctx, try_body, binding)
+                        || visit(ctx, catch_body, binding)
+                        || finally_body
+                            .as_ref()
+                            .is_some_and(|body| visit(ctx, body, binding))
+                }
+                StmtKind::Expr(Expr {
+                    kind:
+                        ExprKind::If {
+                            then_block,
+                            else_block,
+                            ..
+                        },
+                    ..
+                }) => {
+                    visit(ctx, then_block, binding)
+                        || else_block
+                            .as_ref()
+                            .is_some_and(|body| visit(ctx, body, binding))
+                }
+                _ => false,
+            };
+            if nested_used {
+                return true;
+            }
+
+            let mut arrow_used = false;
+            for_each_value_expr(statement, &mut |expr| {
+                if let ExprKind::ArrowFn { body, .. } = expr.kind() {
+                    arrow_used |= visit(ctx, body, binding);
+                }
+            });
+            if arrow_used {
+                return true;
+            }
+        }
+        false
+    }
+
+    ctx.program.items.iter().any(|item| match item {
+        Item::FnDecl { body, .. } => visit(ctx, body, binding),
+        Item::Stmt(statement) => visit(ctx, std::slice::from_ref(statement), binding),
+        _ => false,
+    })
+}
+
 fn deferred_var_names(program: &Program) -> HashSet<String> {
     let mut names = HashSet::default();
     for item in &program.items {
@@ -687,7 +795,9 @@ fn no_unused_vars(ctx: &LintContext) -> Vec<RuleDiagnostic> {
                 && !symbol.name.starts_with('_')
                 && !deferred.contains(&symbol.name)
         })
-        .filter(|symbol| !is_used(ctx, &symbol.declaration))
+        .filter(|symbol| {
+            !is_used(ctx, &symbol.declaration) && !onfail_uses_initializer_binding(ctx, symbol)
+        })
         .map(|symbol| RuleDiagnostic {
             range: symbol.declaration.clone(),
             message: format!("variable `{}` is never used", symbol.name),
