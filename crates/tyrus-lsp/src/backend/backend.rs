@@ -380,7 +380,7 @@ impl Backend {
             import_targets,
             reachable_interfaces,
         ) = self
-            .add_import_diagnostics(uri, source, db_backend.as_ref(), &mut analysis)
+            .add_import_diagnostics(uri, source, db_backend.as_ref(), &mut analysis, 0)
             .await;
         let mut reachable_interfaces = reachable_interfaces;
         let has_automatic_model_timestamps = tyrus_core::parser::Parser::from_source(source)
@@ -543,6 +543,7 @@ impl Backend {
         source_text: &str,
         db_backend: Option<&tyrus_core::db::DatabaseBackend>,
         analysis: &mut DocumentAnalysis,
+        import_depth: usize,
     ) -> (
         HashMap<String, Type>,
         HashMap<String, Vec<Field>>,
@@ -747,13 +748,56 @@ impl Backend {
                 });
                 continue;
             };
-            let target_analysis = tyrus_core::analysis::analyze_with_context(
-                &target_source,
-                tyrus_core::analysis::AnalyzeContext {
+            let target_analysis = if import_depth < 32 {
+                let mut dependency_analysis = analyze(&target_source);
+                let (
+                    dependency_types,
+                    dependency_interfaces,
+                    dependency_behaviors,
+                    dependency_type_aliases,
+                    dependency_enums,
+                    dependency_throws,
+                    dependency_db_models,
+                    dependency_validators,
+                    dependency_targets,
+                    dependency_reachable_interfaces,
+                ) = Box::pin(self.add_import_diagnostics(
+                    &target_uri,
+                    &target_source,
                     db_backend,
-                    ..tyrus_core::analysis::AnalyzeContext::default()
-                },
-            );
+                    &mut dependency_analysis,
+                    import_depth + 1,
+                ))
+                .await;
+                tyrus_core::analysis::analyze_with_context(
+                    &target_source,
+                    tyrus_core::analysis::AnalyzeContext {
+                        import_types: Some(&dependency_types),
+                        import_targets: Some(&dependency_targets),
+                        entry_point: false,
+                        import_interfaces: Some(&dependency_interfaces),
+                        import_behaviors: Some(&dependency_behaviors),
+                        import_type_aliases: Some(&dependency_type_aliases),
+                        import_enums: Some(&dependency_enums),
+                        import_throws: Some(&dependency_throws),
+                        import_db_models: Some(&dependency_db_models),
+                        import_validators: Some(&dependency_validators),
+                        reachable_interfaces: Some(&dependency_reachable_interfaces),
+                        env_schema: None,
+                        db_schema: None,
+                        db_schema_error: None,
+                        db_backend,
+                    },
+                )
+            } else {
+                tyrus_core::analysis::analyze_with_context(
+                    &target_source,
+                    tyrus_core::analysis::AnalyzeContext {
+                        db_backend,
+                        ..tyrus_core::analysis::AnalyzeContext::default()
+                    },
+                )
+            };
             if let Some(target) = target_analysis
                 .symbols
                 .iter()
