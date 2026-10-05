@@ -5,6 +5,23 @@ use tyrus_core::collections::HashMap;
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
 
+fn imported_db_model_metadata(
+    source: &str,
+    name: &str,
+    backend: Option<&tyrus_core::db::DatabaseBackend>,
+) -> Option<tyrus_core::ast::DbModelMetadata> {
+    let mut program = Parser::from_source(source).ok()?.parse_program().ok()?;
+    tyrus_core::db::apply_backend_model_defaults(&mut program, backend);
+    program.items.into_iter().find_map(|item| match item {
+        tyrus_core::ast::Item::InterfaceDecl {
+            name: item_name,
+            db_model: Some(model),
+            ..
+        } if item_name == name => Some(model),
+        _ => None,
+    })
+}
+
 pub(super) fn import_source_range(
     source_text: &str,
     declaration: &std::ops::Range<usize>,
@@ -822,19 +839,8 @@ impl Backend {
                     import_types.insert(import.name.clone(), ty.clone());
                 }
                 if target.kind == SymbolKind::Interface {
-                    if let Some(model) = Parser::from_source(&target_source)
-                        .ok()
-                        .and_then(|mut parser| parser.parse_program().ok())
-                        .and_then(|program| {
-                            program.items.into_iter().find_map(|item| match item {
-                                tyrus_core::ast::Item::InterfaceDecl {
-                                    name,
-                                    db_model: Some(model),
-                                    ..
-                                } if name == imported => Some(model),
-                                _ => None,
-                            })
-                        })
+                    if let Some(model) =
+                        imported_db_model_metadata(&target_source, imported, db_backend)
                     {
                         import_db_models.insert(import.name.clone(), model);
                     }
