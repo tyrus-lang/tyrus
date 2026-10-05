@@ -9,7 +9,7 @@ pub mod printer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use config::Config;
 use printer::Printer;
@@ -18,14 +18,6 @@ use tyrus_core::{ast::*, parser::Parser};
 type Anchored = BTreeMap<usize, Vec<(bool, String)>>;
 
 pub fn format_source(source: &str, config: &Config) -> String {
-    format_source_inner(source, config, None)
-}
-
-pub fn format_source_at(source: &str, config: &Config, document: &Path) -> String {
-    format_source_inner(source, config, Some(document))
-}
-
-fn format_source_inner(source: &str, config: &Config, document: Option<&Path>) -> String {
     let comments = comments::extract_comments(source);
     let src_lines: Vec<&str> = source.lines().collect();
 
@@ -69,7 +61,7 @@ fn format_source_inner(source: &str, config: &Config, document: Option<&Path>) -
         Err(_) => return source.to_string(),
     };
     if config.remove_unused_imports {
-        remove_unused_imports(&mut program, document);
+        remove_unused_imports(&mut program);
     }
     if config.imports_sort {
         sort_imports(&mut program);
@@ -88,7 +80,7 @@ fn format_source_inner(source: &str, config: &Config, document: Option<&Path>) -
     }
 }
 
-fn remove_unused_imports(program: &mut Program, document: Option<&Path>) {
+fn remove_unused_imports(program: &mut Program) {
     let mut used = BTreeSet::new();
     for item in &program.items {
         collect_item_names(item, &mut used);
@@ -98,9 +90,6 @@ fn remove_unused_imports(program: &mut Program, document: Option<&Path>) {
             used.insert(local.clone());
         }
     }
-    if let Some(document) = document {
-        collect_transitive_import_type_names(document, program, &mut used, &mut BTreeSet::new());
-    }
     program.imports.iter_mut().for_each(|import| {
         import
             .specifiers
@@ -109,54 +98,6 @@ fn remove_unused_imports(program: &mut Program, document: Option<&Path>) {
     program
         .imports
         .retain(|import| !import.specifiers.is_empty());
-}
-
-fn collect_transitive_import_type_names(
-    document: &Path,
-    program: &Program,
-    used: &mut BTreeSet<String>,
-    visited: &mut BTreeSet<PathBuf>,
-) {
-    for import in &program.imports {
-        let Some(path) = tyrus_core::analysis::resolve_import_path(document, &import.source) else {
-            continue;
-        };
-        if !visited.insert(path.clone()) {
-            continue;
-        }
-        let Ok(source) = fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(mut parser) = Parser::from_source(&source) else {
-            continue;
-        };
-        let Ok(imported_program) = parser.parse_program() else {
-            continue;
-        };
-        let imported_names = import
-            .specifiers
-            .iter()
-            .filter(|specifier| used.contains(&specifier.local))
-            .map(|specifier| specifier.imported.as_str())
-            .collect::<BTreeSet<_>>();
-        if imported_names.is_empty() {
-            continue;
-        }
-        for item in &imported_program.items {
-            let name = match item {
-                Item::InterfaceDecl { name, .. }
-                | Item::BehaviorInterfaceDecl { name, .. }
-                | Item::TypeAlias { name, .. }
-                | Item::EnumDecl { name, .. }
-                | Item::FnDecl { name, .. } => name,
-                Item::Stmt(_) => continue,
-            };
-            if imported_names.contains(name.as_str()) {
-                collect_item_names(item, used);
-            }
-        }
-        collect_transitive_import_type_names(&path, &imported_program, used, visited);
-    }
 }
 
 fn sort_imports(program: &mut Program) {
@@ -1169,7 +1110,7 @@ pub fn format_file(path: &Path, config_dir: Option<&Path>) -> Result<String, Str
     let dir = config_dir.unwrap_or_else(|| path.parent().unwrap_or(Path::new(".")));
     let config = Config::load(dir);
 
-    Ok(format_source_at(&source, &config, path))
+    Ok(format_source(&source, &config))
 }
 
 fn collect_tyrus_files(dir: &Path) -> Vec<std::path::PathBuf> {
@@ -1210,7 +1151,7 @@ pub fn format_project(dir: &Path) -> Result<Vec<(String, String)>, String> {
     for file in files {
         let source = fs::read_to_string(&file)
             .map_err(|e| format!("error: could not read `{}`: {e}", file.display()))?;
-        let formatted = format_source_at(&source, &config, &file);
+        let formatted = format_source(&source, &config);
         results.push((file.to_string_lossy().to_string(), formatted));
     }
 

@@ -7,7 +7,7 @@ interface HealthResponse {
     status: string;
 }
 
-export default (router: HttpRouter): void => {
+export const healthRoutes = (router: HttpRouter): void => {
     router.get("/health", {
         response: { 200: HealthResponse },
         handler: (_request: {}, reply: HttpReply<HealthResponse>): void => {

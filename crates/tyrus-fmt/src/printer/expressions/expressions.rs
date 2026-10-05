@@ -291,6 +291,13 @@ impl Printer {
                 self.print_expr(inner);
             }
             ExprKind::TypeAssert { value, ty } => {
+                if let (ExprKind::Ident(name), Type::Array(element)) = (value.kind(), ty)
+                    && matches!(element.as_ref(), Type::Named(element_name) if element_name == name)
+                {
+                    self.push(name);
+                    self.push("[]");
+                    return;
+                }
                 if let Some(source) = self.typed_numeric_source(expr) {
                     self.push(&source);
                     return;

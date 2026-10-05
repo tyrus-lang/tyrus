@@ -1,12 +1,9 @@
 use crate::{LintContext, LintFix, RuleDiagnostic, SpannedToken};
-use std::fs;
 use std::ops::Range;
 use tyrus_core::analysis::SymbolKind;
-use tyrus_core::analysis::resolve_import_path;
 use tyrus_core::ast::{Expr, ExprKind, Item, Program, Stmt, StmtKind, Type};
 use tyrus_core::collections::HashSet;
 use tyrus_core::lexer::Token;
-use tyrus_core::parser::Parser;
 
 pub fn run(rule: &str, ctx: &LintContext) -> Vec<RuleDiagnostic> {
     match rule {
@@ -820,9 +817,7 @@ fn no_unused_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .iter()
         .filter(|symbol| symbol.kind == SymbolKind::Import && !symbol.name.starts_with('_'))
         .filter(|symbol| !is_used(ctx, &symbol.declaration))
-        .filter(|symbol| {
-            !is_used_as_a_type(ctx, &symbol.name) && !is_used_by_imported_schema(ctx, &symbol.name)
-        })
+        .filter(|symbol| !is_used_as_a_type(ctx, &symbol.name))
         .map(|symbol| RuleDiagnostic {
             range: symbol.declaration.clone(),
             message: format!("import `{}` is never used", symbol.name),
@@ -831,59 +826,6 @@ fn no_unused_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             fix: None,
         })
         .collect()
-}
-
-fn is_used_by_imported_schema(ctx: &LintContext, name: &str) -> bool {
-    let Some(document) = ctx.file else {
-        return false;
-    };
-    for import in &ctx.program.imports {
-        for specifier in &import.specifiers {
-            let schema_import_used = ctx.analysis.symbols.iter().any(|symbol| {
-                symbol.kind == SymbolKind::Import
-                    && symbol.name == specifier.local
-                    && symbol.import_source.as_deref() == Some(import.source.as_str())
-                    && is_used(ctx, &symbol.declaration)
-            });
-            if !schema_import_used {
-                continue;
-            }
-            let Some(path) = resolve_import_path(document, &import.source) else {
-                continue;
-            };
-            let Ok(source) = fs::read_to_string(path) else {
-                continue;
-            };
-            let Ok(mut parser) = Parser::from_source(&source) else {
-                continue;
-            };
-            let Ok(program) = parser.parse_program() else {
-                continue;
-            };
-            for item in &program.items {
-                let (item_name, span) = match item {
-                    Item::InterfaceDecl { name, span, .. }
-                    | Item::BehaviorInterfaceDecl { name, span, .. }
-                    | Item::TypeAlias { name, span, .. }
-                    | Item::EnumDecl { name, span, .. } => (name, *span),
-                    _ => continue,
-                };
-                if item_name != &specifier.imported {
-                    continue;
-                }
-                let Some(declaration) = source.get(span.start..span.end) else {
-                    continue;
-                };
-                if declaration
-                    .split(|character: char| !character.is_alphanumeric() && character != '_')
-                    .any(|identifier| identifier == name)
-                {
-                    return true;
-                }
-            }
-        }
-    }
-    false
 }
 
 fn is_used_as_a_type(ctx: &LintContext, name: &str) -> bool {

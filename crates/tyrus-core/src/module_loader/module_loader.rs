@@ -603,16 +603,28 @@ fn load_program_with_db_model_validation(
         route_modules.sort();
         for route_module in route_modules {
             let exports = loader.resolve_module(&route_module, false)?;
-            let Some(route_export) = exports.get(DEFAULT_EXPORT) else {
-                continue;
-            };
-            if !is_http_route_plugin(&route_export.ty) {
-                return Err(format!(
-                    "error: default export in route module `{}` must have type `(router: HttpRouter) => void`",
-                    route_module.display()
-                ));
+            if let Some(route_export) = exports.get(DEFAULT_EXPORT) {
+                if !is_http_route_plugin(&route_export.ty) {
+                    return Err(format!(
+                        "error: default export in route module `{}` must have type `(router: HttpRouter) => void`",
+                        route_module.display()
+                    ));
+                }
+                loader.auto_route_exports.push(route_export.target.clone());
+            } else {
+                let mut route_exports = exports
+                    .iter()
+                    .filter(|(name, route_export)| {
+                        name.as_str() != DEFAULT_EXPORT && is_http_route_plugin(&route_export.ty)
+                    })
+                    .collect::<Vec<_>>();
+                route_exports.sort_by(|(left, _), (right, _)| left.cmp(right));
+                loader.auto_route_exports.extend(
+                    route_exports
+                        .into_iter()
+                        .map(|(_, route_export)| route_export.target.clone()),
+                );
             }
-            loader.auto_route_exports.push(route_export.target.clone());
         }
     }
     Ok(Program {
@@ -640,6 +652,7 @@ fn project_root(entry: &Path) -> PathBuf {
 #[derive(Default)]
 struct ModuleLoader<'a> {
     cache: HashMap<PathBuf, HashMap<String, ExportInfo>>,
+    export_reachable_interfaces: HashMap<String, HashMap<String, Vec<Field>>>,
     root: PathBuf,
     imports: ImportMap,
     visiting: Vec<PathBuf>,
@@ -955,6 +968,9 @@ impl ModuleLoader<'_> {
                         import.source, specifier.imported
                     )
                 })?;
+                if let Some(reachable) = self.export_reachable_interfaces.get(&target.target) {
+                    reachable_interfaces.extend(reachable.clone());
+                }
                 if let Some(model) = &target.db_model {
                     import_db_models.insert(specifier.local.clone(), model.clone());
                 }
@@ -1221,6 +1237,15 @@ impl ModuleLoader<'_> {
                         publish(&name, info)?;
                     }
                 }
+            }
+        }
+
+        let mut exported_reachable_interfaces = reachable_interfaces.clone();
+        exported_reachable_interfaces.extend(import_interfaces.clone());
+        for info in exports.values() {
+            if info.interface_fields.is_some() {
+                self.export_reachable_interfaces
+                    .insert(info.target.clone(), exported_reachable_interfaces.clone());
             }
         }
 
