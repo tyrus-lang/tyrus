@@ -37,6 +37,48 @@ Puedes tener muchos borrows inmutables o un borrow mutable, nunca ambos al mismo
 
 Dentro de una función `async` un préstamo se comporta igual, con una regla más: no puede seguir vivo en un `await`. Sostener uno a través de una suspensión se rechaza, "borrow `b` of `a` crosses `await`", y eso es justamente lo que hace baratos los préstamos ahí, ya que la máquina de estados guarda los bytes prestados en su frame y no libera ninguno.
 
+## Non-Lexical Lifetimes (NLL)
+
+Tyrus implementa Non-Lexical Lifetimes (NLL). En lugar de mantener los préstamos activos hasta la llave de cierre del bloque léxico (`}`), el borrow checker construye un Grafo de Flujo de Control (CFG) y utiliza análisis de liveness retrógrado (backward) para liberar préstamos inmediatamente después de su último uso real.
+
+### Préstamo Mutable Seguido de Mutación
+
+Un préstamo mutable libera la variable original tan pronto como la referencia ya no se lee:
+
+<!-- @include: ../../.fragments/language/ownership/nll-mutable-borrow.md -->
+
+Sin NLL, `r` permanecería activo hasta el final del bloque léxico, rechazando `x += 1`.
+
+### Préstamos Dentro de Ramas Condicionales
+
+Los préstamos tomados dentro de un bloque `if` expiran cuando la rama termina o deja de utilizarlos, liberando la variable en el scope exterior:
+
+<!-- @include: ../../.fragments/language/ownership/nll-conditional-branches.md -->
+
+### Move Después de Préstamo
+
+Tan pronto como una referencia prestada ya no se accede, el valor original se puede mover o consumir normalmente:
+
+<!-- @include: ../../.fragments/language/ownership/nll-move-after-borrow.md -->
+
+### Reasignación de Referencias
+
+Reasignar una referencia mutable a un nuevo destino libera de inmediato el préstamo sobre el destino anterior:
+
+<!-- @include: ../../.fragments/language/ownership/nll-reassignment.md -->
+
+### Prevención de Escape de Referencias
+
+NLL solo acorta tiempos de vida donde es seguro; nunca extiende el tiempo de vida más allá del valor original. Retornar o almacenar referencias a variables locales cuyo scope termina sigue estando estrictamente prohibido:
+
+::: danger error
+<!-- @include: ../../.fragments/language/ownership/nll-escape-prevention.md -->
+:::
+
+::: danger error
+<!-- @include: ../../.fragments/language/ownership/nll-escape-prevention-diagnostic.md -->
+:::
+
 ## Valores Nullable
 
 tyrus no tiene `undefined`, y el código de usuario no debe usar `null` como inicializador normal. Los valores nullable usan `T?`, campos opcionales, parámetros opcionales, fronteras externas, narrowing y `??`.

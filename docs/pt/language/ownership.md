@@ -37,6 +37,48 @@ Você pode ter vários borrows imutáveis ou um borrow mutável, nunca ambos ao 
 
 Dentro de uma função `async` um empréstimo se comporta do mesmo jeito, com uma regra a mais: ele não pode continuar vivo num `await`. Segurar um através de uma suspensão é rejeitado, "borrow `b` of `a` crosses `await`", e é justamente isso que torna empréstimos baratos ali, já que a máquina de estados guarda os bytes emprestados no frame dela e não libera nenhum deles.
 
+## Non-Lexical Lifetimes (NLL)
+
+O Tyrus implementa Non-Lexical Lifetimes (NLL). Em vez de manter os empréstimos ativos até a chave de fechamento do bloco léxico (`}`), o borrow checker constrói um Grafo de Fluxo de Controle (CFG) e utiliza análise de liveness retroativa (backward) para liberar empréstimos imediatamente após seu último uso real.
+
+### Empréstimo Mutável Seguido de Mutação
+
+Um empréstimo mutável libera a variável original assim que a referência não é mais lida:
+
+<!-- @include: ../../.fragments/language/ownership/nll-mutable-borrow.md -->
+
+Sem NLL, `r` permaneceria ativo até o final do bloco léxico, rejeitando `x += 1`.
+
+### Empréstimos Dentro de Branches Condicionais
+
+Empréstimos realizados dentro de um bloco `if` expiram quando o branch termina ou cessa de utilizá-los, liberando a variável no escopo externo:
+
+<!-- @include: ../../.fragments/language/ownership/nll-conditional-branches.md -->
+
+### Move Após Empréstimo
+
+Assim que uma referência emprestada não for mais acessada, o valor original pode ser movido ou consumido normalmente:
+
+<!-- @include: ../../.fragments/language/ownership/nll-move-after-borrow.md -->
+
+### Reatribuição de Referências
+
+Reatribuir uma referência mutável a um novo alvo libera imediatamente o empréstimo sobre o alvo anterior:
+
+<!-- @include: ../../.fragments/language/ownership/nll-reassignment.md -->
+
+### Prevenção de Escape de Referências
+
+O NLL encurta tempos de vida onde é seguro; ele nunca estende o tempo de vida além do valor original. Retornar ou armazenar referências a variáveis locais cujo escopo encerra continua estritamente proibido:
+
+::: danger error
+<!-- @include: ../../.fragments/language/ownership/nll-escape-prevention.md -->
+:::
+
+::: danger error
+<!-- @include: ../../.fragments/language/ownership/nll-escape-prevention-diagnostic.md -->
+:::
+
 ## Valores Nullable
 
 tyrus não tem `undefined`, e código de usuário não deve usar `null` como inicializador normal. Valores nullable usam `T?`, campos opcionais, parâmetros opcionais, fronteiras externas, narrowing e `??`.

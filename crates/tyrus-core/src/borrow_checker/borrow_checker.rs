@@ -1,77 +1,39 @@
 use crate::ast::*;
 use crate::collections::{HashMap, HashSet};
-use crate::mentions::{mention_expr, mention_stmt};
+use crate::span::Span;
 
-#[derive(Debug, Clone)]
-struct VarState {
-    mutable: bool,
-    ty: Type,
-    scope_level: usize,
-    is_parameter: bool,
-    availability: Availability,
-    borrow: BorrowState,
-    active_borrow: Option<ActiveBorrow>,
-    known_non_null: bool,
-    dead: bool,
-    moved_fields: Vec<String>,
-}
+#[path = "cfg/cfg.rs"]
+mod cfg;
+#[path = "liveness/liveness.rs"]
+mod liveness;
+#[path = "state/state.rs"]
+mod state;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Availability {
-    Available,
-    Moved,
-    Dropped,
-}
+use cfg::*;
+pub(crate) use liveness::closure_capture_names;
+use liveness::*;
+use state::*;
 
 #[cfg(test)]
 #[path = "../../tests/unit/borrow_checker.rs"]
 mod tests;
 
-#[derive(Debug, Clone, PartialEq)]
-enum BorrowState {
-    None,
-    Immutable(usize),
-    Mutable,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ActiveBorrow {
-    source: String,
-    mutable: bool,
-}
-
-#[derive(Debug, Clone)]
-struct ReferenceOrigin {
-    source: String,
-    source_scope_level: usize,
-    source_is_parameter: bool,
-    source_ty: Type,
-}
-
-type Scope = HashMap<String, VarState>;
-
-#[derive(Debug, Clone)]
-struct ScheduledFinalizer {
-    captures: HashSet<String>,
-    consumes: HashSet<String>,
-}
-
 pub struct BorrowChecker {
-    scopes: Vec<Scope>,
-    finalizer_scopes: Vec<Vec<ScheduledFinalizer>>,
-    errors: Vec<String>,
-    warnings: Vec<String>,
-    external_names: HashSet<String>,
-    data_interface_names: HashSet<String>,
-    enum_namespaces: HashSet<String>,
-    external_prefixes: Vec<String>,
-    consuming_imports: HashSet<String>,
-    replacing_imports: HashSet<String>,
-    async_depth: usize,
-    in_non_escaping_callback: bool,
-    interface_fields: HashMap<String, Vec<Field>>,
+    pub(crate) scopes: Vec<Scope>,
+    pub(crate) finalizer_scopes: Vec<Vec<ScheduledFinalizer>>,
+    pub(crate) errors: Vec<String>,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) external_names: HashSet<String>,
+    pub(crate) data_interface_names: HashSet<String>,
+    pub(crate) enum_namespaces: HashSet<String>,
+    pub(crate) external_prefixes: Vec<String>,
+    pub(crate) consuming_imports: HashSet<String>,
+    pub(crate) replacing_imports: HashSet<String>,
+    pub(crate) async_depth: usize,
+    pub(crate) in_non_escaping_callback: bool,
+    pub(crate) interface_fields: HashMap<String, Vec<Field>>,
+    pub(crate) current_liveness: Option<HashMap<crate::span::Span, HashSet<String>>>,
 }
-
 impl Default for BorrowChecker {
     fn default() -> Self {
         Self::new()
@@ -94,134 +56,12 @@ impl BorrowChecker {
             async_depth: 0,
             in_non_escaping_callback: false,
             interface_fields: HashMap::default(),
+            current_liveness: None,
         }
     }
 
     pub fn set_interface_fields(&mut self, fields: HashMap<String, Vec<Field>>) {
         self.interface_fields.extend(fields);
-    }
-
-    fn push_scope(&mut self) {
-        self.scopes.push(HashMap::default());
-        self.finalizer_scopes.push(Vec::new());
-    }
-
-    fn pop_scope(&mut self) {
-        debug_assert_eq!(self.finalizer_scopes.len(), self.scopes.len());
-        self.scopes.pop();
-        self.finalizer_scopes.pop();
-        self.refresh_persistent_borrows();
-    }
-
-    fn register_finalizer(&mut self, body: &[Stmt]) {
-        let consumes = self.finalizer_consumptions(body);
-        for name in &consumes {
-            if self
-                .finalizer_scopes
-                .iter()
-                .flat_map(|scope| scope.iter())
-                .any(|finalizer| finalizer.consumes.contains(name))
-            {
-                self.error(format!(
-                    "error: cannot schedule consumption of `{name}` because a pending finalizer already consumes it"
-                ));
-            }
-        }
-        self.finalizer_scopes
-            .last_mut()
-            .expect("the root lexical finalizer scope is always present")
-            .push(ScheduledFinalizer {
-                captures: closure_capture_names(&[], body),
-                consumes,
-            });
-    }
-
-    fn finalizer_consumptions(&self, body: &[Stmt]) -> HashSet<String> {
-        let mut consumed = HashSet::default();
-        for statement in body {
-            self.collect_finalizer_consumptions(statement, &mut consumed);
-        }
-        consumed
-    }
-
-    fn collect_finalizer_consumptions(&self, statement: &Stmt, consumed: &mut HashSet<String>) {
-        match statement.kind() {
-            StmtKind::Expr(Expr {
-                kind: ExprKind::FnCall { callee, args, .. },
-                ..
-            }) if self.consuming_imports.contains(callee) => {
-                if let Some(Expr {
-                    kind: ExprKind::Ident(name),
-                    ..
-                }) = args.first()
-                {
-                    consumed.insert(name.clone());
-                }
-            }
-            StmtKind::Defer { body, .. }
-            | StmtKind::While { body, .. }
-            | StmtKind::ForOf { body, .. }
-            | StmtKind::ForIn { body, .. } => {
-                for statement in body {
-                    self.collect_finalizer_consumptions(statement, consumed);
-                }
-            }
-            StmtKind::DoWhile { body, .. } => {
-                for statement in body {
-                    self.collect_finalizer_consumptions(statement, consumed);
-                }
-            }
-            StmtKind::For {
-                init, update, body, ..
-            } => {
-                self.collect_finalizer_consumptions(init, consumed);
-                self.collect_finalizer_consumptions(update, consumed);
-                for statement in body {
-                    self.collect_finalizer_consumptions(statement, consumed);
-                }
-            }
-            StmtKind::TryCatch {
-                try_body,
-                catch_body,
-                finally_body,
-                ..
-            } => {
-                for statement in try_body
-                    .iter()
-                    .chain(catch_body)
-                    .chain(finally_body.iter().flatten())
-                {
-                    self.collect_finalizer_consumptions(statement, consumed);
-                }
-            }
-            StmtKind::Switch { cases, default, .. } => {
-                for statement in cases
-                    .iter()
-                    .flat_map(|case| case.body.iter())
-                    .chain(default.iter().flatten())
-                {
-                    self.collect_finalizer_consumptions(statement, consumed);
-                }
-            }
-            StmtKind::Match { arms, default, .. } => {
-                for statement in arms
-                    .iter()
-                    .flat_map(|arm| arm.body.iter())
-                    .chain(default.iter().flatten())
-                {
-                    self.collect_finalizer_consumptions(statement, consumed);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn is_captured_by_pending_finalizer(&self, name: &str) -> bool {
-        self.finalizer_scopes
-            .iter()
-            .rev()
-            .flat_map(|scope| scope.iter())
-            .any(|finalizer| finalizer.captures.contains(name))
     }
 
     fn declare_match_bindings(&mut self, pattern: &MatchPattern) {
@@ -258,110 +98,6 @@ impl BorrowChecker {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn declare(&mut self, name: &str, mutable: bool, ty: Type) {
-        self.declare_with_active_borrow(name, mutable, ty, None, false);
-    }
-
-    fn declare_parameter(&mut self, name: &str, mutable: bool, ty: Type) {
-        self.declare_with_active_borrow(name, mutable, ty, None, true);
-    }
-
-    fn declare_with_active_borrow(
-        &mut self,
-        name: &str,
-        mutable: bool,
-        ty: Type,
-        active_borrow: Option<ActiveBorrow>,
-        is_parameter: bool,
-    ) {
-        let scope_level = self.current_scope_level();
-        if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(
-                name.to_string(),
-                VarState {
-                    mutable,
-                    ty,
-                    scope_level,
-                    is_parameter,
-                    availability: Availability::Available,
-                    borrow: BorrowState::None,
-                    active_borrow,
-                    known_non_null: false,
-                    dead: false,
-                    moved_fields: Vec::new(),
-                },
-            );
-        }
-    }
-
-    fn current_scope_level(&self) -> usize {
-        self.scopes.len().saturating_sub(1)
-    }
-
-    fn refresh_persistent_borrows(&mut self) {
-        let mut persistent = HashMap::<String, BorrowState>::default();
-        for scope in &self.scopes {
-            for var in scope.values() {
-                if var.dead {
-                    continue;
-                }
-                let Some(active) = &var.active_borrow else {
-                    continue;
-                };
-                let entry = persistent
-                    .entry(active.source.clone())
-                    .or_insert(BorrowState::None);
-                if active.mutable {
-                    *entry = BorrowState::Mutable;
-                } else if !matches!(entry, BorrowState::Mutable) {
-                    let count = match entry {
-                        BorrowState::Immutable(count) => *count + 1,
-                        BorrowState::None => 1,
-                        BorrowState::Mutable => unreachable!(),
-                    };
-                    *entry = BorrowState::Immutable(count);
-                }
-            }
-        }
-
-        for scope in &mut self.scopes {
-            for var in scope.values_mut() {
-                var.borrow = BorrowState::None;
-            }
-        }
-
-        for (name, borrow) in persistent {
-            if let Some(var) = self.lookup_mut(&name) {
-                var.borrow = borrow;
-            }
-        }
-    }
-
-    fn lookup(&self, name: &str) -> Option<&VarState> {
-        for scope in self.scopes.iter().rev() {
-            if let Some(v) = scope.get(name) {
-                return Some(v);
-            }
-        }
-        None
-    }
-
-    fn lookup_mut(&mut self, name: &str) -> Option<&mut VarState> {
-        for scope in self.scopes.iter_mut().rev() {
-            if scope.contains_key(name) {
-                return scope.get_mut(name);
-            }
-        }
-        None
-    }
-
-    fn error(&mut self, msg: impl Into<String>) {
-        let message = msg.into();
-        if !self.errors.contains(&message) {
-            self.errors.push(message);
         }
     }
 
@@ -993,6 +729,9 @@ impl BorrowChecker {
                 body,
                 ..
             } => {
+                let cfg = Cfg::from_stmts(body);
+                let liveness = cfg.compute_liveness();
+                let prev_liveness = self.current_liveness.replace(liveness);
                 let previous_async_depth = self.async_depth;
                 self.async_depth = if *is_async { 1 } else { 0 };
                 self.push_scope();
@@ -1031,6 +770,7 @@ impl BorrowChecker {
                 self.check_stmt_sequence(body);
                 self.pop_scope();
                 self.async_depth = previous_async_depth;
+                self.current_liveness = prev_liveness;
             }
             Item::Stmt(stmt) => self.check_stmt(stmt),
         }
@@ -1045,11 +785,41 @@ impl BorrowChecker {
         let last_mentions = last_mentions(stmts);
         for (index, stmt) in stmts.iter().enumerate() {
             self.check_stmt(stmt);
-            self.expire_dead_borrows(&last_mentions, index);
+            self.expire_dead_borrows(&last_mentions, index, stmt.span);
         }
     }
 
-    fn expire_dead_borrows(&mut self, last_mentions: &HashMap<String, usize>, index: usize) {
+    fn expire_dead_borrows(
+        &mut self,
+        last_mentions: &HashMap<String, usize>,
+        index: usize,
+        stmt_span: Span,
+    ) {
+        if let Some(liveness) = &self.current_liveness {
+            if let Some(live_after) = liveness.get(&stmt_span) {
+                let mut expired_or_revived = false;
+                for scope in &mut self.scopes {
+                    for (name, var) in scope.iter_mut() {
+                        if var.active_borrow.is_none() && !is_reference_type(&var.ty) {
+                            continue;
+                        }
+                        let is_live = live_after.contains(name);
+                        if !is_live && !var.dead {
+                            var.dead = true;
+                            expired_or_revived = true;
+                        } else if is_live && var.dead {
+                            var.dead = false;
+                            expired_or_revived = true;
+                        }
+                    }
+                }
+                if expired_or_revived {
+                    self.refresh_persistent_borrows();
+                }
+                return;
+            }
+        }
+
         let scope_level = self.current_scope_level();
         let mut expired_any = false;
         if let Some(scope) = self.scopes.last_mut() {
@@ -1250,8 +1020,10 @@ impl BorrowChecker {
                 if let Some(var) = self.lookup_mut(name) {
                     var.known_non_null = false;
                     var.active_borrow = active_borrow;
+                    var.dead = false;
                     var.moved_fields.clear();
                 }
+                self.refresh_persistent_borrows();
             }
 
             StmtKind::IndexAssign { name, index, value } => {
@@ -2106,9 +1878,13 @@ impl BorrowChecker {
                         }
                     }
                 }
+                let cfg = Cfg::from_stmts(body);
+                let liveness = cfg.compute_liveness();
+                let prev_liveness = self.current_liveness.replace(liveness);
                 self.check_stmt_sequence(body);
                 self.pop_scope();
                 self.async_depth = previous_async_depth;
+                self.current_liveness = prev_liveness;
 
                 if is_escaping {
                     for (name, ty) in &captures {
@@ -2486,482 +2262,4 @@ impl BorrowChecker {
             Some(Type::Named(name)) if name == "HttpRouter"
         )
     }
-}
-
-fn field_borrow_type(field: &crate::ast::Field) -> Type {
-    if field.optional && !matches!(field.ty, Type::Optional(_)) {
-        Type::Optional(Box::new(field.ty.clone()))
-    } else {
-        field.ty.clone()
-    }
-}
-
-fn is_reference_type(ty: &Type) -> bool {
-    matches!(transparent_borrow_type(ty), Type::Ref(_) | Type::MutRef(_))
-}
-
-fn transparent_borrow_type(ty: &Type) -> &Type {
-    match ty {
-        Type::Readonly(inner) => transparent_borrow_type(inner),
-        other => other,
-    }
-}
-
-fn is_sync_array_method(method: &str) -> bool {
-    matches!(
-        method,
-        "map"
-            | "filter"
-            | "partition"
-            | "uniqueBy"
-            | "groupBy"
-            | "some"
-            | "every"
-            | "find"
-            | "findLast"
-            | "findIndex"
-            | "findLastIndex"
-            | "forEach"
-            | "reduce"
-            | "reduceRight"
-            | "sort"
-            | "toSorted"
-            | "flat"
-            | "flatMap"
-    )
-}
-
-fn switch_clause_falls_through(body: &[Stmt]) -> bool {
-    for statement in body {
-        let exits = match statement.kind() {
-            StmtKind::Break(_) | StmtKind::Continue | StmtKind::Return(_) | StmtKind::Throw(_) => {
-                true
-            }
-            StmtKind::Expr(Expr {
-                kind:
-                    ExprKind::If {
-                        then_block,
-                        else_block: Some(else_block),
-                        ..
-                    },
-                ..
-            }) => {
-                !switch_clause_falls_through(then_block) && !switch_clause_falls_through(else_block)
-            }
-            StmtKind::TryCatch {
-                try_body,
-                catch_body,
-                finally_body,
-                ..
-            } => {
-                finally_body
-                    .as_ref()
-                    .is_some_and(|body| !switch_clause_falls_through(body))
-                    || (!switch_clause_falls_through(try_body)
-                        && !switch_clause_falls_through(catch_body))
-            }
-            _ => false,
-        };
-        if exits {
-            return false;
-        }
-    }
-    true
-}
-
-pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<String> {
-    fn expr_refs(expr: &Expr, names: &mut HashSet<String>) {
-        match expr.kind() {
-            ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => {
-                names.insert(name.clone());
-            }
-            ExprKind::CallValue { callee, args, .. } => {
-                expr_refs(callee, names);
-                for arg in args {
-                    expr_refs(arg, names);
-                }
-            }
-            ExprKind::FnCall { callee, args, .. } => {
-                names.insert(callee.clone());
-                for arg in args {
-                    expr_refs(arg, names);
-                }
-            }
-            ExprKind::ObjectLit(fields) => {
-                for (_, value) in fields {
-                    expr_refs(value, names);
-                }
-            }
-            ExprKind::ObjectUpdate { base, fields } => {
-                expr_refs(base, names);
-                for (_, value) in fields {
-                    expr_refs(value, names);
-                }
-            }
-            ExprKind::ArrayLit(values) => {
-                for value in values {
-                    expr_refs(value, names);
-                }
-            }
-            ExprKind::ArrayRepeat { value, count } => {
-                expr_refs(value, names);
-                expr_refs(count, names);
-            }
-            ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-                expr_refs(object, names);
-            }
-            ExprKind::IndexAccess { object, index } => {
-                expr_refs(object, names);
-                expr_refs(index, names);
-            }
-            ExprKind::BinOp { left, right, .. } => {
-                expr_refs(left, names);
-                expr_refs(right, names);
-            }
-            ExprKind::ChainedComparison { terms, .. } => {
-                for term in terms {
-                    expr_refs(term, names);
-                }
-            }
-            ExprKind::Pipeline { left, right } => {
-                expr_refs(left, names);
-                expr_refs(right, names);
-            }
-            ExprKind::Not(v)
-            | ExprKind::Neg(v)
-            | ExprKind::BitNot(v)
-            | ExprKind::Typeof(v)
-            | ExprKind::Await(v)
-            | ExprKind::Try(v)
-            | ExprKind::Unwrap(v)
-            | ExprKind::Spread(v) => expr_refs(v, names),
-            ExprKind::TypeAssert { value, .. }
-            | ExprKind::Is { expr: value, .. }
-            | ExprKind::ConstAssert(value)
-            | ExprKind::Comptime(value) => expr_refs(value, names),
-            ExprKind::PrefixIncr(v)
-            | ExprKind::PrefixDecr(v)
-            | ExprKind::PostfixIncr(v)
-            | ExprKind::PostfixDecr(v) => expr_refs(v, names),
-            ExprKind::Ternary {
-                cond,
-                then_expr,
-                else_expr,
-            } => {
-                expr_refs(cond, names);
-                expr_refs(then_expr, names);
-                expr_refs(else_expr, names);
-            }
-            ExprKind::TemplateLit(parts) => {
-                for part in parts {
-                    if let TemplatePart::Expr(e, _) = part {
-                        expr_refs(e, names);
-                    }
-                }
-            }
-            ExprKind::MethodCall { object, args, .. }
-            | ExprKind::OptionalMethodCall { object, args, .. } => {
-                expr_refs(object, names);
-                for arg in args {
-                    expr_refs(arg, names);
-                }
-            }
-            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
-                if let Some(initial) = initial {
-                    expr_refs(initial, names);
-                }
-            }
-            ExprKind::ArrowFn { .. } => {}
-            ExprKind::If {
-                cond,
-                then_block,
-                else_block,
-            } => {
-                expr_refs(cond, names);
-                stmt_refs(then_block, names);
-                if let Some(block) = else_block {
-                    stmt_refs(block, names);
-                }
-            }
-            ExprKind::Loop { body } => stmt_refs(body, names),
-            ExprKind::In { key, object } => {
-                expr_refs(key, names);
-                expr_refs(object, names);
-            }
-            ExprKind::Range { start, end, .. } => {
-                expr_refs(start, names);
-                expr_refs(end, names);
-            }
-            ExprKind::StrLit(_)
-            | ExprKind::RegexLit { .. }
-            | ExprKind::IntLit(_)
-            | ExprKind::UIntLit(_)
-            | ExprKind::FloatLit(_)
-            | ExprKind::DecimalLit(_)
-            | ExprKind::BoolLit(_)
-            | ExprKind::Null
-            | ExprKind::None
-            | ExprKind::Topic => {}
-        }
-    }
-
-    fn stmt_refs(body: &[Stmt], names: &mut HashSet<String>) {
-        for stmt in body {
-            match stmt.kind() {
-                StmtKind::VarDecl { value, .. } => {
-                    if let Some(value) = value {
-                        expr_refs(value, names);
-                    }
-                }
-                StmtKind::Assign { value, .. }
-                | StmtKind::Return(Some(value))
-                | StmtKind::Expr(value) => expr_refs(value, names),
-                StmtKind::IndexAssign { name, index, value } => {
-                    names.insert(name.clone());
-                    expr_refs(index, names);
-                    expr_refs(value, names);
-                }
-                StmtKind::FieldAssign { object, value, .. } => {
-                    expr_refs(object, names);
-                    expr_refs(value, names);
-                }
-                StmtKind::While { cond, body } => {
-                    expr_refs(cond, names);
-                    stmt_refs(body, names);
-                }
-                StmtKind::DoWhile { body, cond } => {
-                    stmt_refs(body, names);
-                    expr_refs(cond, names);
-                }
-                StmtKind::For {
-                    init,
-                    cond,
-                    update,
-                    body,
-                } => {
-                    stmt_refs(std::slice::from_ref(init), names);
-                    expr_refs(cond, names);
-                    stmt_refs(std::slice::from_ref(update), names);
-                    stmt_refs(body, names);
-                }
-                StmtKind::ForOf { iterable, body, .. } => {
-                    expr_refs(iterable, names);
-                    stmt_refs(body, names);
-                }
-                StmtKind::ForIn { object, body, .. } => {
-                    expr_refs(object, names);
-                    stmt_refs(body, names);
-                }
-                StmtKind::Return(None) | StmtKind::Continue => {}
-                StmtKind::Break(value) => {
-                    if let Some(value) = value {
-                        expr_refs(value, names);
-                    }
-                }
-                StmtKind::ArrayDestructure {
-                    bindings, value, ..
-                }
-                | StmtKind::ObjectDestructure {
-                    bindings, value, ..
-                } => {
-                    for b in bindings {
-                        names.insert(b.name.clone());
-                    }
-                    expr_refs(value, names);
-                }
-                StmtKind::Switch {
-                    expr,
-                    cases,
-                    default,
-                    ..
-                } => {
-                    expr_refs(expr, names);
-                    for case in cases {
-                        expr_refs(&case.value, names);
-                        stmt_refs(&case.body, names);
-                    }
-                    if let Some(body) = default {
-                        stmt_refs(body, names);
-                    }
-                }
-                StmtKind::Match {
-                    expr,
-                    arms,
-                    default,
-                } => {
-                    expr_refs(expr, names);
-                    for arm in arms {
-                        stmt_refs(&arm.body, names);
-                        if let Some(guard) = &arm.guard {
-                            expr_refs(guard, names);
-                        }
-                    }
-                    if let Some(body) = default {
-                        stmt_refs(body, names);
-                    }
-                }
-                StmtKind::Throw(expr) => {
-                    expr_refs(expr, names);
-                }
-                StmtKind::TryCatch {
-                    try_body,
-                    catch_body,
-                    finally_body,
-                    ..
-                } => {
-                    stmt_refs(try_body, names);
-                    stmt_refs(catch_body, names);
-                    if let Some(body) = finally_body {
-                        stmt_refs(body, names);
-                    }
-                }
-                StmtKind::Defer { body, .. } => stmt_refs(body, names),
-            }
-        }
-    }
-
-    let mut refs = HashSet::default();
-    stmt_refs(body, &mut refs);
-    for p in params {
-        for name in p.pattern.binding_names() {
-            refs.remove(name);
-        }
-    }
-    for stmt in body {
-        match stmt.kind() {
-            StmtKind::VarDecl { name, .. } => {
-                refs.remove(name);
-            }
-            StmtKind::ArrayDestructure { bindings, .. }
-            | StmtKind::ObjectDestructure { bindings, .. } => {
-                for b in bindings {
-                    refs.remove(&b.name);
-                }
-            }
-            _ => {}
-        }
-    }
-    refs
-}
-
-fn last_mentions(stmts: &[Stmt]) -> HashMap<String, usize> {
-    let mut last = HashMap::default();
-    let mut carriers: Vec<(Vec<String>, Vec<String>)> = Vec::new();
-    for (index, stmt) in stmts.iter().enumerate() {
-        // `defined` first: a statement that defines nothing never becomes a
-        // carrier, and then the names it mentions do not have to be collected.
-        let mut defined = Vec::new();
-        defined_names(stmt, &mut |name| defined.push(name.to_string()));
-        let carries = !defined.is_empty();
-        let mut mentioned = Vec::new();
-        mention_stmt(stmt, &mut |name| {
-            // A name mentioned again only moves its index; allocating the key
-            // again to overwrite it is the common case in a long block.
-            if let Some(slot) = last.get_mut(name) {
-                *slot = index;
-            } else {
-                last.insert(name.to_string(), index);
-            }
-            if carries {
-                mentioned.push(name.to_string());
-            }
-        });
-        if carries {
-            carriers.push((defined, mentioned));
-        }
-    }
-
-    if let Some(last_index) = stmts.len().checked_sub(1) {
-        for stmt in stmts {
-            if !matches!(stmt.kind(), StmtKind::Defer { .. }) {
-                continue;
-            }
-            mention_stmt(stmt, &mut |name| {
-                if let Some(slot) = last.get_mut(name) {
-                    *slot = last_index;
-                } else {
-                    last.insert(name.to_string(), last_index);
-                }
-            });
-        }
-    }
-
-    loop {
-        let mut changed = false;
-        for (defined, mentioned) in &carriers {
-            let Some(holder_last) = defined
-                .iter()
-                .filter_map(|name| last.get(name))
-                .max()
-                .copied()
-            else {
-                continue;
-            };
-            for name in mentioned {
-                let entry = last.entry(name.clone()).or_insert(holder_last);
-                if *entry < holder_last {
-                    *entry = holder_last;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-
-    last
-}
-
-fn defined_names(stmt: &Stmt, visit: &mut dyn FnMut(&str)) {
-    match stmt.kind() {
-        StmtKind::VarDecl { name, .. }
-        | StmtKind::Assign { name, .. }
-        | StmtKind::IndexAssign { name, .. } => visit(name),
-        StmtKind::ArrayDestructure { bindings, .. }
-        | StmtKind::ObjectDestructure { bindings, .. } => {
-            for binding in bindings {
-                visit(&binding.name);
-            }
-        }
-        StmtKind::FieldAssign { object, .. } => mention_expr(object, visit),
-        StmtKind::Return(_)
-        | StmtKind::Break(_)
-        | StmtKind::Continue
-        | StmtKind::Defer { .. }
-        | StmtKind::Throw(_)
-        | StmtKind::Expr(_)
-        | StmtKind::TryCatch { .. }
-        | StmtKind::While { .. }
-        | StmtKind::DoWhile { .. }
-        | StmtKind::For { .. }
-        | StmtKind::ForOf { .. }
-        | StmtKind::ForIn { .. }
-        | StmtKind::Switch { .. }
-        | StmtKind::Match { .. } => {}
-    }
-}
-
-fn field_move_path(expr: &Expr) -> Option<(String, String)> {
-    let mut segments = Vec::new();
-    let mut current = expr;
-    loop {
-        match current.kind() {
-            ExprKind::FieldAccess { object, field } => {
-                segments.push(field.clone());
-                current = object;
-            }
-            ExprKind::Ident(name) if !segments.is_empty() => {
-                segments.reverse();
-                return Some((name.clone(), segments.join(".")));
-            }
-            _ => return None,
-        }
-    }
-}
-
-fn paths_overlap(left: &str, right: &str) -> bool {
-    left == right
-        || left.starts_with(&format!("{right}."))
-        || right.starts_with(&format!("{left}."))
 }
