@@ -380,8 +380,9 @@ impl Backend {
             import_targets,
             reachable_interfaces,
         ) = self
-            .add_import_diagnostics(uri, source, &mut analysis)
+            .add_import_diagnostics(uri, source, db_backend.as_ref(), &mut analysis)
             .await;
+        let mut reachable_interfaces = reachable_interfaces;
         let has_automatic_model_timestamps = tyrus_core::parser::Parser::from_source(source)
             .ok()
             .and_then(|mut parser| parser.parse_program().ok())
@@ -401,6 +402,11 @@ impl Backend {
                 .entry("Instant".to_string())
                 .or_insert_with(|| tyrus_core::ast::Type::Named("Instant".to_string()));
             import_interfaces
+                .entry("Instant".to_string())
+                .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
+        }
+        if import_db_models.values().any(|model| model.timestamps) {
+            reachable_interfaces
                 .entry("Instant".to_string())
                 .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
         }
@@ -535,6 +541,7 @@ impl Backend {
         &self,
         uri: &Url,
         source_text: &str,
+        db_backend: Option<&tyrus_core::db::DatabaseBackend>,
         analysis: &mut DocumentAnalysis,
     ) -> (
         HashMap<String, Type>,
@@ -740,7 +747,13 @@ impl Backend {
                 });
                 continue;
             };
-            let target_analysis = analyze(&target_source);
+            let target_analysis = tyrus_core::analysis::analyze_with_context(
+                &target_source,
+                tyrus_core::analysis::AnalyzeContext {
+                    db_backend,
+                    ..tyrus_core::analysis::AnalyzeContext::default()
+                },
+            );
             if let Some(target) = target_analysis
                 .symbols
                 .iter()
