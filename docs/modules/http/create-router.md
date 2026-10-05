@@ -28,6 +28,8 @@ A route reads a `multipart/form-data` body by declaring `body: MultipartBody`, a
 
 The router supports standard HTTP methods and path parameters:
 
+`router.query(path, options)` registers the HTTP `QUERY` method, which can carry structured search criteria in a request body. URL query-string fields remain available as `request.query`.
+
 <!-- @include: ../../.fragments/modules/http/create-router/route-patterns.md -->
 
 ## Request channels

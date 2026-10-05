@@ -28,6 +28,8 @@ Uma rota lê um corpo `multipart/form-data` declarando `body: MultipartBody`, e 
 
 O router suporta métodos HTTP padrão e parâmetros de path:
 
+`router.query(path, options)` registra o método HTTP `QUERY`, que pode transportar critérios de busca estruturados no corpo da requisição. Os campos da query string da URL continuam disponíveis em `request.query`.
+
 <!-- @include: ../../../.fragments/modules/http/create-router/route-patterns.md -->
 
 ## Canais da requisição
