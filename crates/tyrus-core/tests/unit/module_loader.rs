@@ -886,7 +886,6 @@ fn resolves_native_http_contract_type_imports() {
     fs::remove_dir_all(root).unwrap();
 }
 
-
 #[test]
 fn native_http_option_literal_unions_reject_invalid_values() {
     let root = std::env::temp_dir().join(format!(

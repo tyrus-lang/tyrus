@@ -58,7 +58,7 @@ Una petición que no encaja con sus esquemas se responde con `400` y un cuerpo q
 
 ## Handlers en otro módulo
 
-Un handler declarado en otro lugar se referencia por nombre. El módulo que registra la ruta resuelve el handler por su propia firma, así que todo tipo que esa firma nombra debe importarse allí también, incluido un alias de request que el archivo de rutas nunca escribe. Cuando una ruta declara más de un estado de respuesta, el handler anota la unión de los esquemas declarados, en cualquier orden.
+Un controller importado puede dejar sin tipo los dos parámetros del handler. La ruta proporciona la forma de `req` a partir de sus esquemas de petición y el tipo de `res` a partir de los estados de respuesta declarados, así que el controller no necesita importar esos tipos de esquema ni repetir la unión de respuestas. El controller todavía puede importar los valores que usa, como `HttpStatus`, y se admiten las anotaciones explícitas de parámetros. Un controller inferido tiene un único contrato de ruta; use controllers separados o una firma compartida explícita cuando las rutas tengan esquemas diferentes.
 
 <!-- @include: ../../../.fragments/modules/http/named-handler.md -->
 

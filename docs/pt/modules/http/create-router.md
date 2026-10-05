@@ -58,7 +58,7 @@ Uma requisição que não se encaixa nos seus schemas é respondida com `400` e 
 
 ## Handlers em outro módulo
 
-Um handler declarado em outro lugar é referenciado por nome. O módulo que registra a rota resolve o handler pela assinatura dele, então todo tipo que essa assinatura nomeia precisa ser importado ali também, inclusive um alias de request que o arquivo de rotas nunca escreve. Quando uma rota declara mais de um status de resposta, o handler anota a união dos schemas declarados, em qualquer ordem.
+Um controller importado pode deixar sem tipo os dois parâmetros do handler. A rota fornece o formato de `req` pelos schemas da requisição e o tipo de `res` pelos status de resposta declarados, então o controller não precisa importar esses tipos de schema nem repetir a união de respostas. O controller ainda pode importar valores que usa, como `HttpStatus`, e anotações explícitas de parâmetros continuam aceitas. Um controller inferido tem um único contrato de rota; use controllers separados ou uma assinatura compartilhada explícita quando as rotas tiverem schemas diferentes.
 
 <!-- @include: ../../../.fragments/modules/http/named-handler.md -->
 

@@ -17,7 +17,15 @@ impl ModuleLoader<'_> {
         for item in &program.items {
             let body = match item {
                 Item::Stmt(Stmt {
-                    kind: StmtKind::VarDecl { value: Some(Expr { kind: ExprKind::ArrowFn { body, .. }, .. }), .. },
+                    kind:
+                        StmtKind::VarDecl {
+                            value:
+                                Some(Expr {
+                                    kind: ExprKind::ArrowFn { body, .. },
+                                    ..
+                                }),
+                            ..
+                        },
                     ..
                 }) => body,
                 Item::FnDecl { body, .. } => body,
@@ -27,38 +35,82 @@ impl ModuleLoader<'_> {
                 let StmtKind::Expr(Expr {
                     kind: ExprKind::MethodCall { method, args, .. },
                     ..
-                }) = statement.kind() else {
+                }) = statement.kind()
+                else {
                     continue;
                 };
-                if !matches!(method.as_str(), "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "connect" | "trace") {
+                if !matches!(
+                    method.as_str(),
+                    "get"
+                        | "post"
+                        | "put"
+                        | "patch"
+                        | "delete"
+                        | "head"
+                        | "options"
+                        | "connect"
+                        | "trace"
+                ) {
                     continue;
                 }
-                let Some(Expr { kind: ExprKind::ObjectLit(options), .. }) = args.get(1) else {
+                let Some(Expr {
+                    kind: ExprKind::ObjectLit(options),
+                    ..
+                }) = args.get(1)
+                else {
                     continue;
                 };
-                let Some((_, Expr { kind: ExprKind::Ident(handler), .. })) = options.iter().find(|(name, _)| name == "handler") else {
+                let Some((
+                    _,
+                    Expr {
+                        kind: ExprKind::Ident(handler),
+                        ..
+                    },
+                )) = options.iter().find(|(name, _)| name == "handler")
+                else {
                     continue;
                 };
-                let Some(import) = program.imports.iter().find(|import| import.specifiers.iter().any(|specifier| specifier.local == *handler)) else {
+                let Some(import) = program.imports.iter().find(|import| {
+                    import
+                        .specifiers
+                        .iter()
+                        .any(|specifier| specifier.local == *handler)
+                }) else {
                     continue;
                 };
                 if import.source.starts_with("tyrus:") {
                     continue;
                 }
-                let Some(specifier) = import.specifiers.iter().find(|specifier| specifier.local == *handler) else {
+                let Some(specifier) = import
+                    .specifiers
+                    .iter()
+                    .find(|specifier| specifier.local == *handler)
+                else {
                     continue;
                 };
                 let Some(context) = self.route_handler_context(path, program, options)? else {
                     continue;
                 };
-                let dependency = resolve_import_path_in_project(&self.root, &self.imports, path, &import.source)?;
+                let dependency = resolve_import_path_in_project(
+                    &self.root,
+                    &self.imports,
+                    path,
+                    &import.source,
+                )?;
+                if self.cache.contains_key(&dependency) {
+                    continue;
+                }
+                if !export_needs_route_context(&dependency, &specifier.imported)? {
+                    continue;
+                }
                 let contexts = self.handler_contexts.entry(dependency.clone()).or_default();
                 if let Some(existing) = contexts.get(&specifier.imported) {
                     if existing != &context {
-                        return Err(format!("error: imported HTTP handler `{handler}` is used by routes with different request or response contracts in `{}`", path.display()));
+                        return Err(format!(
+                            "error: imported HTTP handler `{handler}` is used by routes with different request or response contracts in `{}`",
+                            path.display()
+                        ));
                     }
-                } else if self.cache.contains_key(&dependency) {
-                    return Err(format!("error: HTTP handler `{handler}` was loaded before its route contract in `{}`", path.display()));
                 } else {
                     contexts.insert(specifier.imported.clone(), context);
                 }
@@ -77,16 +129,36 @@ impl ModuleLoader<'_> {
         let mut response = Vec::new();
         let mut names = HashSet::default();
         for (name, value) in options {
-            if matches!(name.as_str(), "body" | "params" | "query" | "headers" | "cookies") {
-                let ExprKind::Ident(schema) = value.kind() else { return Ok(None) };
+            if matches!(
+                name.as_str(),
+                "body" | "params" | "query" | "headers" | "cookies"
+            ) {
+                let ExprKind::Ident(schema) = value.kind() else {
+                    return Ok(None);
+                };
                 names.insert(schema.clone());
-                request.push(context_field(name, crate::http_body::request_channel_type(name, schema)));
+                request.push(context_field(
+                    name,
+                    crate::http_body::request_channel_type(name, schema),
+                ));
             } else if name == "response" {
-                let ExprKind::ObjectLit(statuses) = value.kind() else { return Ok(None) };
-                for (status, schema) in statuses {
-                    let Some(ty) = response_schema_type(schema) else { return Ok(None) };
-                    collect_named_types(&ty, &mut names);
-                    response.push(context_field(status, ty));
+                match value.kind() {
+                    ExprKind::ObjectLit(statuses) => {
+                        for (status, schema) in statuses {
+                            let Some(ty) = response_schema_type(schema) else {
+                                return Ok(None);
+                            };
+                            collect_named_types(&ty, &mut names);
+                            response.push(context_field(status, ty));
+                        }
+                    }
+                    _ => {
+                        let Some(ty) = response_schema_type(value) else {
+                            return Ok(None);
+                        };
+                        collect_named_types(&ty, &mut names);
+                        response.push(context_field("200", ty));
+                    }
                 }
             }
         }
@@ -96,13 +168,20 @@ impl ModuleLoader<'_> {
         let mut interfaces = HashMap::default();
         let mut targets = HashMap::default();
         for name in names {
-            let Some((import, specifier)) = program.imports.iter().find_map(|import| import.specifiers.iter().find(|specifier| specifier.local == name).map(|specifier| (import, specifier))) else {
+            let Some((import, specifier)) = program.imports.iter().find_map(|import| {
+                import
+                    .specifiers
+                    .iter()
+                    .find(|specifier| specifier.local == name)
+                    .map(|specifier| (import, specifier))
+            }) else {
                 continue;
             };
             if import.source.starts_with("tyrus:") {
                 continue;
             }
-            let dependency = resolve_import_path_in_project(&self.root, &self.imports, path, &import.source)?;
+            let dependency =
+                resolve_import_path_in_project(&self.root, &self.imports, path, &import.source)?;
             let exports = self.resolve_module(&dependency, false)?;
             if let Some(export) = exports.get(&specifier.imported) {
                 if let Some(fields) = &export.interface_fields {
@@ -113,7 +192,10 @@ impl ModuleLoader<'_> {
         }
         Ok(Some(HandlerContext {
             request: Type::Object(request),
-            reply: Type::Apply { name: "HttpReply".to_string(), args: vec![Type::Object(response)] },
+            reply: Type::Apply {
+                name: "HttpReply".to_string(),
+                args: vec![Type::Object(response)],
+            },
             interfaces,
             targets,
         }))
@@ -126,13 +208,36 @@ pub(super) fn apply_handler_contexts(
 ) {
     for (exported, context) in contexts {
         let Some(local) = program.exports.iter().find_map(|export| match export {
-            ExportDecl::Named { exported: name, local, .. } if name == exported => Some(local.clone()),
+            ExportDecl::Named {
+                exported: name,
+                local,
+                ..
+            } if name == exported => Some(local.clone()),
             _ => None,
-        }) else { continue };
-        let Some(item) = program.items.iter_mut().find(|item| item_name(item) == Some(local.as_str())) else { continue };
+        }) else {
+            continue;
+        };
+        let Some(item) = program
+            .items
+            .iter_mut()
+            .find(|item| item_name(item) == Some(local.as_str()))
+        else {
+            continue;
+        };
         let params = match item {
             Item::FnDecl { params, .. } => params,
-            Item::Stmt(Stmt { kind: StmtKind::VarDecl { value: Some(Expr { kind: ExprKind::ArrowFn { params, .. }, .. }), .. }, .. }) => params,
+            Item::Stmt(Stmt {
+                kind:
+                    StmtKind::VarDecl {
+                        value:
+                            Some(Expr {
+                                kind: ExprKind::ArrowFn { params, .. },
+                                ..
+                            }),
+                        ..
+                    },
+                ..
+            }) => params,
             _ => continue,
         };
         if params.len() == 2 {
@@ -146,7 +251,14 @@ pub(super) fn apply_handler_contexts(
 }
 
 fn context_field(name: &str, ty: Type) -> Field {
-    Field { name: name.to_string(), ty, readonly: true, optional: false, decorators: Vec::new(), span: Span::DUMMY }
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: true,
+        optional: false,
+        decorators: Vec::new(),
+        span: Span::DUMMY,
+    }
 }
 
 fn response_schema_type(value: &Expr) -> Option<Type> {
@@ -170,8 +282,56 @@ fn response_schema_type(value: &Expr) -> Option<Type> {
 
 fn collect_named_types(ty: &Type, names: &mut HashSet<String>) {
     match ty {
-        Type::Named(name) => { names.insert(name.clone()); }
-        Type::Array(inner) | Type::Optional(inner) | Type::Readonly(inner) => collect_named_types(inner, names),
+        Type::Named(name) => {
+            names.insert(name.clone());
+        }
+        Type::Array(inner) | Type::Optional(inner) | Type::Readonly(inner) => {
+            collect_named_types(inner, names)
+        }
         _ => {}
     }
+}
+
+fn export_needs_route_context(path: &Path, exported: &str) -> Result<bool, String> {
+    let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let (_, program) = crate::analysis::parse_for_analysis(&source).map_err(|_| {
+        format!(
+            "error: could not parse HTTP controller `{}`",
+            path.display()
+        )
+    })?;
+    let Some(local) = program.exports.iter().find_map(|export| match export {
+        ExportDecl::Named {
+            exported: name,
+            local,
+            ..
+        } if name == exported => Some(local),
+        _ => None,
+    }) else {
+        return Ok(false);
+    };
+    let params = program.items.iter().find_map(|item| {
+        if item_name(item) != Some(local.as_str()) {
+            return None;
+        }
+        match item {
+            Item::FnDecl { params, .. } => Some(params.as_slice()),
+            Item::Stmt(Stmt {
+                kind:
+                    StmtKind::VarDecl {
+                        value:
+                            Some(Expr {
+                                kind: ExprKind::ArrowFn { params, .. },
+                                ..
+                            }),
+                        ..
+                    },
+                ..
+            }) => Some(params.as_slice()),
+            _ => None,
+        }
+    });
+    Ok(params.is_some_and(|params| {
+        params.len() == 2 && params.iter().any(|param| matches!(param.ty, Type::Infer))
+    }))
 }

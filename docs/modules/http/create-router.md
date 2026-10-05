@@ -58,7 +58,7 @@ A request that does not fit its schemas is answered with `400` and a body carryi
 
 ## Handlers in another module
 
-A handler declared elsewhere is referenced by name. The module that registers the route resolves the handler against its own signature, so every type that signature names must be imported there as well, including a request type alias the route file never writes. When a route declares more than one response status, the handler annotates the union of the declared schemas, in any order.
+An imported controller can leave its two handler parameter types out. The route supplies the `req` shape from its request schemas and the `res` type from its declared response statuses, so the controller does not need to import those schema types or repeat the response union. The controller may still import values it uses, such as `HttpStatus`, and explicit parameter annotations remain supported. An inferred controller has one route contract; use separate controllers or an explicit shared signature when routes have different schemas.
 
 <!-- @include: ../../.fragments/modules/http/named-handler.md -->
 

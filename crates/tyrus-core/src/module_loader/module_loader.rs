@@ -10,10 +10,10 @@ use crate::span::Span;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[path = "native_modules/native_modules.rs"]
-mod native_modules;
 #[path = "http_handler_context/http_handler_context.rs"]
 mod http_handler_context;
+#[path = "native_modules/native_modules.rs"]
+mod native_modules;
 use http_handler_context::HandlerContext;
 pub(crate) use native_modules::*;
 pub use native_modules::{
@@ -502,7 +502,7 @@ pub fn load_program_for_db_migrations(entry: &Path) -> Result<Program, String> {
 pub fn contextualize_http_controller(
     path: &Path,
     program: &mut Program,
-) -> Result<HashMap<String, Vec<Field>>, String> {
+) -> Result<Option<HashMap<String, Vec<Field>>>, String> {
     let path = path.canonicalize().map_err(|error| error.to_string())?;
     let root = project_root(&path);
     let mut loader = ModuleLoader {
@@ -518,12 +518,16 @@ pub fn contextualize_http_controller(
     collect_route_modules(&root.join("src/routes"), &mut routes)?;
     for route in routes {
         let source = fs::read_to_string(&route).map_err(|error| error.to_string())?;
-        let (_, route_program) = crate::analysis::parse_for_analysis(&source)
-            .map_err(|_| format!("error: could not parse HTTP route module `{}`", route.display()))?;
+        let (_, route_program) = crate::analysis::parse_for_analysis(&source).map_err(|_| {
+            format!(
+                "error: could not parse HTTP route module `{}`",
+                route.display()
+            )
+        })?;
         loader.prepare_http_handler_contexts(&route, &route_program)?;
     }
     let Some(contexts) = loader.handler_contexts.get(&path) else {
-        return Ok(HashMap::default());
+        return Ok(None);
     };
     http_handler_context::apply_handler_contexts(program, contexts);
     let mut interfaces = HashMap::default();
@@ -536,7 +540,7 @@ pub fn contextualize_http_controller(
     {
         interfaces.insert("HttpReply".to_string(), reply);
     }
-    Ok(interfaces)
+    Ok(Some(interfaces))
 }
 
 fn load_program_with_db_model_validation(
@@ -845,17 +849,29 @@ impl ModuleLoader<'_> {
         if let Some(contexts) = self.handler_contexts.get(path) {
             for context in contexts.values() {
                 for (name, fields) in &context.interfaces {
-                    import_types.entry(name.clone()).or_insert_with(|| Type::Named(name.clone()));
-                    import_interfaces.entry(name.clone()).or_insert_with(|| fields.clone());
+                    import_types
+                        .entry(name.clone())
+                        .or_insert_with(|| Type::Named(name.clone()));
+                    import_interfaces
+                        .entry(name.clone())
+                        .or_insert_with(|| fields.clone());
                 }
                 for (name, target) in &context.targets {
-                    symbols.entry(name.clone()).or_insert_with(|| target.clone());
+                    symbols
+                        .entry(name.clone())
+                        .or_insert_with(|| target.clone());
                 }
             }
-            if let Some(reply) = native_builtins("tyrus:http").and_then(|exports| exports.get("HttpReply")) {
-                import_types.entry("HttpReply".to_string()).or_insert_with(|| reply.ty.clone());
+            if let Some(reply) =
+                native_builtins("tyrus:http").and_then(|exports| exports.get("HttpReply"))
+            {
+                import_types
+                    .entry("HttpReply".to_string())
+                    .or_insert_with(|| reply.ty.clone());
                 if let Some(fields) = &reply.interface_fields {
-                    import_interfaces.entry("HttpReply".to_string()).or_insert_with(|| fields.clone());
+                    import_interfaces
+                        .entry("HttpReply".to_string())
+                        .or_insert_with(|| fields.clone());
                 }
             }
         }
@@ -1015,7 +1031,6 @@ impl ModuleLoader<'_> {
                 .entry("Instant".to_string())
                 .or_insert_with(crate::builtin_interfaces::instant_fields);
         }
-
 
         if program.items.iter().any(|item| {
             matches!(

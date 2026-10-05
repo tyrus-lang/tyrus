@@ -404,25 +404,32 @@ impl Backend {
                 .entry("Instant".to_string())
                 .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
         }
-        let contextual_program = uri
-            .to_file_path()
-            .ok()
-            .and_then(|path| {
-                let (tokens, mut program) = tyrus_core::analysis::parse_for_analysis(source).ok()?;
-                let interfaces =
-                    tyrus_core::module_loader::contextualize_http_controller(&path, &mut program)
-                        .ok()?;
-                if interfaces.is_empty() {
-                    return None;
+        let contextual_program = uri.to_file_path().ok().and_then(|path| {
+            let (tokens, mut program) = tyrus_core::analysis::parse_for_analysis(source).ok()?;
+            let Some(interfaces) =
+                tyrus_core::module_loader::contextualize_http_controller(&path, &mut program)
+                    .ok()?
+            else {
+                return None;
+            };
+            for (name, fields) in interfaces {
+                import_types
+                    .entry(name.clone())
+                    .or_insert_with(|| tyrus_core::ast::Type::Named(name.clone()));
+                import_interfaces.entry(name).or_insert(fields);
+            }
+            if let Some((ty, fields, _)) =
+                tyrus_core::module_loader::native_export_info("tyrus:http", "HttpReply")
+            {
+                import_types.entry("HttpReply".to_string()).or_insert(ty);
+                if let Some(fields) = fields {
+                    import_interfaces
+                        .entry("HttpReply".to_string())
+                        .or_insert(fields);
                 }
-                for (name, fields) in interfaces {
-                    import_types
-                        .entry(name.clone())
-                        .or_insert_with(|| tyrus_core::ast::Type::Named(name.clone()));
-                    import_interfaces.entry(name).or_insert(fields);
-                }
-                Some((tokens, program))
-            });
+            }
+            Some((tokens, program))
+        });
         if !import_types.is_empty()
             || !import_interfaces.is_empty()
             || !import_behaviors.is_empty()
@@ -432,6 +439,7 @@ impl Backend {
             || !import_db_models.is_empty()
             || !import_validators.is_empty()
             || !import_targets.is_empty()
+            || contextual_program.is_some()
         {
             let import_diagnostics = analysis
                 .diagnostics
@@ -440,22 +448,22 @@ impl Backend {
                 .cloned()
                 .collect::<Vec<_>>();
             let context = AnalyzeContext {
-                    import_types: Some(&import_types),
-                    import_targets: Some(&import_targets),
-                    entry_point,
-                    import_interfaces: Some(&import_interfaces),
-                    import_behaviors: Some(&import_behaviors),
-                    import_type_aliases: Some(&import_type_aliases),
-                    import_enums: Some(&import_enums),
-                    import_throws: Some(&import_throws),
-                    import_db_models: Some(&import_db_models),
-                    import_validators: Some(&import_validators),
-                    reachable_interfaces: Some(&reachable_interfaces),
-                    env_schema: env_schema.as_ref(),
-                    db_schema: db_schema.as_deref(),
-                    db_schema_error: db_schema_error.as_deref(),
-                    db_backend: db_backend.as_ref(),
-                };
+                import_types: Some(&import_types),
+                import_targets: Some(&import_targets),
+                entry_point,
+                import_interfaces: Some(&import_interfaces),
+                import_behaviors: Some(&import_behaviors),
+                import_type_aliases: Some(&import_type_aliases),
+                import_enums: Some(&import_enums),
+                import_throws: Some(&import_throws),
+                import_db_models: Some(&import_db_models),
+                import_validators: Some(&import_validators),
+                reachable_interfaces: Some(&reachable_interfaces),
+                env_schema: env_schema.as_ref(),
+                db_schema: db_schema.as_deref(),
+                db_schema_error: db_schema_error.as_deref(),
+                db_backend: db_backend.as_ref(),
+            };
             analysis = if let Some((tokens, program)) = contextual_program {
                 tyrus_core::analysis::analyze_parsed(source, tokens, program, context)
             } else {
