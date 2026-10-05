@@ -1078,6 +1078,27 @@ impl Backend {
         symbol: &Symbol,
         source: &str,
     ) -> Option<String> {
+        if symbol.kind == SymbolKind::Import {
+            let module = symbol.import_source.as_deref()?;
+            if module.starts_with("tyrus:") {
+                let name = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
+                if tyrus_core::module_loader::native_export_enum(module, name).is_some() {
+                    return None;
+                }
+                let (ty, fields, alias) =
+                    tyrus_core::module_loader::native_export_info(module, name)?;
+                if let Some(fields) = fields {
+                    return Some(interface_hover_markdown(name, &fields, None, None));
+                }
+                if let Some(alias) = alias {
+                    return Some(format!("```tyrus\ntype {name} = {alias}\n```"));
+                }
+                if matches!(ty, Type::Named(_)) {
+                    return Some(format!("```tyrus\ntype {name}\n```"));
+                }
+                return None;
+            }
+        }
         let (name, target_source, link, documentation) = if symbol.kind == SymbolKind::Import {
             let location = self.imported_definition(document_uri, symbol).await?;
             let target_source = self.source(&location.uri).await?;
