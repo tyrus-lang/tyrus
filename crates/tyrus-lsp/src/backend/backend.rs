@@ -765,6 +765,7 @@ impl Backend {
                 });
                 continue;
             };
+            let mut transitive_interfaces = HashMap::default();
             let target_analysis = if import_depth < 32 {
                 let mut dependency_analysis = analyze(&target_source);
                 let (
@@ -786,6 +787,8 @@ impl Backend {
                     import_depth + 1,
                 ))
                 .await;
+                transitive_interfaces.extend(dependency_interfaces.clone());
+                transitive_interfaces.extend(dependency_reachable_interfaces.clone());
                 tyrus_core::analysis::analyze_with_context(
                     &target_source,
                     tyrus_core::analysis::AnalyzeContext {
@@ -826,7 +829,12 @@ impl Backend {
                         import_types.insert(import.name.clone(), Type::Named(imported.to_string()));
                         tyrus_core::analysis::collect_reachable_interfaces(
                             std::slice::from_ref(fields),
-                            &|name| exported_interface_fields(&target_analysis, name),
+                            &|name| {
+                                transitive_interfaces
+                                    .get(name)
+                                    .cloned()
+                                    .or_else(|| exported_interface_fields(&target_analysis, name))
+                            },
                             &mut reachable_interfaces,
                         );
                     }
@@ -896,6 +904,11 @@ impl Backend {
                     help: Vec::new(),
                 });
             }
+        }
+        if import_db_models.values().any(|model| model.timestamps) {
+            reachable_interfaces
+                .entry("Instant".to_string())
+                .or_insert_with(tyrus_core::builtin_interfaces::instant_fields);
         }
         (
             import_types,
