@@ -90,6 +90,14 @@ pub struct CheckResult {
     pub contextual_parameters: Vec<InferredParameter>,
     pub onfail_bindings: Vec<InferredOnFailBinding>,
     pub resolved_symbols: HashMap<String, Type>,
+    pub resolved_bindings: Vec<ResolvedBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ResolvedBinding {
+    pub name: String,
+    pub span: Span,
+    pub ty: Type,
 }
 
 #[derive(Clone, Copy)]
@@ -327,6 +335,7 @@ pub struct TypeChecker {
     expressions: Vec<InferredExpression>,
     contextual_parameters: Vec<InferredParameter>,
     onfail_bindings: Vec<InferredOnFailBinding>,
+    resolved_bindings: Vec<ResolvedBinding>,
     interfaces: HashMap<String, Vec<crate::ast::Field>>,
     data_interfaces: HashSet<String>,
     reachable_only_types: HashSet<String>,

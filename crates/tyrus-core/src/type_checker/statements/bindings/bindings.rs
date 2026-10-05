@@ -22,6 +22,11 @@ impl TypeChecker {
                         }
                         _ => ty.clone(),
                     };
+                    self.resolved_bindings.push(ResolvedBinding {
+                        name: name.clone(),
+                        span: statement.span,
+                        ty: resolved_ty.clone(),
+                    });
                     self.declare(
                         name,
                         Symbol {
@@ -64,6 +69,11 @@ impl TypeChecker {
                 };
                 let resolved_ty = expected_ty
                     .unwrap_or_else(|| self.resolve_declared_type(name, ty, value, &actual));
+                self.resolved_bindings.push(ResolvedBinding {
+                    name: name.clone(),
+                    span: statement.span,
+                    ty: resolved_ty.clone(),
+                });
                 self.require_assignable_on_declaration(&resolved_ty, &actual, name, "E0308");
                 self.require_integer_literal_fits(&resolved_ty, value);
                 if matches!(ty, Type::Infer) {

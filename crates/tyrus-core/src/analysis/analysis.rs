@@ -683,7 +683,19 @@ fn analyze_parsed_program(
         .iter_mut()
         .filter(|symbol| matches!(symbol.kind, SymbolKind::Function | SymbolKind::Variable))
     {
-        if let Some(ty) = check_result.resolved_symbols.get(&symbol.name) {
+        let local_binding = check_result
+            .resolved_bindings
+            .iter()
+            .filter(|binding| {
+                binding.name == symbol.name
+                    && binding.span.start <= symbol.declaration.start
+                    && symbol.declaration.end <= binding.span.end
+            })
+            .min_by_key(|binding| binding.span.end.saturating_sub(binding.span.start));
+        let ty = local_binding
+            .map(|binding| &binding.ty)
+            .or_else(|| check_result.resolved_symbols.get(&symbol.name));
+        if let Some(ty) = ty {
             symbol.ty = display_symbol_type(symbol, ty);
             symbol.semantic_type = Some(ty.clone());
         }

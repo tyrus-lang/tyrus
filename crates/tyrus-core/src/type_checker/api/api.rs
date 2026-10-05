@@ -32,6 +32,7 @@ impl TypeChecker {
             expressions: Vec::new(),
             contextual_parameters: Vec::new(),
             onfail_bindings: Vec::new(),
+            resolved_bindings: Vec::new(),
             interfaces,
             data_interfaces: HashSet::default(),
             reachable_only_types: HashSet::default(),
@@ -454,6 +455,7 @@ impl TypeChecker {
             contextual_parameters: self.contextual_parameters,
             onfail_bindings: self.onfail_bindings,
             resolved_symbols,
+            resolved_bindings: self.resolved_bindings,
         }
     }
 
