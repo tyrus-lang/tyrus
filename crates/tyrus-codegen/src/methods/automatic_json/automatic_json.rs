@@ -50,6 +50,9 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
         pretty: bool,
     ) -> Result<StructValue<'ctx>, String> {
+        if matches!(transparent_codegen_type(ty), Type::Named(name) if name == "Instant") {
+            return self.emit_automatic_json_value_encode(value.into(), ty);
+        }
         let fields = self
             .declared_fields_with_index(ty)
             .ok_or_else(|| format!("error: `{ty}` has no fields to encode as a JSON object"))?;
@@ -403,6 +406,23 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
     ) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        if matches!(transparent_codegen_type(ty), Type::Named(name) if name == "Instant") {
+            let text = self.emit_automatic_json_instant_string(value)?;
+            let add = self.declare_libc_fn(
+                "tyrus_json_array_builder_add_string",
+                &[pointer.into(), self.string_abi_type()],
+                Some(self.context.i32_type().into()),
+            );
+            self.builder
+                .build_call(
+                    add,
+                    &[builder.into(), text.into()],
+                    "automatic.json.instant.add",
+                )
+                .map_err(|error| error.to_string())?;
+            self.emit_string_release(text)?;
+            return Ok(());
+        }
         let (runtime, value, value_type): (
             &str,
             BasicMetadataValueEnum<'ctx>,
@@ -607,6 +627,33 @@ impl<'ctx> Codegen<'ctx> {
             .build_call(add, &[builder.into(), value], "automatic.json.array.add")
             .map_err(|error| error.to_string())?;
         Ok(())
+    }
+
+    fn emit_automatic_json_instant_string(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<StructValue<'ctx>, String> {
+        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+        let input = self.entry_alloca(instant_type, "automatic.json.instant.input")?;
+        self.builder
+            .build_store(input, value)
+            .map_err(|error| error.to_string())?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let format = self.declare_libc_fn(
+            "tyrus_temporal_instant_to_string",
+            &[pointer.into()],
+            Some(self.string_abi_type()),
+        );
+        let text = self
+            .builder
+            .build_call(format, &[input.into()], "automatic.json.instant.string")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: Instant JSON formatter returned no value")?
+            .into_struct_value();
+        self.guard_temporal_runtime_error()?;
+        Ok(text)
     }
 
     pub(super) fn emit_automatic_json_decode(

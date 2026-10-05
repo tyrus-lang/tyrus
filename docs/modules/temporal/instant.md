@@ -7,6 +7,8 @@ description: Absolute points on the tyrus timeline.
 
 `Instant` represents an absolute point on the timeline with signed seconds and a non-negative nanosecond remainder.
 
+When Tyrus serializes an `Instant` as JSON, it uses the UTC ISO 8601 string returned by `instantToString`, including it as a string field in HTTP response schemas.
+
 ## API
 
 - `instantNow(): Instant` reads the current native clock.

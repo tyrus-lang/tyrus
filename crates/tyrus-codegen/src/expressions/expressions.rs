@@ -4323,7 +4323,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    fn guard_temporal_runtime_error(&mut self) -> Result<(), String> {
+    pub(crate) fn guard_temporal_runtime_error(&mut self) -> Result<(), String> {
         self.guard_module_runtime_error(
             "temporal",
             "TemporalError",
