@@ -1860,9 +1860,7 @@ fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<
     analysis
         .symbols
         .iter()
-        .find(|symbol| {
-            symbol.exported && symbol.kind == SymbolKind::Interface && symbol.name == name
-        })
+        .find(|symbol| symbol.kind == SymbolKind::Interface && symbol.name == name)
         .and_then(|symbol| match &symbol.semantic_type {
             Some(Type::Object(fields)) => Some(fields.clone()),
             _ => None,
