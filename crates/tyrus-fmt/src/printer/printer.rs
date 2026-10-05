@@ -506,11 +506,15 @@ impl Printer {
                 body,
                 span,
             } => {
+                let anonymous_default_arrow =
+                    default_export && name.starts_with("__tyrus_default_export_");
                 let written_as_function = self.fn_decl_written_as_function_keyword(*span);
                 let as_arrow = if *is_validator {
                     !written_as_function
                 } else {
-                    self.config.prefer_arrow_function || !written_as_function
+                    anonymous_default_arrow
+                        || self.config.prefer_arrow_function
+                        || !written_as_function
                 };
                 if as_arrow {
                     if *is_validator {
@@ -519,9 +523,11 @@ impl Printer {
                     if *is_comptime {
                         self.push("comptime ");
                     }
-                    self.push("const ");
-                    self.push(name);
-                    self.push(" = ");
+                    if !anonymous_default_arrow {
+                        self.push("const ");
+                        self.push(name);
+                        self.push(" = ");
+                    }
                     if *is_async {
                         self.push("async ");
                     }

@@ -210,7 +210,10 @@ impl LanguageServer for Backend {
             Some(dir) => tyrus_fmt::config::Config::load(&dir),
             None => tyrus_fmt::config::Config::default(),
         };
-        Ok(format_document_edits(&source, &config))
+        let Some(document) = uri.to_file_path().ok() else {
+            return Ok(None);
+        };
+        Ok(format_document_edits(&source, &config, &document))
     }
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {

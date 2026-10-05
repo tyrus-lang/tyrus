@@ -399,8 +399,9 @@ pub(super) fn encode_semantic_tokens(
 pub(super) fn format_document_edits(
     source: &str,
     config: &tyrus_fmt::config::Config,
+    document: &std::path::Path,
 ) -> Option<Vec<TextEdit>> {
-    let formatted = tyrus_fmt::format_source(source, config);
+    let formatted = tyrus_fmt::format_source_at(source, config, document);
     if formatted == source {
         return None;
     }
