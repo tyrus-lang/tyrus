@@ -2,7 +2,7 @@
 import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface ApiError {
-    code?: string;
+    code: string;
     message: string;
 }
 
@@ -14,7 +14,7 @@ app.get("/items/:id", {
         const itemId: i64 = request.params.id;
 
         if (itemId > 100) {
-            reply.status(HttpStatus.NotFound).send({ message: "Item not found" });
+            reply.status(HttpStatus.NotFound).send({ code: "item_not_found", message: "Item not found" });
             return;
         }
     },

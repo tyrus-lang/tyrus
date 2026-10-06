@@ -9,7 +9,7 @@ export interface UserResponse {
 }
 
 export interface ApiError {
-    code?: string;
+    code: string;
     message: string;
 }
 ```
@@ -20,7 +20,7 @@ import { HttpStatus } from "tyrus:http";
 
 export const getUser = async (req, res) => {
     if (req.params.id === "user-404") {
-        res.status(HttpStatus.NotFound).send({ message: "User not found" });
+        res.status(HttpStatus.NotFound).send({ code: "user_not_found", message: "User not found" });
     } else {
         res.status(HttpStatus.Ok).send({ id: req.params.id });
     }

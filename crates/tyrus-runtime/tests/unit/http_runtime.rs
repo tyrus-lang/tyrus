@@ -334,8 +334,8 @@ unsafe extern "C" fn expected_error_handler(
 }
 
 #[tokio::test]
-async fn error_responses_receive_the_code_for_the_selected_status() {
-    for (status, expected_code) in [(404, "not_found"), (500, "internal_server_error")] {
+async fn error_responses_preserve_the_declared_body() {
+    for status in [404, 500] {
         let mut source = HttpResponse::empty();
         source.status = status;
         source.body =
@@ -355,13 +355,13 @@ async fn error_responses_receive_the_code_for_the_selected_status() {
             crate::http::finalize_response(source, source_key, false, false, None, None, None);
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(value["code"], expected_code);
+        assert_eq!(value.get("code"), None);
         assert_eq!(value["message"], "Request failed");
     }
 }
 
 #[tokio::test]
-async fn an_explicit_error_code_overrides_the_status_code_default() {
+async fn an_explicit_error_code_is_preserved() {
     let mut source = HttpResponse::empty();
     source.status = 404;
     source.body = HttpBody::from_text(TyrusString::literal(

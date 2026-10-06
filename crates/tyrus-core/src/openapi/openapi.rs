@@ -482,53 +482,6 @@ fn status_description(status: u16) -> &'static str {
     }
 }
 
-fn implicit_error_code(status: u16) -> String {
-    let stable = match status {
-        400 => Some("bad_request"),
-        401 => Some("unauthorized"),
-        402 => Some("payment_required"),
-        403 => Some("forbidden"),
-        404 => Some("not_found"),
-        405 => Some("method_not_allowed"),
-        406 => Some("not_acceptable"),
-        407 => Some("proxy_authentication_required"),
-        408 => Some("request_timeout"),
-        409 => Some("conflict"),
-        410 => Some("gone"),
-        411 => Some("length_required"),
-        412 => Some("precondition_failed"),
-        413 => Some("content_too_large"),
-        414 => Some("uri_too_long"),
-        415 => Some("unsupported_media_type"),
-        416 => Some("range_not_satisfiable"),
-        417 => Some("expectation_failed"),
-        418 => Some("im_a_teapot"),
-        421 => Some("misdirected_request"),
-        422 => Some("unprocessable_content"),
-        423 => Some("locked"),
-        424 => Some("failed_dependency"),
-        425 => Some("too_early"),
-        426 => Some("upgrade_required"),
-        428 => Some("precondition_required"),
-        429 => Some("too_many_requests"),
-        431 => Some("request_header_fields_too_large"),
-        451 => Some("unavailable_for_legal_reasons"),
-        500 => Some("internal_server_error"),
-        501 => Some("not_implemented"),
-        502 => Some("bad_gateway"),
-        503 => Some("service_unavailable"),
-        504 => Some("gateway_timeout"),
-        505 => Some("http_version_not_supported"),
-        506 => Some("variant_also_negotiates"),
-        507 => Some("insufficient_storage"),
-        508 => Some("loop_detected"),
-        510 => Some("not_extended"),
-        511 => Some("network_authentication_required"),
-        _ => None,
-    };
-    stable.map_or_else(|| format!("http_{status}"), str::to_string)
-}
-
 pub fn route_fragment(route: &RouteDescription, tables: &SchemaTables) -> String {
     let mut describer = Describer {
         tables,
@@ -588,29 +541,7 @@ pub fn route_fragment(route: &RouteDescription, tables: &SchemaTables) -> String
     let mut responses = Map::new();
     for (status, ty) in &route.responses {
         let mut response = json!({ "description": status_description(*status) });
-        if let Some(mut content) = describer.content(ty) {
-            if (400..=599).contains(status)
-                && let Some(schema) = content
-                    .get_mut("application/json")
-                    .and_then(|media| media.get_mut("schema"))
-                    .filter(|schema| {
-                        schema.get("$ref").is_some()
-                            || schema.get("type").and_then(Value::as_str) == Some("object")
-                    })
-            {
-                let code = implicit_error_code(*status);
-                let declared_schema = schema.take();
-                *schema = json!({
-                    "allOf": [
-                        declared_schema,
-                        {
-                            "type": "object",
-                            "properties": { "code": { "type": "string", "default": code } },
-                            "required": ["code"]
-                        }
-                    ]
-                });
-            }
+        if let Some(content) = describer.content(ty) {
             response["content"] = content;
         }
         responses.insert(status.to_string(), response);
@@ -931,12 +862,12 @@ mod tests {
     }
 
     #[test]
-    fn error_response_documents_the_implicit_status_code_field() {
+    fn error_response_documents_its_required_code_field() {
         let mut interfaces = HashMap::default();
         interfaces.insert(
             "ApiError".to_string(),
             vec![
-                field("code", Type::Str, true),
+                field("code", Type::Str, false),
                 field("message", Type::Str, false),
             ],
         );
@@ -957,18 +888,15 @@ mod tests {
         let value: Value = serde_json::from_str(&fragment).unwrap();
         let schema =
             &value["operation"]["responses"]["404"]["content"]["application/json"]["schema"];
-        assert_eq!(schema["allOf"][0]["$ref"], "#/components/schemas/ApiError");
-        assert_eq!(
-            schema["allOf"][1]["properties"]["code"]["default"],
-            "not_found"
-        );
-        assert_eq!(schema["allOf"][1]["properties"]["code"].get("const"), None);
-        assert_eq!(schema["allOf"][1]["required"], json!(["code"]));
+        assert_eq!(schema["$ref"], "#/components/schemas/ApiError");
         assert_eq!(
             value["schemas"]["ApiError"]["properties"]["code"]["type"],
             "string"
         );
-        assert_eq!(value["schemas"]["ApiError"]["required"], json!(["message"]));
+        assert_eq!(
+            value["schemas"]["ApiError"]["required"],
+            json!(["code", "message"])
+        );
     }
 
     #[test]

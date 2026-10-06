@@ -967,7 +967,7 @@ fn accepts_application_error_reply_paths() {
                 id: string;
             }
             interface ApiError {
-                code?: string;
+                code: string;
                 message: string;
             }
             const app: HttpRouter = __tyrus_http_createRouter();
@@ -976,7 +976,7 @@ fn accepts_application_error_reply_paths() {
                 handler: (request, reply) => {
                     const missing: boolean = true;
                     if (missing) {
-                        return reply.status(HttpStatus.NotFound).send({ message: "User not found" });
+                        return reply.status(HttpStatus.NotFound).send({ code: "not_found", message: "User not found" });
                     }
                     reply.status(HttpStatus.Ok).send({ id: "user-1" });
                 }
