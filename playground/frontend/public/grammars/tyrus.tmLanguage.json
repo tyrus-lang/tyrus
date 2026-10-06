@@ -16,6 +16,7 @@
     { "include": "#extends-clause" },
     { "include": "#keywords" },
     { "include": "#generic-parameters" },
+    { "include": "#generic-calls" },
     { "include": "#types" },
     { "include": "#parameters" },
     { "include": "#type-annotations" },
@@ -273,6 +274,28 @@
         }
       ]
     },
+    "generic-calls": {
+      "patterns": [
+        {
+          "name": "meta.function-call.generic.tyr",
+          "begin": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(<)(?=\\s*(?:\"[^\"\\r\\n]*\"|[A-Za-z_][A-Za-z0-9_]*)(?:\\s*[,<>\\[\\]?|&]))",
+          "beginCaptures": {
+            "1": { "name": "entity.name.function.tyr" },
+            "2": { "name": "entity.name.type.generic.tyr" }
+          },
+          "end": ">(?=\\s*\\()",
+          "endCaptures": { "0": { "name": "entity.name.type.generic.tyr" } },
+          "patterns": [
+            { "include": "#generic-type" },
+            { "include": "#types" },
+            { "name": "entity.name.type.tyr", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b" },
+            { "name": "punctuation.separator.type.tyr", "match": "," },
+            { "name": "keyword.operator.type.tyr", "match": "[|&]" },
+            { "name": "keyword.operator.optional.tyr", "match": "\\?" }
+          ]
+        }
+      ]
+    },
     "type-annotations": {
       "patterns": [
         {
@@ -281,6 +304,7 @@
           "beginCaptures": { "0": { "name": "keyword.control.type.annotation.tyr" } },
           "end": "(?=\\s*(?:[,)=;{]|=>|=))",
           "patterns": [
+            { "include": "#generic-type" },
             { "include": "#types" },
             {
               "name": "meta.type.object.tyr",
@@ -309,6 +333,27 @@
             },
             { "name": "entity.name.type.tyr", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b(?:<[^>]+>)?(?:\\[\\])?\\??" },
             { "name": "keyword.operator.type.tyr", "match": "[|&]" },
+            { "name": "keyword.operator.optional.tyr", "match": "\\?" }
+          ]
+        }
+      ]
+    },
+    "generic-type": {
+      "patterns": [
+        {
+          "name": "meta.type.generic.tyr",
+          "begin": "\\b([A-Z][A-Za-z0-9_]*)\\s*(<)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.type.tyr" },
+            "2": { "name": "entity.name.type.generic.tyr" }
+          },
+          "end": ">",
+          "endCaptures": { "0": { "name": "entity.name.type.generic.tyr" } },
+          "patterns": [
+            { "include": "#generic-type" },
+            { "include": "#types" },
+            { "name": "entity.name.type.tyr", "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b" },
+            { "name": "punctuation.separator.type.tyr", "match": "," },
             { "name": "keyword.operator.optional.tyr", "match": "\\?" }
           ]
         }

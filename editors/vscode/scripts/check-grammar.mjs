@@ -73,6 +73,17 @@ const cases = [
     ],
   },
   {
+    line: 'return db.query<UserResponse>("SELECT id, name FROM users ORDER BY id", []);',
+    want: [
+      ["query", "entity.name.function.tyr"],
+      ["UserResponse", "entity.name.type.tyr"],
+    ],
+    all: [
+      ["<", "entity.name.type.generic.tyr"],
+      [">", "entity.name.type.generic.tyr"],
+    ],
+  },
+  {
     line: "const byte = 10u8; const count = 1000u64; const ratio = 3.14f32; const money = 5.0d;",
     want: [
       ["10", "constant.numeric.integer"],
