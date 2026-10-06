@@ -2082,6 +2082,19 @@ mod tests {
     }
 
     #[test]
+    fn keeps_returned_generic_method_calls_after_return_when_arguments_wrap() {
+        let result = fmt(
+            "function searchUsers(term: string): void { return db.query<UserResponse>(\"SELECT id, name FROM users WHERE name LIKE ? ORDER BY id\", [`%${term}%`]); }",
+        );
+        assert!(
+            result.contains(
+                "return db.query<UserResponse>(\n        \"SELECT id, name FROM users WHERE name LIKE ? ORDER BY id\","
+            ),
+            "expected `return` and the generic DB method call to stay together while arguments wrap, got: {result:?}"
+        );
+    }
+
+    #[test]
     fn formats_comptime_declarations_and_expressions() {
         let result = fmt(
             "comptime function double(value:i32):i32{return value*2;} comptime const mask=():i32=>3; const result=comptime(double(mask()));",

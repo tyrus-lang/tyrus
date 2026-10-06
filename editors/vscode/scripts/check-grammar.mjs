@@ -73,14 +73,27 @@ const cases = [
     ],
   },
   {
-    line: 'return db.query<UserResponse>("SELECT id, name FROM users ORDER BY id", []);',
+    line: 'return db.query<UserResponse>("SELECT id, name FROM users WHERE name LIKE ? ORDER BY id", []);',
     want: [
       ["query", "entity.name.function.tyr"],
       ["UserResponse", "entity.name.type.tyr"],
+      ["SELECT", "keyword.control.import.tyr"],
+      ["FROM", "keyword.control.import.tyr"],
+      ["LIKE", "keyword.control.import.tyr"],
+      ["ORDER", "keyword.control.import.tyr"],
     ],
     all: [
       ["<", "entity.name.type.generic.tyr"],
       [">", "entity.name.type.generic.tyr"],
+    ],
+  },
+  {
+    line: 'return db.query<UserResponse>(\n    "SELECT id, name FROM users WHERE name LIKE ? ORDER BY id",\n    []\n);',
+    want: [
+      ["SELECT", "keyword.control.import.tyr"],
+      ["FROM", "keyword.control.import.tyr"],
+      ["LIKE", "keyword.control.import.tyr"],
+      ["ORDER", "keyword.control.import.tyr"],
     ],
   },
   {
@@ -106,12 +119,16 @@ registry.loadGrammar("source.tyr").then((grammar) => {
     process.exit(1);
   }
 
-  const tokensFor = (line) => {
-    const { tokens } = grammar.tokenizeLine(line, vsctm.INITIAL);
-    return tokens.map((t) => ({
-      text: line.substring(t.startIndex, t.endIndex),
-      scopes: t.scopes,
-    }));
+  const tokensFor = (source) => {
+    let state = vsctm.INITIAL;
+    return source.split(/\r?\n/).flatMap((line) => {
+      const { tokens, ruleStack } = grammar.tokenizeLine(line, state);
+      state = ruleStack;
+      return tokens.map((t) => ({
+        text: line.substring(t.startIndex, t.endIndex),
+        scopes: t.scopes,
+      }));
+    });
   };
 
   const scopeOf = (tokens, fragment) =>

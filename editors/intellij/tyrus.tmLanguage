@@ -16,6 +16,7 @@
     { "include": "#extends-clause" },
     { "include": "#keywords" },
     { "include": "#generic-parameters" },
+    { "include": "#db-query-call" },
     { "include": "#generic-calls" },
     { "include": "#types" },
     { "include": "#parameters" },
@@ -292,6 +293,49 @@
             { "name": "punctuation.separator.type.tyr", "match": "," },
             { "name": "keyword.operator.type.tyr", "match": "[|&]" },
             { "name": "keyword.operator.optional.tyr", "match": "\\?" }
+          ]
+        }
+      ]
+    },
+    "db-query-call": {
+      "patterns": [
+        {
+          "name": "meta.db.query.tyr",
+          "begin": "\\b(db)\\.(query)(?:\\s*(<)([^<>]*)(>))?\\s*(\\()",
+          "beginCaptures": {
+            "1": { "name": "variable.other.object.tyr" },
+            "2": { "name": "entity.name.function.tyr" },
+            "3": { "name": "entity.name.type.generic.tyr" },
+            "4": { "name": "entity.name.type.tyr" },
+            "5": { "name": "entity.name.type.generic.tyr" },
+            "6": { "name": "punctuation.section.arguments.begin.tyr" }
+          },
+          "end": "(?<=[\"'])",
+          "patterns": [
+            {
+              "name": "string.quoted.triple.double.sql.tyr",
+              "begin": "\"\"\"",
+              "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
+              "end": "\"\"\"",
+              "endCaptures": { "0": { "name": "punctuation.definition.string.end.tyr" } },
+              "patterns": [
+                { "name": "string.quoted.single.sql.tyr", "begin": "'", "end": "'" },
+                { "name": "string.quoted.identifier.sql.tyr", "begin": "\\\"", "end": "\\\"" },
+                { "name": "keyword.control.import.tyr", "match": "\\b(?:SELECT|DISTINCT|FROM|WHERE|AND|OR|NOT|IS|NULL|AS|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|ON|GROUP|BY|HAVING|ORDER|LIMIT|OFFSET|ASC|DESC|INSERT|INTO|VALUES|UPDATE|SET|DELETE|RETURNING|COUNT|SUM|AVG|MIN|MAX|LIKE)\\b" }
+              ]
+            },
+            {
+              "name": "string.quoted.double.sql.tyr",
+              "begin": "\"",
+              "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tyr" } },
+              "end": "\"",
+              "endCaptures": { "0": { "name": "punctuation.definition.string.end.tyr" } },
+              "patterns": [
+                { "name": "string.quoted.single.sql.tyr", "begin": "'", "end": "'" },
+                { "name": "string.quoted.identifier.sql.tyr", "begin": "\\\"", "end": "\\\"" },
+                { "name": "keyword.control.import.tyr", "match": "\\b(?:SELECT|DISTINCT|FROM|WHERE|AND|OR|NOT|IS|NULL|AS|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|ON|GROUP|BY|HAVING|ORDER|LIMIT|OFFSET|ASC|DESC|INSERT|INTO|VALUES|UPDATE|SET|DELETE|RETURNING|COUNT|SUM|AVG|MIN|MAX|LIKE)\\b" }
+              ]
+            }
           ]
         }
       ]

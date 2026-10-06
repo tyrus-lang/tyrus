@@ -162,7 +162,14 @@ impl Printer {
                 self.push("return");
                 if let Some(e) = expr {
                     let extra = 1 + expr_inline_len(e) + 1;
-                    if self.will_exceed_width(extra) {
+                    let is_call = matches!(
+                        e.kind(),
+                        ExprKind::FnCall { .. }
+                            | ExprKind::MethodCall { .. }
+                            | ExprKind::OptionalMethodCall { .. }
+                            | ExprKind::CallValue { .. }
+                    );
+                    if !is_call && self.will_exceed_width(extra) {
                         self.indent += 1;
                         self.newline();
                         self.print_expr(e);
