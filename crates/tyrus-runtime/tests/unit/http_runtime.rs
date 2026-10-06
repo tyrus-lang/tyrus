@@ -333,6 +333,59 @@ unsafe extern "C" fn expected_error_handler(
     }
 }
 
+#[tokio::test]
+async fn error_responses_receive_the_code_for_the_selected_status() {
+    for (status, expected_code) in [(404, "not_found"), (500, "internal_server_error")] {
+        let mut source = HttpResponse::empty();
+        source.status = status;
+        source.body =
+            HttpBody::from_text(TyrusString::literal(r#"{ "message": "Request failed" }"#));
+        unsafe {
+            assert_eq!(
+                tyrus_http_reply_type(
+                    &mut source,
+                    TyrusString::literal("application/json; charset=utf-8"),
+                ),
+                0
+            );
+        }
+
+        let source_key = &source as *const HttpResponse;
+        let response =
+            crate::http::finalize_response(source, source_key, false, false, None, None, None);
+        let body = to_bytes(response.into_body(), 1024).await.unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["code"], expected_code);
+        assert_eq!(value["message"], "Request failed");
+    }
+}
+
+#[tokio::test]
+async fn an_explicit_error_code_is_replaced_by_the_status_code() {
+    let mut source = HttpResponse::empty();
+    source.status = 404;
+    source.body = HttpBody::from_text(TyrusString::literal(
+        r#"{"code":"wrong_code","message":"User not found"}"#,
+    ));
+    unsafe {
+        assert_eq!(
+            tyrus_http_reply_type(
+                &mut source,
+                TyrusString::literal("application/json; charset=utf-8"),
+            ),
+            0
+        );
+    }
+
+    let source_key = &source as *const HttpResponse;
+    let response =
+        crate::http::finalize_response(source, source_key, false, false, None, None, None);
+    let body = to_bytes(response.into_body(), 1024).await.unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["code"], "not_found");
+    assert_eq!(value["message"], "User not found");
+}
+
 unsafe extern "C" fn binary_body_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,

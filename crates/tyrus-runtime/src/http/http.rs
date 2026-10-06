@@ -1677,7 +1677,7 @@ pub(crate) fn finalize_response(
     // SAFETY: every writer has finished, and the values were read above.
     unsafe { response.release() };
 
-    let Ok(body) = body else {
+    let Ok(mut body) = body else {
         if let Some(stream) = stream {
             drop(stream);
         }
@@ -1717,6 +1717,12 @@ pub(crate) fn finalize_response(
     }
     let bodyless = http_status_forbids_body(status);
     let content_type = response_content_type(&headers, content_type, binary_body);
+    if !bodyless
+        && (status.is_client_error() || status.is_server_error())
+        && content_type.as_deref().is_some_and(is_json_content_type)
+    {
+        body = add_implicit_error_code(body, status);
+    }
     let stream_encoding = (streaming_body || writable_streaming_body)
         .then(|| streaming_response_encoding(accept_encoding, content_type.as_deref(), &headers))
         .flatten();
@@ -1793,6 +1799,96 @@ fn response_content_type(
                 "text/plain; charset=utf-8".to_string()
             })
         })
+}
+
+fn add_implicit_error_code(body: Vec<u8>, status: StatusCode) -> Vec<u8> {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return body;
+    };
+    let Some(object) = value.as_object() else {
+        return body;
+    };
+    let code = http_error_code(status);
+    if object.get("code").and_then(serde_json::Value::as_str) == Some(code.as_str()) {
+        return body;
+    }
+
+    if object.contains_key("code") {
+        let mut value = value;
+        if let Some(object) = value.as_object_mut() {
+            object.insert("code".to_string(), serde_json::Value::String(code));
+        }
+        return serde_json::to_vec(&value).unwrap_or(body);
+    }
+
+    let Some(open) = body.iter().position(|byte| !byte.is_ascii_whitespace()) else {
+        return body;
+    };
+    let Some(close) = body.iter().rposition(|byte| !byte.is_ascii_whitespace()) else {
+        return body;
+    };
+    if body.get(open) != Some(&b'{') || body.get(close) != Some(&b'}') {
+        return body;
+    }
+    let is_empty = body[open + 1..close].iter().all(u8::is_ascii_whitespace);
+    let mut result = Vec::with_capacity(body.len() + code.len() + 12);
+    result.extend_from_slice(&body[..open + 1]);
+    result.extend_from_slice(b"\"code\":\"");
+    result.extend_from_slice(code.as_bytes());
+    result.push(b'\"');
+    if !is_empty {
+        result.push(b',');
+    }
+    result.extend_from_slice(&body[open + 1..]);
+    result
+}
+
+fn http_error_code(status: StatusCode) -> String {
+    let status_number = status.as_u16();
+    let stable = match status_number {
+        400 => Some("bad_request"),
+        401 => Some("unauthorized"),
+        402 => Some("payment_required"),
+        403 => Some("forbidden"),
+        404 => Some("not_found"),
+        405 => Some("method_not_allowed"),
+        406 => Some("not_acceptable"),
+        407 => Some("proxy_authentication_required"),
+        408 => Some("request_timeout"),
+        409 => Some("conflict"),
+        410 => Some("gone"),
+        411 => Some("length_required"),
+        412 => Some("precondition_failed"),
+        413 => Some("content_too_large"),
+        414 => Some("uri_too_long"),
+        415 => Some("unsupported_media_type"),
+        416 => Some("range_not_satisfiable"),
+        417 => Some("expectation_failed"),
+        418 => Some("im_a_teapot"),
+        421 => Some("misdirected_request"),
+        422 => Some("unprocessable_content"),
+        423 => Some("locked"),
+        424 => Some("failed_dependency"),
+        425 => Some("too_early"),
+        426 => Some("upgrade_required"),
+        428 => Some("precondition_required"),
+        429 => Some("too_many_requests"),
+        431 => Some("request_header_fields_too_large"),
+        451 => Some("unavailable_for_legal_reasons"),
+        500 => Some("internal_server_error"),
+        501 => Some("not_implemented"),
+        502 => Some("bad_gateway"),
+        503 => Some("service_unavailable"),
+        504 => Some("gateway_timeout"),
+        505 => Some("http_version_not_supported"),
+        506 => Some("variant_also_negotiates"),
+        507 => Some("insufficient_storage"),
+        508 => Some("loop_detected"),
+        510 => Some("not_extended"),
+        511 => Some("network_authentication_required"),
+        _ => None,
+    };
+    stable.map_or_else(|| format!("http_{status_number}"), str::to_string)
 }
 
 fn maybe_compress_response(
