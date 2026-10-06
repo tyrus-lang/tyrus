@@ -2,6 +2,7 @@
 import { createRouter, HttpError, HttpRouter, HttpStatus } from "tyrus:http";
 
 interface ApiError {
+    code?: string;
     message: string;
 }
 
@@ -16,6 +17,13 @@ app.get("/items/:id", {
             reply.status(HttpStatus.NotFound).send({ message: "Item not found" });
             return;
         }
+    },
+});
+
+app.get("/items/:id/custom-error", {
+    response: { 404: ApiError },
+    handler: (request, reply) => {
+        reply.status(HttpStatus.NotFound).send({ code: "item_missing", message: "Item not found" });
     },
 });
 

@@ -2,6 +2,7 @@
 import { HttpReply, HttpStatus } from "tyrus:http";
 
 interface ApiError {
+    code?: string;
     message: string;
 }
 

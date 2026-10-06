@@ -967,6 +967,7 @@ fn accepts_application_error_reply_paths() {
                 id: string;
             }
             interface ApiError {
+                code?: string;
                 message: string;
             }
             const app: HttpRouter = __tyrus_http_createRouter();
@@ -983,7 +984,7 @@ fn accepts_application_error_reply_paths() {
             app.post("/users", {
                 response: { 200: UserResponse, 409: ApiError },
                 handler: (request, reply) => {
-                    return reply.status(HttpStatus.Conflict).send({ message: "Email already exists" });
+                    return reply.status(HttpStatus.Conflict).send({ code: "email_in_use", message: "Email already exists" });
                 }
             });
         "#,

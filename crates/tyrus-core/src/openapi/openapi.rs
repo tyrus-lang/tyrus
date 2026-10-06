@@ -605,7 +605,7 @@ pub fn route_fragment(route: &RouteDescription, tables: &SchemaTables) -> String
                         declared_schema,
                         {
                             "type": "object",
-                            "properties": { "code": { "type": "string", "const": code } },
+                            "properties": { "code": { "type": "string", "default": code } },
                             "required": ["code"]
                         }
                     ]
@@ -935,7 +935,10 @@ mod tests {
         let mut interfaces = HashMap::default();
         interfaces.insert(
             "ApiError".to_string(),
-            vec![field("message", Type::Str, false)],
+            vec![
+                field("code", Type::Str, true),
+                field("message", Type::Str, false),
+            ],
         );
         let enums = HashMap::default();
         let fragment = route_fragment(
@@ -956,11 +959,16 @@ mod tests {
             &value["operation"]["responses"]["404"]["content"]["application/json"]["schema"];
         assert_eq!(schema["allOf"][0]["$ref"], "#/components/schemas/ApiError");
         assert_eq!(
-            schema["allOf"][1]["properties"]["code"]["const"],
+            schema["allOf"][1]["properties"]["code"]["default"],
             "not_found"
         );
+        assert_eq!(schema["allOf"][1]["properties"]["code"].get("const"), None);
         assert_eq!(schema["allOf"][1]["required"], json!(["code"]));
-        assert_eq!(value["schemas"]["ApiError"]["properties"].get("code"), None);
+        assert_eq!(
+            value["schemas"]["ApiError"]["properties"]["code"]["type"],
+            "string"
+        );
+        assert_eq!(value["schemas"]["ApiError"]["required"], json!(["message"]));
     }
 
     #[test]

@@ -1809,7 +1809,11 @@ fn add_implicit_error_code(body: Vec<u8>, status: StatusCode) -> Vec<u8> {
         return body;
     };
     let code = http_error_code(status);
-    if object.get("code").and_then(serde_json::Value::as_str) == Some(code.as_str()) {
+    if object
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .is_some()
+    {
         return body;
     }
 

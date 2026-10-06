@@ -361,7 +361,7 @@ async fn error_responses_receive_the_code_for_the_selected_status() {
 }
 
 #[tokio::test]
-async fn an_explicit_error_code_is_replaced_by_the_status_code() {
+async fn an_explicit_error_code_overrides_the_status_code_default() {
     let mut source = HttpResponse::empty();
     source.status = 404;
     source.body = HttpBody::from_text(TyrusString::literal(
@@ -382,7 +382,7 @@ async fn an_explicit_error_code_is_replaced_by_the_status_code() {
         crate::http::finalize_response(source, source_key, false, false, None, None, None);
     let body = to_bytes(response.into_body(), 1024).await.unwrap();
     let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(value["code"], "not_found");
+    assert_eq!(value["code"], "wrong_code");
     assert_eq!(value["message"], "User not found");
 }
 

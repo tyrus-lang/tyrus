@@ -7,7 +7,7 @@ description: Typed HTTP reply API for tyrus controllers.
 
 `HttpReply<T>` is the typed response object used by HTTP controllers.
 
-For JSON object responses with a `4xx` or `5xx` status, Tyrus adds a `code` field based on the selected `HttpStatus`. Send only the fields declared by your response schema, usually `{ message: "..." }`; for example, `HttpStatus.NotFound` adds `code: "not_found"` and `HttpStatus.InternalServerError` adds `code: "internal_server_error"`. The generated code identifies the HTTP status, so errors that share a status also share a code. OpenAPI documents this generated field and its value.
+Declare application error bodies with `code?: string` and `message: string`. For JSON object responses with a `4xx` or `5xx` status, Tyrus fills in `code` from the selected `HttpStatus` only when the body omits it: `HttpStatus.NotFound` defaults to `not_found`, and `HttpStatus.InternalServerError` defaults to `internal_server_error`. A caller may provide a custom code, which Tyrus preserves. OpenAPI marks the status-derived code as the default.
 
 Controllers may return `void` or `Promise<void>`. Async inline controllers infer `Promise<void>` when the return annotation is omitted, and the HTTP runtime waits for settlement before finalizing the response. The single-send and complete-success-path checks include code on both sides of `await`.
 
