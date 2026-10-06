@@ -362,6 +362,10 @@ fn rejects_semantically_invalid_programs() {
             "E3105",
         ),
         (
+            "interface HttpReply<T> {} interface HttpRouter {} interface ApiError { code: string; message: string; } enum HttpStatus { NotFound = 404 } const getUser = (request: { params: { id: string } }, reply: HttpReply<ApiError>): void => { reply.status(HttpStatus.NotFound).send({ message: 'User not found' }); }; const app: HttpRouter = __tyrus_http_createRouter(); app.get('/users/:id', { response: { 404: ApiError }, handler: getUser });",
+            "E3105",
+        ),
+        (
             "enum HttpStatus { NoContent = 204 } interface Response { ok: boolean; } const app: HttpRouter = __tyrus_http_createRouter(); app.delete('/users', { response: { 204: Response }, handler: (request, reply) => { reply.status(HttpStatus.NoContent).send({ ok: true }); } });",
             "E0308",
         ),

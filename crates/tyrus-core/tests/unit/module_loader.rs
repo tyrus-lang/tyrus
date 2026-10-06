@@ -664,6 +664,62 @@ fn resolves_native_http_router_import() {
 }
 
 #[test]
+fn imported_http_handler_rejects_error_body_without_required_code() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-http-error-handler-context-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("src/controllers")).unwrap();
+    fs::create_dir_all(root.join("src/routes")).unwrap();
+    fs::write(
+        root.join("src/schemas.tyr"),
+        "export interface UserParams { id: string; }\nexport interface ApiError { code: string; message: string; }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/controllers/user.tyr"),
+        r#"
+            import { HttpStatus } from "tyrus:http";
+            export const getUser = async (req, res) => {
+                res.status(HttpStatus.InternalServerError).send({ message: "Could not load user" });
+            };
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/routes/user.tyr"),
+        r#"
+            import { HttpRouter } from "tyrus:http";
+            import { ApiError, UserParams } from "../schemas";
+            import { getUser } from "../controllers/user";
+            export const userRoutes = (router: HttpRouter): void => {
+                router.get("/users/:id", {
+                    params: UserParams,
+                    response: { 500: ApiError },
+                    handler: getUser,
+                });
+            };
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"
+            import { createRouter, HttpRouter } from "tyrus:http";
+            import { userRoutes } from "./routes/user";
+            const app: HttpRouter = createRouter();
+            userRoutes(app);
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("src/main.tyr"), None).unwrap_err();
+    assert!(error.contains("E3105"), "unexpected diagnostics: {error}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn resolves_public_stream_capability_imports() {
     let root =
         std::env::temp_dir().join(format!("tyrus-stream-module-test-{}", std::process::id()));

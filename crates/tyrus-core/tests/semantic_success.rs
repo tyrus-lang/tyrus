@@ -519,12 +519,12 @@ fn accepts_a_named_handler_whose_reply_unions_the_declared_responses() {
             interface HttpRouter {}
             interface UserParams { id: string; }
             interface UserResponse { id: string; }
-            interface ApiError { message: string; }
+            interface ApiError { code: string; message: string; }
             type GetUserRequest = { params: UserParams };
             enum HttpStatus { Ok = 200, NotFound = 404 }
             const getUser = (request: GetUserRequest, reply: HttpReply<UserResponse | ApiError>): void => {
                 if (request.params.id === "user-404") {
-                    return reply.status(HttpStatus.NotFound).send({ message: "User not found" });
+                    return reply.status(HttpStatus.NotFound).send({ code: "user_not_found", message: "User not found" });
                 }
                 reply.status(HttpStatus.Ok).send({ id: request.params.id });
             };
@@ -548,7 +548,7 @@ fn accepts_array_and_primitive_http_response_schemas() {
             interface HttpRouter {}
             interface User { id: i64; name: string; }
             interface Health { ok: boolean; }
-            interface ApiError { message: string; }
+            interface ApiError { code: string; message: string; }
             enum HttpStatus { Ok = 200, InternalServerError = 500 }
             const listUsers = (request: {}, reply: HttpReply<User[]>): void => {
                 reply.status(HttpStatus.Ok).send([]);
