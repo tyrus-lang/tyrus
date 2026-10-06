@@ -3687,6 +3687,19 @@ impl TypeChecker {
                 _ => false,
             };
         }
+        if let Type::Result {
+            success: expected_success,
+            error: expected_error,
+        } = transparent_type(expected)
+        {
+            return match actual {
+                ValueType::Known(Type::Result { success, error }) => {
+                    self.is_assignable(expected_success, &ValueType::Known((**success).clone()))
+                        && self.is_assignable(expected_error, &ValueType::Known((**error).clone()))
+                }
+                _ => false,
+            };
+        }
         if let Type::Union(variants) = transparent_type(expected) {
             if let ValueType::Known(Type::Union(actual_variants)) = actual {
                 return actual_variants.iter().all(|actual_variant| {

@@ -775,9 +775,7 @@ impl<'ctx> Codegen<'ctx> {
             };
             let exception = match value.kind() {
                 ExprKind::Await(_) => {
-                    let awaited_type = self
-                        .expr_type_hint(value)
-                        .map(|ty| self.resolve_type(&ty));
+                    let awaited_type = self.expr_type_hint(value).map(|ty| self.resolve_type(&ty));
                     (!matches!(awaited_type, Some(Type::Result { .. })))
                         .then(|| Type::Named("Error".to_string()))
                 }
