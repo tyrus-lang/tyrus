@@ -178,9 +178,7 @@ impl TypeChecker {
                 .get(callee)
                 .is_some_and(|target| target == crate::db::QUERY_TARGET);
             if is_db_query {
-                substitutions
-                    .entry("T".to_string())
-                    .or_insert_with(|| Type::Named("ExecResult".to_string()));
+                substitutions.entry("T".to_string()).or_insert(Type::Void);
             }
             for parameter in &type_params {
                 if !substitutions.contains_key(&parameter.name) {

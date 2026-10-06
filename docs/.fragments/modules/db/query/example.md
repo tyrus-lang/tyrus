@@ -1,12 +1,12 @@
 ```tyrus
-import { DbError, ExecResult, db } from "tyrus:db";
+import { DbError, db } from "tyrus:db";
 
 interface DbExample {
     id: i64;
     label: string;
 }
 
-async function updateExample(id: i64): Promise<Result<ExecResult, DbError>> {
+async function updateExample(id: i64): Promise<Result<void, DbError>> {
     const data = await db.query("UPDATE db_examples SET label = ? WHERE id = ?", ["Ada", id]) onfail {
         return Err(data);
     };

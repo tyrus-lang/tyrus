@@ -26,6 +26,10 @@ impl<'ctx> Codegen<'ctx> {
             .is_some_and(|backend| backend == "mysql")
     }
 
+    fn supports_sql_returning(&self) -> bool {
+        !self.is_mysql_database() && !self.is_mongodb_database()
+    }
+
     fn mongodb_model_row_type(&self, model_name: &str) -> Result<Type, String> {
         let fields = self
             .declared_interfaces
@@ -1072,7 +1076,10 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|_| "internal: checked MongoDB model mutation is invalid")?;
                 let descriptor = Expr::synthetic(ExprKind::StrLit(mutation.descriptor));
                 let result_type = Type::Result {
-                    success: Box::new(Type::Named("ExecResult".to_string())),
+                    success: Box::new(
+                        tyrus_core::db::model_mutation_result_type(operation, model_name)
+                            .ok_or("internal: checked model mutation result type is unavailable")?,
+                    ),
                     error: Box::new(Type::Named("DbError".to_string())),
                 };
                 return self
@@ -1094,27 +1101,210 @@ impl<'ctx> Codegen<'ctx> {
             let mut query =
                 tyrus_core::db::mutation_query(operation, model, &args[..required_arguments])
                     .map_err(|_| "internal: checked model mutation arguments are invalid")?;
-            if operation == "insertOne"
-                && self.is_postgresql_database()
-                && let Some(id) = model.fields.iter().find(|field| field.id)
-                && matches!(id.ty, Type::I8 | Type::I16 | Type::I32 | Type::I64)
-            {
-                let quoted_id = format!("\"{}\"", id.column.replace('"', "\"\""));
-                query.sql.push_str(&format!(
-                    " RETURNING {quoted_id} AS \"__tyrus_generated_id\""
+            let result_success = tyrus_core::db::model_mutation_result_type(operation, model_name)
+                .ok_or("internal: checked model mutation result type is unavailable")?;
+            let mut operation_code = 0;
+            let mut mysql_readback = None;
+            let mut mysql_batch = None;
+            let mut read_before = false;
+            let mut use_inserted_id = false;
+            match operation {
+                "insertOne" | "updateOne" | "deleteOne" if self.supports_sql_returning() => {
+                    query.sql.push_str(" RETURNING ");
+                    query
+                        .sql
+                        .push_str(&tyrus_core::db::mutation_returning_clause(model));
+                    operation_code = if transaction_id.is_some() { 15 } else { 1 };
+                }
+                "insertMany" if self.supports_sql_returning() => {
+                    query.sql.push_str(" RETURNING ");
+                    query
+                        .sql
+                        .push_str(&tyrus_core::db::mutation_returning_clause(model));
+                    operation_code = if transaction_id.is_some() { 16 } else { 2 };
+                }
+                "updateMany" | "deleteMany" => {
+                    operation_code = if transaction_id.is_some() { 21 } else { 20 };
+                }
+                "insertOne" if self.is_mysql_database() => {
+                    let id_field = model
+                        .fields
+                        .iter()
+                        .find(|field| field.id)
+                        .ok_or("internal: MySQL Model has no id field")?;
+                    let explicit_id = match args[0].kind() {
+                        ExprKind::ObjectLit(properties) => properties
+                            .iter()
+                            .find(|(name, _)| name == &id_field.field)
+                            .map(|(_, value)| value.clone()),
+                        _ => None,
+                    };
+                    mysql_readback = if let Some(value) = explicit_id {
+                        let filter = Expr::synthetic(ExprKind::ObjectLit(vec![(
+                            id_field.field.clone(),
+                            value,
+                        )]));
+                        Some(tyrus_core::db::find_one_query(model, &filter).map_err(
+                            |_| "internal: checked MySQL insert id readback filter is invalid",
+                        )?)
+                    } else {
+                        use_inserted_id = true;
+                        Some(
+                            tyrus_core::db::find_one_by_id_parameter_query(model).map_err(
+                                |_| "internal: checked MySQL insert id readback is invalid",
+                            )?,
+                        )
+                    };
+                    operation_code = 22;
+                }
+                "insertMany" if self.is_mysql_database() => {
+                    let ExprKind::ArrayLit(rows) = args[0].kind() else {
+                        return Err(
+                            "internal: checked MySQL insertMany rows are invalid".to_string()
+                        );
+                    };
+                    let id_field = model
+                        .fields
+                        .iter()
+                        .find(|field| field.id)
+                        .ok_or("internal: MySQL Model has no id field")?;
+                    let mut statements = Vec::with_capacity(rows.len());
+                    let mut mutation_parameters = Vec::new();
+                    let mut read_parameters = Vec::new();
+                    for row in rows {
+                        let mutation = tyrus_core::db::mutation_query(
+                            "insertOne",
+                            model,
+                            std::slice::from_ref(row),
+                        )
+                        .map_err(|_| "internal: checked MySQL insertMany row is invalid")?;
+                        let explicit_id = match row.kind() {
+                            ExprKind::ObjectLit(properties) => properties
+                                .iter()
+                                .find(|(name, _)| name == &id_field.field)
+                                .map(|(_, value)| value.clone()),
+                            _ => None,
+                        };
+                        let (readback, use_id) = if let Some(value) = explicit_id {
+                            let filter = Expr::synthetic(ExprKind::ObjectLit(vec![(
+                                id_field.field.clone(),
+                                value,
+                            )]));
+                            (
+                                tyrus_core::db::find_one_query(model, &filter).map_err(
+                                    |_| "internal: checked MySQL batch readback filter is invalid",
+                                )?,
+                                false,
+                            )
+                        } else {
+                            (
+                                tyrus_core::db::find_one_by_id_parameter_query(model).map_err(
+                                    |_| "internal: checked MySQL batch readback is invalid",
+                                )?,
+                                true,
+                            )
+                        };
+                        statements.push(serde_json::json!({
+                            "sql": mutation.sql,
+                            "parameterCount": mutation.parameters.len(),
+                            "readSql": readback.sql,
+                            "readParameterCount": readback.parameters.len(),
+                            "useInsertedId": use_id,
+                        }));
+                        mutation_parameters.extend(mutation.parameters);
+                        read_parameters.extend(readback.parameters);
+                    }
+                    mysql_batch = Some((
+                        Expr::synthetic(ExprKind::StrLit(
+                            serde_json::to_string(&serde_json::json!({ "statements": statements }))
+                                .map_err(
+                                    |_| "internal: MySQL batch descriptor serialization failed",
+                                )?,
+                        )),
+                        mutation_parameters,
+                        read_parameters,
+                    ));
+                    operation_code = 23;
+                }
+                "updateOne" | "deleteOne" if self.is_mysql_database() => {
+                    mysql_readback = Some(
+                        tyrus_core::db::find_one_query(model, &args[0])
+                            .map_err(|_| "internal: checked MySQL mutation readback is invalid")?,
+                    );
+                    read_before = operation == "deleteOne";
+                    operation_code = 22;
+                }
+                _ => {}
+            }
+            if operation_code == 0 {
+                return Err(format!(
+                    "internal: `{operation}` needs a backend-specific resource readback path"
                 ));
             }
-            let mut synthetic_args = vec![
-                Expr::synthetic(ExprKind::StrLit(query.sql)),
-                Expr::synthetic(ExprKind::ArrayLit(query.parameters)),
-            ];
-            if let Some(transaction_id) = transaction_id {
-                synthetic_args.push(Expr::synthetic(ExprKind::ObjectLit(vec![(
-                    "transaction".to_string(),
-                    transaction_id.clone(),
-                )])));
+            let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+            let result_type = Type::Result {
+                success: Box::new(result_success),
+                error: Box::new(Type::Named("DbError".to_string())),
+            };
+            if let Some((descriptor, mutation_parameters, read_parameters)) = mysql_batch {
+                return self
+                    .emit_db_async_query_with_transaction(
+                        operation_code,
+                        &descriptor,
+                        &mutation_parameters,
+                        result_type,
+                        None,
+                        None,
+                        &read_parameters,
+                        None,
+                        None,
+                        None,
+                        None,
+                        transaction_id,
+                    )
+                    .map(Some);
             }
-            return self.emit_db_call(tyrus_core::db::QUERY_TARGET, &[], &synthetic_args);
+            if let Some(readback) = mysql_readback {
+                let cursor_field = if use_inserted_id {
+                    "insert-id"
+                } else if read_before {
+                    "before"
+                } else {
+                    "after"
+                };
+                return self
+                    .emit_db_async_query_with_transaction(
+                        operation_code,
+                        &sql,
+                        &query.parameters,
+                        result_type,
+                        None,
+                        Some(&readback.sql),
+                        &readback.parameters,
+                        None,
+                        None,
+                        None,
+                        Some(cursor_field),
+                        transaction_id,
+                    )
+                    .map(Some);
+            }
+            return self
+                .emit_db_async_query_with_transaction(
+                    operation_code,
+                    &sql,
+                    &query.parameters,
+                    result_type,
+                    None,
+                    None,
+                    &[],
+                    None,
+                    None,
+                    None,
+                    None,
+                    transaction_id,
+                )
+                .map(Some);
         }
         if callee == tyrus_core::db::FIND_MANY_TARGET {
             if !(1..=2).contains(&args.len()) || type_args.len() != 1 {
@@ -1454,7 +1644,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let parameters = parameters.clone();
         let result_type = Type::Result {
-            success: Box::new(Type::Named("ExecResult".to_string())),
+            success: Box::new(Type::Void),
             error: Box::new(Type::Named("DbError".to_string())),
         };
         let transaction_id = args.get(2).and_then(|options| match options.kind() {

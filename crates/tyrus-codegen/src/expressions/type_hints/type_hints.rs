@@ -74,7 +74,7 @@ impl Codegen<'_> {
             };
             Type::Array(Box::new(Type::Named(row_type.clone())))
         } else {
-            Type::Named("ExecResult".to_string())
+            Type::Void
         };
         Some(Type::Result {
             success: Box::new(success),
@@ -132,7 +132,9 @@ impl Codegen<'_> {
                         )),
                         "count" => Type::U64,
                         "insertOne" | "insertMany" | "updateOne" | "updateMany" | "deleteOne"
-                        | "deleteMany" => Type::Named("ExecResult".to_string()),
+                        | "deleteMany" => {
+                            tyrus_core::db::model_mutation_result_type(method, model_name)?
+                        }
                         _ => return None,
                     };
                     return Some(Type::Apply {
@@ -183,7 +185,13 @@ impl Codegen<'_> {
                 Some(self.db_count_result_type())
             } else if tyrus_core::db::model_method_name(callee).is_some() {
                 Some(Type::Result {
-                    success: Box::new(Type::Named("ExecResult".to_string())),
+                    success: Box::new(tyrus_core::db::model_mutation_result_type(
+                        tyrus_core::db::model_method_name(callee)?,
+                        type_args.first().and_then(|ty| match ty {
+                            Type::Named(name) => Some(name.as_str()),
+                            _ => None,
+                        })?,
+                    )?),
                     error: Box::new(Type::Named("DbError".to_string())),
                 })
             } else {

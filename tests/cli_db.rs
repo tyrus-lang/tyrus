@@ -322,17 +322,17 @@ export interface User {
     .unwrap();
     fs::write(
         project.path().join("src/main.tyr"),
-        r#"import { DbError, ExecResult } from "tyrus:db";
+        r#"import { DbError } from "tyrus:db";
 import { User } from "./models/User";
 
 const main = async (): Promise<void> => {
-    const inserted: ExecResult = await User.insertOne({ name: "Ada" }) onfail {
+    const inserted = await User.insertOne({ name: "Ada" }) onfail {
         printError(inserted.code);
         return;
     };
-    print(inserted.lastInsertRowId);
+    print(inserted.id);
 
-    const user = await User.findOne({ id: inserted.lastInsertRowId }) onfail {
+    const user = await User.findOne({ id: inserted.id }) onfail {
         printError(user.code);
         return;
     };
@@ -1917,7 +1917,7 @@ interface AggregateRow {
 const main = async (): Promise<void> => {
     const inserted = await db.query("INSERT INTO users (label) VALUES (?)", ["Grace"]);
     match (inserted) {
-        Ok(result) => { print(result.rowsAffected); print(result.lastInsertRowId); }
+        Ok(_) => { print("inserted"); }
         Err(error) => { printError(error.code); }
     }
     const selectedId: i64 = 2;
@@ -1944,7 +1944,7 @@ const main = async (): Promise<void> => {
     const payload = "Grace'); DELETE FROM users; --";
     const updated = await db.query("UPDATE users SET label = ? WHERE id = ?", [payload, selectedId]);
     match (updated) {
-        Ok(result) => { print(result.rowsAffected); }
+        Ok(_) => { print("updated"); }
         Err(error) => { printError(error.code); }
     }
     const selectedAfterUpdate = await db.query<UserRow>("SELECT id, label FROM users WHERE id = ?", [selectedId]);
@@ -1975,7 +1975,7 @@ const main = async (): Promise<void> => {
     }
     const deleted = await db.query("DELETE FROM users WHERE id = ?", [selectedId]);
     match (deleted) {
-        Ok(result) => { print(result.rowsAffected); }
+        Ok(_) => { print("deleted"); }
         Err(error) => { printError(error.code); }
     }
     const remainingAggregates = await db.query<AggregateRow>("SELECT COUNT(*) AS total, SUM(id) AS sum, AVG(id) AS average, MIN(id) AS minimum, MAX(id) AS maximum FROM users WHERE id = ?", [selectedId]);
@@ -1996,7 +1996,7 @@ const main = async (): Promise<void> => {
     );
     assert!(
         String::from_utf8_lossy(&output.stdout)
-            .ends_with("1\n2\nGrace\n1\nGrace\nWriter\nGrace\nWriter\n1\nGrace'); DELETE FROM users; --\n2\n2\n2\n3\n1.5\n1\n2\n1\n1\n0\n0\n"),
+            .ends_with("inserted\nGrace\n1\nGrace\nWriter\nGrace\nWriter\nupdated\nGrace'); DELETE FROM users; --\n2\n2\n2\n3\n1.5\n1\ndeleted\n0\n0\n"),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
@@ -2067,7 +2067,7 @@ async function transactionScenario(): Promise<Result<boolean, DbError>> {
     const updated = await User.updateOne({ id }, { name: "Grace" }, { transaction }) onfail {
         return Err(updated);
     };
-    print(updated.rowsAffected);
+    print(updated?.id ?? 0);
     const rawUpdated = await db.query(
         "UPDATE users SET name = ? WHERE id = ?",
         ["Grace Byron", id],
@@ -2075,7 +2075,7 @@ async function transactionScenario(): Promise<Result<boolean, DbError>> {
     ) onfail {
         return Err(rawUpdated);
     };
-    print(rawUpdated.rowsAffected);
+    print("raw update succeeded");
     const rawRows = await db.query<User>(
         "SELECT id, name FROM users WHERE id = ?",
         [id],
@@ -2112,7 +2112,7 @@ async function transactionScenario(): Promise<Result<boolean, DbError>> {
     const rolledBackUpdate = await User.updateOne({ id }, { name: "Ada" }, { transaction: second }) onfail {
         return Err(rolledBackUpdate);
     };
-    print(rolledBackUpdate.rowsAffected);
+    print(rolledBackUpdate?.id ?? 0);
     const rolledBack = await db.rollbackTransaction(second) onfail {
         return Err(rolledBack);
     };
@@ -2144,7 +2144,7 @@ const main = async (): Promise<void> => {
     );
     assert!(
         String::from_utf8_lossy(&output.stdout).ends_with(
-                "1\n1\nGrace Byron\n1\nGrace Byron\ncommitted\nGrace Byron\nmissing\n1\nrolled back\nGrace Byron\nscenario complete\n"
+                "1\nraw update succeeded\nGrace Byron\n1\nGrace Byron\ncommitted\nGrace Byron\nmissing\n1\nrolled back\nGrace Byron\nscenario complete\n"
         ),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),

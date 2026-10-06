@@ -9,11 +9,11 @@ description: SQL and ORM/ODM for SQLite, PostgreSQL, and MySQL with offline sche
 
 ## Available API
 
-- [`db.query<T>`](./query.md) executes a validated `SELECT` and returns `Promise<Result<T[], DbError>>`; SQL mutations use the same function and return `Promise<Result<ExecResult, DbError>>`.
+- [`db.query<T>`](./query.md) executes a validated `SELECT` and returns `Promise<Result<T[], DbError>>`; SQL mutations use the same function and return `Promise<Result<void, DbError>>`.
 - [`Model.findMany(filter)`](./find-many.md)
 - [`Model.findOne(filter)`](./find-one.md) returns one matching record or a typed absent value using a typed, parameterized filter.
-- [`Model.insertOne(data)`](./insert-one.md) inserts one model record and returns `Promise<Result<ExecResult, DbError>>`.
-- [`Model.insertMany(rows)`](./insert-many.md) inserts a bounded batch of model records and returns `Promise<Result<ExecResult, DbError>>`.
+- [`Model.insertOne(data)`](./insert-one.md) inserts one model record and returns `Promise<Result<Model, DbError>>`.
+- [`Model.insertMany(rows)`](./insert-many.md) inserts a bounded batch and returns `Promise<Result<Model[], DbError>>`.
 - [`Model.updateOne(filter, changes)`](./update-one.md) updates a row identified by a unique field.
 - [`Model.updateMany(filter, changes)`](./update-many.md) updates every row matching a non-empty filter.
 - [`Model.deleteOne(filter)`](./delete-one.md) deletes a row identified by a unique field.
@@ -26,7 +26,6 @@ description: SQL and ORM/ODM for SQLite, PostgreSQL, and MySQL with offline sche
 - [Database transactions](./transactions.md) document explicit transactions for `db.query` on SQL backends.
 - [SQL joins](./joins.md) describe inner and outer joins and the optional result fields they require.
 - [Aggregates](./aggregates.md) describes aggregate projections, result types, and empty-result behavior.
-- [`ExecResult`](./exec-result.md) reports affected rows and the last inserted row ID.
 - [`DbError`](./errors.md) contains a stable error code and readable message.
 - [SQL safety](./security.md) describes parameter binding, literal-only SQL, and the supported query subset.
 
@@ -69,7 +68,7 @@ The runtime maps database values to Tyrus scalars rather than exposing driver ty
 | Quoted identifiers | Double quotes; matching follows SQLite's case-insensitive identifier rules | Double quotes; quoted names preserve case | Tyrus double-quoted identifiers are translated to backticks; table-name case behavior depends on server configuration | Model collection and field names come from validated model metadata |
 | Batch inserts | At most 500 rows and 999 bound parameters | At most 500 rows and 999 bound parameters | At most 500 rows and 999 bound parameters | At most 500 documents, each at most 16 MiB; SQL parameter limits do not apply |
 | Batch execution | One multi-row statement; the backend applies its statement atomicity | One multi-row statement; the backend applies its statement atomicity | One multi-row statement; the backend applies its statement atomicity | One document batch operation; partial progress is reported as a recoverable operation failure |
-| Mutation result | `rowsAffected`; `lastInsertRowId` reports the connection's last inserted row ID | `rowsAffected`; `lastInsertRowId` reports generated integer identity IDs and is `0` for UUID strategies | `rowsAffected`; `lastInsertRowId` reports `auto_increment` IDs and is `0` for UUID strategies | `rowsAffected`; `lastInsertRowId` is `0`; generated identifiers are returned by later reads |
+| Mutation result | Inserts return resources, single-row updates and deletes return an optional resource, and multi-row updates and deletes return an affected-row count | Inserts return resources, single-row updates and deletes return an optional resource, and multi-row updates and deletes return an affected-row count | Inserts return resources, single-row updates and deletes return an optional resource, and multi-row updates and deletes return an affected-row count | Inserts return documents, single-row updates and deletes return an optional document, and multi-row updates and deletes return an affected-document count |
 | Numbered and cursor pagination | Supported; ordering uses `@id`, and `total` is read with the page in one transaction | Supported; ordering uses `@id`, and `total` is read with the page in one `REPEATABLE READ` transaction | Supported; ordering uses `@id`, and `total` is read with the page in one `REPEATABLE READ` transaction | Supported on `_id`; count and items are separate reads and may observe concurrent changes |
 | Public transaction API | Explicit handles for `db.query`; ORM context is not available | Explicit handles for `db.query`; ORM context is not available | Explicit handles for `db.query`; ORM context is not available | Not available |
 | Relation includes | Supported, with explicit collection limits | `E3307` during compilation; the runtime guard returns `ERR_DB_FEATURE_UNSUPPORTED` | `E3307` during compilation; the runtime guard returns `ERR_DB_FEATURE_UNSUPPORTED` | Not supported; `E3307` during compilation |

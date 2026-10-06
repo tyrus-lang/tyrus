@@ -1189,8 +1189,8 @@ impl<'ctx> Codegen<'ctx> {
                 .filter(|variant| self.types_assignable(&value_type, variant))
                 .cloned()
                 .collect::<Vec<_>>();
-            if let [variant] = matching.as_slice() {
-                return variant.clone();
+            if let Some(variant) = self.unambiguous_response_variant(&matching) {
+                return variant;
             }
         }
         match value.kind() {
@@ -1215,8 +1215,8 @@ impl<'ctx> Codegen<'ctx> {
                     })
                     .cloned()
                     .collect::<Vec<_>>();
-                if let [variant] = matching.as_slice() {
-                    variant.clone()
+                if let Some(variant) = self.unambiguous_response_variant(&matching) {
+                    variant
                 } else {
                     schema
                 }
@@ -1233,6 +1233,44 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap_or(schema),
             _ => schema,
         }
+    }
+
+    fn unambiguous_response_variant(&self, variants: &[Type]) -> Option<Type> {
+        let first = variants.first()?;
+        variants
+            .iter()
+            .skip(1)
+            .all(|variant| self.response_variants_have_same_shape(first, variant))
+            .then(|| first.clone())
+    }
+
+    fn response_variants_have_same_shape(&self, left: &Type, right: &Type) -> bool {
+        let (Some(left_fields), Some(right_fields)) =
+            (self.declared_fields(left), self.declared_fields(right))
+        else {
+            return false;
+        };
+        left_fields.len() == right_fields.len()
+            && left_fields.iter().all(|left_field| {
+                right_fields
+                    .iter()
+                    .find(|right_field| right_field.name == left_field.name)
+                    .is_some_and(|right_field| {
+                        left_field.ty == right_field.ty
+                            && left_field.readonly == right_field.readonly
+                            && left_field.optional == right_field.optional
+                            && left_field.decorators.len() == right_field.decorators.len()
+                            && left_field
+                                .decorators
+                                .iter()
+                                .zip(&right_field.decorators)
+                                .all(|(left, right)| {
+                                    left.name == right.name
+                                        && left.display_name == right.display_name
+                                        && left.args == right.args
+                                })
+                    })
+            })
     }
 
     fn http_reply_send_status(&self, object: &Expr) -> Option<u16> {

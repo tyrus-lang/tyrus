@@ -56,7 +56,7 @@ pub(super) fn run(project_root: &Path, sql_argument: Option<&str>) -> Result<(),
             println!("  {}: {}", field.name, type_name(&field.ty));
         }
     } else {
-        println!("Result: ExecResult");
+        println!("Result: void");
     }
     Ok(())
 }

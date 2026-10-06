@@ -139,6 +139,37 @@ pub fn mongo_model_mutation(
                 .collect(),
         ),
     );
+    descriptor.insert(
+        "returnFields".to_string(),
+        Value::Array(
+            model
+                .fields
+                .iter()
+                .map(|field| {
+                    json!({
+                        "logical": field.field,
+                        "document": mongo_field_name(field),
+                        "objectId": field_uses_object_id(field),
+                        "objectIdArray": field_uses_object_id_array(field),
+                        "objectIdArrayNullableItems": mongo_object_id_array_nullable_items(&field.ty),
+                        "kind": mongo_bson_kind(&field.ty),
+                        "schema": mongo_bson_schema(&field.ty, interfaces),
+                        "nullable": mongo_type_is_optional(&field.ty),
+                    })
+                })
+                .chain((!model.fields.iter().any(|field| field.field == "_id")).then_some(
+                    json!({
+                        "logical": "_id",
+                        "document": "_id",
+                        "objectId": true,
+                        "kind": "objectId",
+                        "schema": { "kind": "objectId", "nullable": false },
+                        "nullable": false,
+                    }),
+                ))
+                .collect(),
+        ),
+    );
     match operation {
         "insertOne" => {
             collect_document_parameter_fields(model, &arguments[0], &mut parameter_fields)?;

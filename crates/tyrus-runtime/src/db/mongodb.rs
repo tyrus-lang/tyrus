@@ -1,7 +1,7 @@
 use super::DbValue;
 use futures_util::TryStreamExt;
 use mongodb::Client;
-use mongodb::bson::{Bson, Document, Regex, doc};
+use mongodb::bson::{Bson, Document, Regex, doc, oid::ObjectId};
 use mongodb::error::ErrorKind;
 use mongodb::options::{ClientOptions, Tls, TlsOptions};
 use serde_json::{Map, Value};
@@ -416,7 +416,8 @@ impl MongoDatabase {
             .default_database()
             .ok_or_else(MongoRuntimeError::database_name_required)?
             .collection::<Document>(collection_name);
-        let changed = match kind {
+        let return_fields = parse_field_mappings(descriptor.get("returnFields"))?;
+        let result = match kind {
             "insertOne" => {
                 let document = descriptor
                     .get("document")
@@ -434,11 +435,12 @@ impl MongoDatabase {
                 validate_document_size(&document)?;
                 self.ensure_model_collection(collection_name, descriptor.get("fieldTypes"))
                     .await?;
-                collection
-                    .insert_one(document)
+                let result = collection
+                    .insert_one(document.clone())
                     .await
                     .map_err(|_| MongoRuntimeError::mutation_failed())?;
-                1
+                document.insert("_id", result.inserted_id);
+                document_to_json(&document, &return_fields)?
             }
             "insertMany" => {
                 let documents = descriptor
@@ -476,12 +478,30 @@ impl MongoDatabase {
                     .collect::<Result<Vec<_>, _>>()?;
                 self.ensure_model_collection(collection_name, descriptor.get("fieldTypes"))
                     .await?;
+                let mut documents = documents;
+                for document in &mut documents {
+                    document
+                        .entry("_id".to_string())
+                        .or_insert_with(|| Bson::ObjectId(ObjectId::new()));
+                }
                 let result = collection
-                    .insert_many(documents)
+                    .insert_many(documents.clone())
                     .await
                     .map_err(|_| MongoRuntimeError::mutation_failed())?;
-                u64::try_from(result.inserted_ids.len())
-                    .map_err(|_| MongoRuntimeError::mutation_failed())?
+                let returned = result
+                    .inserted_ids
+                    .into_iter()
+                    .map(|(index, id)| {
+                        let index = usize::try_from(index)
+                            .map_err(|_| MongoRuntimeError::mutation_failed())?;
+                        let document = documents
+                            .get_mut(index)
+                            .ok_or_else(MongoRuntimeError::mutation_failed)?;
+                        document.insert("_id", id);
+                        document_to_json(document, &return_fields)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Value::Array(returned)
             }
             "updateOne" | "updateMany" => {
                 let filter = descriptor
@@ -506,20 +526,24 @@ impl MongoDatabase {
                 validate_model_update(&changes, descriptor.get("fieldTypes"))?;
                 validate_document_size(&changes)?;
                 let update = doc! { "$set": changes };
-                let modified = if kind == "updateOne" {
-                    collection
-                        .update_one(filter, update)
+                if kind == "updateOne" {
+                    let document = collection
+                        .find_one_and_update(filter, update)
+                        .return_document(mongodb::options::ReturnDocument::After)
                         .await
-                        .map_err(|_| MongoRuntimeError::mutation_failed())?
-                        .modified_count
+                        .map_err(|_| MongoRuntimeError::mutation_failed())?;
+                    match document {
+                        Some(document) => document_to_json(&document, &return_fields)?,
+                        None => Value::Null,
+                    }
                 } else {
-                    collection
+                    let modified = collection
                         .update_many(filter, update)
                         .await
                         .map_err(|_| MongoRuntimeError::mutation_failed())?
-                        .modified_count
-                };
-                modified
+                        .modified_count;
+                    Value::Number(modified.into())
+                }
             }
             "deleteOne" | "deleteMany" => {
                 let filter = descriptor
@@ -529,25 +553,26 @@ impl MongoDatabase {
                 let filter = resolve_filter(filter, parameters)?;
                 validate_document_size(&filter)?;
                 if kind == "deleteOne" {
-                    collection
-                        .delete_one(filter)
+                    match collection
+                        .find_one_and_delete(filter)
                         .await
                         .map_err(|_| MongoRuntimeError::mutation_failed())?
-                        .deleted_count
+                    {
+                        Some(document) => document_to_json(&document, &return_fields)?,
+                        None => Value::Null,
+                    }
                 } else {
-                    collection
+                    let deleted = collection
                         .delete_many(filter)
                         .await
                         .map_err(|_| MongoRuntimeError::mutation_failed())?
-                        .deleted_count
+                        .deleted_count;
+                    Value::Number(deleted.into())
                 }
             }
             _ => return Err(MongoRuntimeError::invalid_operation()),
         };
-        Ok(serde_json::json!({
-            "rowsAffected": changed,
-            "lastInsertRowId": 0,
-        }))
+        Ok(result)
     }
 
     async fn ensure_model_collection(

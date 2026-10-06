@@ -404,7 +404,9 @@ fn json_object_sql(model: &DbModelMetadata, alias: &str, projection: Option<&[St
 }
 
 fn model_projection(alias: &str, field: &crate::ast::DbModelFieldMetadata) -> String {
-    let result_name = if is_instant_type(&field.ty) {
+    let result_name = if is_u64_type(&field.ty) {
+        format!("{UNSIGNED_ALIAS_PREFIX}{}", field.field)
+    } else if is_instant_type(&field.ty) {
         format!("{INSTANT_ALIAS_PREFIX}{}", field.field)
     } else {
         field.field.clone()
@@ -414,6 +416,14 @@ fn model_projection(alias: &str, field: &crate::ast::DbModelFieldMetadata) -> St
         qualified_column(alias, &field.column),
         quote_identifier(&result_name)
     )
+}
+
+fn is_u64_type(ty: &Type) -> bool {
+    match ty {
+        Type::U64 => true,
+        Type::Optional(inner) | Type::Readonly(inner) => is_u64_type(inner),
+        _ => false,
+    }
 }
 
 fn is_instant_type(ty: &Type) -> bool {
@@ -611,6 +621,28 @@ pub fn mutation_query(
         }
         _ => Err(format!("unsupported model operation `{operation}`")),
     }
+}
+
+pub fn mutation_returning_clause(model: &DbModelMetadata) -> String {
+    model
+        .fields
+        .iter()
+        .map(|field| {
+            let alias = if is_u64_type(&field.ty) {
+                format!("{UNSIGNED_ALIAS_PREFIX}{}", field.field)
+            } else if is_instant_type(&field.ty) {
+                format!("{INSTANT_ALIAS_PREFIX}{}", field.field)
+            } else {
+                field.field.clone()
+            };
+            format!(
+                "{} AS {}",
+                quote_identifier(&field.column),
+                quote_identifier(&alias)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn filters_unique_model_field(model: &DbModelMetadata, filter: &Expr) -> bool {
@@ -854,6 +886,29 @@ pub fn find_one_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSelec
     let mut query = find_many_query(model, filter)?;
     query.sql.push_str(" LIMIT 1");
     Ok(query)
+}
+
+pub fn find_one_by_id_parameter_query(model: &DbModelMetadata) -> Result<OrmSelect, String> {
+    let id = model
+        .fields
+        .iter()
+        .find(|field| field.id)
+        .ok_or_else(|| "Model mutation readback requires an `@id` field".to_string())?;
+    let projection = model
+        .fields
+        .iter()
+        .map(|field| model_projection("__tyrus_root", field))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(OrmSelect {
+        sql: format!(
+            "SELECT {projection} FROM {} AS {} WHERE {} = ? LIMIT 1",
+            quote_identifier(&model.table),
+            quote_identifier("__tyrus_root"),
+            qualified_column("__tyrus_root", &id.column)
+        ),
+        parameters: Vec::new(),
+    })
 }
 
 pub fn count_query(model: &DbModelMetadata, filter: &Expr) -> Result<OrmSelect, String> {

@@ -29,8 +29,9 @@ pub use mongo::{
 pub use orm::{
     DbRelationInclude, INSTANT_ALIAS_PREFIX, JSON_RELATION_ALIAS_PREFIX, MAX_BATCH_ROWS,
     MAX_RELATION_ROWS, OrmSelect, UNSIGNED_ALIAS_PREFIX, count_query, find_many_cursor_query,
-    find_many_page_query, find_many_query, find_many_with_relations_query, find_one_query,
-    mutation_query, project_model_result_type,
+    find_many_page_query, find_many_query, find_many_with_relations_query,
+    find_one_by_id_parameter_query, find_one_query, mutation_query, mutation_returning_clause,
+    project_model_result_type,
 };
 pub use schema::{
     DB_SCHEMA_FORMAT_VERSION, DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache,
@@ -158,6 +159,18 @@ pub fn model_method_name(target: &str) -> Option<&'static str> {
     }
 }
 
+pub fn model_mutation_result_type(method: &str, model_name: &str) -> Option<Type> {
+    let model = Type::Named(model_name.to_string());
+    let success = match method {
+        "insertOne" => model,
+        "insertMany" => Type::Array(Box::new(model)),
+        "updateOne" | "deleteOne" => Type::Optional(Box::new(model)),
+        "updateMany" | "deleteMany" => Type::U64,
+        _ => return None,
+    };
+    Some(success)
+}
+
 pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
     [
         (
@@ -179,19 +192,6 @@ pub(crate) fn db_builtins() -> HashMap<String, ExportInfo> {
                 target: "DbError".to_string(),
                 ty: Type::Named("DbError".to_string()),
                 interface_fields: Some(db_error_fields()),
-                behavior_info: None,
-                type_alias_ty: None,
-                enum_info: None,
-                throws: Vec::new(),
-                db_model: None,
-            },
-        ),
-        (
-            "ExecResult".to_string(),
-            ExportInfo {
-                target: "ExecResult".to_string(),
-                ty: Type::Named("ExecResult".to_string()),
-                interface_fields: Some(crate::builtin_interfaces::db_exec_result_fields()),
                 behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,

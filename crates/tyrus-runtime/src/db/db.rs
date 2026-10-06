@@ -50,7 +50,7 @@ pub(crate) unsafe fn write_db_error(
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[allow(
     dead_code,
     reason = "Database drivers use this owned neutral value representation beginning in phase 2"
@@ -93,6 +93,7 @@ impl<Driver> DbConnection<Driver> {
     dead_code,
     reason = "Database drivers use these RAII wrappers beginning in phase 2"
 )]
+#[derive(Clone)]
 pub(crate) struct DbStatement {
     sql: Box<str>,
     params: Vec<DbValue>,

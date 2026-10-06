@@ -74,7 +74,7 @@ Ejecuta `tyrus db introspect` cuando cambie el schema para crear o actualizar el
 
 Usa `tyrus db diff` para revisar las diferencias entre los Models del proyecto, el snapshot local y la base actual antes de cambiar cualquiera de ellos. Muestra cambios en las tablas y columnas de los Models, en la versión del schema SQLite, en los tipos lógico y nativo, la nulabilidad, la expresión default y el motor de la tabla, además de cambios en claves primarias, constraints unique, foreign keys e índices. La comparación con Models es de solo lectura; la generación de migraciones destructivas o in-place sigue limitada a SQLite. `tyrus db check` sigue siendo el comando de CI que falla cuando hay drift en la base.
 
-Pasa una sentencia SQL entre comillas a `tyrus db explain-sql` o envíala mediante stdin para inspeccionar el SQL normalizado, los tipos de parámetros inferidos y los campos de resultado sin abrir una conexión a la base. Para `SELECT`, cada campo de resultado incluye su tipo y opcionalidad; las mutaciones muestran `ExecResult`. Los literales de cadena y numéricos se ocultan en el SQL mostrado, y los valores vinculados nunca se muestran.
+Pasa una sentencia SQL entre comillas a `tyrus db explain-sql` o envíala mediante stdin para inspeccionar el SQL normalizado, los tipos de parámetros inferidos y los campos de resultado sin abrir una conexión a la base. Para `SELECT`, cada campo de resultado incluye su tipo y opcionalidad; las mutaciones muestran `void`. Los literales de cadena y numéricos se ocultan en el SQL mostrado, y los valores vinculados nunca se muestran.
 
 <!-- @include: ../../.fragments/tooling/cli/db-explain.md -->
 

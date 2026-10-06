@@ -50,8 +50,14 @@ impl Codegen<'_> {
                     && tyrus_core::db::model_method_target(method).is_some()
                     && matches!(object.kind(), ExprKind::Ident(name) if self.db_models.contains_key(name))
                 {
+                    let ExprKind::Ident(model_name) = object.kind() else {
+                        return None;
+                    };
                     return Some(Type::Result {
-                        success: Box::new(Type::Named("ExecResult".to_string())),
+                        success: Box::new(
+                            tyrus_core::db::model_mutation_result_type(method, model_name)
+                                .unwrap_or(Type::Void),
+                        ),
                         error: Box::new(Type::Named("DbError".to_string())),
                     });
                 }

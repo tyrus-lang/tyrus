@@ -19,13 +19,13 @@ impl TypeChecker {
                 ],
             );
             return db_promise(Type::Result {
-                success: Box::new(Type::Named("ExecResult".to_string())),
+                success: Box::new(Type::Void),
                 error,
             });
         }
         let Some(source) = self.source_text.as_deref() else {
             return db_promise(Type::Result {
-                success: Box::new(Type::Named("ExecResult".to_string())),
+                success: Box::new(Type::Void),
                 error,
             });
         };
@@ -46,7 +46,7 @@ impl TypeChecker {
                     ],
                 );
                 return db_promise(Type::Result {
-                    success: Box::new(Type::Named("ExecResult".to_string())),
+                    success: Box::new(Type::Void),
                     error,
                 });
             }
@@ -105,7 +105,7 @@ impl TypeChecker {
         }
         if !self.validate_db_schema {
             return db_promise(Type::Result {
-                success: Box::new(Type::Named("ExecResult".to_string())),
+                success: Box::new(Type::Void),
                 error,
             });
         }
@@ -140,7 +140,7 @@ impl TypeChecker {
             );
         }
         db_promise(Type::Result {
-            success: Box::new(Type::Named("ExecResult".to_string())),
+            success: Box::new(Type::Void),
             error,
         })
     }
@@ -895,8 +895,10 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> Type {
+        let success =
+            crate::db::model_mutation_result_type(method, model_name).unwrap_or(Type::Void);
         let result = db_promise(Type::Result {
-            success: Box::new(Type::Named("ExecResult".to_string())),
+            success: Box::new(success),
             error: Box::new(Type::Named("DbError".to_string())),
         });
         let Some(model) = self.db_models.get(model_name).cloned() else {

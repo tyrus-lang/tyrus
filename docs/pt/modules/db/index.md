@@ -9,11 +9,11 @@ description: SQL e ORM/ODM para SQLite, PostgreSQL e MySQL com snapshots offline
 
 ## API disponível
 
-- [`db.query<T>`](./query.md) executa um `SELECT` validado e retorna `Promise<Result<T[], DbError>>`; mutações SQL usam a mesma função e retornam `Promise<Result<ExecResult, DbError>>`.
+- [`db.query<T>`](./query.md) executa um `SELECT` validado e retorna `Promise<Result<T[], DbError>>`; mutações SQL usam a mesma função e retornam `Promise<Result<void, DbError>>`.
+- [`Model.insertOne(data)`](./insert-one.md) insere um registro do modelo e retorna `Promise<Result<T, DbError>>`.
+- [`Model.insertMany(rows)`](./insert-many.md) insere um lote limitado e retorna `Promise<Result<T[], DbError>>`.
 - [`Model.findMany(filter)`](./find-many.md)
 - [`Model.findOne(filter)`](./find-one.md) retorna um registro correspondente ou um valor de ausência tipado usando um filtro tipado e parametrizado.
-- [`Model.insertOne(data)`](./insert-one.md) insere um registro do modelo e retorna `Promise<Result<ExecResult, DbError>>`.
-- [`Model.insertMany(rows)`](./insert-many.md) insere um lote limitado de registros do modelo e retorna `Promise<Result<ExecResult, DbError>>`.
 - [`Model.updateOne(filter, changes)`](./update-one.md) atualiza um registro identificado por um campo único.
 - [`Model.updateMany(filter, changes)`](./update-many.md) atualiza todos os registros que correspondem a um filtro não vazio.
 - [`Model.deleteOne(filter)`](./delete-one.md) exclui um registro identificado por um campo único.
@@ -26,7 +26,6 @@ description: SQL e ORM/ODM para SQLite, PostgreSQL e MySQL com snapshots offline
 - [Transações de banco de dados](./transactions.md) documentam transações explícitas para `db.query` nos backends SQL.
 - [Joins SQL](./joins.md) descrevem joins internos e externos e os campos opcionais exigidos no resultado.
 - [Agregações](./aggregates.md) descreve projeções de agregação, tipos de retorno e o comportamento sem correspondências.
-- [`ExecResult`](./exec-result.md) informa as linhas afetadas e o ID da última inserção.
 - [`DbError`](./errors.md) contém um código de erro estável e uma mensagem legível.
 - [Segurança SQL](./security.md) descreve a vinculação de parâmetros, SQL apenas literal e o subconjunto de consultas aceito.
 
@@ -69,7 +68,7 @@ O runtime mapeia valores do banco para escalares do Tyrus, sem expor tipos do dr
 | Identificadores entre aspas | Aspas duplas; a correspondência segue as regras de identificadores sem distinção entre maiúsculas e minúsculas do SQLite | Aspas duplas; nomes entre aspas preservam maiúsculas e minúsculas | Identificadores entre aspas duplas no Tyrus são convertidos para crases; o comportamento de maiúsculas e minúsculas dos nomes de tabela depende da configuração do servidor | Nomes de collections e campos vêm de metadados validados do Model |
 | Inserts em lote | Até 500 linhas e 999 parâmetros vinculados | Até 500 linhas e 999 parâmetros vinculados | Até 500 linhas e 999 parâmetros vinculados | Até 500 documentos, cada um com até 16 MiB; o limite de parâmetros SQL não se aplica |
 | Execução em lote | Uma instrução com várias linhas; o backend aplica a atomicidade da instrução | Uma instrução com várias linhas; o backend aplica a atomicidade da instrução | Uma instrução com várias linhas; o backend aplica a atomicidade da instrução | Uma operação em lote de documentos; progresso parcial é informado como falha recuperável da operação |
-| Resultado de mutação | `rowsAffected`; `lastInsertRowId` informa o último ID inserido na conexão | `rowsAffected`; `lastInsertRowId` informa IDs inteiros `identity` gerados e é `0` para estratégias UUID | `rowsAffected`; `lastInsertRowId` informa IDs `auto_increment` e é `0` para estratégias UUID | `rowsAffected`; `lastInsertRowId` é `0`; IDs gerados são retornados em leituras posteriores |
+| Resultado de mutação | Inserts retornam recursos, updates e deletes de um registro retornam um recurso opcional, e updates e deletes de vários registros retornam a quantidade afetada | Inserts retornam recursos, updates e deletes de um registro retornam um recurso opcional, e updates e deletes de vários registros retornam a quantidade afetada | Inserts retornam recursos, updates e deletes de um registro retornam um recurso opcional, e updates e deletes de vários registros retornam a quantidade afetada | Inserts retornam documentos, updates e deletes de um documento retornam um documento opcional, e updates e deletes de vários documentos retornam a quantidade afetada |
 | Paginação numerada e por cursor | Disponível; a ordenação usa `@id`, e `total` é lido com a página em uma transação | Disponível; a ordenação usa `@id`, e `total` é lido com a página em uma transação `REPEATABLE READ` | Disponível; a ordenação usa `@id`, e `total` é lido com a página em uma transação `REPEATABLE READ` | Disponível em `_id`; contagem e itens são leituras separadas e podem observar alterações concorrentes |
 | API pública de transação | Handles explícitos para `db.query`; contexto ORM indisponível | Handles explícitos para `db.query`; contexto ORM indisponível | Handles explícitos para `db.query`; contexto ORM indisponível | Indisponível |
 | Includes de relações | Aceitos, com limites explícitos para coleções | `E3307` durante a compilação; a proteção do runtime retorna `ERR_DB_FEATURE_UNSUPPORTED` | `E3307` durante a compilação; a proteção do runtime retorna `ERR_DB_FEATURE_UNSUPPORTED` | Indisponíveis; `E3307` durante a compilação |

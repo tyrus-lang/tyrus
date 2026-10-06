@@ -1,8 +1,8 @@
 ```tyrus
-import { DbError, ExecResult } from "tyrus:db";
+import { DbError } from "tyrus:db";
 import { User } from "./models/User";
 
-async function createUsers(): Promise<Result<ExecResult, DbError>> {
+async function createUsers(): Promise<Result<User[], DbError>> {
     const data = await User.insertMany([
         { email: "ada@example.com" },
         { email: "grace@example.com" },

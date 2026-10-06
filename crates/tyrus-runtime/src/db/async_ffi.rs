@@ -51,6 +51,10 @@ enum AsyncDbOperation {
     TransactionCommit,
     TransactionRollback,
     TransactionCount,
+    ExecCount,
+    TransactionExecCount,
+    MutationReadback,
+    InsertManyReadback,
 }
 
 struct AsyncDbInput {
@@ -154,6 +158,10 @@ fn operation_from_code(operation: u32) -> Option<AsyncDbOperation> {
         17 => Some(AsyncDbOperation::TransactionCommit),
         18 => Some(AsyncDbOperation::TransactionRollback),
         19 => Some(AsyncDbOperation::TransactionCount),
+        20 => Some(AsyncDbOperation::ExecCount),
+        21 => Some(AsyncDbOperation::TransactionExecCount),
+        22 => Some(AsyncDbOperation::MutationReadback),
+        23 => Some(AsyncDbOperation::InsertManyReadback),
         _ => None,
     }
 }
@@ -166,7 +174,44 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
         }
         AsyncDbOperation::TransactionExec => {
             service::execute_in_transaction(input.path, input.transaction_id, input.sql, parameters)
-                .map(exec_result_json)
+                .map(|_| Value::Null)
+        }
+        AsyncDbOperation::TransactionExecCount => {
+            service::execute_in_transaction(input.path, input.transaction_id, input.sql, parameters)
+                .map(|result| Value::Number(result.rows_affected.into()))
+        }
+        AsyncDbOperation::MutationReadback => {
+            let read_parameters = decode_parameters(&input.count_parameters)?;
+            service::mutate_with_readback(
+                input.path,
+                input.sql,
+                parameters,
+                input.count_sql,
+                read_parameters,
+                input.cursor_field == "before",
+                input.cursor_field == "insert-id",
+                (input.transaction_id != 0).then_some(input.transaction_id),
+            )?
+            .as_ref()
+            .map(row_json)
+            .transpose()
+            .map(|value| value.unwrap_or(Value::Null))
+        }
+        AsyncDbOperation::InsertManyReadback => {
+            let read_parameters = decode_parameters(&input.count_parameters)?;
+            let (mutations, readbacks, use_inserted_ids) =
+                decode_insert_many_readback(&input.sql, parameters, read_parameters)?;
+            service::insert_many_with_readback(
+                input.path,
+                mutations,
+                readbacks,
+                use_inserted_ids,
+                (input.transaction_id != 0).then_some(input.transaction_id),
+            )?
+            .iter()
+            .map(row_json)
+            .collect::<Result<Vec<_>, _>>()
+            .map(Value::Array)
         }
         AsyncDbOperation::TransactionOne => service::query_one_in_transaction(
             input.path,
@@ -212,8 +257,10 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
                 .map(|results| Value::Array(results.into_iter().map(exec_result_json).collect()))
         }
         AsyncDbOperation::Exec => {
-            service::execute(input.path, input.sql, parameters).map(exec_result_json)
+            service::execute(input.path, input.sql, parameters).map(|_| Value::Null)
         }
+        AsyncDbOperation::ExecCount => service::execute(input.path, input.sql, parameters)
+            .map(|result| Value::Number(result.rows_affected.into())),
         AsyncDbOperation::One => service::query_one(input.path, input.sql, parameters)?
             .as_ref()
             .map(row_json)
@@ -306,9 +353,7 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
                 after: input.after,
             },
         ),
-        AsyncDbOperation::MongoMutation => {
-            service::mongo_mutate(input.path, input.sql, parameters).map(exec_result_json)
-        }
+        AsyncDbOperation::MongoMutation => service::mongo_mutate(input.path, input.sql, parameters),
     }
 }
 
@@ -351,6 +396,83 @@ fn decode_transaction_statements(source: &str) -> Result<Vec<DbStatement>, DbRun
             Ok(DbStatement::new(sql.into(), parameters))
         })
         .collect()
+}
+
+fn decode_insert_many_readback(
+    source: &str,
+    mutation_parameters: Vec<DbValue>,
+    read_parameters: Vec<DbValue>,
+) -> Result<(Vec<DbStatement>, Vec<DbStatement>, Vec<bool>), DbRuntimeError> {
+    let descriptor: Value = serde_json::from_str(source).map_err(|_| INVALID_OPERATION)?;
+    let Value::Array(statements) = descriptor
+        .get("statements")
+        .cloned()
+        .ok_or(INVALID_OPERATION)?
+    else {
+        return Err(INVALID_OPERATION);
+    };
+    if statements.is_empty() || statements.len() > 500 {
+        return Err(INVALID_OPERATION);
+    }
+    let mut mutation_parameters = std::collections::VecDeque::from(mutation_parameters);
+    let mut read_parameters = std::collections::VecDeque::from(read_parameters);
+    let mut mutations = Vec::with_capacity(statements.len());
+    let mut readbacks = Vec::with_capacity(statements.len());
+    let mut use_inserted_ids = Vec::with_capacity(statements.len());
+    for statement in statements {
+        let sql = statement
+            .get("sql")
+            .and_then(Value::as_str)
+            .filter(|sql| !sql.trim().is_empty())
+            .ok_or(INVALID_OPERATION)?;
+        let read_sql = statement
+            .get("readSql")
+            .and_then(Value::as_str)
+            .filter(|sql| !sql.trim().is_empty())
+            .ok_or(INVALID_OPERATION)?;
+        let mutation_count = statement
+            .get("parameterCount")
+            .and_then(Value::as_u64)
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or(INVALID_OPERATION)?;
+        let read_count = statement
+            .get("readParameterCount")
+            .and_then(Value::as_u64)
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or(INVALID_OPERATION)?;
+        let use_inserted_id = statement
+            .get("useInsertedId")
+            .and_then(Value::as_bool)
+            .ok_or(INVALID_OPERATION)?;
+        if mutation_count > mutation_parameters.len()
+            || read_count > read_parameters.len()
+            || (use_inserted_id && read_count != 0)
+        {
+            return Err(INVALID_OPERATION);
+        }
+        let mut next_mutation_parameters = Vec::with_capacity(mutation_count);
+        let mut next_read_parameters = Vec::with_capacity(read_count);
+        for _ in 0..mutation_count {
+            next_mutation_parameters
+                .push(mutation_parameters.pop_front().ok_or(INVALID_OPERATION)?);
+        }
+        for _ in 0..read_count {
+            next_read_parameters.push(read_parameters.pop_front().ok_or(INVALID_OPERATION)?);
+        }
+        mutations.push(DbStatement::new(
+            sql.to_string().into_boxed_str(),
+            next_mutation_parameters,
+        ));
+        readbacks.push(DbStatement::new(
+            read_sql.to_string().into_boxed_str(),
+            next_read_parameters,
+        ));
+        use_inserted_ids.push(use_inserted_id);
+    }
+    if !mutation_parameters.is_empty() || !read_parameters.is_empty() {
+        return Err(INVALID_OPERATION);
+    }
+    Ok((mutations, readbacks, use_inserted_ids))
 }
 
 fn exec_result_json(result: DbExecResult) -> Value {

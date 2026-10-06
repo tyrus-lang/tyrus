@@ -7,9 +7,9 @@ description: Executa consultas relacionais tipadas e mutações parametrizadas.
 
 <SignatureBlock>query&lt;T&gt;(sql: string, parameters: unknown[]): Promise&lt;Result&lt;T[], DbError&gt;&gt;</SignatureBlock>
 
-<SignatureBlock>query(sql: string, parameters: unknown[]): Promise&lt;Result&lt;ExecResult, DbError&gt;&gt;</SignatureBlock>
+<SignatureBlock>query(sql: string, parameters: unknown[]): Promise&lt;Result&lt;void, DbError&gt;&gt;</SignatureBlock>
 
-`db.query<T>` retorna `Promise<Result<T[], DbError>>` para instruções `SELECT` validadas e decodifica cada linha retornada na interface `T`, que deve ser citada explicitamente. Aguarde toda chamada ao banco; uma consulta sem linhas correspondentes resolve para um array vazio dentro de `Ok`. Para `INSERT`, `UPDATE` e `DELETE`, chame `db.query` sem argumento de tipo; a chamada resolve para `ExecResult`, com a quantidade de linhas afetadas e o ID da última inserção dentro de `Ok`.
+`db.query<T>` retorna `Promise<Result<T[], DbError>>` para instruções `SELECT` validadas e decodifica cada linha retornada na interface `T`, que deve ser citada explicitamente. Aguarde toda chamada ao banco; uma consulta sem linhas correspondentes resolve para um array vazio dentro de `Ok`. Para `INSERT`, `UPDATE` e `DELETE`, chame `db.query` sem argumento de tipo; uma mutação bem-sucedida resolve para `void` dentro de `Ok`.
 
 Um `Instant` enviado como parâmetro SQL é vinculado usando a representação do backend selecionado. O SQLite armazena texto UTC, o PostgreSQL usa `TIMESTAMPTZ` e rejeita valores com precisão inferior a microssegundos, e o MySQL usa `DATETIME(3)` e rejeita valores com precisão inferior a milissegundos. Um `SELECT *` tipado decodifica campos `Instant` do Model para a representação Tyrus.
 

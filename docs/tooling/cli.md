@@ -74,7 +74,7 @@ Run `tyrus db introspect` when the database schema changes to create or refresh 
 
 Use `tyrus db diff` to review differences between project Models, the local snapshot, and the current database before changing any of them. It reports Model table and column changes, SQLite schema version changes, logical and native column type, nullability, default-expression, and table-engine differences, and changes to primary keys, unique constraints, foreign keys, and indexes. Model comparison is read-only; destructive or in-place Model migration generation remains SQLite-only. `tyrus db check` remains the CI command that fails when database drift exists.
 
-Pass one quoted SQL statement to `tyrus db explain-sql` or pipe it through stdin to inspect normalized SQL, inferred parameter types, and result fields without opening a database connection. For `SELECT`, each result field includes its type and optionality; mutations show `ExecResult`. Literal string and numeric values are redacted in the displayed SQL, and bound parameter values are never displayed.
+Pass one quoted SQL statement to `tyrus db explain-sql` or pipe it through stdin to inspect normalized SQL, inferred parameter types, and result fields without opening a database connection. For `SELECT`, each result field includes its type and optionality; mutations show `void`. Literal string and numeric values are redacted in the displayed SQL, and bound parameter values are never displayed.
 
 <!-- @include: ../.fragments/tooling/cli/db-explain.md -->
 

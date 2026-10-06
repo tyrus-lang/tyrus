@@ -18,11 +18,18 @@ pub struct SqlExecBinding {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SqlExecStaticAssignment {
+    pub column: String,
+    pub column_span: Range<usize>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SqlExec {
     pub kind: SqlExecKind,
     pub table: String,
     pub table_span: Range<usize>,
     pub bindings: Vec<SqlExecBinding>,
+    pub static_assignments: Vec<SqlExecStaticAssignment>,
     pub assignment_count: usize,
     pub source_len: usize,
 }
@@ -33,6 +40,7 @@ pub fn parse_exec_sql(source: &str) -> Result<SqlExec, SqlParseError> {
         tokens,
         cursor: 0,
         source_len: source.len(),
+        static_assignments: Vec::new(),
     };
     let kind = if parser.consume_keyword("INSERT") {
         SqlExecKind::Insert
@@ -56,6 +64,7 @@ pub fn parse_exec_sql(source: &str) -> Result<SqlExec, SqlParseError> {
         table: table.text,
         table_span: table.span,
         bindings,
+        static_assignments: parser.static_assignments,
         assignment_count,
         source_len: source.len(),
     })
@@ -76,6 +85,27 @@ pub fn validate_exec_against_snapshot(
                 statement.table_span.clone(),
             )
         })?;
+    for assignment in &statement.static_assignments {
+        let column = table
+            .columns
+            .iter()
+            .find(|column| column.name == assignment.column)
+            .ok_or_else(|| {
+                error(
+                    format!("unknown column `{}` in `{}`", assignment.column, table.name),
+                    assignment.column_span.clone(),
+                )
+            })?;
+        if !matches!(column.logical_type.as_str(), "instant" | "string") {
+            return Err(error(
+                format!(
+                    "`CURRENT_TIMESTAMP` can only update a temporal or text column, but `{}` has type `{}`",
+                    column.name, column.logical_type
+                ),
+                assignment.column_span.clone(),
+            ));
+        }
+    }
     if statement.bindings.len() != parameter_types.len() {
         let span = statement
             .bindings
@@ -167,6 +197,7 @@ struct ExecParser {
     tokens: Vec<SqlToken>,
     cursor: usize,
     source_len: usize,
+    static_assignments: Vec<SqlExecStaticAssignment>,
 }
 
 impl ExecParser {
@@ -244,6 +275,16 @@ impl ExecParser {
         loop {
             let column = self.expect_word("expected a column name in SET")?;
             self.expect_operator("=")?;
+            if self.consume_keyword("CURRENT_TIMESTAMP") {
+                self.static_assignments.push(SqlExecStaticAssignment {
+                    column: column.text,
+                    column_span: column.span,
+                });
+                if !self.consume_kind(SqlTokenKind::Comma) {
+                    break;
+                }
+                continue;
+            }
             let placeholder = self.expect_kind(
                 SqlTokenKind::Placeholder,
                 "UPDATE values must use `?` parameters",
@@ -406,6 +447,14 @@ mod tests {
                         default: None,
                         native_type: None,
                     },
+                    DbColumnSchema {
+                        name: "updated_at".to_string(),
+                        logical_type: "instant".to_string(),
+                        nullable: false,
+                        ordinal: 2,
+                        default: None,
+                        native_type: None,
+                    },
                 ],
                 primary_key: vec!["id".to_string()],
                 unique: Vec::new(),
@@ -465,6 +514,25 @@ mod tests {
 
         let count_error = validate_exec_against_snapshot(&snapshot(), &statement, &[]).unwrap_err();
         assert_eq!(&wrong_type_sql[count_error.span], "?");
+    }
+
+    #[test]
+    fn accepts_current_timestamp_as_a_safe_update_expression() {
+        let sql = "UPDATE users SET name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?";
+        let statement = parse_exec_sql(sql).unwrap();
+        assert_eq!(statement.bindings.len(), 2);
+        assert_eq!(statement.assignment_count, 1);
+        validate_exec_against_snapshot(&snapshot(), &statement, &[Type::Str, Type::I64]).unwrap();
+    }
+
+    #[test]
+    fn rejects_current_timestamp_for_non_instant_columns() {
+        let sql = "UPDATE users SET id = CURRENT_TIMESTAMP WHERE id = ?";
+        let statement = parse_exec_sql(sql).unwrap();
+        let error =
+            validate_exec_against_snapshot(&snapshot(), &statement, &[Type::I64]).unwrap_err();
+        assert!(error.message.contains("temporal or text column"));
+        assert_eq!(&sql[error.span], "id");
     }
 
     #[test]

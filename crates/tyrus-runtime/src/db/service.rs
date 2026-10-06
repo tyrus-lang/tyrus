@@ -26,6 +26,12 @@ enum Operation {
     Transaction(Vec<DbStatement>),
     TransactionStart,
     TransactionExec(u64),
+    TransactionMutationReadback {
+        id: u64,
+        query: DbStatement,
+        read_before: bool,
+        use_inserted_id: bool,
+    },
     TransactionOne(u64),
     TransactionMany(u64),
     TransactionFinish {
@@ -34,6 +40,11 @@ enum Operation {
     },
     Mongo(MongoReadOperation),
     MongoMutation,
+    MutationReadback {
+        query: DbStatement,
+        read_before: bool,
+        use_inserted_id: bool,
+    },
 }
 
 pub(super) enum DbResponse {
@@ -94,6 +105,103 @@ pub(super) fn execute(
         unreachable!("database worker returned the wrong operation")
     };
     Ok(result)
+}
+
+pub(super) fn mutate_with_readback(
+    target: String,
+    mutation_sql: String,
+    mutation_parameters: Vec<DbValue>,
+    read_sql: String,
+    mut read_parameters: Vec<DbValue>,
+    read_before: bool,
+    use_inserted_id: bool,
+    transaction_id: Option<u64>,
+) -> Result<Option<DbRow>, DbRuntimeError> {
+    let read_statement = DbStatement::new(read_sql.into(), std::mem::take(&mut read_parameters));
+    let operation = if let Some(id) = transaction_id {
+        Operation::TransactionMutationReadback {
+            id,
+            query: read_statement,
+            read_before,
+            use_inserted_id,
+        }
+    } else {
+        Operation::MutationReadback {
+            query: read_statement,
+            read_before,
+            use_inserted_id,
+        }
+    };
+    let DbResponse::One(row) = request(target, mutation_sql, mutation_parameters, operation)?
+    else {
+        unreachable!("database worker returned the wrong mutation readback")
+    };
+    Ok(row)
+}
+
+pub(super) fn insert_many_with_readback(
+    target: String,
+    mutations: Vec<DbStatement>,
+    readbacks: Vec<DbStatement>,
+    use_inserted_ids: Vec<bool>,
+    transaction_id: Option<u64>,
+) -> Result<Vec<DbRow>, DbRuntimeError> {
+    if mutations.is_empty()
+        || mutations.len() != readbacks.len()
+        || mutations.len() != use_inserted_ids.len()
+    {
+        return Err(DbRuntimeError::decode());
+    }
+    let owns_transaction = transaction_id.is_none();
+    let id = match transaction_id {
+        Some(id) => id,
+        None => begin_transaction(target.clone())?,
+    };
+    let result = (|| {
+        let mut rows = Vec::with_capacity(mutations.len());
+        for ((mutation, readback), use_inserted_id) in
+            mutations.into_iter().zip(readbacks).zip(use_inserted_ids)
+        {
+            let (mutation_sql, mutation_parameters) = mutation.into_parts();
+            let execution = execute_in_transaction(
+                target.clone(),
+                id,
+                mutation_sql.into_string(),
+                mutation_parameters,
+            )?;
+            let readback = if use_inserted_id {
+                let (sql, mut parameters) = readback.into_parts();
+                parameters.push(DbValue::Signed(execution.last_insert_rowid));
+                DbStatement::new(sql, parameters)
+            } else {
+                readback
+            };
+            let (read_sql, read_parameters) = readback.into_parts();
+            let row = query_one_in_transaction(
+                target.clone(),
+                id,
+                read_sql.into_string(),
+                read_parameters,
+            )?
+            .ok_or_else(DbRuntimeError::decode)?;
+            rows.push(row);
+        }
+        Ok(rows)
+    })();
+    if owns_transaction {
+        match result {
+            Ok(rows) => {
+                finish_transaction(target, id, true)?;
+                Ok(rows)
+            }
+            Err(error) => {
+                let _ = finish_transaction(target, id, false);
+                Err(error)
+            }
+        }
+    } else {
+        result
+    }
 }
 
 #[allow(
@@ -292,8 +400,8 @@ pub(super) fn mongo_mutate(
     target: String,
     descriptor: String,
     parameters: Vec<DbValue>,
-) -> Result<DbExecResult, DbRuntimeError> {
-    let DbResponse::Exec(result) =
+) -> Result<serde_json::Value, DbRuntimeError> {
+    let DbResponse::Json(result) =
         request(target, descriptor, parameters, Operation::MongoMutation)?
     else {
         unreachable!("database worker returned the wrong MongoDB mutation")
@@ -584,16 +692,7 @@ fn worker(receiver: mpsc::Receiver<Request>, shutdown: Arc<(Mutex<bool>, Condvar
                             Operation::MongoMutation => database
                                 .mutate(&descriptor, &parameters)
                                 .await
-                                .map(|value| {
-                                    let rows_affected = value
-                                        .get("rowsAffected")
-                                        .and_then(serde_json::Value::as_u64)
-                                        .unwrap_or_default();
-                                    DbResponse::Exec(DbExecResult {
-                                        rows_affected,
-                                        last_insert_rowid: 0,
-                                    })
-                                })
+                                .map(DbResponse::Json)
                                 .map_err(mongo_error),
                             _ => Err(mongo_error(database.unsupported_operation())),
                         };
@@ -700,6 +799,52 @@ fn handle_transaction_request(
                     ) => runtime
                         .block_on(database.execute_in_transaction(transaction, &request.statement))
                         .map(DbResponse::Exec),
+                    _ => Err(invalid_transaction()),
+                }
+            })(),
+            target,
+            *id,
+            runtime,
+            transactions,
+        )),
+        Operation::TransactionMutationReadback {
+            id,
+            query,
+            read_before,
+            use_inserted_id,
+        } => Some(rollback_failed_operation(
+            (|| {
+                let entry = transactions
+                    .get_mut(id)
+                    .filter(|entry| entry.target == target)
+                    .ok_or_else(invalid_transaction)?;
+                match (&mut entry.transaction, database) {
+                    (
+                        ActiveTransaction::Sqlite(transaction),
+                        TransactionDatabase::Sqlite(database),
+                    ) => runtime
+                        .block_on(sqlite_mutate_readback(
+                            database,
+                            transaction,
+                            &request.statement,
+                            query,
+                            *read_before,
+                            *use_inserted_id,
+                        ))
+                        .map(DbResponse::One),
+                    (
+                        ActiveTransaction::Server(transaction),
+                        TransactionDatabase::Server(database),
+                    ) => runtime
+                        .block_on(server_mutate_readback(
+                            database,
+                            transaction,
+                            &request.statement,
+                            query,
+                            *read_before,
+                            *use_inserted_id,
+                        ))
+                        .map(DbResponse::One),
                     _ => Err(invalid_transaction()),
                 }
             })(),
@@ -862,6 +1007,19 @@ async fn run_sqlite_request(
             .execute(&request.statement)
             .await
             .map(DbResponse::Exec),
+        Operation::MutationReadback {
+            query,
+            read_before,
+            use_inserted_id,
+        } => sqlite_mutate_readback_owned(
+            database,
+            &request.statement,
+            query,
+            *read_before,
+            *use_inserted_id,
+        )
+        .await
+        .map(DbResponse::One),
         Operation::One => database
             .query_one(&request.statement)
             .await
@@ -899,6 +1057,7 @@ async fn run_sqlite_request(
             .map(DbResponse::Transaction),
         Operation::TransactionStart
         | Operation::TransactionExec(_)
+        | Operation::TransactionMutationReadback { .. }
         | Operation::TransactionOne(_)
         | Operation::TransactionMany(_)
         | Operation::TransactionFinish { .. } => Err(invalid_transaction()),
@@ -915,6 +1074,19 @@ async fn run_server_request(
             .execute(&request.statement)
             .await
             .map(DbResponse::Exec),
+        Operation::MutationReadback {
+            query,
+            read_before,
+            use_inserted_id,
+        } => server_mutate_readback_owned(
+            database,
+            &request.statement,
+            query,
+            *read_before,
+            *use_inserted_id,
+        )
+        .await
+        .map(DbResponse::One),
         Operation::One => database
             .query_one(&request.statement)
             .await
@@ -933,10 +1105,129 @@ async fn run_server_request(
             .map(DbResponse::Transaction),
         Operation::TransactionStart
         | Operation::TransactionExec(_)
+        | Operation::TransactionMutationReadback { .. }
         | Operation::TransactionOne(_)
         | Operation::TransactionMany(_)
         | Operation::TransactionFinish { .. } => Err(invalid_transaction()),
         Operation::Mongo(_) | Operation::MongoMutation => Err(invalid_target()),
+    }
+}
+
+async fn sqlite_mutate_readback_owned(
+    database: &SqliteDatabase,
+    mutation: &DbStatement,
+    query: &DbStatement,
+    read_before: bool,
+    use_inserted_id: bool,
+) -> Result<Option<DbRow>, DbRuntimeError> {
+    let mut transaction = database.begin().await?;
+    let result = sqlite_mutate_readback(
+        database,
+        &mut transaction,
+        mutation,
+        query,
+        read_before,
+        use_inserted_id,
+    )
+    .await;
+    match result {
+        Ok(row) => {
+            SqliteDatabase::commit(transaction).await?;
+            Ok(row)
+        }
+        Err(error) => {
+            let _ = SqliteDatabase::rollback(transaction).await;
+            Err(error)
+        }
+    }
+}
+
+async fn sqlite_mutate_readback(
+    database: &SqliteDatabase,
+    transaction: &mut Transaction<'static, Sqlite>,
+    mutation: &DbStatement,
+    query: &DbStatement,
+    read_before: bool,
+    use_inserted_id: bool,
+) -> Result<Option<DbRow>, DbRuntimeError> {
+    let before = if read_before {
+        database.query_one_in(transaction, query).await?
+    } else {
+        None
+    };
+    let execution = database.execute_in(transaction, mutation).await?;
+    if read_before {
+        return Ok(before);
+    }
+    if use_inserted_id {
+        let (sql, mut parameters) = query.clone().into_parts();
+        parameters.push(DbValue::Signed(execution.last_insert_rowid));
+        let readback = DbStatement::new(sql, parameters);
+        database.query_one_in(transaction, &readback).await
+    } else {
+        database.query_one_in(transaction, query).await
+    }
+}
+
+async fn server_mutate_readback_owned(
+    database: &ServerDatabase,
+    mutation: &DbStatement,
+    query: &DbStatement,
+    read_before: bool,
+    use_inserted_id: bool,
+) -> Result<Option<DbRow>, DbRuntimeError> {
+    let mut transaction = database.begin_transaction().await?;
+    let result = server_mutate_readback(
+        database,
+        &mut transaction,
+        mutation,
+        query,
+        read_before,
+        use_inserted_id,
+    )
+    .await;
+    match result {
+        Ok(row) => {
+            ServerDatabase::commit_transaction(transaction).await?;
+            Ok(row)
+        }
+        Err(error) => {
+            let _ = ServerDatabase::rollback_transaction(transaction).await;
+            Err(error)
+        }
+    }
+}
+
+async fn server_mutate_readback(
+    database: &ServerDatabase,
+    transaction: &mut Transaction<'static, Any>,
+    mutation: &DbStatement,
+    query: &DbStatement,
+    read_before: bool,
+    use_inserted_id: bool,
+) -> Result<Option<DbRow>, DbRuntimeError> {
+    let before = if read_before {
+        database
+            .query_one_in_transaction(transaction, query)
+            .await?
+    } else {
+        None
+    };
+    let execution = database
+        .execute_in_transaction(transaction, mutation)
+        .await?;
+    if read_before {
+        return Ok(before);
+    }
+    if use_inserted_id {
+        let (sql, mut parameters) = query.clone().into_parts();
+        parameters.push(DbValue::Signed(execution.last_insert_rowid));
+        let readback = DbStatement::new(sql, parameters);
+        database
+            .query_one_in_transaction(transaction, &readback)
+            .await
+    } else {
+        database.query_one_in_transaction(transaction, query).await
     }
 }
 

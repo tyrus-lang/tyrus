@@ -387,7 +387,7 @@ impl<'ctx> Codegen<'ctx> {
         storage: &ErrorSubtypeStorage<'ctx>,
         owned_slot: Option<PointerValue<'ctx>>,
     ) -> Result<(), String> {
-        if storage.slots.is_empty() {
+        if storage.slots.is_empty() || self.current_block_terminated() {
             return Ok(());
         }
         let done = self
