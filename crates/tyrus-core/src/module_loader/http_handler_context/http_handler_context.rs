@@ -224,20 +224,31 @@ pub(super) fn apply_handler_contexts(
         else {
             continue;
         };
-        let params = match item {
-            Item::FnDecl { params, .. } => params,
+        let (params, return_type, is_async) = match item {
+            Item::FnDecl {
+                params,
+                ret_type,
+                is_async,
+                ..
+            } => (params, ret_type, *is_async),
             Item::Stmt(Stmt {
                 kind:
                     StmtKind::VarDecl {
                         value:
                             Some(Expr {
-                                kind: ExprKind::ArrowFn { params, .. },
+                                kind:
+                                    ExprKind::ArrowFn {
+                                        params,
+                                        ret_type,
+                                        is_async,
+                                        ..
+                                    },
                                 ..
                             }),
                         ..
                     },
                 ..
-            }) => params,
+            }) => (params, ret_type, *is_async),
             _ => continue,
         };
         if params.len() == 2 {
@@ -246,6 +257,16 @@ pub(super) fn apply_handler_contexts(
                     parameter.ty = inferred.clone();
                 }
             }
+        }
+        if matches!(return_type, Type::Infer) {
+            *return_type = if is_async {
+                Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Void],
+                }
+            } else {
+                Type::Void
+            };
         }
     }
 }
