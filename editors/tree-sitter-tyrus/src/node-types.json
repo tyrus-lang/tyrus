@@ -98,10 +98,6 @@
         "named": true
       },
       {
-        "type": "defer_statement",
-        "named": true
-      },
-      {
         "type": "do_statement",
         "named": true
       },
@@ -1141,25 +1137,6 @@
       "types": [
         {
           "type": "arguments",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
-    "type": "defer_statement",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": false,
-      "required": true,
-      "types": [
-        {
-          "type": "_expression",
-          "named": true
-        },
-        {
-          "type": "block",
           "named": true
         }
       ]
@@ -3627,10 +3604,6 @@
     "named": false
   },
   {
-    "type": "defer",
-    "named": false
-  },
-  {
     "type": "do",
     "named": false
   },
@@ -3640,10 +3613,6 @@
   },
   {
     "type": "enum",
-    "named": false
-  },
-  {
-    "type": "errdefer",
     "named": false
   },
   {
