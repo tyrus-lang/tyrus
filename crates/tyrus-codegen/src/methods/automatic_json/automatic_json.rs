@@ -755,62 +755,64 @@ impl<'ctx> Codegen<'ctx> {
             .map(|(_, field)| field.name.as_str())
             .collect::<Vec<_>>()
             .join(",");
-        let unknown_field = self.const_string_abi(&known_fields, "automatic.json.known_fields");
-        let unknown = self.declare_libc_fn(
-            "tyrus_json_document_unknown_field",
-            &[pointer.into(), self.string_abi_type()],
-            Some(self.string_abi_type()),
-        );
-        let unexpected = self
-            .builder
-            .build_call(
-                unknown,
-                &[document.into(), unknown_field.into()],
-                "automatic.json.unexpected_field",
-            )
-            .map_err(|error| error.to_string())?
-            .try_as_basic_value()
-            .basic()
-            .ok_or("internal: JSON unknown-field checker did not return a string")?
-            .into_struct_value();
-        let unexpected_data = self
-            .builder
-            .build_extract_value(unexpected, 0, "automatic.json.unexpected_field.data")
-            .map_err(|error| error.to_string())?
-            .into_pointer_value();
-        let has_unexpected = self
-            .builder
-            .build_is_not_null(unexpected_data, "automatic.json.has_unexpected_field")
-            .map_err(|error| error.to_string())?;
-        let unknown_error = self
-            .context
-            .append_basic_block(function, "automatic.json.unknown_field");
         let known = self
             .context
             .append_basic_block(function, "automatic.json.known_fields");
-        self.builder
-            .build_conditional_branch(has_unexpected, unknown_error, known)
-            .map_err(|error| error.to_string())?;
+        {
+            let unknown_field = self.const_string_abi(&known_fields, "automatic.json.known_fields");
+            let unknown = self.declare_libc_fn(
+                "tyrus_json_document_unknown_field",
+                &[pointer.into(), self.string_abi_type()],
+                Some(self.string_abi_type()),
+            );
+            let unexpected = self
+                .builder
+                .build_call(
+                    unknown,
+                    &[document.into(), unknown_field.into()],
+                    "automatic.json.unexpected_field",
+                )
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or("internal: JSON unknown-field checker did not return a string")?
+                .into_struct_value();
+            let unexpected_data = self
+                .builder
+                .build_extract_value(unexpected, 0, "automatic.json.unexpected_field.data")
+                .map_err(|error| error.to_string())?
+                .into_pointer_value();
+            let has_unexpected = self
+                .builder
+                .build_is_not_null(unexpected_data, "automatic.json.has_unexpected_field")
+                .map_err(|error| error.to_string())?;
+            let unknown_error = self
+                .context
+                .append_basic_block(function, "automatic.json.unknown_field");
+            self.builder
+                .build_conditional_branch(has_unexpected, unknown_error, known)
+                .map_err(|error| error.to_string())?;
 
-        self.builder.position_at_end(unknown_error);
-        self.emit_automatic_json_error_with_path(
-            result_slot,
-            &variants,
-            "ERR_JSON_UNKNOWN_FIELD",
-            "JSON contains a field that is not declared by this interface",
-            unexpected,
-        )?;
-        let free = self.declare_libc_fn("tyrus_json_document_free", &[pointer.into()], None);
-        self.builder
-            .build_call(
-                free,
-                &[document.into()],
-                "automatic.json.document.free.unknown",
-            )
-            .map_err(|error| error.to_string())?;
-        self.builder
-            .build_unconditional_branch(done)
-            .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(unknown_error);
+            self.emit_automatic_json_error_with_path(
+                result_slot,
+                &variants,
+                "ERR_JSON_UNKNOWN_FIELD",
+                "JSON contains a field that is not declared by this interface",
+                unexpected,
+            )?;
+            let free = self.declare_libc_fn("tyrus_json_document_free", &[pointer.into()], None);
+            self.builder
+                .build_call(
+                    free,
+                    &[document.into()],
+                    "automatic.json.document.free.unknown",
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_unconditional_branch(done)
+                .map_err(|error| error.to_string())?;
+        }
 
         self.builder.position_at_end(known);
         let mut decoded = self.llvm_type(&value_type).into_struct_type().const_zero();

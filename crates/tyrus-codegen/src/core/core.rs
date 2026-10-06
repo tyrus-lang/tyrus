@@ -40,6 +40,10 @@ mod async_support;
 #[path = "async_values/async_values.rs"]
 mod async_values;
 
+#[cfg(test)]
+#[path = "db_async_returning_tests.rs"]
+mod db_async_returning_tests;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AsyncLocalStorage {
     None,
@@ -5939,32 +5943,59 @@ fn db_async_returning_functions(items: &[Item]) -> HashSet<String> {
     }
 
     fn is_db_async_call(expression: &Expr, forwarded: &HashSet<String>) -> bool {
-        let ExprKind::FnCall { callee, .. } = expression.kind() else {
-            return false;
-        };
-        forwarded.contains(callee)
-            || matches!(
-                callee.as_str(),
-                tyrus_core::db::QUERY_TARGET
-                    | tyrus_core::db::FIND_MANY_TARGET
-                    | tyrus_core::db::FIND_ONE_TARGET
-                    | tyrus_core::db::COUNT_TARGET
-                    | tyrus_core::db::INSERT_ONE_TARGET
-                    | tyrus_core::db::INSERT_MANY_TARGET
-                    | tyrus_core::db::UPDATE_ONE_TARGET
-                    | tyrus_core::db::UPDATE_MANY_TARGET
-                    | tyrus_core::db::DELETE_ONE_TARGET
-                    | tyrus_core::db::DELETE_MANY_TARGET
-                    | tyrus_core::db::BEGIN_TRANSACTION_TARGET
-                    | tyrus_core::db::COMMIT_TRANSACTION_TARGET
-                    | tyrus_core::db::ROLLBACK_TRANSACTION_TARGET
-            )
+        match expression.kind() {
+            ExprKind::MethodCall { method, .. } => matches!(
+                method.as_str(),
+                "query"
+                    | "findMany"
+                    | "findOne"
+                    | "count"
+                    | "insertOne"
+                    | "insertMany"
+                    | "updateOne"
+                    | "updateMany"
+                    | "deleteOne"
+                    | "deleteMany"
+            ),
+            ExprKind::FnCall { callee, .. } => {
+                forwarded.contains(callee)
+                    || forwarded.contains(tyrus_core::module_loader::original_global_name(callee))
+                    || matches!(
+                        callee.as_str(),
+                        tyrus_core::db::QUERY_TARGET
+                            | tyrus_core::db::FIND_MANY_TARGET
+                            | tyrus_core::db::FIND_ONE_TARGET
+                            | tyrus_core::db::COUNT_TARGET
+                            | tyrus_core::db::INSERT_ONE_TARGET
+                            | tyrus_core::db::INSERT_MANY_TARGET
+                            | tyrus_core::db::UPDATE_ONE_TARGET
+                            | tyrus_core::db::UPDATE_MANY_TARGET
+                            | tyrus_core::db::DELETE_ONE_TARGET
+                            | tyrus_core::db::DELETE_MANY_TARGET
+                            | tyrus_core::db::BEGIN_TRANSACTION_TARGET
+                            | tyrus_core::db::COMMIT_TRANSACTION_TARGET
+                            | tyrus_core::db::ROLLBACK_TRANSACTION_TARGET
+                    )
+            }
+            _ => false,
+        }
     }
 
     let functions: Vec<_> = items
         .iter()
         .filter_map(|item| match item {
             Item::FnDecl { name, body, .. } => Some((name, body)),
+            Item::Stmt(statement) => match statement.kind() {
+                StmtKind::VarDecl {
+                    name,
+                    value: Some(expression),
+                    ..
+                } => match expression.kind() {
+                    ExprKind::ArrowFn { body, .. } => Some((name, body)),
+                    _ => None,
+                },
+                _ => None,
+            },
             _ => None,
         })
         .collect();
