@@ -1358,14 +1358,10 @@ impl TypeChecker {
         success: Type,
         error: Type,
     ) -> ValueType {
-        if matches!(&error, Type::Named(name) if name == "HttpError")
-            && !self.interfaces.contains_key("HttpError")
-        {
-            self.error_at(
-                "E0412",
-                "cannot find type `HttpError` in this scope".to_string(),
-                onfail.span,
-            );
+        if matches!(&error, Type::Named(name) if name == "HttpError") {
+            self.interfaces
+                .entry("HttpError".to_string())
+                .or_insert_with(crate::builtin_interfaces::http_error_fields);
         }
         match self.expected_return.as_ref() {
             Some(Type::Result { error: expected_error, .. }) if error == **expected_error => {}
@@ -1388,7 +1384,6 @@ impl TypeChecker {
     }
 
     fn check_onfail_handler(&mut self, name: &str, onfail: &OnFail, error: Type) {
-        self.mark_type_names_used(&error);
         self.onfail_bindings.push(InferredOnFailBinding {
             name: name.to_string(),
             ty: error.clone(),

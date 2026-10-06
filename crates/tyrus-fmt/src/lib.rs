@@ -90,18 +90,15 @@ fn remove_unused_imports(program: &mut Program) {
             used.insert(local.clone());
         }
     }
-    let has_onfail = used.contains(ONFAIL_MARKER);
     program.imports.iter_mut().for_each(|import| {
-        import.specifiers.retain(|specifier| {
-            used.contains(&specifier.local) || (has_onfail && specifier.imported.ends_with("Error"))
-        });
+        import
+            .specifiers
+            .retain(|specifier| used.contains(&specifier.local));
     });
     program
         .imports
         .retain(|import| !import.specifiers.is_empty());
 }
-
-const ONFAIL_MARKER: &str = "__tyrus_fmt_onfail_marker";
 
 fn sort_imports(program: &mut Program) {
     for import in &mut program.imports {
@@ -234,7 +231,6 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
                 collect_expr_names(value, used);
             }
             if let Some(onfail) = onfail {
-                used.insert(ONFAIL_MARKER.to_string());
                 match &onfail.handler {
                     OnFailHandler::Expr(handler) => collect_expr_names(handler, used),
                     OnFailHandler::Block(handler) => collect_stmt_list_names(handler, used),
