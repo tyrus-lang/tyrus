@@ -7,7 +7,7 @@ description: Pontos absolutos na linha do tempo do tyrus.
 
 `Instant` representa um ponto absoluto na linha do tempo com segundos com sinal e um resto de nanossegundos não negativo.
 
-Quando o Tyrus serializa um `Instant` como JSON, usa a string ISO 8601 em UTC retornada por `instantToString`, inclusive em campos de respostas HTTP.
+Quando o Tyrus serializa um `Instant` como JSON, usa a string ISO 8601 em UTC retornada por `instantToString`, inclusive em respostas HTTP. O OpenAPI descreve esse valor como `type: "string"` com `format: "date-time"`, correspondente a valores como `2026-09-05T18:32:52.54345Z`.
 
 ## API
 

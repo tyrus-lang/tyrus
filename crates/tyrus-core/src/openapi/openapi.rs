@@ -92,6 +92,9 @@ impl Describer<'_> {
     }
 
     fn named(&mut self, name: &str) -> Value {
+        if name == "Instant" {
+            return json!({ "type": "string", "format": "date-time" });
+        }
         let public = crate::module_loader::original_global_name(name).to_string();
         let reference = json!({ "$ref": format!("#/components/schemas/{public}") });
         if self.components.contains_key(&public) {
