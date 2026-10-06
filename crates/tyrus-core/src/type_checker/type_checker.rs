@@ -332,6 +332,7 @@ pub struct TypeChecker {
     diagnostics: Vec<CheckDiagnostic>,
     expected_return: Option<Type>,
     inferred_returns: Vec<Vec<ValueType>>,
+    inferred_onfail_results: Vec<Vec<(Type, Span)>>,
     expressions: Vec<InferredExpression>,
     contextual_parameters: Vec<InferredParameter>,
     onfail_bindings: Vec<InferredOnFailBinding>,
@@ -641,9 +642,12 @@ impl TypeChecker {
                 let enclosing_tries = self.take_enclosing_try_handlers();
                 if matches!(ret_type, Type::Infer) {
                     self.inferred_returns.push(Vec::new());
+                    self.inferred_onfail_results.push(Vec::new());
                     self.check_function(params, ret_type, body, *is_async);
                     let inferred = self.inferred_returns.pop().unwrap_or_default();
+                    let onfail_results = self.inferred_onfail_results.pop().unwrap_or_default();
                     let inferred_ret = infer_callback_return(&inferred).unwrap_or(Type::Void);
+                    self.validate_inferred_onfail_results(&onfail_results, &inferred_ret);
                     let inferred_ret = if *is_async && promise_payload(&inferred_ret).is_none() {
                         promise_of(inferred_ret)
                     } else {
@@ -1371,6 +1375,17 @@ impl TypeChecker {
                 onfail.span,
             ),
             Some(Type::Void) => {}
+            Some(Type::Infer) => {
+                if let Some(pending) = self.inferred_onfail_results.last_mut() {
+                    pending.push((error.clone(), onfail.span));
+                } else {
+                    self.error_at(
+                        "E0277",
+                        "`onfail` on a `Result<T, E>` requires the enclosing function to return `Result<U, E>` or `void`".to_string(),
+                        onfail.span,
+                    );
+                }
+            }
             _ => self.error_at(
                 "E0277",
                 "`onfail` on a `Result<T, E>` requires the enclosing function to return `Result<U, E>` or `void`".to_string(),
@@ -1381,6 +1396,35 @@ impl TypeChecker {
         self.check_onfail_handler(name, onfail, error);
 
         ValueType::Known(success)
+    }
+
+    fn validate_inferred_onfail_results(&mut self, pending: &[(Type, Span)], return_type: &Type) {
+        for (error, span) in pending {
+            match transparent_type(return_type) {
+                Type::Void => {}
+                Type::Result {
+                    error: expected_error,
+                    ..
+                } if expected_error.as_ref() == error => {}
+                Type::Result {
+                    error: expected_error,
+                    ..
+                } => self.error_at(
+                    "E0308",
+                    format!(
+                        "`onfail` handles `{error}`, but the inferred function return uses `{expected_error}` as its error type"
+                    ),
+                    *span,
+                ),
+                _ => self.error_at(
+                    "E0277",
+                    format!(
+                        "`onfail` on a `Result<T, E>` requires the inferred enclosing return type to be `Result<U, E>` or `void`, found `{return_type}`"
+                    ),
+                    *span,
+                ),
+            }
+        }
     }
 
     fn check_onfail_handler(&mut self, name: &str, onfail: &OnFail, error: Type) {
@@ -1590,6 +1634,10 @@ impl TypeChecker {
         };
 
         self.inferred_returns.push(Vec::new());
+        let infer_return_type = matches!(return_type, Type::Infer);
+        if infer_return_type {
+            self.inferred_onfail_results.push(Vec::new());
+        }
         let outer_topics = std::mem::take(&mut self.topic_stack);
         let mut effects = throws.to_vec();
         if resolved_params
@@ -1608,11 +1656,17 @@ impl TypeChecker {
         self.current_throws.pop();
         self.topic_stack = outer_topics;
         let inferred = self.inferred_returns.pop().unwrap_or_default();
+        let onfail_results = if infer_return_type {
+            self.inferred_onfail_results.pop().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let return_type = if matches!(return_type, Type::Infer) {
             infer_callback_return(&inferred).unwrap_or(Type::Void)
         } else {
             return_type
         };
+        self.validate_inferred_onfail_results(&onfail_results, &return_type);
         let return_type = if is_async {
             if promise_payload(&return_type).is_some() {
                 return_type

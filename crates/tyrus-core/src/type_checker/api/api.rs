@@ -29,6 +29,7 @@ impl TypeChecker {
             diagnostics: Vec::new(),
             expected_return: None,
             inferred_returns: Vec::new(),
+            inferred_onfail_results: Vec::new(),
             expressions: Vec::new(),
             contextual_parameters: Vec::new(),
             onfail_bindings: Vec::new(),
