@@ -50,6 +50,7 @@ impl ModuleLoader<'_> {
                         | "options"
                         | "connect"
                         | "trace"
+                        | "query"
                 ) {
                     continue;
                 }
