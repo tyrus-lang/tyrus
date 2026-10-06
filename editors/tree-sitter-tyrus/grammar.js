@@ -89,9 +89,13 @@ module.exports = grammar({
         $.continue_statement,
         $.throw_statement,
         $.try_statement,
+        $.defer_statement,
         $.block,
         $.expression_statement,
       ),
+
+    defer_statement: $ =>
+      seq(choice('defer', 'errdefer'), choice($.block, seq($._expression, ';'))),
 
     import_statement: $ =>
       seq(

@@ -209,9 +209,9 @@
         {
           "name": "meta.type.parameters.tyr",
           "begin": "<(?=\\s*(?:\"[^\"\\r\\n]*\"|[A-Z][A-Za-z0-9_]*|i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|RegExp|unknown|never)(?:\\s+extends\\b|\\s*[,>|]))",
-          "beginCaptures": { "0": { "name": "punctuation.definition.typeparameters.begin.tyr" } },
+          "beginCaptures": { "0": { "name": "entity.name.type.generic.tyr" } },
           "end": ">",
-          "endCaptures": { "0": { "name": "punctuation.definition.typeparameters.end.tyr" } },
+          "endCaptures": { "0": { "name": "entity.name.type.generic.tyr" } },
           "patterns": [
             { "include": "#strings" },
             { "include": "#types" },

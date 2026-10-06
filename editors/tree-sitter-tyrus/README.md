@@ -16,10 +16,10 @@ cd editors/tree-sitter-tyrus
 npx tree-sitter generate
 ```
 
-The grammar is validated against the whole `../../../hello-tyrus` corpus (every example parses without error). To re-check:
+The grammar is validated against the corpus maintained in `test/corpus`. To regenerate the parser and run those cases:
 
 ```bash
-for f in $(find ../../hello-tyrus/src -name '*.tyr'); do npx tree-sitter parse "$f" >/dev/null || echo "ERROR: $f"; done
+npx tree-sitter test
 ```
 
 ## Notes

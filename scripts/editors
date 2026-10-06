@@ -8,7 +8,7 @@
 #   1. regenerates the generated highlight artifacts from the lexicon (xtask)
 #      and verifies they are in sync (xtask --check);
 #   2. regenerates the tree-sitter parser from grammar.js and validates it
-#      against its corpus and the ../hello-tyrus examples (scripts/tree-sitter);
+#      against its in-repository corpus (scripts/tree-sitter);
 #   3. builds and installs the VS Code extension (scripts/code);
 #   4. the other editors load their files directly from this repo, just reload.
 
