@@ -59,20 +59,6 @@ auth: { apiKey: { name: "x-api-key", in: "header" } }
 
 `name` is the key's header, query parameter or cookie name. `in` must be `"header"`, `"query"` or `"cookie"`; prefer a header for credentials.
 
-### OAuth 2.0
-
-```tyrus
-auth: {
-    oauth2: {
-        authorizationUrl: "https://auth.example.com/authorize",
-        tokenUrl: "https://auth.example.com/token",
-        scopes: ["users:read", "users:write"],
-    },
-}
-```
-
-`tokenUrl` is required. Supplying `authorizationUrl` describes the authorization-code flow; omitting it describes the client-credentials flow. `scopes` is an optional array of scope names. The authorization server must implement the selected flow and URLs.
-
 ## Customize the page with CSS
 
 `css` takes CSS source, not a path to a stylesheet. The runtime places it in a `<style>` element after Swagger UI's own stylesheet, so these declarations can override its defaults.

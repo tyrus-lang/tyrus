@@ -719,7 +719,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           items: [
             { text: t.guideOverview, link: withLocale('/modules/http/') },
             { text: t.createRouter, link: withLocale('/modules/http/create-router') },
-            { text: t.openApiSwagger, link: withLocale('/modules/http/openapi-swagger') },
             { text: t.automaticRoutes, link: withLocale('/modules/http/automatic-routes') },
             { text: t.listen, link: withLocale('/modules/http/listen') },
             { text: t.serverOptions, link: withLocale('/modules/http/server-options') },
@@ -736,6 +735,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.csrfOptions, link: withLocale('/modules/http/csrf-options') },
             { text: t.cookieOptions, link: withLocale('/modules/http/cookie-options') },
             { text: t.httpTypes, link: withLocale('/modules/http/raw-types') },
+            { text: t.openApiSwagger, link: withLocale('/modules/http/openapi-swagger') },
           ]
         },
         {
