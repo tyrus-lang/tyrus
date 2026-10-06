@@ -2427,6 +2427,27 @@ pub(super) fn fn_return_type_hints(
     let mut hints = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
+        if matches!(tokens[index].0, Token::Const | Token::Let)
+            && let Some((name, name_range)) = tokens.get(index + 1)
+            && matches!(name, Token::Ident(_))
+            && matches!(tokens.get(index + 2).map(|token| &token.0), Some(Token::Eq))
+            && let Some((offset, has_return_annotation)) =
+                arrow_function_return_hint(&tokens, index + 3)
+        {
+            if !has_return_annotation {
+                let symbol = analysis.symbols.iter().find(|symbol| {
+                    matches!(symbol.kind, SymbolKind::Variable | SymbolKind::Function)
+                        && symbol.declaration == *name_range
+                });
+                if let Some(Type::Function { ret, .. }) =
+                    symbol.and_then(|symbol| symbol.semantic_type.as_ref())
+                {
+                    hints.push((offset, ret.to_string()));
+                }
+            }
+            index += 1;
+            continue;
+        }
         if !matches!(tokens[index].0, Token::Function) {
             index += 1;
             continue;
@@ -2481,6 +2502,63 @@ pub(super) fn fn_return_type_hints(
         index = close_index + 1;
     }
     hints
+}
+
+fn arrow_function_return_hint(
+    tokens: &[(Token, std::ops::Range<usize>)],
+    start: usize,
+) -> Option<(usize, bool)> {
+    let mut index = start;
+    if matches!(tokens.get(index).map(|token| &token.0), Some(Token::Async)) {
+        index += 1;
+    }
+    if matches!(tokens.get(index).map(|token| &token.0), Some(Token::Lt)) {
+        let mut depth = 0i32;
+        loop {
+            match tokens.get(index).map(|token| &token.0) {
+                Some(Token::Lt) => depth += 1,
+                Some(Token::Gt) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        index += 1;
+                        break;
+                    }
+                }
+                Some(_) => {}
+                None => return None,
+            }
+            index += 1;
+        }
+    }
+    if !matches!(tokens.get(index).map(|token| &token.0), Some(Token::LParen)) {
+        return None;
+    }
+    let mut depth = 0i32;
+    let close_index = loop {
+        match tokens.get(index).map(|token| &token.0) {
+            Some(Token::LParen) => depth += 1,
+            Some(Token::RParen) => {
+                depth -= 1;
+                if depth == 0 {
+                    break index;
+                }
+            }
+            Some(_) => {}
+            None => return None,
+        }
+        index += 1;
+    };
+    if !matches!(
+        tokens.get(close_index + 1).map(|token| &token.0),
+        Some(Token::Arrow | Token::Colon)
+    ) {
+        return None;
+    }
+    let has_return_annotation = matches!(
+        tokens.get(close_index + 1).map(|token| &token.0),
+        Some(Token::Colon)
+    );
+    Some((tokens[close_index].1.end, has_return_annotation))
 }
 
 pub(super) fn inferred_type_hints(
