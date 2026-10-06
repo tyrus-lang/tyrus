@@ -163,46 +163,23 @@ impl DocumentAnalysis {
             .min_by_key(|expression| expression.range.end - expression.range.start)
     }
 
-    pub fn parameter_refs(&self, source: &str) -> Vec<Range<usize>> {
-        let mut refs = Vec::new();
-        let params: Vec<&Symbol> = self
+    pub fn parameter_refs(&self, _source: &str) -> Vec<Range<usize>> {
+        let parameters: Vec<&Symbol> = self
             .symbols
             .iter()
-            .filter(|s| s.kind == SymbolKind::Parameter)
+            .filter(|symbol| symbol.kind == SymbolKind::Parameter)
             .collect();
-        if params.is_empty() {
-            return refs;
-        }
-        for span in &self.node_spans {
-            if span.kind != AstNodeKind::Expression {
-                continue;
-            }
-            let text = match source.get(span.range.clone()) {
-                Some(t) => t,
-                None => continue,
-            };
-            if text.is_empty() {
-                continue;
-            }
-            let mut chars = text.chars();
-            let first = chars.next().unwrap();
-            if !first.is_alphabetic() && first != '_' {
-                continue;
-            }
-            if !chars.all(|c| c.is_alphanumeric() || c == '_') {
-                continue;
-            }
-            for param in &params {
-                if param.name == text
-                    && param.scope.contains(&span.range.start)
-                    && span.range != param.declaration
-                {
-                    refs.push(span.range.clone());
-                    break;
-                }
-            }
-        }
-        refs
+        self.references
+            .iter()
+            .filter(|reference| {
+                reference.definition.as_ref().is_some_and(|definition| {
+                    parameters
+                        .iter()
+                        .any(|parameter| parameter.declaration == *definition)
+                })
+            })
+            .map(|reference| reference.range.clone())
+            .collect()
     }
 }
 
