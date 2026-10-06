@@ -609,6 +609,7 @@ impl<'ctx> Codegen<'ctx> {
             let description = tyrus_core::openapi::RouteDescription {
                 method,
                 path: route_path,
+                tags: contract.tags.clone(),
                 request: contract
                     .request_schemas
                     .iter()
@@ -1154,8 +1155,26 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<HttpRouteContract, String> {
         let mut request_schemas = Vec::new();
         let mut responses = Vec::new();
+        let mut tags = Vec::new();
         for (field, value) in fields {
             match field.as_str() {
+                "tags" => {
+                    let ExprKind::ArrayLit(values) = value.kind() else {
+                        return Err(
+                            "error: HTTP route `tags` must be an array of string literals"
+                                .to_string(),
+                        );
+                    };
+                    for value in values {
+                        let ExprKind::StrLit(tag) = value.kind() else {
+                            return Err(
+                                "error: HTTP route `tags` must contain only string literals"
+                                    .to_string(),
+                            );
+                        };
+                        tags.push(tag.clone());
+                    }
+                }
                 "body" | "params" | "query" | "headers" | "cookies" => {
                     let Expr {
                         kind: ExprKind::Ident(schema),
@@ -1218,6 +1237,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(HttpRouteContract {
             request_schemas,
             responses,
+            tags,
         })
     }
 

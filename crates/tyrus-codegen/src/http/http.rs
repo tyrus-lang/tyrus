@@ -76,6 +76,7 @@ struct HttpRouteSchema {
 struct HttpRouteContract {
     request_schemas: Vec<HttpRouteSchema>,
     responses: Vec<(u16, Type)>,
+    tags: Vec<String>,
 }
 
 impl HttpRouteContract {

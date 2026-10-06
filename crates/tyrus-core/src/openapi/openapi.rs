@@ -12,6 +12,7 @@ pub struct SchemaTables<'a> {
 pub struct RouteDescription<'a> {
     pub method: &'a str,
     pub path: &'a str,
+    pub tags: Vec<String>,
     pub request: Vec<(&'a str, &'a str)>,
     pub responses: Vec<(u16, Type)>,
 }
@@ -549,6 +550,9 @@ pub fn route_fragment(route: &RouteDescription, tables: &SchemaTables) -> String
         responses.insert("default".to_string(), json!({ "description": "Response" }));
     }
     operation.insert("responses".to_string(), Value::Object(responses));
+    if !route.tags.is_empty() {
+        operation.insert("tags".to_string(), json!(route.tags));
+    }
 
     json!({
         "path": openapi_path(route.path),
@@ -697,6 +701,7 @@ mod tests {
             &RouteDescription {
                 method: "post",
                 path: "/upload",
+                tags: Vec::new(),
                 request: vec![("body", MULTIPART_BODY)],
                 responses: vec![(204, Type::Void)],
             },
@@ -775,6 +780,7 @@ mod tests {
             &RouteDescription {
                 method: "get",
                 path: "/users/:id",
+                tags: Vec::new(),
                 request: vec![("params", "UserParams"), ("query", "UserQuery")],
                 responses: vec![
                     (200, Type::Named("UserResponse".to_string())),
@@ -829,6 +835,7 @@ mod tests {
                 &RouteDescription {
                     method: "post",
                     path: "/upload",
+                    tags: Vec::new(),
                     request: vec![("body", schema)],
                     responses: vec![(204, Type::Void)],
                 },
@@ -877,6 +884,7 @@ mod tests {
             &RouteDescription {
                 method: "get",
                 path: "/list",
+                tags: Vec::new(),
                 request: Vec::new(),
                 responses: vec![(200, Type::Named("Node".to_string()))],
             },
@@ -906,6 +914,7 @@ mod tests {
             &RouteDescription {
                 method: "get",
                 path: "/users",
+                tags: Vec::new(),
                 request: Vec::new(),
                 responses: vec![(
                     200,
@@ -1000,6 +1009,7 @@ mod tests {
             &RouteDescription {
                 method: "post",
                 path: "/users",
+                tags: Vec::new(),
                 request: vec![("body", "CreateUser")],
                 responses: vec![(201, Type::Void)],
             },

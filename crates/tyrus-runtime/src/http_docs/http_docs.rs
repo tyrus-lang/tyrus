@@ -235,6 +235,7 @@ fn security_from(auth: &Value) -> (Map<String, Value>, Vec<Value>) {
 fn build_document(fragments: &[String], info: &DocsInfo) -> Value {
     let mut paths = Map::new();
     let mut schemas = Map::new();
+    let mut tags = std::collections::BTreeSet::new();
     for fragment in fragments {
         let Ok(mut fragment) = serde_json::from_str::<Value>(fragment) else {
             continue;
@@ -286,6 +287,14 @@ fn build_document(fragments: &[String], info: &DocsInfo) -> Value {
             .entry(path.to_string())
             .or_insert_with(|| Value::Object(Map::new()));
         if let Value::Object(operations) = entry {
+            if let Some(operation_tags) = fragment["operation"]["tags"].as_array() {
+                tags.extend(
+                    operation_tags
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string),
+                );
+            }
             operations.insert(method.to_string(), fragment["operation"].clone());
         }
         if let Value::Object(fragment_schemas) = &fragment["schemas"] {
@@ -302,10 +311,17 @@ fn build_document(fragments: &[String], info: &DocsInfo) -> Value {
         info_value["description"] = Value::String(info.description.clone());
     }
     let mut document = json!({
-        "openapi": "3.1.0",
+        "openapi": "3.2.0",
         "info": info_value,
         "paths": paths,
     });
+    if !tags.is_empty() {
+        document["tags"] = json!(
+            tags.into_iter()
+                .map(|name| json!({ "name": name }))
+                .collect::<Vec<_>>()
+        );
+    }
     let mut components = Map::new();
     if !schemas.is_empty() {
         components.insert("schemas".to_string(), Value::Object(schemas));
@@ -662,7 +678,7 @@ mod tests {
                 css: String::new(),
             },
         );
-        assert_eq!(document["openapi"], "3.1.0");
+        assert_eq!(document["openapi"], "3.2.0");
         assert_eq!(document["info"]["title"], "Users API");
         assert!(document["info"].get("description").is_none());
         assert!(document["paths"]["/users"].get("get").is_some());

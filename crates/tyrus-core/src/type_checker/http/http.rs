@@ -560,6 +560,9 @@ impl TypeChecker {
                         });
                     }
                 }
+                "tags" => {
+                    self.check_expr_as(value, &Type::Array(Box::new(Type::Str)));
+                }
                 "response" => {
                     contract.responses = self.check_http_response_schema_reference(value);
                 }

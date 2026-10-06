@@ -30,6 +30,8 @@ O router suporta métodos HTTP padrão e parâmetros de path:
 
 `router.query(path, options)` registra o método HTTP `QUERY`, que pode transportar critérios de busca estruturados no corpo da requisição. Os campos da query string da URL continuam disponíveis em `request.query`.
 
+As opções da rota aceitam `tags: string[]` para agrupar operações no documento OpenAPI e no Swagger UI. Por exemplo, `tags: ["users"]` coloca a operação na seção `users`. O documento gerado usa OpenAPI 3.2, então rotas `QUERY` aparecem como operações com o corpo de requisição declarado.
+
 <!-- @include: ../../../.fragments/modules/http/create-router/route-patterns.md -->
 
 ## Canais da requisição

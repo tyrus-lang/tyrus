@@ -30,6 +30,8 @@ El router soporta métodos HTTP estándar y parámetros de ruta:
 
 `router.query(path, options)` registra el método HTTP `QUERY`, que puede llevar criterios de búsqueda estructurados en el cuerpo de la solicitud. Los campos de la query string de la URL siguen disponibles en `request.query`.
 
+Las opciones de ruta aceptan `tags: string[]` para agrupar operaciones en el documento OpenAPI y en Swagger UI. Por ejemplo, `tags: ["users"]` coloca la operación en la sección `users`. El documento generado usa OpenAPI 3.2, por lo que las rutas `QUERY` aparecen como operaciones con el cuerpo de solicitud declarado.
+
 <!-- @include: ../../../.fragments/modules/http/create-router/route-patterns.md -->
 
 ## Canales de la petición
