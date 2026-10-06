@@ -1388,6 +1388,7 @@ impl TypeChecker {
     }
 
     fn check_onfail_handler(&mut self, name: &str, onfail: &OnFail, error: Type) {
+        self.mark_type_names_used(&error);
         self.onfail_bindings.push(InferredOnFailBinding {
             name: name.to_string(),
             ty: error.clone(),
