@@ -31,7 +31,7 @@ description: Referência completa dos comandos e da configuração do tyrus-fmt.
 | [`indent_style`](#indent_style) | `"spaces"` | `"spaces"`, `"tab"` | Seleciona espaços ou tabs para indentação. |
 | [`indent_width`](#indent_width) | `4` | inteiro `>= 0` | Número de espaços por nível quando `indent_style` é `"spaces"`. |
 | [`imports_sort`](#imports_sort) | `true` | `true`, `false` | Ordena imports por caminho de módulo e mantém imports `tyrus:*` primeiro. |
-| [`line_width`](#line_width) | `80` | inteiro `>= 0` | Expande arrays, objetos, argumentos de chamada e ternários que excedem a largura configurada. |
+| [`line_width`](#line_width) | `90` | inteiro `>= 0` | Expande arrays, objetos, argumentos de chamada e ternários que excedem a largura configurada. |
 | [`object_expand`](#object_expand) | `"simple"` | `"simple"`, `"expand-all"`, `"off"` | Controla quando objetos literais são expandidos para múltiplas linhas. |
 | [`pipeline_chain_layout`](#pipeline_chain_layout) | `"line-by-line"` | `"line-by-line"`, `"inline"`, `"off"` | Controla o layout de chains com mais de um `|>`. |
 | [`prefer_arrow_function`](#prefer_arrow_function) | `false` | `true`, `false` | Força toda declaração de função de nível superior para a forma arrow (`true`), ou mantém cada uma na forma em que foi escrita, misturando `function` e arrow livremente (`false`). |

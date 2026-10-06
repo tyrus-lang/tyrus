@@ -683,7 +683,7 @@ Formats all `.tyr` files under `src/` using configuration from `tyrus-fmt.json` 
     "final_newline": true,
     "indent_style": "spaces",
     "indent_width": 4,
-    "line_width": 80,
+    "line_width": 90,
     "object_expand": "simple",
     "quote_style": "double",
     "remove_unused_imports": true,
@@ -703,7 +703,7 @@ Formats all `.tyr` files under `src/` using configuration from `tyrus-fmt.json` 
 | `final_newline` | `true` / `false` | `true` |
 | `indent_style` | `"spaces"` / `"tab"` | `"spaces"` |
 | `indent_width` | integer | `4` |
-| `line_width` | integer | `80` |
+| `line_width` | integer | `90` |
 | `object_expand` | `"simple"` / `"expand-all"` | `"simple"` |
 | `quote_style` | `"double"` / `"single"` | `"double"` |
 | `remove_unused_imports` | `true` / `false` | `true` |
