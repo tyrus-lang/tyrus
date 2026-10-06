@@ -28,6 +28,7 @@ description: SQL and ORM/ODM for SQLite, PostgreSQL, and MySQL with offline sche
 - [Aggregates](./aggregates.md) describes aggregate projections, result types, and empty-result behavior.
 - [`DbError`](./errors.md) contains a stable error code and readable message.
 - [SQL safety](./security.md) describes parameter binding, literal-only SQL, and the supported query subset.
+- [API Flow](/modules/http/api-flow) connects a User route to its controller, service, repository, and database operations in one SQLite-backed example.
 
 ## Embedded database and server backends
 

@@ -16,6 +16,7 @@ description: APIs HTTP nativas para services tyrus e projetos API gerados.
 | Item | Assinatura | Finalidade |
 |------|------------|------------|
 | [`createRouter`](./create-router.md) | `() => HttpRouter` | Cria um router HTTP nativo. |
+| [API Flow](./api-flow.md) | Exemplo completo de API User | Acompanha o main, o Model, os schemas, as rotas, os controllers, os services e o repository em um único fluxo com SQLite. |
 | [`OpenAPI / Swagger`](./openapi-swagger.md) | `app.docs(options)` | Gera o documento OpenAPI e serve a Swagger UI. |
 | [Registro automático de rotas](./automatic-routes.md) | Descobre módulos de rota em `src/routes/` sem um registro manual. |
 | [`listen`](./listen.md) | `app.listen(port, options?)` | Inicia o servidor e retorna `Result<HttpServer, HttpError>`. O runtime o mantém ativo depois que `main` retorna. |

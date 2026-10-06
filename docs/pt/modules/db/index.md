@@ -28,6 +28,7 @@ description: SQL e ORM/ODM para SQLite, PostgreSQL e MySQL com snapshots offline
 - [Agregações](./aggregates.md) descreve projeções de agregação, tipos de retorno e o comportamento sem correspondências.
 - [`DbError`](./errors.md) contém um código de erro estável e uma mensagem legível.
 - [Segurança SQL](./security.md) descreve a vinculação de parâmetros, SQL apenas literal e o subconjunto de consultas aceito.
+- [API Flow](/pt/modules/http/api-flow) conecta uma rota de User ao controller, service, repository e operações de banco em um exemplo SQLite completo.
 
 ## Banco de dados embutido e backends de servidor
 
