@@ -62,6 +62,14 @@ const cases = [
     want: [["x", "variable.parameter"]],
   },
   {
+    line: 'return db.query<UserResponse>("SELECT id, name FROM users ORDER BY id", []);',
+    want: [["UserResponse", "entity.name.type.generic.tyr"]],
+    all: [
+      ["<", "entity.name.type.generic.tyr"],
+      [">", "entity.name.type.generic.tyr"],
+    ],
+  },
+  {
     line: "const byte = 10u8; const count = 1000u64; const ratio = 3.14f32; const money = 5.0d;",
     want: [
       ["10", "constant.numeric.integer"],
@@ -96,7 +104,7 @@ registry.loadGrammar("source.tyr").then((grammar) => {
     tokens.filter((t) => t.text.includes(fragment));
 
   const failures = [];
-  for (const { line, want = [], reject = [] } of cases) {
+  for (const { line, want = [], reject = [], all = [] } of cases) {
     const tokens = tokensFor(line);
     for (const [fragment, scope] of want) {
       const matched = scopeOf(tokens, fragment).some((t) =>
@@ -112,6 +120,14 @@ registry.loadGrammar("source.tyr").then((grammar) => {
       );
       if (matched) {
         failures.push(`"${line}": "${fragment}" must NOT have scope *${scope}*`);
+      }
+    }
+    for (const [fragment, scope] of all) {
+      const matches = tokens.filter((token) => token.text === fragment);
+      if (matches.length === 0 || matches.some((token) =>
+        !token.scopes.some((candidate) => candidate.includes(scope))
+      )) {
+        failures.push(`"${line}": every "${fragment}" must have scope *${scope}*`);
       }
     }
   }
