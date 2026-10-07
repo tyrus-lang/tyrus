@@ -785,24 +785,7 @@ impl<'ctx> Codegen<'ctx> {
                 let field = fields
                     .iter()
                     .find(|field| field.name == projected_name)
-                    .or_else(|| {
-                        model.and_then(|model| {
-                            model
-                                .fields
-                                .iter()
-                                .find(|mapped| {
-                                    mapped.column == projection.name
-                                        && fields.iter().any(|field| {
-                                            field.name == mapped.field
-                                                && (is_db_u64_type(&field.ty)
-                                                    || is_db_uuid_type(&field.ty))
-                                        })
-                                })
-                                .and_then(|mapped| {
-                                    fields.iter().find(|field| field.name == mapped.field)
-                                })
-                        })
-                    });
+                    .or_else(|| mapped_model_projection_field(&projection.name, &fields, model));
                 let Some(field) = field.filter(|field| {
                     is_db_u64_type(&field.ty)
                         || is_db_uuid_type(&field.ty)
@@ -1728,6 +1711,23 @@ fn is_db_instant_type(ty: &Type) -> bool {
     }
 }
 
+fn mapped_model_projection_field<'a>(
+    projection_name: &str,
+    fields: &'a [Field],
+    model: Option<&tyrus_core::ast::DbModelMetadata>,
+) -> Option<&'a Field> {
+    let mapped = model?
+        .fields
+        .iter()
+        .find(|mapped| mapped.column == projection_name)?;
+    fields.iter().find(|field| {
+        field.name == mapped.field
+            && (is_db_u64_type(&field.ty)
+                || is_db_uuid_type(&field.ty)
+                || is_db_instant_type(&field.ty))
+    })
+}
+
 fn is_db_u64_type(ty: &Type) -> bool {
     match ty {
         Type::U64 => true,
@@ -1760,8 +1760,12 @@ fn cast_postgresql_instant_projection(source: &str, alias: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{cast_postgresql_instant_projection, cast_uuid_projection, is_db_uuid_type};
-    use tyrus_core::ast::Type;
+    use super::{
+        cast_postgresql_instant_projection, cast_uuid_projection, is_db_uuid_type,
+        mapped_model_projection_field,
+    };
+    use tyrus_core::ast::{DbModelFieldMetadata, DbModelMetadata, Field, Type};
+    use tyrus_core::span::Span;
 
     #[test]
     fn postgres_uuid_projection_is_cast_to_text_and_keeps_its_result_name() {
@@ -1786,6 +1790,41 @@ mod tests {
         assert_eq!(
             cast_postgresql_instant_projection("\"createdAt\"", "__tyrus_instant__createdAt"),
             "CAST(CAST(\"createdAt\" AS TIMESTAMP) AS TEXT) AS \"__tyrus_instant__createdAt\""
+        );
+    }
+
+    #[test]
+    fn maps_postgresql_instant_projection_alias_back_to_model_field() {
+        let field = Field {
+            name: "createdAt".to_string(),
+            ty: Type::Named("Instant".to_string()),
+            readonly: false,
+            optional: false,
+            decorators: Vec::new(),
+            span: Span::DUMMY,
+        };
+        let model = DbModelMetadata {
+            table: "users".to_string(),
+            span: Span::DUMMY,
+            timestamps: true,
+            snake_case: false,
+            fields: vec![DbModelFieldMetadata {
+                field: "createdAt".to_string(),
+                column: "createdAt".to_string(),
+                ty: Type::Named("Instant".to_string()),
+                id: false,
+                id_strategy: None,
+                unique: false,
+                default_value: None,
+                foreign_key: None,
+                span: Span::DUMMY,
+            }],
+            relations: Vec::new(),
+        };
+
+        assert_eq!(
+            mapped_model_projection_field("createdAt", std::slice::from_ref(&field), Some(&model)),
+            Some(&field)
         );
     }
 }
