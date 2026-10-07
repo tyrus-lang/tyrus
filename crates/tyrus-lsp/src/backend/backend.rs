@@ -22,6 +22,18 @@ fn imported_db_model_metadata(
     })
 }
 
+fn register_implicit_db_error_fields(
+    imported_db_models: &HashMap<String, tyrus_core::ast::DbModelMetadata>,
+    import_interfaces: &mut HashMap<String, Vec<Field>>,
+) {
+    if imported_db_models.is_empty() {
+        return;
+    }
+    import_interfaces
+        .entry("DbError".to_string())
+        .or_insert_with(tyrus_core::db::db_error_fields);
+}
+
 pub(super) fn import_source_range(
     source_text: &str,
     declaration: &std::ops::Range<usize>,
@@ -399,6 +411,7 @@ impl Backend {
         ) = self
             .add_import_diagnostics(uri, source, db_backend.as_ref(), &mut analysis, 0)
             .await;
+        register_implicit_db_error_fields(&import_db_models, &mut import_interfaces);
         let mut reachable_interfaces = reachable_interfaces;
         let has_automatic_model_timestamps = tyrus_core::parser::Parser::from_source(source)
             .ok()
@@ -1880,8 +1893,41 @@ fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<
 
 #[cfg(test)]
 mod tests {
-    use super::automatic_data_call_signature;
-    use tyrus_core::ast::Type;
+    use super::{automatic_data_call_signature, register_implicit_db_error_fields};
+    use tyrus_core::ast::{DbModelMetadata, Type};
+    use tyrus_core::collections::HashMap;
+
+    #[test]
+    fn imported_orm_models_make_inferred_db_error_fields_available() {
+        let model = DbModelMetadata {
+            table: "users".to_string(),
+            span: tyrus_core::span::Span::new(0, 0),
+            timestamps: true,
+            snake_case: false,
+            fields: Vec::new(),
+            relations: Vec::new(),
+        };
+        let mut imported_models = HashMap::default();
+        imported_models.insert("User".to_string(), model);
+        let mut interfaces = HashMap::default();
+
+        register_implicit_db_error_fields(&imported_models, &mut interfaces);
+
+        let fields = interfaces
+            .get("DbError")
+            .expect("ORM imports should expose inferred DbError fields");
+        assert!(fields.iter().any(|field| field.name == "code"));
+        assert!(fields.iter().any(|field| field.name == "message"));
+    }
+
+    #[test]
+    fn files_without_orm_imports_do_not_receive_implicit_db_error_fields() {
+        let mut interfaces = HashMap::default();
+
+        register_implicit_db_error_fields(&HashMap::default(), &mut interfaces);
+
+        assert!(!interfaces.contains_key("DbError"));
+    }
 
     #[test]
     fn automatic_data_signatures_use_the_concrete_receiver_type() {
