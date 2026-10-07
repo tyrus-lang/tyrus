@@ -1090,7 +1090,7 @@ pub fn validate_select_against_snapshot_with_mappings(
             && model_result_field_name(projection_output_name(
                 &query.projections[selected_ordinal],
             )) != projection_output_name(&query.projections[selected_ordinal]);
-        let validation_type = if is_model_instant_projection {
+        let validation_type = if is_model_instant_projection && column.logical_type == "string" {
             Type::Str
         } else {
             field.ty.clone()
@@ -1682,6 +1682,47 @@ mod tests {
         assert_eq!(validated.decoder_fields[0].field_name, "createdAt");
         assert_eq!(validated.decoder_fields[0].column_name, "createdAt");
         assert_eq!(validated.decoder_fields[0].result_ordinal, 0);
+    }
+
+    #[test]
+    fn validates_internal_instant_aliases_against_native_temporal_columns() {
+        let snapshot = DbSchemaSnapshot::new(
+            "postgresql://localhost/app".to_string(),
+            1,
+            vec![DbTableSchema {
+                name: "users".to_string(),
+                engine: None,
+                columns: vec![DbColumnSchema {
+                    name: "createdAt".to_string(),
+                    logical_type: "instant".to_string(),
+                    nullable: false,
+                    ordinal: 0,
+                    default: None,
+                    native_type: Some("timestamptz".to_string()),
+                }],
+                primary_key: Vec::new(),
+                unique: Vec::new(),
+                foreign_keys: Vec::new(),
+                indexes: Vec::new(),
+                triggers: Vec::new(),
+            }],
+        );
+        let sql = "SELECT createdAt AS \"__tyrus_instant__createdAt\" FROM users";
+        let query = parse_select_sql(sql).unwrap();
+        let validated = validate_select_against_snapshot(
+            &snapshot,
+            &query,
+            &[field("createdAt", Type::Named("Instant".to_string()))],
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(validated.decoder_fields[0].field_name, "createdAt");
+        assert_eq!(
+            validated.decoder_fields[0].field_type,
+            Type::Named("Instant".to_string())
+        );
+        assert_eq!(validated.decoder_fields[0].column_name, "createdAt");
     }
 
     #[test]
