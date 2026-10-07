@@ -626,6 +626,35 @@ fn analyze_parsed_program(
             reachable_interfaces,
         },
     );
+    for symbol in symbols
+        .iter_mut()
+        .filter(|symbol| matches!(symbol.kind, SymbolKind::Function | SymbolKind::Variable))
+    {
+        let local_binding = check_result
+            .resolved_bindings
+            .iter()
+            .filter(|binding| {
+                binding.name == symbol.name
+                    && binding.span.start <= symbol.declaration.start
+                    && symbol.declaration.end <= binding.span.end
+            })
+            .min_by_key(|binding| binding.span.end.saturating_sub(binding.span.start));
+        let ty = local_binding
+            .map(|binding| &binding.ty)
+            .or_else(|| check_result.resolved_symbols.get(&symbol.name));
+        if let Some(ty) = ty {
+            let rejected_inference = matches!(ty, Type::Unknown)
+                && check_result.diagnostics.iter().any(|diagnostic| {
+                    diagnostic.code == "E0310"
+                        && diagnostic.subject.as_deref() == Some(symbol.name.as_str())
+                });
+            if rejected_inference {
+                continue;
+            }
+            symbol.ty = display_symbol_type(symbol, ty);
+            symbol.semantic_type = Some(ty.clone());
+        }
+    }
     for binding in &check_result.onfail_bindings {
         let range = binding.span.to_range();
         symbols.push(Symbol {
@@ -655,27 +684,6 @@ fn analyze_parsed_program(
             })
             .max_by_key(|symbol| (symbol.scope.start, symbol.declaration.start))
             .map(|symbol| symbol.declaration.clone());
-    }
-    for symbol in symbols
-        .iter_mut()
-        .filter(|symbol| matches!(symbol.kind, SymbolKind::Function | SymbolKind::Variable))
-    {
-        let local_binding = check_result
-            .resolved_bindings
-            .iter()
-            .filter(|binding| {
-                binding.name == symbol.name
-                    && binding.span.start <= symbol.declaration.start
-                    && symbol.declaration.end <= binding.span.end
-            })
-            .min_by_key(|binding| binding.span.end.saturating_sub(binding.span.start));
-        let ty = local_binding
-            .map(|binding| &binding.ty)
-            .or_else(|| check_result.resolved_symbols.get(&symbol.name));
-        if let Some(ty) = ty {
-            symbol.ty = display_symbol_type(symbol, ty);
-            symbol.semantic_type = Some(ty.clone());
-        }
     }
     for diagnostic in resolve_diagnostics {
         check_result
