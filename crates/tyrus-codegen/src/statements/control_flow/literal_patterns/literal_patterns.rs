@@ -97,6 +97,36 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(self.context.bool_type().const_all_ones())
                 }
             }
+            MatchPattern::ResultVariant {
+                success,
+                binding: Some(name),
+            } if name == "_" => {
+                let tag = self
+                    .builder
+                    .build_extract_value(subject.into_struct_value(), 0, "match.result.tag")
+                    .unwrap()
+                    .into_int_value();
+                let matches_variant = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        tag,
+                        self.context
+                            .i8_type()
+                            .const_int(usize::from(!success) as u64, false),
+                        "match.result.variant",
+                    )
+                    .unwrap();
+                if let Some(guard_expr) = guard {
+                    let guard_val = self.emit_expr(guard_expr)?.into_int_value();
+                    Ok(self
+                        .builder
+                        .build_and(matches_variant, guard_val, "match.result.guard")
+                        .unwrap())
+                } else {
+                    Ok(matches_variant)
+                }
+            }
             MatchPattern::Binding(name)
             | MatchPattern::ResultVariant {
                 binding: Some(name),

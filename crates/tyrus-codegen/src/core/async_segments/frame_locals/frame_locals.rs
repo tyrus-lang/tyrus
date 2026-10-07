@@ -41,6 +41,9 @@ impl Codegen<'_> {
                 } else {
                     self.resolve_binding_type(ty, None)?
                 };
+                if matches!(resolved, Type::Void) {
+                    continue;
+                }
                 if after_last_suspension && resolved.is_copy() {
                     continue;
                 }

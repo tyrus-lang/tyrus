@@ -2106,19 +2106,7 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
     ) -> Result<(), String> {
         let union_ty = self.union_llvm_type(variants);
-
-        let tag_ptr = self
-            .builder
-            .build_struct_gep(union_ty, union_ptr, 0, "union.tag")
-            .map_err(|e| format!("union tag gep: {e}"))?;
-        self.builder
-            .build_store(
-                tag_ptr,
-                self.context
-                    .i8_type()
-                    .const_int(variant_index as u64, false),
-            )
-            .map_err(|e| format!("union tag store: {e}"))?;
+        self.store_union_variant_tag(union_ty, union_ptr, variant_index)?;
 
         if Self::union_is_payload_free(variants) {
             return Ok(());
@@ -2141,6 +2129,27 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|e| format!("union payload store: {e}"))?;
         Self::align_to_union_payload(store)?;
 
+        Ok(())
+    }
+
+    pub(crate) fn store_union_variant_tag(
+        &self,
+        union_ty: StructType<'ctx>,
+        union_ptr: PointerValue<'ctx>,
+        variant_index: u8,
+    ) -> Result<(), String> {
+        let tag_ptr = self
+            .builder
+            .build_struct_gep(union_ty, union_ptr, 0, "union.tag")
+            .map_err(|error| format!("union tag gep: {error}"))?;
+        self.builder
+            .build_store(
+                tag_ptr,
+                self.context
+                    .i8_type()
+                    .const_int(variant_index as u64, false),
+            )
+            .map_err(|error| format!("union tag store: {error}"))?;
         Ok(())
     }
 

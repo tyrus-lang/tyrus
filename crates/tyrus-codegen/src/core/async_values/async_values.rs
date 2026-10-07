@@ -411,19 +411,21 @@ impl<'ctx> Codegen<'ctx> {
                         .build_conditional_branch(is_variant, clone, otherwise)
                         .unwrap();
                     self.builder.position_at_end(clone);
-                    let source_value = self.load_union_payload(
-                        variants,
-                        source,
-                        variant,
-                        "async.union.clone.source",
-                    )?;
-                    let destination_value = self.union_payload_slot(
-                        variants,
-                        destination,
-                        variant,
-                        "async.union.clone.destination",
-                    )?;
-                    self.emit_async_clone_value_into(destination_value, source_value, variant)?;
+                    if !matches!(variant, Type::Void) {
+                        let source_value = self.load_union_payload(
+                            variants,
+                            source,
+                            variant,
+                            "async.union.clone.source",
+                        )?;
+                        let destination_value = self.union_payload_slot(
+                            variants,
+                            destination,
+                            variant,
+                            "async.union.clone.destination",
+                        )?;
+                        self.emit_async_clone_value_into(destination_value, source_value, variant)?;
+                    }
                     if !self.current_block_terminated() {
                         self.builder.build_unconditional_branch(merge).unwrap();
                     }
@@ -1460,9 +1462,11 @@ impl<'ctx> Codegen<'ctx> {
                         .build_conditional_branch(is_variant, release, otherwise)
                         .unwrap();
                     self.builder.position_at_end(release);
-                    let variant_slot =
-                        self.union_payload_slot(variants, slot, variant, "drop.union.payload")?;
-                    self.emit_async_drop_value_in_place(function, variant_slot, variant)?;
+                    if !matches!(variant, Type::Void) {
+                        let variant_slot =
+                            self.union_payload_slot(variants, slot, variant, "drop.union.payload")?;
+                        self.emit_async_drop_value_in_place(function, variant_slot, variant)?;
+                    }
                     if !self.current_block_terminated() {
                         self.builder.build_unconditional_branch(merge).unwrap();
                     }

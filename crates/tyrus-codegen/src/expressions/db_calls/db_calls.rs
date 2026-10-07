@@ -447,6 +447,7 @@ impl<'ctx> Codegen<'ctx> {
         if **error != Type::Named("DbError".to_string()) {
             return Err("internal: async database Result does not use DbError".to_string());
         }
+        let success_is_void = matches!(success.as_ref(), Type::Void);
 
         let field = |name: &str, ty: Type, optional: bool| Field {
             name: name.to_string(),
@@ -458,7 +459,15 @@ impl<'ctx> Codegen<'ctx> {
         };
         let envelope_type = Type::Object(vec![
             field("ok", Type::Bool, false),
-            field("value", Type::Optional(success.clone()), true),
+            field(
+                "value",
+                Type::Optional(Box::new(if success_is_void {
+                    Type::Bool
+                } else {
+                    success.as_ref().clone()
+                })),
+                true,
+            ),
             field(
                 "error",
                 Type::Optional(Box::new(Type::Named("DbError".to_string()))),
@@ -482,6 +491,12 @@ impl<'ctx> Codegen<'ctx> {
         let result_variants = vec![(**success).clone(), Type::Named("DbError".to_string())];
         let result_slot =
             self.entry_alloca(self.union_llvm_type(&result_variants), "db.async.result")?;
+        self.builder
+            .build_store(
+                result_slot,
+                self.union_llvm_type(&result_variants).const_zero(),
+            )
+            .map_err(|error| error.to_string())?;
         let function = self
             .builder
             .get_insert_block()
@@ -563,9 +578,10 @@ impl<'ctx> Codegen<'ctx> {
         let missing_block = self
             .context
             .append_basic_block(function, "db.async.result.missing");
-        let success_present = self
-            .context
-            .append_basic_block(function, "db.async.success.present");
+        let success_present = (!success_is_void).then(|| {
+            self.context
+                .append_basic_block(function, "db.async.success.present")
+        });
         let error_present = self
             .context
             .append_basic_block(function, "db.async.error.present");
@@ -582,42 +598,83 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(is_success, success_block, error_block)
             .map_err(|error| error.to_string())?;
 
-        self.builder.position_at_end(success_block);
-        let has_success = self
-            .builder
-            .build_is_not_null(success_value, "db.async.has_success")
-            .map_err(|error| error.to_string())?;
-        self.builder
-            .build_conditional_branch(has_success, success_present, missing_block)
-            .map_err(|error| error.to_string())?;
-        self.builder.position_at_end(success_present);
-        let success_payload = self
-            .builder
-            .build_load(
-                self.llvm_type(success),
-                success_value,
-                "db.async.success.payload",
-            )
-            .map_err(|error| error.to_string())?;
-        self.builder
-            .build_call(
-                self.declare_libc_fn(
-                    "free",
-                    &[self
-                        .context
-                        .ptr_type(inkwell::AddressSpace::default())
-                        .into()],
-                    None,
-                ),
-                &[success_value.into()],
-                "db.async.success.box.free",
-            )
-            .map_err(|error| error.to_string())?;
-        self.store_union_variant(&result_variants, result_slot, 0, success_payload)?;
-        let success_end = self
-            .builder
-            .get_insert_block()
-            .ok_or("internal: async database success block disappeared")?;
+        let success_end = if success_is_void {
+            let ignored_value = self
+                .context
+                .append_basic_block(function, "db.async.success.ignored.value");
+            let void_success = self
+                .context
+                .append_basic_block(function, "db.async.success.void");
+            self.builder.position_at_end(success_block);
+            let has_ignored_value = self
+                .builder
+                .build_is_not_null(success_value, "db.async.has_ignored_success")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_conditional_branch(has_ignored_value, ignored_value, void_success)
+                .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(ignored_value);
+            self.builder
+                .build_call(
+                    self.declare_libc_fn(
+                        "free",
+                        &[self
+                            .context
+                            .ptr_type(inkwell::AddressSpace::default())
+                            .into()],
+                        None,
+                    ),
+                    &[success_value.into()],
+                    "db.async.ignored.success.box.free",
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_unconditional_branch(void_success)
+                .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(void_success);
+            self.store_union_variant_tag(self.union_llvm_type(&result_variants), result_slot, 0)?;
+            void_success
+        } else {
+            self.builder.position_at_end(success_block);
+            let has_success = self
+                .builder
+                .build_is_not_null(success_value, "db.async.has_success")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_conditional_branch(
+                    has_success,
+                    success_present.ok_or("internal: non-void success block is unavailable")?,
+                    missing_block,
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder.position_at_end(success_present.unwrap());
+            let success_payload = self
+                .builder
+                .build_load(
+                    self.llvm_type(success),
+                    success_value,
+                    "db.async.success.payload",
+                )
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_call(
+                    self.declare_libc_fn(
+                        "free",
+                        &[self
+                            .context
+                            .ptr_type(inkwell::AddressSpace::default())
+                            .into()],
+                        None,
+                    ),
+                    &[success_value.into()],
+                    "db.async.success.box.free",
+                )
+                .map_err(|error| error.to_string())?;
+            self.store_union_variant(&result_variants, result_slot, 0, success_payload)?;
+            self.builder
+                .get_insert_block()
+                .ok_or("internal: async database success block disappeared")?
+        };
 
         self.builder.position_at_end(error_block);
         let has_error = self

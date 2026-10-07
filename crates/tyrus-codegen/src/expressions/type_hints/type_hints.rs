@@ -133,7 +133,17 @@ impl Codegen<'_> {
                         "count" => Type::U64,
                         "insertOne" | "insertMany" | "updateOne" | "updateMany" | "deleteOne"
                         | "deleteMany" => {
-                            if self.mongo_model_row_type(model_name).is_some() {
+                            let mongodb = self
+                                .database_path
+                                .as_deref()
+                                .and_then(|target| {
+                                    serde_json::from_str::<serde_json::Value>(target).ok()
+                                })
+                                .and_then(|target| {
+                                    target.get("backend")?.as_str().map(str::to_owned)
+                                })
+                                .is_some_and(|backend| backend == "mongodb");
+                            if mongodb {
                                 tyrus_core::db::mongo_model_mutation_result_type(
                                     method,
                                     self.declared_interfaces.get(model_name)?,

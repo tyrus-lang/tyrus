@@ -1996,7 +1996,7 @@ const main = async (): Promise<void> => {
     );
     assert!(
         String::from_utf8_lossy(&output.stdout)
-            .ends_with("inserted\nGrace\n1\nGrace\nWriter\nGrace\nWriter\nupdated\nGrace'); DELETE FROM users; --\n2\n2\n2\n3\n1.5\n1\ndeleted\n0\n0\n"),
+            .ends_with("inserted\nGrace\n1\nGrace\nWriter\nGrace\nWriter\nupdated\nGrace'); DELETE FROM users; --\n2\n2\n2\n3\n1.5\n1\n2\n1\ndeleted\n0\n0\n"),
         "stdout: {}\nstderr: {}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)

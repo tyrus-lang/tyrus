@@ -174,7 +174,7 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
         }
         AsyncDbOperation::TransactionExec => {
             service::execute_in_transaction(input.path, input.transaction_id, input.sql, parameters)
-                .map(|_| Value::Null)
+                .map(|_| Value::Bool(true))
         }
         AsyncDbOperation::TransactionExecCount => {
             service::execute_in_transaction(input.path, input.transaction_id, input.sql, parameters)
@@ -257,7 +257,7 @@ fn run_operation(input: AsyncDbInput) -> Result<Value, DbRuntimeError> {
                 .map(|results| Value::Array(results.into_iter().map(exec_result_json).collect()))
         }
         AsyncDbOperation::Exec => {
-            service::execute(input.path, input.sql, parameters).map(|_| Value::Null)
+            service::execute(input.path, input.sql, parameters).map(|_| Value::Bool(true))
         }
         AsyncDbOperation::ExecCount => service::execute(input.path, input.sql, parameters)
             .map(|result| Value::Number(result.rows_affected.into())),
