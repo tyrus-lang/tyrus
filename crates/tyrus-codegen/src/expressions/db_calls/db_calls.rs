@@ -1716,10 +1716,13 @@ fn mapped_model_projection_field<'a>(
     fields: &'a [Field],
     model: Option<&tyrus_core::ast::DbModelMetadata>,
 ) -> Option<&'a Field> {
+    let column_name = projection_name
+        .rsplit_once('.')
+        .map_or(projection_name, |(_, column)| column);
     let mapped = model?
         .fields
         .iter()
-        .find(|mapped| mapped.column == projection_name)?;
+        .find(|mapped| mapped.column.eq_ignore_ascii_case(column_name))?;
     fields.iter().find(|field| {
         field.name == mapped.field
             && (is_db_u64_type(&field.ty)
@@ -1824,6 +1827,14 @@ mod tests {
 
         assert_eq!(
             mapped_model_projection_field("createdAt", std::slice::from_ref(&field), Some(&model)),
+            Some(&field)
+        );
+        assert_eq!(
+            mapped_model_projection_field(
+                "__tyrus_root.createdAt",
+                std::slice::from_ref(&field),
+                Some(&model),
+            ),
             Some(&field)
         );
     }
