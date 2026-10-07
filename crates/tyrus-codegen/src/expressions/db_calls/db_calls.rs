@@ -762,6 +762,8 @@ impl<'ctx> Codegen<'ctx> {
                             "CAST({quoted_column} AS CHAR) AS \"{}\"",
                             result_name.replace('"', "\"\"")
                         )
+                    } else if instant_field && self.is_postgresql_database() {
+                        cast_postgresql_instant_projection(&quoted_column, &result_name)
                     } else if is_db_uuid_type(&field.ty) && self.is_postgresql_database() {
                         cast_uuid_projection(&quoted_column, &result_name)
                     } else if column == result_name {
@@ -801,12 +803,30 @@ impl<'ctx> Codegen<'ctx> {
                                 })
                         })
                     });
-                let Some(field) =
-                    field.filter(|field| is_db_u64_type(&field.ty) || is_db_uuid_type(&field.ty))
-                else {
+                let Some(field) = field.filter(|field| {
+                    is_db_u64_type(&field.ty)
+                        || is_db_uuid_type(&field.ty)
+                        || is_db_instant_type(&field.ty)
+                }) else {
                     continue;
                 };
                 let source = &sql[projection.span.clone()];
+                if is_db_instant_type(&field.ty) {
+                    if self.is_postgresql_database() {
+                        let end = projection
+                            .alias_span
+                            .as_ref()
+                            .map_or(projection.span.end, |span| span.end);
+                        replacements.push((
+                            projection.span.start..end,
+                            cast_postgresql_instant_projection(
+                                source,
+                                &format!("{}{}", tyrus_core::db::INSTANT_ALIAS_PREFIX, field.name),
+                            ),
+                        ));
+                    }
+                    continue;
+                }
                 if is_db_uuid_type(&field.ty) {
                     if self.is_postgresql_database() {
                         let end = projection
@@ -1015,7 +1035,12 @@ impl<'ctx> Codegen<'ctx> {
             }
             let query = tyrus_core::db::find_one_query(model, &args[0])
                 .map_err(|_| "internal: checked model `findOne` filter is invalid")?;
-            let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+            let query_sql = if self.is_postgresql_database() {
+                tyrus_core::db::postgresql_instant_projection_sql(&query.sql, model)
+            } else {
+                query.sql
+            };
+            let sql = Expr::synthetic(ExprKind::StrLit(query_sql));
             let result_type = Type::Result {
                 success: Box::new(Type::Optional(Box::new(type_args[0].clone()))),
                 error: Box::new(Type::Named("DbError".to_string())),
@@ -1241,7 +1266,12 @@ impl<'ctx> Codegen<'ctx> {
                     "internal: `{operation}` needs a backend-specific resource readback path"
                 ));
             }
-            let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+            let query_sql = if self.is_postgresql_database() {
+                tyrus_core::db::postgresql_instant_projection_sql(&query.sql, model)
+            } else {
+                query.sql
+            };
+            let sql = Expr::synthetic(ExprKind::StrLit(query_sql));
             let result_type = Type::Result {
                 success: Box::new(result_success),
                 error: Box::new(Type::Named("DbError".to_string())),
@@ -1480,7 +1510,12 @@ impl<'ctx> Codegen<'ctx> {
                     relation_limit,
                 )
                 .map_err(|_| "internal: checked model relationships are invalid")?;
-                let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+                let query_sql = if self.is_postgresql_database() {
+                    tyrus_core::db::postgresql_instant_projection_sql(&query.sql, &model)
+                } else {
+                    query.sql
+                };
+                let sql = Expr::synthetic(ExprKind::StrLit(query_sql));
                 let result_type = Type::Result {
                     success: Box::new(Type::Array(Box::new(row_type.clone()))),
                     error: Box::new(Type::Named("DbError".to_string())),
@@ -1545,7 +1580,12 @@ impl<'ctx> Codegen<'ctx> {
                     .map(|field| field.field.as_str());
                 let count = tyrus_core::db::count_query(&model, &args[0])
                     .map_err(|_| "internal: checked `findMany` count filter is invalid")?;
-                let rows_sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+                let query_sql = if self.is_postgresql_database() {
+                    tyrus_core::db::postgresql_instant_projection_sql(&query.sql, &model)
+                } else {
+                    query.sql
+                };
+                let rows_sql = Expr::synthetic(ExprKind::StrLit(query_sql));
                 let result_type = Type::Result {
                     success: Box::new(db_page_result_type(&row_type)),
                     error: Box::new(Type::Named("DbError".to_string())),
@@ -1569,7 +1609,12 @@ impl<'ctx> Codegen<'ctx> {
             }
             let query = tyrus_core::db::find_many_query(&model, &args[0])
                 .map_err(|_| "internal: checked model `findMany` filter is invalid")?;
-            let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
+            let query_sql = if self.is_postgresql_database() {
+                tyrus_core::db::postgresql_instant_projection_sql(&query.sql, &model)
+            } else {
+                query.sql
+            };
+            let sql = Expr::synthetic(ExprKind::StrLit(query_sql));
             let result_type = Type::Result {
                 success: Box::new(Type::Array(Box::new(row_type.clone()))),
                 error: Box::new(Type::Named("DbError".to_string())),
@@ -1726,9 +1771,16 @@ fn cast_uuid_projection(source: &str, alias: &str) -> String {
     )
 }
 
+fn cast_postgresql_instant_projection(source: &str, alias: &str) -> String {
+    format!(
+        "CAST(CAST({source} AS TIMESTAMP) AS TEXT) AS \"{}\"",
+        alias.replace('"', "\"\""),
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{cast_uuid_projection, is_db_uuid_type};
+    use super::{cast_postgresql_instant_projection, cast_uuid_projection, is_db_uuid_type};
     use tyrus_core::ast::Type;
 
     #[test]
@@ -1747,5 +1799,13 @@ mod tests {
             "Uuid".to_string()
         )))));
         assert!(!is_db_uuid_type(&Type::Str));
+    }
+
+    #[test]
+    fn postgres_instant_projection_uses_a_textual_utc_value() {
+        assert_eq!(
+            cast_postgresql_instant_projection("\"createdAt\"", "__tyrus_instant__createdAt"),
+            "CAST(CAST(\"createdAt\" AS TIMESTAMP) AS TEXT) AS \"__tyrus_instant__createdAt\""
+        );
     }
 }

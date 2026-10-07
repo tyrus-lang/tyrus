@@ -418,6 +418,29 @@ fn model_projection(alias: &str, field: &crate::ast::DbModelFieldMetadata) -> St
     )
 }
 
+pub fn postgresql_instant_projection_sql(sql: &str, model: &DbModelMetadata) -> String {
+    let mut sql = sql.to_string();
+    for field in model
+        .fields
+        .iter()
+        .filter(|field| is_instant_type(&field.ty))
+    {
+        let alias = format!("{INSTANT_ALIAS_PREFIX}{}", field.field);
+        for expression in [
+            qualified_column("__tyrus_root", &field.column),
+            quote_identifier(&field.column),
+        ] {
+            let projection = format!("{expression} AS {}", quote_identifier(&alias));
+            let replacement = format!(
+                "CAST(CAST({expression} AS TIMESTAMP) AS TEXT) AS {}",
+                quote_identifier(&alias),
+            );
+            sql = sql.replace(&projection, &replacement);
+        }
+    }
+    sql
+}
+
 fn is_u64_type(ty: &Type) -> bool {
     match ty {
         Type::U64 => true,
@@ -1042,4 +1065,49 @@ fn append_field_filter(
 
 fn quote_identifier(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
+}
+
+#[cfg(test)]
+mod postgresql_instant_projection_tests {
+    use super::postgresql_instant_projection_sql;
+    use crate::ast::{DbModelFieldMetadata, DbModelMetadata, Type};
+    use crate::span::Span;
+
+    fn model() -> DbModelMetadata {
+        DbModelMetadata {
+            table: "users".to_string(),
+            span: Span::DUMMY,
+            timestamps: true,
+            snake_case: false,
+            fields: vec![DbModelFieldMetadata {
+                field: "createdAt".to_string(),
+                column: "createdAt".to_string(),
+                ty: Type::Named("Instant".to_string()),
+                id: false,
+                id_strategy: None,
+                unique: false,
+                default_value: None,
+                foreign_key: None,
+                span: Span::DUMMY,
+            }],
+            relations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn casts_generated_postgresql_instant_read_and_returning_projections() {
+        let source = "SELECT \"__tyrus_root\".\"createdAt\" AS \"__tyrus_instant__createdAt\" FROM \"users\" RETURNING \"createdAt\" AS \"__tyrus_instant__createdAt\"";
+        let sql = postgresql_instant_projection_sql(source, &model());
+
+        assert_eq!(
+            sql,
+            "SELECT CAST(CAST(\"__tyrus_root\".\"createdAt\" AS TIMESTAMP) AS TEXT) AS \"__tyrus_instant__createdAt\" FROM \"users\" RETURNING CAST(CAST(\"createdAt\" AS TIMESTAMP) AS TEXT) AS \"__tyrus_instant__createdAt\""
+        );
+    }
+
+    #[test]
+    fn leaves_non_instant_and_unmarked_projections_unchanged() {
+        let source = "SELECT \"__tyrus_root\".\"createdAt\" AS \"createdAt\" FROM \"users\"";
+        assert_eq!(postgresql_instant_projection_sql(source, &model()), source);
+    }
 }

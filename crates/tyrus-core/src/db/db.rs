@@ -31,7 +31,7 @@ pub use orm::{
     MAX_RELATION_ROWS, OrmSelect, UNSIGNED_ALIAS_PREFIX, count_query, find_many_cursor_query,
     find_many_page_query, find_many_query, find_many_with_relations_query,
     find_one_by_id_parameter_query, find_one_query, mutation_query, mutation_returning_clause,
-    project_model_result_type,
+    postgresql_instant_projection_sql, project_model_result_type,
 };
 pub use schema::{
     DB_SCHEMA_FORMAT_VERSION, DbColumnSchema, DbForeignKeySchema, DbIndexSchema, DbSchemaCache,
