@@ -225,7 +225,11 @@ pub(in crate::db) fn generate_server_model_schema(
             } else if model.timestamps
                 && matches!(metadata.field.as_str(), "createdAt" | "updatedAt")
             {
-                column.push_str(" DEFAULT CURRENT_TIMESTAMP");
+                column.push_str(if *backend == DatabaseBackend::Mysql {
+                    " DEFAULT CURRENT_TIMESTAMP(3)"
+                } else {
+                    " DEFAULT CURRENT_TIMESTAMP"
+                });
             }
             if !nullable {
                 column.push_str(" NOT NULL");
@@ -1653,6 +1657,12 @@ export interface User {
         let mysql_sql = generate_server_model_schema(&mysql_models, &DatabaseBackend::Mysql)
             .expect("native MySQL ID DDL should be generated");
         assert!(mysql_sql.contains("`id` BIGINT AUTO_INCREMENT NOT NULL"));
+        assert!(
+            mysql_sql.contains("`createdAt` DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3) NOT NULL")
+        );
+        assert!(
+            mysql_sql.contains("`updatedAt` DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3) NOT NULL")
+        );
         assert!(mysql_sql.contains("`id` CHAR(36) DEFAULT (UUID()) NOT NULL"));
         assert!(mysql_sql.contains("`id` BIGINT UNSIGNED DEFAULT (UUID_SHORT()) NOT NULL"));
 

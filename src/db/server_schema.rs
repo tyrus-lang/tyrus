@@ -29,9 +29,10 @@ pub(super) async fn inspect(
             .map_err(|_| "could not read server database table name".to_string())?;
         let engine = match backend {
             ServerMigrationBackend::Postgresql => None,
-            ServerMigrationBackend::Mysql => row
-                .try_get("engine")
-                .map_err(|_| "could not read server database table engine".to_string())?,
+            ServerMigrationBackend::Mysql => Some(
+                row.try_get::<String, _>("engine")
+                    .map_err(|_| "could not read server database table engine".to_string())?,
+            ),
         };
         if name.starts_with("_tyrus_") {
             continue;
@@ -54,7 +55,7 @@ fn table_list_query(backend: ServerMigrationBackend) -> &'static str {
             "SELECT table_name::text AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
         }
         ServerMigrationBackend::Mysql => {
-            "SELECT table_name AS name, engine FROM information_schema.tables WHERE table_schema = database() AND table_type = 'BASE TABLE' ORDER BY table_name"
+            "SELECT table_name AS name, COALESCE(engine, '') AS engine FROM information_schema.tables WHERE table_schema = database() AND table_type = 'BASE TABLE' ORDER BY table_name"
         }
     }
 }
@@ -149,17 +150,16 @@ async fn inspect_table(
         })
         .collect::<Result<Vec<String>, String>>()?;
 
-    let unique_rows = if backend == ServerMigrationBackend::Mysql {
-        query_for_table(unique_sql, backend, name)
-            .bind(name)
-            .fetch_all(pool)
-            .await
-    } else {
-        query_for_table(unique_sql, backend, name)
-            .fetch_all(pool)
-            .await
-    }
-    .map_err(|_| "could not inspect server unique constraints".to_string())?;
+    let unique_rows = query_for_table(unique_sql, backend, name)
+        .fetch_all(pool)
+        .await
+        .map_err(|error| {
+            let cause = error
+                .as_database_error()
+                .map(|database_error| database_error.message().to_string())
+                .unwrap_or_else(|| error.to_string());
+            format!("could not inspect server unique constraints: {cause}")
+        })?;
     let unique_groups = grouped_columns(&unique_rows, "name")?;
     let unique = unique_groups.into_values().collect::<Vec<_>>();
 
@@ -412,7 +412,7 @@ mod tests {
 
         assert!(postgres.contains("table_name::text AS name"));
         assert!(!postgres.contains("engine"));
-        assert!(mysql.contains("table_name AS name, engine"));
+        assert!(mysql.contains("table_name AS name, COALESCE(engine, '') AS engine"));
     }
 
     #[test]

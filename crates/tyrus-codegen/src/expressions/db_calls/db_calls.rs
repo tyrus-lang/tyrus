@@ -764,6 +764,8 @@ impl<'ctx> Codegen<'ctx> {
                         )
                     } else if instant_field && self.is_postgresql_database() {
                         cast_postgresql_instant_projection(&quoted_column, &result_name)
+                    } else if instant_field && self.is_mysql_database() {
+                        cast_mysql_instant_projection(&quoted_column, &result_name)
                     } else if is_db_uuid_type(&field.ty) && self.is_postgresql_database() {
                         cast_uuid_projection(&quoted_column, &result_name)
                     } else if column == result_name {
@@ -803,6 +805,18 @@ impl<'ctx> Codegen<'ctx> {
                         replacements.push((
                             projection.span.start..end,
                             cast_postgresql_instant_projection(
+                                source,
+                                &format!("{}{}", tyrus_core::db::INSTANT_ALIAS_PREFIX, field.name),
+                            ),
+                        ));
+                    } else if self.is_mysql_database() {
+                        let end = projection
+                            .alias_span
+                            .as_ref()
+                            .map_or(projection.span.end, |span| span.end);
+                        replacements.push((
+                            projection.span.start..end,
+                            cast_mysql_instant_projection(
                                 source,
                                 &format!("{}{}", tyrus_core::db::INSTANT_ALIAS_PREFIX, field.name),
                             ),
@@ -1207,10 +1221,12 @@ impl<'ctx> Codegen<'ctx> {
                                 true,
                             )
                         };
+                        let readback_sql =
+                            tyrus_core::db::mysql_instant_projection_sql(&readback.sql, model);
                         statements.push(serde_json::json!({
                             "sql": mutation.sql,
                             "parameterCount": mutation.parameters.len(),
-                            "readSql": readback.sql,
+                            "readSql": readback_sql,
                             "readParameterCount": readback.parameters.len(),
                             "useInsertedId": use_id,
                         }));
@@ -1273,6 +1289,8 @@ impl<'ctx> Codegen<'ctx> {
                     .map(Some);
             }
             if let Some(readback) = mysql_readback {
+                let readback_sql =
+                    tyrus_core::db::mysql_instant_projection_sql(&readback.sql, model);
                 let cursor_field = if use_inserted_id {
                     "insert-id"
                 } else if read_before {
@@ -1287,7 +1305,7 @@ impl<'ctx> Codegen<'ctx> {
                         &query.parameters,
                         result_type,
                         None,
-                        Some(&readback.sql),
+                        Some(&readback_sql),
                         &readback.parameters,
                         None,
                         None,
@@ -1761,11 +1779,18 @@ fn cast_postgresql_instant_projection(source: &str, alias: &str) -> String {
     )
 }
 
+fn cast_mysql_instant_projection(source: &str, alias: &str) -> String {
+    format!(
+        "CAST({source} AS CHAR) AS \"{}\"",
+        alias.replace('"', "\"\""),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        cast_postgresql_instant_projection, cast_uuid_projection, is_db_uuid_type,
-        mapped_model_projection_field,
+        cast_mysql_instant_projection, cast_postgresql_instant_projection, cast_uuid_projection,
+        is_db_uuid_type, mapped_model_projection_field,
     };
     use tyrus_core::ast::{DbModelFieldMetadata, DbModelMetadata, Field, Type};
     use tyrus_core::span::Span;
@@ -1793,6 +1818,17 @@ mod tests {
         assert_eq!(
             cast_postgresql_instant_projection("\"createdAt\"", "__tyrus_instant__createdAt"),
             "CAST(CAST(\"createdAt\" AS TIMESTAMP) AS TEXT) AS \"__tyrus_instant__createdAt\""
+        );
+    }
+
+    #[test]
+    fn mysql_instant_projection_is_cast_to_text_with_an_internal_alias() {
+        assert_eq!(
+            cast_mysql_instant_projection(
+                "`__tyrus_root`.`createdAt`",
+                "__tyrus_instant__createdAt",
+            ),
+            "CAST(`__tyrus_root`.`createdAt` AS CHAR) AS \"__tyrus_instant__createdAt\""
         );
     }
 
