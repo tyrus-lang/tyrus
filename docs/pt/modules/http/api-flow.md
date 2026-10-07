@@ -5,7 +5,7 @@ description: Acompanhe uma requisição de User pelo main, Model, schemas, route
 
 # API Flow
 
-Este guia acompanha uma requisição de User por uma pequena API SQLite, desde a inicialização do servidor até a operação SQL ou do Model e a resposta HTTP. Ele usa a mesma divisão de arquivos de um projeto de API Tyrus.
+Este guia acompanha requisições de User por uma API SQLite, desde o `tyrus.json` e a inicialização do servidor até a operação SQL ou do Model e a resposta HTTP. O código usa a mesma estrutura e formatação do projeto `api-sqlite`.
 
 ## Estrutura do projeto
 
@@ -13,7 +13,7 @@ O diretório `src/routes/` é descoberto automaticamente quando `createRouter()`
 
 ## Exemplo completo
 
-O exemplo expõe `GET /users`, `GET /users/:id` e `POST /users`. O Model fornece o `id` e os timestamps gerados; o repository usa `db.query` para uma lista SQL tipada e métodos do Model para leituras e inserções de um registro.
+O exemplo expõe endpoints de listagem, paginação numérica, busca, leitura, criação, atualização, substituição e exclusão. O Model fornece o `id` e os timestamps gerados; o repository usa `db.query` para SQL e métodos do Model para operações tipadas com registros.
 
 <!-- @include: ../../../.fragments/modules/http/api-flow/complete-example.md -->
 
@@ -21,7 +21,7 @@ O exemplo expõe `GET /users`, `GET /users/:id` e `POST /users`. O Model fornece
 
 - `main.tyr` cria o router, configura os metadados do Swagger e inicia o servidor com `app.listen`.
 - `models/users.tyr` mapeia a interface `User` para a tabela `users`; o `id`, `createdAt` e `updatedAt` gerados não precisam ser declarados na interface.
-- `schemas/user.tyr` define as entradas das rotas, os corpos de resposta e os corpos de erro. Cada corpo de erro declara explicitamente `code` e `message`.
+- `schemas/user.tyr` define as entradas das rotas, os corpos de resposta e os corpos de erro; os erros da aplicação declaram `code` e `message`.
 - `routes/user.tyr` declara os métodos HTTP, os schemas de validação e resposta e o controller de cada endpoint.
 - `controllers/user.tyr` trata os status HTTP e converte o sucesso ou a falha de `Result` em corpos de resposta.
 - `services/user.tyr` nomeia as operações da aplicação e retorna resultados assíncronos tipados.

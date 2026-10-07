@@ -5,7 +5,7 @@ description: Follow a User request through the main, model, schemas, routes, con
 
 # API Flow
 
-This guide follows a User request through a small SQLite API, from server startup to the SQL or Model operation and back to the HTTP response. It uses the same file boundaries as a Tyrus API project.
+This guide follows User requests through a SQLite API, from `tyrus.json` and server startup to the SQL or Model operation and back to the HTTP response. The code uses the same file layout and formatting as the `api-sqlite` project.
 
 ## Project layout
 
@@ -13,7 +13,7 @@ The `src/routes/` directory is discovered automatically when `createRouter()` ru
 
 ## Complete example
 
-The example exposes `GET /users`, `GET /users/:id`, and `POST /users`. The Model supplies the generated `id` and timestamps; the repository uses `db.query` for a typed SQL list and Model methods for single-record reads and inserts.
+The example exposes list, numeric pagination, search, read, create, update, replace, and delete endpoints. The Model supplies the generated `id` and timestamps; the repository uses `db.query` for SQL and Model methods for typed record operations.
 
 <!-- @include: ../../.fragments/modules/http/api-flow/complete-example.md -->
 
@@ -21,7 +21,7 @@ The example exposes `GET /users`, `GET /users/:id`, and `POST /users`. The Model
 
 - `main.tyr` creates the router, configures Swagger metadata, and starts the server with `app.listen`.
 - `models/users.tyr` maps the `User` interface to the `users` table; its generated `id`, `createdAt`, and `updatedAt` do not need declarations in the interface.
-- `schemas/user.tyr` defines the route inputs, response bodies, and error bodies. Each error body explicitly declares `code` and `message`.
+- `schemas/user.tyr` defines the route inputs, response bodies, and error bodies; application errors declare `code` and `message`.
 - `routes/user.tyr` declares HTTP methods, validation schemas, response schemas, and the controller for each endpoint.
 - `controllers/user.tyr` handles HTTP status codes and translates `Result` success or failure into response bodies.
 - `services/user.tyr` names the application operations and returns typed asynchronous results.
