@@ -23,8 +23,8 @@ pub use exec_sql::{
     SqlExec, SqlExecBinding, SqlExecKind, parse_exec_sql, validate_exec_against_snapshot,
 };
 pub use mongo::{
-    MongoModelMutation, MongoModelRead, MongoReadKind, mongo_model_mutation, mongo_model_read,
-    mongo_model_result_type,
+    MongoModelMutation, MongoModelRead, MongoReadKind, mongo_model_mutation,
+    mongo_model_mutation_result_type, mongo_model_read, mongo_model_result_type,
 };
 pub use orm::{
     DbRelationInclude, INSTANT_ALIAS_PREFIX, JSON_RELATION_ALIAS_PREFIX, MAX_BATCH_ROWS,

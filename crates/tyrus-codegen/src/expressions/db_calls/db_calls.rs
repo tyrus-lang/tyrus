@@ -1092,9 +1092,13 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .map_err(|_| "internal: checked MongoDB model mutation is invalid")?;
                 let descriptor = Expr::synthetic(ExprKind::StrLit(mutation.descriptor));
+                let fields = self
+                    .declared_interfaces
+                    .get(model_name)
+                    .ok_or("internal: MongoDB Model interface fields are unavailable")?;
                 let result_type = Type::Result {
                     success: Box::new(
-                        tyrus_core::db::model_mutation_result_type(operation, model_name)
+                        tyrus_core::db::mongo_model_mutation_result_type(operation, fields)
                             .ok_or("internal: checked model mutation result type is unavailable")?,
                     ),
                     error: Box::new(Type::Named("DbError".to_string())),

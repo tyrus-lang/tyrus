@@ -895,8 +895,14 @@ impl TypeChecker {
         args: &[Expr],
         span: Span,
     ) -> Type {
-        let success =
-            crate::db::model_mutation_result_type(method, model_name).unwrap_or(Type::Void);
+        let success = if self.db_backend == Some(crate::db::DatabaseBackend::Mongodb) {
+            self.interfaces
+                .get(model_name)
+                .and_then(|fields| crate::db::mongo_model_mutation_result_type(method, fields))
+                .unwrap_or(Type::Void)
+        } else {
+            crate::db::model_mutation_result_type(method, model_name).unwrap_or(Type::Void)
+        };
         let result = db_promise(Type::Result {
             success: Box::new(success),
             error: Box::new(Type::Named("DbError".to_string())),

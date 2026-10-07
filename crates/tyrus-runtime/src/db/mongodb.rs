@@ -1184,7 +1184,15 @@ fn resolve_filter_at_depth(
                     })
                     .collect::<Result<Vec<_>, _>>()?,
             )
-        } else if let Some(operators) = value.as_object() {
+        } else if let Some(operators) = value.as_object().filter(|operators| {
+            !operators.is_empty()
+                && operators.keys().all(|operator| {
+                    matches!(
+                        operator.as_str(),
+                        "$eq" | "$ne" | "$gt" | "$gte" | "$lt" | "$lte" | "$in" | "$tyrusLike"
+                    )
+                })
+        }) {
             let mut values = Document::new();
             for (operator, value) in operators {
                 if !matches!(

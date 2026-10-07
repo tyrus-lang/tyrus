@@ -133,7 +133,14 @@ impl Codegen<'_> {
                         "count" => Type::U64,
                         "insertOne" | "insertMany" | "updateOne" | "updateMany" | "deleteOne"
                         | "deleteMany" => {
-                            tyrus_core::db::model_mutation_result_type(method, model_name)?
+                            if self.mongo_model_row_type(model_name).is_some() {
+                                tyrus_core::db::mongo_model_mutation_result_type(
+                                    method,
+                                    self.declared_interfaces.get(model_name)?,
+                                )?
+                            } else {
+                                tyrus_core::db::model_mutation_result_type(method, model_name)?
+                            }
                         }
                         _ => return None,
                     };

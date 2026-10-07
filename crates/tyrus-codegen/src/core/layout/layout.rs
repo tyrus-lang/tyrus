@@ -147,6 +147,9 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .into(),
             Type::Named(name) => {
+                if name == "ObjectId" {
+                    return self.llvm_type(&Type::Str);
+                }
                 if tyrus_core::native_handles::is_opaque_handle_name(name) {
                     return self
                         .context

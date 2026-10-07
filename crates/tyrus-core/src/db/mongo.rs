@@ -37,6 +37,17 @@ pub fn mongo_model_result_type(model_fields: &[Field]) -> Type {
     Type::Object(fields)
 }
 
+pub fn mongo_model_mutation_result_type(method: &str, model_fields: &[Field]) -> Option<Type> {
+    let row = mongo_model_result_type(model_fields);
+    match method {
+        "insertOne" => Some(row),
+        "insertMany" => Some(Type::Array(Box::new(row))),
+        "updateOne" | "deleteOne" => Some(Type::Optional(Box::new(row))),
+        "updateMany" | "deleteMany" => Some(Type::U64),
+        _ => None,
+    }
+}
+
 pub fn mongo_model_read(
     model: &DbModelMetadata,
     filter: &Expr,

@@ -2897,6 +2897,7 @@ impl<'ctx> Codegen<'ctx> {
             None => ty.clone(),
         };
         match &substituted {
+            Type::Named(name) if name == "ObjectId" => Type::Str,
             Type::Named(name) if self.enums.contains_key(name) => {
                 let enum_info = &self.enums[name];
                 if enum_info.is_algebraic {

@@ -141,6 +141,7 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
+        let ty = &self.resolve_type(ty);
         if let Type::Named(name) = transparent_codegen_type(ty) {
             if let Some(repr) = self.http_schema_enum_repr(name) {
                 return self.emit_automatic_json_builder_add(builder, field, value, &repr);
@@ -405,6 +406,7 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
+        let ty = &self.resolve_type(ty);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         if matches!(transparent_codegen_type(ty), Type::Named(name) if name == "Instant") {
             let text = self.emit_automatic_json_instant_string(value)?;
@@ -1153,6 +1155,7 @@ impl<'ctx> Codegen<'ctx> {
         field: &str,
         ty: &Type,
     ) -> Result<(PointerValue<'ctx>, inkwell::values::IntValue<'ctx>), String> {
+        let ty = &self.resolve_type(ty);
         if let Type::Optional(inner) = transparent_codegen_type(ty) {
             return self.emit_automatic_json_optional_field(document, field, inner);
         }
@@ -1903,7 +1906,10 @@ impl<'ctx> Codegen<'ctx> {
                 .build_gep(element_type, data, &[index], "automatic.json.array.element")
         }
         .map_err(|error| error.to_string())?;
-        if let Type::Named(name) = transparent_codegen_type(element) {
+        if matches!(
+            transparent_codegen_type(element),
+            Type::Named(_) | Type::Object(_)
+        ) {
             let raw_get = self.declare_libc_fn(
                 "tyrus_json_array_get_raw",
                 &[pointer.into(), usize_type.into()],
@@ -1958,9 +1964,9 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
 
             self.builder.position_at_end(raw_present);
-            let result = self.emit_automatic_json_decode_value(name, raw)?;
+            let nested_type = element.clone();
+            let result = self.emit_automatic_json_decode_type(&nested_type, raw)?;
             self.emit_string_release(raw)?;
-            let nested_type = Type::Named(name.clone());
             let variants = vec![nested_type.clone(), Type::Named("JsonError".to_string())];
             let result_slot = self.entry_alloca(
                 self.union_llvm_type(&variants),
