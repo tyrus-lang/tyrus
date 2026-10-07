@@ -931,7 +931,7 @@ async fn verify_server_migrations_applied(
     if exists == 0 {
         return Err("apply all pending migrations before applying seeds".to_string());
     }
-    let applied = server_history_for_executor(connection).await?;
+    let applied = server_history_for_executor(connection, backend).await?;
     verify_history(migrations, &applied)?;
     if applied.len() != migrations.len() {
         return Err("apply all pending migrations before applying seeds".to_string());
@@ -1377,7 +1377,7 @@ async fn server_status(
     let applied = if exists == 0 {
         BTreeMap::new()
     } else {
-        server_history(pool).await?
+        server_history(pool, backend).await?
     };
     verify_history(migrations, &applied)?;
     for migration in migrations {
@@ -1396,13 +1396,15 @@ async fn server_status(
     Ok(())
 }
 
-async fn server_history(pool: &Pool<Any>) -> Result<BTreeMap<i64, (String, String)>, String> {
-    let rows = sqlx::query(
-        "SELECT version, name, checksum, state FROM _tyrus_migrations ORDER BY version",
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|_| "could not read server migration history".to_string())?;
+async fn server_history(
+    pool: &Pool<Any>,
+    backend: ServerMigrationBackend,
+) -> Result<BTreeMap<i64, (String, String)>, String> {
+    let has_state = server_migration_history_has_state_pool(pool, backend).await?;
+    let rows = sqlx::query(server_migration_history_select(has_state))
+        .fetch_all(pool)
+        .await
+        .map_err(|_| "could not read server migration history".to_string())?;
     let mut applied = BTreeMap::new();
     for row in rows {
         let version: i64 = row
@@ -1414,9 +1416,12 @@ async fn server_history(pool: &Pool<Any>) -> Result<BTreeMap<i64, (String, Strin
         let checksum: String = row
             .try_get("checksum")
             .map_err(|_| "invalid server migration history".to_string())?;
-        let state: String = row
-            .try_get("state")
-            .map_err(|_| "invalid server migration history".to_string())?;
+        let state = if has_state {
+            row.try_get("state")
+                .map_err(|_| "invalid server migration history".to_string())?
+        } else {
+            "applied".to_string()
+        };
         if state != "applied" {
             return Err(format!(
                 "migration `{name}` is in an incomplete state; inspect the database and migration file before retrying"
@@ -1508,7 +1513,8 @@ async fn apply_server_locked(
         .execute(&mut *connection)
         .await
         .map_err(|_| "could not create server migration history".to_string())?;
-    let applied = server_history_for_executor(connection).await?;
+    upgrade_server_migration_history(connection, backend).await?;
+    let applied = server_history_for_executor(connection, backend).await?;
     verify_history(migrations, &applied)?;
     let mut completed = Vec::new();
     for migration in migrations {
@@ -1560,13 +1566,13 @@ async fn apply_server_locked(
 
 async fn server_history_for_executor(
     connection: &mut sqlx::AnyConnection,
+    backend: ServerMigrationBackend,
 ) -> Result<BTreeMap<i64, (String, String)>, String> {
-    let rows = sqlx::query(
-        "SELECT version, name, checksum, state FROM _tyrus_migrations ORDER BY version",
-    )
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(|_| "could not read server migration history".to_string())?;
+    let has_state = server_migration_history_has_state_executor(connection, backend).await?;
+    let rows = sqlx::query(server_migration_history_select(has_state))
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|_| "could not read server migration history".to_string())?;
     let mut applied = BTreeMap::new();
     for row in rows {
         let version: i64 = row
@@ -1578,9 +1584,12 @@ async fn server_history_for_executor(
         let checksum: String = row
             .try_get("checksum")
             .map_err(|_| "invalid server migration history".to_string())?;
-        let state: String = row
-            .try_get("state")
-            .map_err(|_| "invalid server migration history".to_string())?;
+        let state = if has_state {
+            row.try_get("state")
+                .map_err(|_| "invalid server migration history".to_string())?
+        } else {
+            "applied".to_string()
+        };
         if state != "applied" {
             return Err(format!(
                 "migration `{name}` is in an incomplete state; inspect the database and migration file before retrying"
@@ -1591,6 +1600,64 @@ async fn server_history_for_executor(
         }
     }
     Ok(applied)
+}
+
+async fn server_migration_history_has_state_pool(
+    pool: &Pool<Any>,
+    backend: ServerMigrationBackend,
+) -> Result<bool, String> {
+    sqlx::query_scalar::<_, i64>(server_migration_state_column_query(backend))
+        .fetch_one(pool)
+        .await
+        .map(|count| count > 0)
+        .map_err(|_| "could not inspect server migration history schema".to_string())
+}
+
+async fn server_migration_history_has_state_executor(
+    connection: &mut sqlx::AnyConnection,
+    backend: ServerMigrationBackend,
+) -> Result<bool, String> {
+    sqlx::query_scalar::<_, i64>(server_migration_state_column_query(backend))
+        .fetch_one(&mut *connection)
+        .await
+        .map(|count| count > 0)
+        .map_err(|_| "could not inspect server migration history schema".to_string())
+}
+
+async fn upgrade_server_migration_history(
+    connection: &mut sqlx::AnyConnection,
+    backend: ServerMigrationBackend,
+) -> Result<(), String> {
+    if server_migration_history_has_state_executor(connection, backend).await? {
+        return Ok(());
+    }
+    sqlx::query(SERVER_MIGRATION_HISTORY_UPGRADE_SQL)
+        .execute(&mut *connection)
+        .await
+        .map_err(|_| "could not upgrade legacy server migration history".to_string())?;
+    Ok(())
+}
+
+const SERVER_MIGRATION_HISTORY_UPGRADE_SQL: &str =
+    "ALTER TABLE _tyrus_migrations ADD COLUMN state VARCHAR(16) NOT NULL DEFAULT 'applied'";
+
+fn server_migration_state_column_query(backend: ServerMigrationBackend) -> &'static str {
+    match backend {
+        ServerMigrationBackend::Postgresql => {
+            "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '_tyrus_migrations' AND column_name = 'state'"
+        }
+        ServerMigrationBackend::Mysql => {
+            "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = database() AND table_name = '_tyrus_migrations' AND column_name = 'state'"
+        }
+    }
+}
+
+fn server_migration_history_select(has_state: bool) -> &'static str {
+    if has_state {
+        "SELECT version, name, checksum, state FROM _tyrus_migrations ORDER BY version"
+    } else {
+        "SELECT version, name, checksum FROM _tyrus_migrations ORDER BY version"
+    }
 }
 
 fn connect_options(path: &Path, create: bool) -> SqliteConnectOptions {
@@ -1725,6 +1792,46 @@ async fn apply_migrations(path: &Path, migrations: &[Migration]) -> Result<(), S
                 .map_err(|_| format!("{error}; SQLite rollback also failed"))?;
             Err(error)
         }
+    }
+}
+
+#[cfg(test)]
+mod server_migration_history_tests {
+    use super::{
+        SERVER_MIGRATION_HISTORY_UPGRADE_SQL, ServerMigrationBackend,
+        server_migration_history_select, server_migration_state_column_query,
+    };
+
+    #[test]
+    fn legacy_server_migration_history_is_read_without_state() {
+        assert_eq!(
+            server_migration_history_select(false),
+            "SELECT version, name, checksum FROM _tyrus_migrations ORDER BY version"
+        );
+        assert_eq!(
+            server_migration_history_select(true),
+            "SELECT version, name, checksum, state FROM _tyrus_migrations ORDER BY version"
+        );
+    }
+
+    #[test]
+    fn server_migration_history_upgrade_preserves_legacy_rows_as_applied() {
+        assert!(
+            SERVER_MIGRATION_HISTORY_UPGRADE_SQL
+                .contains("ADD COLUMN state VARCHAR(16) NOT NULL DEFAULT 'applied'")
+        );
+    }
+
+    #[test]
+    fn server_migration_history_state_lookup_uses_backend_catalog() {
+        assert!(
+            server_migration_state_column_query(ServerMigrationBackend::Postgresql)
+                .contains("table_schema = current_schema()")
+        );
+        assert!(
+            server_migration_state_column_query(ServerMigrationBackend::Mysql)
+                .contains("table_schema = database()")
+        );
     }
 }
 
