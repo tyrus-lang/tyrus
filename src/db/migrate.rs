@@ -11,6 +11,8 @@ use std::time::Duration;
 
 #[path = "migrate/model_schema.rs"]
 mod model_schema;
+#[path = "migrate/tls.rs"]
+mod tls;
 pub(super) use model_schema::{
     diff_models, generate_model_schema, generate_server_model_schema, quote_identifier_for_backend,
     server_default, server_sql_type, validate_initial_model_foreign_keys,
@@ -1323,50 +1325,7 @@ pub(super) async fn open_server_migration_pool(
                 .to_string(),
         );
     }
-    let (mode_key, required_mode, ca_key) = match backend {
-        ServerMigrationBackend::Postgresql => ("sslmode", "verify-full", "sslrootcert"),
-        ServerMigrationBackend::Mysql => ("ssl-mode", "VERIFY_IDENTITY", "ssl-ca"),
-    };
-    let modes = url
-        .query_pairs()
-        .filter(|(key, _)| key.eq_ignore_ascii_case(mode_key))
-        .map(|(_, value)| value.into_owned())
-        .collect::<Vec<_>>();
-    match modes.as_slice() {
-        [] => {
-            url.query_pairs_mut().append_pair(mode_key, required_mode);
-        }
-        [mode] if mode.eq_ignore_ascii_case(required_mode) => {}
-        _ => return Err("server database migrations require verified TLS".to_string()),
-    }
-    if let Some(ca_file) = ca_file {
-        if url
-            .query_pairs()
-            .any(|(key, _)| key.eq_ignore_ascii_case(ca_key))
-        {
-            return Err(
-                "database URL and database.tls.caFile cannot both set the CA file".to_string(),
-            );
-        }
-        url.query_pairs_mut().append_pair(ca_key, ca_file);
-    }
-    let (cert_key, private_key) = match backend {
-        ServerMigrationBackend::Postgresql => ("sslcert", "sslkey"),
-        ServerMigrationBackend::Mysql => ("ssl-cert", "ssl-key"),
-    };
-    if url
-        .query_pairs()
-        .any(|(key, _)| key.eq_ignore_ascii_case(cert_key) || key.eq_ignore_ascii_case(private_key))
-    {
-        return Err(
-            "database URL and database.tls cannot both set the client certificate".to_string(),
-        );
-    }
-    if let (Some(cert_file), Some(key_file)) = (cert_file, key_file) {
-        url.query_pairs_mut()
-            .append_pair(cert_key, cert_file)
-            .append_pair(private_key, key_file);
-    }
+    tls::configure_server_url(backend, &mut connect_options, ca_file, cert_file, key_file)?;
     sqlx::any::install_default_drivers();
     let connect_timeout = pool_config
         .and_then(|value| value.connect_timeout_ms)

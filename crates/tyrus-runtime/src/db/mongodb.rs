@@ -651,6 +651,15 @@ fn configure_tls(
     cert_file: Option<&str>,
     key_file: Option<&str>,
 ) -> Result<Option<NamedTempFile>, MongoRuntimeError> {
+    if ca_file.is_none() && cert_file.is_none() && key_file.is_none() {
+        if let Some(Tls::Enabled(tls)) = &options.tls
+            && (tls.cert_key_file_path.is_some() || tls.allow_invalid_certificates == Some(true))
+        {
+            return Err(MongoRuntimeError::tls_configuration());
+        }
+        return Ok(None);
+    }
+
     let mut tls = match options.tls.take() {
         Some(Tls::Disabled) => return Err(MongoRuntimeError::tls_configuration()),
         Some(Tls::Enabled(tls)) => tls,
@@ -2091,20 +2100,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mongo_tls_configuration_rejects_insecure_uri_overrides_and_keeps_mtls_material_alive()
-    {
-        for connection_string in [
-            "mongodb://localhost:27017/tyrus_test?tls=false",
+    async fn mongo_tls_is_optional_and_keeps_mtls_material_alive() {
+        let mut plaintext = ClientOptions::parse("mongodb://localhost:27017/tyrus_test?tls=false")
+            .await
+            .unwrap();
+        configure_tls(&mut plaintext, None, None, None).unwrap();
+        assert!(matches!(plaintext.tls, Some(Tls::Disabled)));
+
+        let mut insecure = ClientOptions::parse(
             "mongodb://localhost:27017/tyrus_test?tlsAllowInvalidCertificates=true",
-        ] {
-            let mut options = ClientOptions::parse(connection_string).await.unwrap();
-            assert_eq!(
-                configure_tls(&mut options, None, None, None)
-                    .unwrap_err()
-                    .code,
-                MongoRuntimeError::tls_configuration().code
-            );
-        }
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            configure_tls(&mut insecure, None, None, None)
+                .unwrap_err()
+                .code,
+            MongoRuntimeError::tls_configuration().code
+        );
+
+        let mut defaults = ClientOptions::parse("mongodb://localhost:27017/tyrus_test")
+            .await
+            .unwrap();
+        configure_tls(&mut defaults, None, None, None).unwrap();
+        assert!(defaults.tls.is_none());
 
         let directory = tempfile::tempdir().unwrap();
         let ca_path = directory.path().join("ca.pem");

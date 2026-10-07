@@ -30,7 +30,7 @@ Operações de banco retornam `Promise<Result<T, DbError>>`. Aguarde cada chamad
 | `ERR_DB_CONNECTION_CONFIGURATION` | A variável de ambiente indicada por `database.connectionEnv` está ausente. |
 | `ERR_DB_INVALID_CONFIGURATION` | O destino de banco em runtime está malformado ou não corresponde a uma configuração suportada. |
 | `ERR_DB_INVALID_CONNECTION` | A variável de conexão não contém uma URL ou URI válida para o backend configurado. O valor da conexão nunca é incluído na mensagem de erro. |
-| `ERR_DB_TLS_CONFIGURATION` | A configuração TLS do banco enfraquece ou desativa explicitamente a verificação de certificado ou hostname. |
+| `ERR_DB_TLS_CONFIGURATION` | Um arquivo TLS configurado para o banco conflita com a URL de conexão ou não permite verificar o certificado e o hostname. |
 | `ERR_DB_BACKEND_UNAVAILABLE` | O backend configurado ainda não tem driver de runtime nesta build. |
 | `ERR_DB_INVALID_SQL` | Não foi possível preparar o SQL para o backend configurado. |
 | `ERR_DB_FEATURE_UNSUPPORTED` | O backend configurado não oferece suporte ao recurso de banco solicitado. |

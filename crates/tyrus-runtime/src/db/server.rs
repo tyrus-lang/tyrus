@@ -505,6 +505,24 @@ fn secure_connection_string(
         return Err(invalid_connection_error());
     }
 
+    // Database TLS is opt-in. Keep driver and URI defaults when no TLS files
+    // were configured; this supports local development databases without TLS.
+    if ca_file.is_none() && cert_file.is_none() && key_file.is_none() {
+        let parameter = match backend {
+            ServerBackend::Postgresql => "sslmode",
+            ServerBackend::Mysql => "ssl-mode",
+        };
+        if url
+            .query_pairs()
+            .filter(|(name, _)| name.eq_ignore_ascii_case(parameter))
+            .count()
+            > 1
+        {
+            return Err(invalid_tls_configuration());
+        }
+        return Ok(url.into());
+    }
+
     let (parameter, required_mode) = match backend {
         ServerBackend::Postgresql => ("sslmode", "verify-full"),
         ServerBackend::Mysql => ("ssl-mode", "VERIFY_IDENTITY"),
@@ -563,7 +581,7 @@ fn invalid_connection_error() -> DbRuntimeError {
 fn invalid_tls_configuration() -> DbRuntimeError {
     DbRuntimeError {
         code: "ERR_DB_TLS_CONFIGURATION",
-        message: "server database connections require certificate and hostname verification",
+        message: "configured server database TLS requires certificate and hostname verification",
     }
 }
 
@@ -1404,7 +1422,7 @@ mod tests {
     }
 
     #[test]
-    fn server_connection_urls_enforce_backend_scheme_and_verified_tls() {
+    fn server_connection_urls_leave_tls_optional_and_verify_it_when_configured() {
         let postgresql = secure_connection_string(
             ServerBackend::Postgresql,
             "postgresql://user:secret@localhost/app",
@@ -1413,7 +1431,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(postgresql.contains("sslmode=verify-full"));
+        assert!(!postgresql.contains("sslmode="));
 
         let mysql = secure_connection_string(
             ServerBackend::Mysql,
@@ -1423,7 +1441,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(mysql.contains("ssl-mode=VERIFY_IDENTITY"));
+        assert!(!mysql.contains("ssl-mode="));
 
         for (backend, url) in [
             (
@@ -1431,17 +1449,38 @@ mod tests {
                 "mysql://user:secret@localhost/app",
             ),
             (ServerBackend::Mysql, "postgres://user:secret@localhost/app"),
-            (
-                ServerBackend::Postgresql,
-                "postgres://user:secret@localhost/app?sslmode=disable",
-            ),
-            (
-                ServerBackend::Mysql,
-                "mysql://user:secret@localhost/app?ssl-mode=DISABLED",
-            ),
         ] {
             assert!(secure_connection_string(backend, url, None, None, None).is_err());
         }
+
+        let postgres_plaintext = secure_connection_string(
+            ServerBackend::Postgresql,
+            "postgres://user:secret@localhost/app?sslmode=disable",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(postgres_plaintext.contains("sslmode=disable"));
+        let mysql_plaintext = secure_connection_string(
+            ServerBackend::Mysql,
+            "mysql://user:secret@localhost/app?ssl-mode=DISABLED",
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(mysql_plaintext.contains("ssl-mode=DISABLED"));
+
+        let postgres_verified = secure_connection_string(
+            ServerBackend::Postgresql,
+            "postgres://user:secret@localhost/app",
+            Some("ca.pem"),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(postgres_verified.contains("sslmode=verify-full"));
 
         for (backend, url, ca_file, cert_file, key_file) in [
             (

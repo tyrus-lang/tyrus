@@ -30,7 +30,7 @@ Database operations return `Promise<Result<T, DbError>>`. Await each call to rec
 | `ERR_DB_CONNECTION_CONFIGURATION` | The environment variable named by `database.connectionEnv` is missing. |
 | `ERR_DB_INVALID_CONFIGURATION` | The runtime database target is malformed or does not match a supported configuration. |
 | `ERR_DB_INVALID_CONNECTION` | The connection variable does not contain a valid backend URL or URI. The connection value is never included in the error message. |
-| `ERR_DB_TLS_CONFIGURATION` | A database TLS configuration weakens or disables certificate or hostname verification. |
+| `ERR_DB_TLS_CONFIGURATION` | A configured database TLS file conflicts with the connection URL or does not allow certificate and hostname verification. |
 | `ERR_DB_BACKEND_UNAVAILABLE` | The configured backend does not have a runtime driver in this build. |
 | `ERR_DB_INVALID_SQL` | SQL could not be prepared for the configured backend. |
 | `ERR_DB_FEATURE_UNSUPPORTED` | The configured backend does not support the requested database feature. |
