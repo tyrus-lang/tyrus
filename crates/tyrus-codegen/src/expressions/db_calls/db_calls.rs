@@ -1035,12 +1035,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             let query = tyrus_core::db::find_one_query(model, &args[0])
                 .map_err(|_| "internal: checked model `findOne` filter is invalid")?;
-            let query_sql = if self.is_postgresql_database() {
-                tyrus_core::db::postgresql_instant_projection_sql(&query.sql, model)
-            } else {
-                query.sql
-            };
-            let sql = Expr::synthetic(ExprKind::StrLit(query_sql));
+            let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
             let result_type = Type::Result {
                 success: Box::new(Type::Optional(Box::new(type_args[0].clone()))),
                 error: Box::new(Type::Named("DbError".to_string())),
@@ -1510,12 +1505,7 @@ impl<'ctx> Codegen<'ctx> {
                     relation_limit,
                 )
                 .map_err(|_| "internal: checked model relationships are invalid")?;
-                let query_sql = if self.is_postgresql_database() {
-                    tyrus_core::db::postgresql_instant_projection_sql(&query.sql, &model)
-                } else {
-                    query.sql
-                };
-                let sql = Expr::synthetic(ExprKind::StrLit(query_sql));
+                let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
                 let result_type = Type::Result {
                     success: Box::new(Type::Array(Box::new(row_type.clone()))),
                     error: Box::new(Type::Named("DbError".to_string())),
@@ -1580,12 +1570,7 @@ impl<'ctx> Codegen<'ctx> {
                     .map(|field| field.field.as_str());
                 let count = tyrus_core::db::count_query(&model, &args[0])
                     .map_err(|_| "internal: checked `findMany` count filter is invalid")?;
-                let query_sql = if self.is_postgresql_database() {
-                    tyrus_core::db::postgresql_instant_projection_sql(&query.sql, &model)
-                } else {
-                    query.sql
-                };
-                let rows_sql = Expr::synthetic(ExprKind::StrLit(query_sql));
+                let rows_sql = Expr::synthetic(ExprKind::StrLit(query.sql));
                 let result_type = Type::Result {
                     success: Box::new(db_page_result_type(&row_type)),
                     error: Box::new(Type::Named("DbError".to_string())),
@@ -1609,12 +1594,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             let query = tyrus_core::db::find_many_query(&model, &args[0])
                 .map_err(|_| "internal: checked model `findMany` filter is invalid")?;
-            let query_sql = if self.is_postgresql_database() {
-                tyrus_core::db::postgresql_instant_projection_sql(&query.sql, &model)
-            } else {
-                query.sql
-            };
-            let sql = Expr::synthetic(ExprKind::StrLit(query_sql));
+            let sql = Expr::synthetic(ExprKind::StrLit(query.sql));
             let result_type = Type::Result {
                 success: Box::new(Type::Array(Box::new(row_type.clone()))),
                 error: Box::new(Type::Named("DbError".to_string())),
