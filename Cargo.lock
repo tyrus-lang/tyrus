@@ -5772,6 +5772,7 @@ dependencies = [
  "figlet-rs",
  "inquire",
  "libc",
+ "mongodb",
  "notify",
  "nu-ansi-term",
  "reedline",

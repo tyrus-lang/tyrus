@@ -143,6 +143,7 @@ tyrus-lint = { path = "crates/tyrus-lint" }
 tyrus-lsp = { path = "crates/tyrus-lsp" }
 tyrus-runtime = { path = "crates/tyrus-runtime" }
 sqlx.workspace = true
+mongodb.workspace = true
 tokio.workspace = true
 age.workspace = true
 directories.workspace = true

@@ -11,6 +11,8 @@ use std::time::Duration;
 
 #[path = "migrate/model_schema.rs"]
 mod model_schema;
+#[path = "migrate/mongodb_seeds.rs"]
+mod mongodb_seeds;
 #[path = "migrate/tls.rs"]
 mod tls;
 pub(super) use model_schema::{
@@ -170,11 +172,12 @@ pub(super) fn apply_seed_file(project_root: &Path, file_name: &str) -> Result<()
             }
             run_tyr_seed_sqlite(project_root, &path, &seeds, seed)
         }
-        tyrus_core::db::DatabaseBackend::Postgresql | tyrus_core::db::DatabaseBackend::Mysql =>
-            run_tyr_seed_server(project_root, config, &seeds, seed),
-        tyrus_core::db::DatabaseBackend::Mongodb => Err(
-            "Tyrus seed history is not available for MongoDB yet; use the application's database API directly".to_string(),
-        ),
+        tyrus_core::db::DatabaseBackend::Postgresql | tyrus_core::db::DatabaseBackend::Mysql => {
+            run_tyr_seed_server(project_root, config, &seeds, seed)
+        }
+        tyrus_core::db::DatabaseBackend::Mongodb => {
+            mongodb_seeds::apply(project_root, &config, &seeds, seed)
+        }
     }
 }
 
@@ -633,7 +636,9 @@ fn run_seed_async(project_root: &Path, selected_seed: Option<&str>) -> Result<()
             return run_server_seed_async(project_root, database_config, selected_seed);
         }
         tyrus_core::db::DatabaseBackend::Mongodb => {
-            return Err("seeds are not available for MongoDB".to_string());
+            let seeds = load_seeds(&seed_dir(project_root)?)?;
+            validate_selected_seed(&seeds, selected_seed)?;
+            return mongodb_seeds::status(project_root, &database_config, &seeds, selected_seed);
         }
         tyrus_core::db::DatabaseBackend::Sqlite => {}
     }
