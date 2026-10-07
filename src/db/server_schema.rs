@@ -11,14 +11,7 @@ pub(super) async fn inspect(
     backend: ServerMigrationBackend,
     source: String,
 ) -> Result<DbSchemaSnapshot, String> {
-    let table_sql = match backend {
-        ServerMigrationBackend::Postgresql => {
-            "SELECT table_name AS name, NULL::text AS engine FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
-        }
-        ServerMigrationBackend::Mysql => {
-            "SELECT table_name AS name, engine FROM information_schema.tables WHERE table_schema = database() AND table_type = 'BASE TABLE' ORDER BY table_name"
-        }
-    };
+    let table_sql = table_list_query(backend);
     let mut tables = Vec::new();
     for row in sqlx::query(table_sql)
         .fetch_all(pool)
@@ -28,9 +21,12 @@ pub(super) async fn inspect(
         let name: String = row
             .try_get("name")
             .map_err(|_| "could not read server database table name".to_string())?;
-        let engine: Option<String> = row
-            .try_get("engine")
-            .map_err(|_| "could not read server database table engine".to_string())?;
+        let engine = match backend {
+            ServerMigrationBackend::Postgresql => None,
+            ServerMigrationBackend::Mysql => row
+                .try_get("engine")
+                .map_err(|_| "could not read server database table engine".to_string())?,
+        };
         if name.starts_with("_tyrus_") {
             continue;
         }
@@ -44,6 +40,17 @@ pub(super) async fn inspect(
     Ok(DbSchemaSnapshot::new_for_backend(
         backend, source, 0, tables,
     ))
+}
+
+fn table_list_query(backend: ServerMigrationBackend) -> &'static str {
+    match backend {
+        ServerMigrationBackend::Postgresql => {
+            "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
+        }
+        ServerMigrationBackend::Mysql => {
+            "SELECT table_name AS name, engine FROM information_schema.tables WHERE table_schema = database() AND table_type = 'BASE TABLE' ORDER BY table_name"
+        }
+    }
 }
 
 async fn inspect_table(
@@ -371,6 +378,16 @@ fn logical_type(backend: ServerMigrationBackend, data_type: &str, native_type: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_list_query_only_selects_engine_for_mysql() {
+        let postgres = table_list_query(ServerMigrationBackend::Postgresql);
+        let mysql = table_list_query(ServerMigrationBackend::Mysql);
+
+        assert!(postgres.contains("table_name AS name"));
+        assert!(!postgres.contains("engine"));
+        assert!(mysql.contains("table_name AS name, engine"));
+    }
 
     #[test]
     fn uuid_identifier_columns_keep_string_logical_types_and_native_types_in_snapshots() {
