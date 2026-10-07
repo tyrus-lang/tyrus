@@ -300,7 +300,7 @@ fn run_tyr_seed_server(
             sqlx::query("CREATE TABLE IF NOT EXISTS _tyrus_seeds (name VARCHAR(255) PRIMARY KEY, checksum CHAR(64) NOT NULL, state VARCHAR(16) NOT NULL DEFAULT 'applied', applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)")
                 .execute(&mut *connection).await
                 .map_err(|_| "could not create server seed history".to_string())?;
-            let rows = sqlx::query("SELECT name, checksum, state FROM _tyrus_seeds ORDER BY name")
+            let rows = sqlx::query(server_seed_history_select(backend))
                 .fetch_all(&mut *connection).await
                 .map_err(|_| "could not read server seed history".to_string())?;
             let mut applied = BTreeMap::new();
@@ -316,7 +316,7 @@ fn run_tyr_seed_server(
                 }
             }
             verify_seed_history(seeds, &applied)?;
-            let row = sqlx::query("SELECT checksum, state FROM _tyrus_seeds WHERE name = ?")
+            let row = sqlx::query(server_seed_lookup_select(backend))
                 .bind(&seed.name).fetch_optional(&mut *connection).await
                 .map_err(|_| "could not read server seed history".to_string())?;
             if let Some(row) = row {
@@ -845,7 +845,7 @@ async fn server_seed_status(
     let applied = if exists == 0 {
         BTreeMap::new()
     } else {
-        server_seed_history(pool).await?
+        server_seed_history(pool, backend).await?
     };
     let checksums = applied
         .iter()
@@ -880,8 +880,9 @@ async fn server_seed_status(
 
 async fn server_seed_history(
     pool: &Pool<Any>,
+    backend: ServerMigrationBackend,
 ) -> Result<BTreeMap<String, (String, String)>, String> {
-    let rows = sqlx::query("SELECT name, checksum, state FROM _tyrus_seeds ORDER BY name")
+    let rows = sqlx::query(server_seed_history_select(backend))
         .fetch_all(pool)
         .await
         .map_err(|_| "could not read server seed history".to_string())?;
@@ -1401,7 +1402,7 @@ async fn server_history(
     backend: ServerMigrationBackend,
 ) -> Result<BTreeMap<i64, (String, String)>, String> {
     let has_state = server_migration_history_has_state_pool(pool, backend).await?;
-    let rows = sqlx::query(server_migration_history_select(has_state))
+    let rows = sqlx::query(server_migration_history_select(backend, has_state))
         .fetch_all(pool)
         .await
         .map_err(|_| "could not read server migration history".to_string())?;
@@ -1569,7 +1570,7 @@ async fn server_history_for_executor(
     backend: ServerMigrationBackend,
 ) -> Result<BTreeMap<i64, (String, String)>, String> {
     let has_state = server_migration_history_has_state_executor(connection, backend).await?;
-    let rows = sqlx::query(server_migration_history_select(has_state))
+    let rows = sqlx::query(server_migration_history_select(backend, has_state))
         .fetch_all(&mut *connection)
         .await
         .map_err(|_| "could not read server migration history".to_string())?;
@@ -1652,11 +1653,43 @@ fn server_migration_state_column_query(backend: ServerMigrationBackend) -> &'sta
     }
 }
 
-fn server_migration_history_select(has_state: bool) -> &'static str {
-    if has_state {
-        "SELECT version, name, checksum, state FROM _tyrus_migrations ORDER BY version"
-    } else {
-        "SELECT version, name, checksum FROM _tyrus_migrations ORDER BY version"
+fn server_migration_history_select(
+    backend: ServerMigrationBackend,
+    has_state: bool,
+) -> &'static str {
+    match (backend, has_state) {
+        (ServerMigrationBackend::Postgresql, true) => {
+            "SELECT version, name, checksum::text AS checksum, state FROM _tyrus_migrations ORDER BY version"
+        }
+        (ServerMigrationBackend::Postgresql, false) => {
+            "SELECT version, name, checksum::text AS checksum FROM _tyrus_migrations ORDER BY version"
+        }
+        (ServerMigrationBackend::Mysql, true) => {
+            "SELECT version, name, checksum, state FROM _tyrus_migrations ORDER BY version"
+        }
+        (ServerMigrationBackend::Mysql, false) => {
+            "SELECT version, name, checksum FROM _tyrus_migrations ORDER BY version"
+        }
+    }
+}
+
+fn server_seed_history_select(backend: ServerMigrationBackend) -> &'static str {
+    match backend {
+        ServerMigrationBackend::Postgresql => {
+            "SELECT name, checksum::text AS checksum, state FROM _tyrus_seeds ORDER BY name"
+        }
+        ServerMigrationBackend::Mysql => {
+            "SELECT name, checksum, state FROM _tyrus_seeds ORDER BY name"
+        }
+    }
+}
+
+fn server_seed_lookup_select(backend: ServerMigrationBackend) -> &'static str {
+    match backend {
+        ServerMigrationBackend::Postgresql => {
+            "SELECT checksum::text AS checksum, state FROM _tyrus_seeds WHERE name = $1"
+        }
+        ServerMigrationBackend::Mysql => "SELECT checksum, state FROM _tyrus_seeds WHERE name = ?",
     }
 }
 
@@ -1800,17 +1833,40 @@ mod server_migration_history_tests {
     use super::{
         SERVER_MIGRATION_HISTORY_UPGRADE_SQL, ServerMigrationBackend,
         server_migration_history_select, server_migration_state_column_query,
+        server_seed_history_select, server_seed_lookup_select,
     };
 
     #[test]
     fn legacy_server_migration_history_is_read_without_state() {
         assert_eq!(
-            server_migration_history_select(false),
+            server_migration_history_select(ServerMigrationBackend::Mysql, false),
             "SELECT version, name, checksum FROM _tyrus_migrations ORDER BY version"
         );
         assert_eq!(
-            server_migration_history_select(true),
+            server_migration_history_select(ServerMigrationBackend::Mysql, true),
             "SELECT version, name, checksum, state FROM _tyrus_migrations ORDER BY version"
+        );
+    }
+
+    #[test]
+    fn postgres_history_queries_cast_fixed_width_checksums_to_text() {
+        for query in [
+            server_migration_history_select(ServerMigrationBackend::Postgresql, true),
+            server_migration_history_select(ServerMigrationBackend::Postgresql, false),
+            server_seed_history_select(ServerMigrationBackend::Postgresql),
+            server_seed_lookup_select(ServerMigrationBackend::Postgresql),
+        ] {
+            assert!(query.contains("checksum::text AS checksum"));
+        }
+        assert!(
+            !server_migration_history_select(ServerMigrationBackend::Mysql, true)
+                .contains("checksum::text")
+        );
+        assert!(
+            !server_seed_history_select(ServerMigrationBackend::Mysql).contains("checksum::text")
+        );
+        assert!(
+            !server_seed_lookup_select(ServerMigrationBackend::Mysql).contains("checksum::text")
         );
     }
 

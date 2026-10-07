@@ -1049,6 +1049,7 @@ impl ModuleLoader<'_> {
             &mut import_interfaces,
             &mut reachable_interfaces,
         );
+        register_implicit_db_error_fields(&program, &import_db_models, &mut import_interfaces);
 
         let analyze = if self.validate_db_models {
             crate::analysis::analyze_parsed
@@ -1426,6 +1427,34 @@ fn register_implicit_timestamp_types(
             .entry("Instant".to_string())
             .or_insert_with(|| fields.clone());
     }
+}
+
+fn register_implicit_db_error_fields(
+    program: &Program,
+    imported_models: &HashMap<String, DbModelMetadata>,
+    import_interfaces: &mut HashMap<String, Vec<Field>>,
+) {
+    let local_models = program.items.iter().any(|item| {
+        matches!(
+            item,
+            Item::InterfaceDecl {
+                db_model: Some(_),
+                ..
+            }
+        )
+    });
+    let imports_db_api = program.imports.iter().any(|import| {
+        import.source == "tyrus:db"
+            && import.specifiers.iter().any(|specifier| {
+                specifier.imported == "db" || is_namespace_specifier(&import.source, specifier)
+            })
+    });
+    if imported_models.is_empty() && !local_models && !imports_db_api {
+        return;
+    }
+    import_interfaces
+        .entry("DbError".to_string())
+        .or_insert_with(crate::db::db_error_fields);
 }
 
 fn item_db_model(item: &Item) -> Option<crate::ast::DbModelMetadata> {
@@ -2378,6 +2407,55 @@ mod tests;
 #[cfg(test)]
 mod implicit_id_tests {
     use super::*;
+
+    #[test]
+    fn imported_models_make_inferred_db_error_fields_available() {
+        let model_program = crate::parser::Parser::from_source(
+            "@model(\"users\") export interface User { name: string; }",
+        )
+        .expect("model source should lex")
+        .parse_program()
+        .expect("model source should parse");
+        let Item::InterfaceDecl {
+            db_model: Some(model),
+            ..
+        } = &model_program.items[0]
+        else {
+            panic!("expected a database Model declaration");
+        };
+        let mut imported_models = HashMap::default();
+        imported_models.insert("User".to_string(), model.clone());
+        let consumer_program =
+            crate::parser::Parser::from_source("import { User } from \"#/models/users\";")
+                .expect("consumer source should lex")
+                .parse_program()
+                .expect("consumer source should parse");
+        let mut interfaces = HashMap::default();
+
+        register_implicit_db_error_fields(&consumer_program, &imported_models, &mut interfaces);
+
+        let fields = interfaces
+            .get("DbError")
+            .expect("DbError fields should be available");
+        assert!(fields.iter().any(|field| field.name == "code"));
+        assert!(fields.iter().any(|field| field.name == "message"));
+    }
+
+    #[test]
+    fn importing_db_registers_inferred_db_error_fields_without_model_imports() {
+        let program = crate::parser::Parser::from_source("import { db } from \"tyrus:db\";")
+            .expect("consumer source should lex")
+            .parse_program()
+            .expect("consumer source should parse");
+        let mut interfaces = HashMap::default();
+
+        register_implicit_db_error_fields(&program, &HashMap::default(), &mut interfaces);
+
+        let fields = interfaces
+            .get("DbError")
+            .expect("DbError fields should be available");
+        assert_eq!(fields.len(), 2);
+    }
 
     #[test]
     fn imported_models_make_implicit_instant_available_to_type_checking() {

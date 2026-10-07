@@ -112,6 +112,42 @@ fn resolves_local_and_native_named_imports() {
 }
 
 #[test]
+fn inferred_orm_onfail_exposes_db_error_fields_without_db_error_import() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-db-onfail-fields-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("user.tyr"),
+        "@model(\"users\") export interface User { name: string; }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { User } from "./user";
+            const main = async (): Promise<void> => {
+                const data = await User.insertMany([{ name: "Ada Lovelace" }]) onfail {
+                    printError(`${data.code}: ${data.message}`);
+                    return;
+                };
+            };
+        "#,
+    )
+    .unwrap();
+
+    let program = crate::module_loader::load_program_for_db_migrations(&root.join("main.tyr"));
+
+    assert!(
+        program.is_ok(),
+        "inferred DbError fields should resolve for imported ORM Models: {program:#?}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn resolves_directory_import_aliases_from_the_project_manifest() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-module-import-aliases-test-{}",
