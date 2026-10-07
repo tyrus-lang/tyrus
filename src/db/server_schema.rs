@@ -16,7 +16,13 @@ pub(super) async fn inspect(
     for row in sqlx::query(table_sql)
         .fetch_all(pool)
         .await
-        .map_err(|_| "could not list server database tables".to_string())?
+        .map_err(|error| {
+            let cause = error
+                .as_database_error()
+                .map(|database_error| database_error.message().to_string())
+                .unwrap_or_else(|| error.to_string());
+            format!("could not list server database tables: {cause}")
+        })?
     {
         let name: String = row
             .try_get("name")
@@ -45,7 +51,7 @@ pub(super) async fn inspect(
 fn table_list_query(backend: ServerMigrationBackend) -> &'static str {
     match backend {
         ServerMigrationBackend::Postgresql => {
-            "SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
+            "SELECT table_name::text AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
         }
         ServerMigrationBackend::Mysql => {
             "SELECT table_name AS name, engine FROM information_schema.tables WHERE table_schema = database() AND table_type = 'BASE TABLE' ORDER BY table_name"
@@ -53,20 +59,24 @@ fn table_list_query(backend: ServerMigrationBackend) -> &'static str {
     }
 }
 
-async fn inspect_table(
-    pool: &Pool<Any>,
+fn inspection_queries(
     backend: ServerMigrationBackend,
-    name: &str,
-    engine: Option<String>,
-) -> Result<DbTableSchema, String> {
-    let (columns_sql, key_sql, unique_sql, foreign_sql, index_sql, trigger_sql) = match backend {
+) -> (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+) {
+    match backend {
         ServerMigrationBackend::Postgresql => (
-            "SELECT column_name AS name, data_type AS type, is_nullable AS nullable, ordinal_position AS ordinal, column_default AS default_value, udt_name AS native_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position",
-            "SELECT kcu.column_name AS name FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_catalog = kcu.constraint_catalog AND tc.constraint_schema = kcu.constraint_schema AND tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema AND tc.table_name = kcu.table_name WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = current_schema() AND tc.table_name = $1 ORDER BY kcu.ordinal_position",
-            "SELECT tc.constraint_name AS name, kcu.column_name AS column_name, kcu.ordinal_position AS ordinal FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_catalog = kcu.constraint_catalog AND tc.constraint_schema = kcu.constraint_schema AND tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema AND tc.table_name = kcu.table_name WHERE tc.constraint_type = 'UNIQUE' AND tc.table_schema = current_schema() AND tc.table_name = $1 ORDER BY tc.constraint_name, kcu.ordinal_position",
-            "SELECT con.conname AS name, local_att.attname AS column_name, ref_table.relname AS referenced_table, ref_att.attname AS referenced_column, key.ordinality AS ordinal, CASE con.confupdtype WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' END AS on_update, CASE con.confdeltype WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' END AS on_delete FROM pg_constraint con JOIN pg_class local_table ON local_table.oid = con.conrelid JOIN pg_namespace ns ON ns.oid = local_table.relnamespace JOIN pg_class ref_table ON ref_table.oid = con.confrelid CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS key(attnum, ordinality) JOIN LATERAL unnest(con.confkey) WITH ORDINALITY AS ref_key(attnum, ordinality) ON ref_key.ordinality = key.ordinality JOIN pg_attribute local_att ON local_att.attrelid = local_table.oid AND local_att.attnum = key.attnum JOIN pg_attribute ref_att ON ref_att.attrelid = ref_table.oid AND ref_att.attnum = ref_key.attnum WHERE con.contype = 'f' AND ns.nspname = current_schema() AND local_table.relname = $1 ORDER BY con.conname, key.ordinality",
-            "SELECT ci.relname AS name, ix.indisunique AS is_unique, (ix.indpred IS NOT NULL) AS is_partial, (ix.indexprs IS NOT NULL) AS has_expression, COALESCE(a.attname, '') AS column_name, key.ordinality AS ordinal FROM pg_class ct JOIN pg_namespace ns ON ns.oid = ct.relnamespace JOIN pg_index ix ON ix.indrelid = ct.oid JOIN pg_class ci ON ci.oid = ix.indexrelid CROSS JOIN LATERAL unnest(ix.indkey::smallint[]) WITH ORDINALITY AS key(attnum, ordinality) LEFT JOIN pg_attribute a ON a.attrelid = ct.oid AND a.attnum = key.attnum WHERE ns.nspname = current_schema() AND ct.relname = $1 AND NOT ix.indisprimary ORDER BY ci.relname, key.ordinality",
-            "SELECT t.tgname AS name, pg_get_triggerdef(t.oid) AS definition FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relname = $1 AND NOT t.tgisinternal ORDER BY t.tgname",
+            "SELECT column_name::text AS name, data_type AS type, is_nullable AS nullable, ordinal_position AS ordinal, column_default AS default_value, udt_name::text AS native_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position",
+            "SELECT kcu.column_name::text AS name FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_catalog = kcu.constraint_catalog AND tc.constraint_schema = kcu.constraint_schema AND tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema AND tc.table_name = kcu.table_name WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = current_schema() AND tc.table_name = $1 ORDER BY kcu.ordinal_position",
+            "SELECT tc.constraint_name::text AS name, kcu.column_name::text AS column_name, kcu.ordinal_position AS ordinal FROM information_schema.table_constraints tc JOIN information_schema.key_column_usage kcu ON tc.constraint_catalog = kcu.constraint_catalog AND tc.constraint_schema = kcu.constraint_schema AND tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema AND tc.table_name = kcu.table_name WHERE tc.constraint_type = 'UNIQUE' AND tc.table_schema = current_schema() AND tc.table_name = $1 ORDER BY tc.constraint_name, kcu.ordinal_position",
+            "SELECT con.conname::text AS name, local_att.attname::text AS column_name, ref_table.relname::text AS referenced_table, ref_att.attname::text AS referenced_column, key.ordinality AS ordinal, CASE con.confupdtype WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' END AS on_update, CASE con.confdeltype WHEN 'a' THEN 'NO ACTION' WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' END AS on_delete FROM pg_constraint con JOIN pg_class local_table ON local_table.oid = con.conrelid JOIN pg_namespace ns ON ns.oid = local_table.relnamespace JOIN pg_class ref_table ON ref_table.oid = con.confrelid CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS key(attnum, ordinality) JOIN LATERAL unnest(con.confkey) WITH ORDINALITY AS ref_key(attnum, ordinality) ON ref_key.ordinality = key.ordinality JOIN pg_attribute local_att ON local_att.attrelid = local_table.oid AND local_att.attnum = key.attnum JOIN pg_attribute ref_att ON ref_att.attrelid = ref_table.oid AND ref_att.attnum = ref_key.attnum WHERE con.contype = 'f' AND ns.nspname = current_schema() AND local_table.relname = $1 ORDER BY con.conname, key.ordinality",
+            "SELECT ci.relname::text AS name, ix.indisunique AS is_unique, (ix.indpred IS NOT NULL) AS is_partial, (ix.indexprs IS NOT NULL) AS has_expression, COALESCE(a.attname::text, '') AS column_name, key.ordinality AS ordinal FROM pg_class ct JOIN pg_namespace ns ON ns.oid = ct.relnamespace JOIN pg_index ix ON ix.indrelid = ct.oid JOIN pg_class ci ON ci.oid = ix.indexrelid CROSS JOIN LATERAL unnest(ix.indkey::smallint[]) WITH ORDINALITY AS key(attnum, ordinality) LEFT JOIN pg_attribute a ON a.attrelid = ct.oid AND a.attnum = key.attnum WHERE ns.nspname = current_schema() AND ct.relname = $1 AND NOT ix.indisprimary ORDER BY ci.relname, key.ordinality",
+            "SELECT t.tgname::text AS name, pg_get_triggerdef(t.oid) AS definition FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relname = $1 AND NOT t.tgisinternal ORDER BY t.tgname",
         ),
         ServerMigrationBackend::Mysql => (
             "SELECT column_name AS name, data_type AS type, is_nullable AS nullable, ordinal_position AS ordinal, column_default AS default_value, column_type AS native_type FROM information_schema.columns WHERE table_schema = database() AND table_name = ? ORDER BY ordinal_position",
@@ -76,11 +86,27 @@ async fn inspect_table(
             "SELECT index_name AS name, (non_unique = 0) AS is_unique, FALSE AS is_partial, (column_name IS NULL OR sub_part IS NOT NULL) AS has_expression, COALESCE(column_name, '') AS column_name, seq_in_index AS ordinal FROM information_schema.statistics WHERE table_schema = database() AND table_name = ? AND index_name <> 'PRIMARY' ORDER BY index_name, seq_in_index",
             "SELECT trigger_name AS name, CONCAT(action_timing, ' ', event_manipulation, ' ON ', event_object_table, ' FOR EACH ', action_orientation, ' ', action_statement) AS definition FROM information_schema.triggers WHERE trigger_schema = database() AND event_object_table = ? ORDER BY trigger_name",
         ),
-    };
+    }
+}
+
+async fn inspect_table(
+    pool: &Pool<Any>,
+    backend: ServerMigrationBackend,
+    name: &str,
+    engine: Option<String>,
+) -> Result<DbTableSchema, String> {
+    let (columns_sql, key_sql, unique_sql, foreign_sql, index_sql, trigger_sql) =
+        inspection_queries(backend);
     let column_rows = query_for_table(columns_sql, backend, name)
         .fetch_all(pool)
         .await
-        .map_err(|_| "could not inspect server database columns".to_string())?;
+        .map_err(|error| {
+            let cause = error
+                .as_database_error()
+                .map(|database_error| database_error.message().to_string())
+                .unwrap_or_else(|| error.to_string());
+            format!("could not inspect server database columns: {cause}")
+        })?;
     let mut columns = Vec::with_capacity(column_rows.len());
     for row in column_rows {
         let native_type: String = row
@@ -384,9 +410,23 @@ mod tests {
         let postgres = table_list_query(ServerMigrationBackend::Postgresql);
         let mysql = table_list_query(ServerMigrationBackend::Mysql);
 
-        assert!(postgres.contains("table_name AS name"));
+        assert!(postgres.contains("table_name::text AS name"));
         assert!(!postgres.contains("engine"));
         assert!(mysql.contains("table_name AS name, engine"));
+    }
+
+    #[test]
+    fn postgres_schema_queries_cast_catalog_names_to_text() {
+        let (columns, primary, unique, foreign, indexes, triggers) =
+            inspection_queries(ServerMigrationBackend::Postgresql);
+
+        assert!(columns.contains("column_name::text AS name"));
+        assert!(columns.contains("udt_name::text AS native_type"));
+        assert!(primary.contains("column_name::text AS name"));
+        assert!(unique.contains("constraint_name::text AS name"));
+        assert!(foreign.contains("conname::text AS name"));
+        assert!(indexes.contains("relname::text AS name"));
+        assert!(triggers.contains("tgname::text AS name"));
     }
 
     #[test]

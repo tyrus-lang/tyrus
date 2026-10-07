@@ -1042,32 +1042,13 @@ impl ModuleLoader<'_> {
             }
         }
 
-        if import_db_models.values().any(|model| model.timestamps) {
-            reachable_interfaces
-                .entry("Instant".to_string())
-                .or_insert_with(crate::builtin_interfaces::instant_fields);
-        }
-
-        if program.items.iter().any(|item| {
-            matches!(
-                item,
-                Item::InterfaceDecl {
-                    db_model: Some(model),
-                    ..
-                } if model.timestamps
-            )
-        }) && let Some(instant) =
-            native_builtins("tyrus:temporal").and_then(|exports| exports.get("Instant"))
-        {
-            import_types
-                .entry("Instant".to_string())
-                .or_insert_with(|| instant.ty.clone());
-            if let Some(fields) = &instant.interface_fields {
-                import_interfaces
-                    .entry("Instant".to_string())
-                    .or_insert_with(|| fields.clone());
-            }
-        }
+        register_implicit_timestamp_types(
+            &program,
+            &import_db_models,
+            &mut import_types,
+            &mut import_interfaces,
+            &mut reachable_interfaces,
+        );
 
         let analyze = if self.validate_db_models {
             crate::analysis::analyze_parsed
@@ -1406,6 +1387,44 @@ fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
         Item::InterfaceDecl { fields, .. } => Some(fields.clone()),
         Item::BehaviorInterfaceDecl { .. } => Some(Vec::new()),
         _ => None,
+    }
+}
+
+fn register_implicit_timestamp_types(
+    program: &Program,
+    imported_models: &HashMap<String, DbModelMetadata>,
+    import_types: &mut HashMap<String, Type>,
+    import_interfaces: &mut HashMap<String, Vec<Field>>,
+    reachable_interfaces: &mut HashMap<String, Vec<Field>>,
+) {
+    let imported_timestamps = imported_models.values().any(|model| model.timestamps);
+    let local_timestamps = program.items.iter().any(|item| {
+        matches!(
+            item,
+            Item::InterfaceDecl {
+                db_model: Some(model),
+                ..
+            } if model.timestamps
+        )
+    });
+    if !imported_timestamps && !local_timestamps {
+        return;
+    }
+    let Some(instant) =
+        native_builtins("tyrus:temporal").and_then(|exports| exports.get("Instant"))
+    else {
+        return;
+    };
+    import_types
+        .entry("Instant".to_string())
+        .or_insert_with(|| instant.ty.clone());
+    if let Some(fields) = &instant.interface_fields {
+        import_interfaces
+            .entry("Instant".to_string())
+            .or_insert_with(|| fields.clone());
+        reachable_interfaces
+            .entry("Instant".to_string())
+            .or_insert_with(|| fields.clone());
     }
 }
 
@@ -2359,6 +2378,47 @@ mod tests;
 #[cfg(test)]
 mod implicit_id_tests {
     use super::*;
+
+    #[test]
+    fn imported_models_make_implicit_instant_available_to_type_checking() {
+        let model_program = crate::parser::Parser::from_source(
+            "@model(\"users\") export interface User { name: string; }",
+        )
+        .expect("model source should lex")
+        .parse_program()
+        .expect("model source should parse");
+        let Item::InterfaceDecl {
+            db_model: Some(model),
+            ..
+        } = &model_program.items[0]
+        else {
+            panic!("expected a database Model declaration");
+        };
+        let mut imported_models = HashMap::default();
+        imported_models.insert("User".to_string(), model.clone());
+        let consumer_program = crate::parser::Parser::from_source("const ready = true;")
+            .expect("consumer source should lex")
+            .parse_program()
+            .expect("consumer source should parse");
+        let mut types = HashMap::default();
+        let mut interfaces = HashMap::default();
+        let mut reachable_interfaces = HashMap::default();
+
+        register_implicit_timestamp_types(
+            &consumer_program,
+            &imported_models,
+            &mut types,
+            &mut interfaces,
+            &mut reachable_interfaces,
+        );
+
+        assert_eq!(
+            types.get("Instant"),
+            Some(&Type::Named("Instant".to_string()))
+        );
+        assert!(interfaces.contains_key("Instant"));
+        assert!(reachable_interfaces.contains_key("Instant"));
+    }
 
     #[test]
     fn sqlite_models_receive_an_implicit_readonly_i64_id() {
