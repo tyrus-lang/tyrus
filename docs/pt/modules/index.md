@@ -11,26 +11,26 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 
 | Módulo | Finalidade |
 |--------|------------|
-| [`tyrus:fs`](./fs/) | Leitura e escrita síncrona de arquivos para programas nativos. |
-| [`tyrus:archive`](./archive/) | Cria, inspeciona e extrai com segurança arquivos ZIP, TAR e TAR.GZ. |
-| [`tyrus:compress`](./compress/) | Comprime e descomprime bytes com Gzip, Deflate, Deflate cru e Brotli. |
-| [`tyrus:os`](./os/) | Identificação multiplataforma do sistema operacional: plataforma, arquitetura, hostname, locale. |
-| [`tyrus:http`](./http/) | Servidor HTTP, rotas, resposta, status e helpers orientados a API. |
-| [`tyrus:net`](./net/) | Parsing de endereços, resolução de nomes, comunicação TCP e UDP assíncrona e sondagens condicionais à capacidade. |
-| [`tyrus:cli`](./cli/) | Helpers interativos de prompt de terminal. |
-| [`tyrus:utils`](./utils/) | Helpers nativos de texto como estilo ANSI e banners FIGlet. |
 | [`tyrus:algorithm`](./algorithm/) | Estruturas de dados e algoritmos nativos para ordenação, busca, grafos, árvores e coleções. |
-| [`tyrus:db`](./db/) | Snapshots versionados de schema SQLite, verificações somente leitura e contrato de erro do banco. |
+| [`tyrus:archive`](./archive/) | Cria, inspeciona e extrai com segurança arquivos ZIP, TAR e TAR.GZ. |
+| [`tyrus:cli`](./cli/) | Helpers interativos de prompt de terminal. |
+| [`tyrus:compress`](./compress/) | Comprime e descomprime bytes com Gzip, Deflate, Deflate cru e Brotli. |
 | [`tyrus:crypto`](./crypto/) | Primitivas criptográficas: digest, HMAC, AES-256-GCM, Argon2, JWT e aleatório seguro. |
+| [`tyrus:db`](./db/) | Snapshots versionados de schema SQLite, verificações somente leitura e contrato de erro do banco. |
 | [`tyrus:encoding`](./encoding/) | Conversão explícita de UTF-8, UTF-16, hexadecimal, Base64, Base32 e radix. |
-| [`tyrus:memory`](./memory/) | Ownership explícito, apagamento seguro e consultas de layout em tempo de compilação. |
-| [`tyrus:task`](./task/) | Gerenciamento cooperativo de async tasks: cancelamento e suspensão temporizada. |
-| [`tyrus:stream`](./stream/) | Transporte progressivo limitado com capacidades separadas de leitura e escrita. |
-| [`tyrus:process`](./process/) | Subprocessos sem shell com streams padrão de bytes limitados. |
+| [`tyrus:fs`](./fs/) | Leitura e escrita síncrona de arquivos para programas nativos. |
+| [`tyrus:http`](./http/) | Servidor HTTP, rotas, resposta, status e helpers orientados a API. |
 | [`tyrus:math`](./math/) | Constantes e funções matemáticas. |
+| [`tyrus:memory`](./memory/) | Ownership explícito, apagamento seguro e consultas de layout em tempo de compilação. |
+| [`tyrus:net`](./net/) | Parsing de endereços, resolução de nomes, comunicação TCP e UDP assíncrona e sondagens condicionais à capacidade. |
+| [`tyrus:os`](./os/) | Identificação multiplataforma do sistema operacional: plataforma, arquitetura, hostname, locale. |
+| [`tyrus:process`](./process/) | Subprocessos sem shell com streams padrão de bytes limitados. |
 | [`tyrus:simd`](./simd/) | Soma vetorizada de arrays `f32[]` e `f64[]` de mesmo tamanho, com erros recuperáveis em `Result`. |
+| [`tyrus:stream`](./stream/) | Transporte progressivo limitado com capacidades separadas de leitura e escrita. |
+| [`tyrus:task`](./task/) | Gerenciamento cooperativo de async tasks: cancelamento e suspensão temporizada. |
 | [`tyrus:temporal`](./temporal/) | Instantes nativos, valores de calendário, durações e fusos horários IANA. |
 | [`tyrus:test`](./test/) | Suítes de teste, asserções, hooks e modificadores executados por `tyrus test`. |
+| [`tyrus:utils`](./utils/) | Helpers nativos de texto como estilo ANSI e banners FIGlet. |
 
 ## Estilo de import
 

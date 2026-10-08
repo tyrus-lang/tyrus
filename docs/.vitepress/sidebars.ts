@@ -632,146 +632,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
       items: [
         { text: t.guideOverview, link: withLocale('/modules/') },
         {
-          text: 'tyrus:fs',
-          collapsed: true,
-          items: [
-            { text: t.guideOverview, link: withLocale('/modules/fs/') },
-            { text: 'readFile', link: withLocale('/modules/fs/read-file') },
-            { text: 'readFileStream', link: withLocale('/modules/fs/read-file-stream') },
-            { text: 'readFileSync', link: withLocale('/modules/fs/read-file-sync') },
-            { text: 'writeFile', link: withLocale('/modules/fs/write-file') },
-            { text: 'writeFileStream', link: withLocale('/modules/fs/write-file-stream') },
-            { text: 'writeFileSync', link: withLocale('/modules/fs/write-file-sync') },
-            { text: 'exists', link: withLocale('/modules/fs/exists') },
-            { text: 'appendFile', link: withLocale('/modules/fs/append-file') },
-            { text: 'readdir', link: withLocale('/modules/fs/readdir') },
-            { text: 'mkdir', link: withLocale('/modules/fs/mkdir') },
-            { text: 'rm', link: withLocale('/modules/fs/rm') },
-            { text: 'cp', link: withLocale('/modules/fs/cp') },
-            { text: 'mv', link: withLocale('/modules/fs/mv') },
-            { text: 'removeAll', link: withLocale('/modules/fs/remove-all') },
-            { text: 'stat', link: withLocale('/modules/fs/stat') },
-            { text: 'metadata', link: withLocale('/modules/fs/metadata') },
-            { text: 'diskUsage', link: withLocale('/modules/fs/disk-usage') },
-            { text: 'mime', link: withLocale('/modules/fs/mime') },
-            { text: 'chmod', link: withLocale('/modules/fs/chmod') },
-            { text: 'chown', link: withLocale('/modules/fs/chown') },
-            { text: 'readlink', link: withLocale('/modules/fs/readlink') },
-            { text: 'symlink', link: withLocale('/modules/fs/symlink') },
-            { text: 'hardLink', link: withLocale('/modules/fs/hard-link') },
-            { text: 'canonicalize', link: withLocale('/modules/fs/canonicalize') },
-            { text: 'glob', link: withLocale('/modules/fs/glob') },
-            { text: 'search', link: withLocale('/modules/fs/search') },
-            { text: 'diff', link: withLocale('/modules/fs/diff') },
-            { text: 'atomicWrite', link: withLocale('/modules/fs/atomic-write') },
-            { text: 'tempDir', link: withLocale('/modules/fs/temp-dir') },
-            { text: 'tempFile', link: withLocale('/modules/fs/temp-file') },
-            { text: 'watch', link: withLocale('/modules/fs/watch') }
-          ]
-        },
-        {
-          text: 'tyrus:archive',
-          collapsed: true,
-          items: [
-            { text: t.guideOverview, link: withLocale('/modules/archive/') },
-            { text: 'pack', link: withLocale('/modules/archive/pack') },
-            { text: 'list', link: withLocale('/modules/archive/list') },
-            { text: 'unpack', link: withLocale('/modules/archive/unpack') },
-            { text: 'packStream', link: withLocale('/modules/archive/pack-stream') },
-            { text: 'unpackStream', link: withLocale('/modules/archive/unpack-stream') },
-            { text: 'Types', link: withLocale('/modules/archive/types') }
-          ]
-        },
-        {
-          text: 'tyrus:compress',
-          collapsed: true,
-          items: [
-            { text: t.guideOverview, link: withLocale('/modules/compress/') },
-            { text: 'compress', link: withLocale('/modules/compress/compress') },
-            { text: 'decompress', link: withLocale('/modules/compress/decompress') },
-            { text: 'compressionStream', link: withLocale('/modules/compress/compression-stream') },
-            { text: 'decompressionStream', link: withLocale('/modules/compress/decompression-stream') },
-            { text: 'Types', link: withLocale('/modules/compress/types') }
-          ]
-        },
-        {
-          text: 'tyrus:os',
-          collapsed: true,
-          items: [
-            { text: t.guideOverview, link: withLocale('/modules/os/') },
-            { text: t.osPlatform, link: withLocale('/modules/os/platform') },
-            { text: t.osArch, link: withLocale('/modules/os/arch') },
-            { text: t.osEol, link: withLocale('/modules/os/eol') },
-            { text: t.osHostname, link: withLocale('/modules/os/hostname') },
-            { text: t.osRelease, link: withLocale('/modules/os/release') },
-            { text: t.osSystemName, link: withLocale('/modules/os/system-name') },
-            { text: t.osLocale, link: withLocale('/modules/os/locale') },
-            { text: t.osLanguage, link: withLocale('/modules/os/language') },
-            { text: t.osUserInfo, link: withLocale('/modules/os/user-info') },
-            { text: t.osUserName, link: withLocale('/modules/os/user-name') },
-            { text: t.osWhoami, link: withLocale('/modules/os/whoami') },
-            { text: t.osHomeDir, link: withLocale('/modules/os/home-dir') },
-            { text: t.osCacheDir, link: withLocale('/modules/os/cache-dir') },
-            { text: t.osConfigDir, link: withLocale('/modules/os/config-dir') },
-            { text: t.osDataDir, link: withLocale('/modules/os/data-dir') },
-            { text: t.osTempDir, link: withLocale('/modules/os/temp-dir') },
-            { text: t.osDesktopDir, link: withLocale('/modules/os/desktop-dir') },
-            { text: t.osDocumentsDir, link: withLocale('/modules/os/documents-dir') },
-            { text: t.osAppDataDir, link: withLocale('/modules/os/app-data-dir') },
-            { text: t.osCpus, link: withLocale('/modules/os/cpus') },
-            { text: t.osTotalMem, link: withLocale('/modules/os/total-mem') },
-            { text: t.osFreeMem, link: withLocale('/modules/os/free-mem') },
-            { text: t.osUptime, link: withLocale('/modules/os/uptime') },
-            { text: t.osLoadAvg, link: withLocale('/modules/os/load-avg') },
-            { text: t.osBattery, link: withLocale('/modules/os/battery') },
-            { text: t.osCpuTemp, link: withLocale('/modules/os/cpu-temp') },
-            { text: t.osNetworkInterfaces, link: withLocale('/modules/os/network-interfaces') },
-            { text: t.osNotify, link: withLocale('/modules/os/notify') },
-            { text: t.osRequestAttention, link: withLocale('/modules/os/request-attention') },
-            { text: t.osRevealInFolder, link: withLocale('/modules/os/reveal-in-folder') },
-            { text: t.osOpenUrl, link: withLocale('/modules/os/open-url') },
-            { text: t.osTrash, link: withLocale('/modules/os/trash') },
-            { text: t.osClipboardWrite, link: withLocale('/modules/os/clipboard-write') },
-            { text: t.osClipboardRead, link: withLocale('/modules/os/clipboard-read') },
-            { text: t.osIsDarkMode, link: withLocale('/modules/os/is-dark-mode') },
-            { text: t.osTerminalSize, link: withLocale('/modules/os/terminal-size') },
-            { text: t.osIsScreenLocked, link: withLocale('/modules/os/is-screen-locked') },
-            { text: t.osIsSessionLocked, link: withLocale('/modules/os/is-session-locked') },
-            { text: t.osPreventSleep, link: withLocale('/modules/os/prevent-sleep') },
-            { text: t.osAllowSleep, link: withLocale('/modules/os/allow-sleep') },
-            { text: t.osSystemFonts, link: withLocale('/modules/os/system-fonts') },
-            { text: t.osAccessibleColorContrast, link: withLocale('/modules/os/accessible-color-contrast') },
-            { text: t.osHasCapability, link: withLocale('/modules/os/has-capability') },
-            { text: t.osTypes, link: withLocale('/modules/os/types') }
-          ]
-        },
-        {
-          text: 'tyrus:http',
-          collapsed: true,
-          items: [
-            { text: t.guideOverview, link: withLocale('/modules/http/') },
-            { text: t.createRouter, link: withLocale('/modules/http/create-router') },
-            { text: t.automaticRoutes, link: withLocale('/modules/http/automatic-routes') },
-            { text: t.listen, link: withLocale('/modules/http/listen') },
-            { text: t.serverOptions, link: withLocale('/modules/http/server-options') },
-            { text: t.httpStatus, link: withLocale('/modules/http/http-status') },
-            { text: t.httpReply, link: withLocale('/modules/http/http-reply') },
-            { text: t.httpError, link: withLocale('/modules/http/http-error') },
-            { text: t.streamBody, link: withLocale('/modules/http/stream-body') },
-            { text: t.httpClientStreamResponse, link: withLocale('/modules/http/http-client-stream-response') },
-            { text: t.webSocket, link: withLocale('/modules/http/websocket') },
-            { text: t.onResponse, link: withLocale('/modules/http/on-response') },
-            { text: t.httpAccessLog, link: withLocale('/modules/http/http-access-log') },
-            { text: t.httpResponse, link: withLocale('/modules/http/http-response') },
-            { text: t.corsOptions, link: withLocale('/modules/http/cors-options') },
-            { text: t.csrfOptions, link: withLocale('/modules/http/csrf-options') },
-            { text: t.cookieOptions, link: withLocale('/modules/http/cookie-options') },
-            { text: t.httpTypes, link: withLocale('/modules/http/raw-types') },
-            { text: t.openApiSwagger, link: withLocale('/modules/http/openapi-swagger') },
-            { text: t.apiFlow, link: withLocale('/modules/http/api-flow') },
-          ]
-        },
-        {
           text: 'tyrus:algorithm',
           collapsed: true,
           items: [
@@ -897,21 +757,16 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: 'tyrus:net',
+          text: 'tyrus:archive',
           collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/net/') },
-            { text: 'parseIpAddress', link: withLocale('/modules/net/parse-ip-address') },
-            { text: 'parseSocketAddress', link: withLocale('/modules/net/parse-socket-address') },
-            { text: 'resolve', link: withLocale('/modules/net/resolve') },
-            { text: 'reverseLookup', link: withLocale('/modules/net/reverse-lookup') },
-            { text: 'udpBind', link: withLocale('/modules/net/udp-bind') },
-            { text: 'tcpConnect', link: withLocale('/modules/net/tcp-connect') },
-            { text: 'tcpListen', link: withLocale('/modules/net/tcp-listen') },
-            { text: 'supportsIcmp', link: withLocale('/modules/net/supports-icmp') },
-            { text: 'ping', link: withLocale('/modules/net/ping') },
-            { text: 'traceroute', link: withLocale('/modules/net/traceroute') },
-            { text: 'Types', link: withLocale('/modules/net/types') }
+            { text: t.guideOverview, link: withLocale('/modules/archive/') },
+            { text: 'pack', link: withLocale('/modules/archive/pack') },
+            { text: 'list', link: withLocale('/modules/archive/list') },
+            { text: 'unpack', link: withLocale('/modules/archive/unpack') },
+            { text: 'packStream', link: withLocale('/modules/archive/pack-stream') },
+            { text: 'unpackStream', link: withLocale('/modules/archive/unpack-stream') },
+            { text: 'Types', link: withLocale('/modules/archive/types') }
           ]
         },
         {
@@ -930,12 +785,29 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: 'tyrus:utils',
+          text: 'tyrus:compress',
           collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/utils/') },
-            { text: t.styleText, link: withLocale('/modules/utils/style-text') },
-            { text: t.figlet, link: withLocale('/modules/utils/figlet') }
+            { text: t.guideOverview, link: withLocale('/modules/compress/') },
+            { text: 'compress', link: withLocale('/modules/compress/compress') },
+            { text: 'decompress', link: withLocale('/modules/compress/decompress') },
+            { text: 'compressionStream', link: withLocale('/modules/compress/compression-stream') },
+            { text: 'decompressionStream', link: withLocale('/modules/compress/decompression-stream') },
+            { text: 'Types', link: withLocale('/modules/compress/types') }
+          ]
+        },
+        {
+          text: 'tyrus:crypto',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/crypto/') },
+            { text: t.timingSafeEqual, link: withLocale('/modules/crypto/timing-safe-equal') },
+            { text: t.digest, link: withLocale('/modules/crypto/digest') },
+            { text: t.hmac, link: withLocale('/modules/crypto/hmac') },
+            { text: t.cipher, link: withLocale('/modules/crypto/cipher') },
+            { text: t.rand, link: withLocale('/modules/crypto/rand') },
+            { text: t.argon2, link: withLocale('/modules/crypto/argon2') },
+            { text: t.jwt, link: withLocale('/modules/crypto/jwt') }
           ]
         },
         {
@@ -964,20 +836,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: 'tyrus:crypto',
-          collapsed: true,
-          items: [
-            { text: t.guideOverview, link: withLocale('/modules/crypto/') },
-            { text: t.timingSafeEqual, link: withLocale('/modules/crypto/timing-safe-equal') },
-            { text: t.digest, link: withLocale('/modules/crypto/digest') },
-            { text: t.hmac, link: withLocale('/modules/crypto/hmac') },
-            { text: t.cipher, link: withLocale('/modules/crypto/cipher') },
-            { text: t.rand, link: withLocale('/modules/crypto/rand') },
-            { text: t.argon2, link: withLocale('/modules/crypto/argon2') },
-            { text: t.jwt, link: withLocale('/modules/crypto/jwt') }
-          ]
-        },
-        {
           text: 'tyrus:encoding',
           collapsed: true,
           items: [
@@ -993,17 +851,67 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: 'tyrus:memory',
+          text: 'tyrus:fs',
           collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/memory/') },
-            { text: 'drop', link: withLocale('/modules/memory/drop') },
-            { text: 'swap', link: withLocale('/modules/memory/swap') },
-            { text: 'replace', link: withLocale('/modules/memory/replace') },
-            { text: 'sizeOf', link: withLocale('/modules/memory/size-of') },
-            { text: 'alignOf', link: withLocale('/modules/memory/align-of') },
-            { text: 'zeroize', link: withLocale('/modules/memory/zeroize') },
-            { text: 'MemoryError', link: withLocale('/modules/memory/errors') }
+            { text: t.guideOverview, link: withLocale('/modules/fs/') },
+            { text: 'readFile', link: withLocale('/modules/fs/read-file') },
+            { text: 'readFileStream', link: withLocale('/modules/fs/read-file-stream') },
+            { text: 'readFileSync', link: withLocale('/modules/fs/read-file-sync') },
+            { text: 'writeFile', link: withLocale('/modules/fs/write-file') },
+            { text: 'writeFileStream', link: withLocale('/modules/fs/write-file-stream') },
+            { text: 'writeFileSync', link: withLocale('/modules/fs/write-file-sync') },
+            { text: 'exists', link: withLocale('/modules/fs/exists') },
+            { text: 'appendFile', link: withLocale('/modules/fs/append-file') },
+            { text: 'readdir', link: withLocale('/modules/fs/readdir') },
+            { text: 'mkdir', link: withLocale('/modules/fs/mkdir') },
+            { text: 'rm', link: withLocale('/modules/fs/rm') },
+            { text: 'cp', link: withLocale('/modules/fs/cp') },
+            { text: 'mv', link: withLocale('/modules/fs/mv') },
+            { text: 'removeAll', link: withLocale('/modules/fs/remove-all') },
+            { text: 'stat', link: withLocale('/modules/fs/stat') },
+            { text: 'metadata', link: withLocale('/modules/fs/metadata') },
+            { text: 'diskUsage', link: withLocale('/modules/fs/disk-usage') },
+            { text: 'mime', link: withLocale('/modules/fs/mime') },
+            { text: 'chmod', link: withLocale('/modules/fs/chmod') },
+            { text: 'chown', link: withLocale('/modules/fs/chown') },
+            { text: 'readlink', link: withLocale('/modules/fs/readlink') },
+            { text: 'symlink', link: withLocale('/modules/fs/symlink') },
+            { text: 'hardLink', link: withLocale('/modules/fs/hard-link') },
+            { text: 'canonicalize', link: withLocale('/modules/fs/canonicalize') },
+            { text: 'glob', link: withLocale('/modules/fs/glob') },
+            { text: 'search', link: withLocale('/modules/fs/search') },
+            { text: 'diff', link: withLocale('/modules/fs/diff') },
+            { text: 'atomicWrite', link: withLocale('/modules/fs/atomic-write') },
+            { text: 'tempDir', link: withLocale('/modules/fs/temp-dir') },
+            { text: 'tempFile', link: withLocale('/modules/fs/temp-file') },
+            { text: 'watch', link: withLocale('/modules/fs/watch') }
+          ]
+        },
+        {
+          text: 'tyrus:http',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/http/') },
+            { text: t.createRouter, link: withLocale('/modules/http/create-router') },
+            { text: t.automaticRoutes, link: withLocale('/modules/http/automatic-routes') },
+            { text: t.listen, link: withLocale('/modules/http/listen') },
+            { text: t.serverOptions, link: withLocale('/modules/http/server-options') },
+            { text: t.httpStatus, link: withLocale('/modules/http/http-status') },
+            { text: t.httpReply, link: withLocale('/modules/http/http-reply') },
+            { text: t.httpError, link: withLocale('/modules/http/http-error') },
+            { text: t.streamBody, link: withLocale('/modules/http/stream-body') },
+            { text: t.httpClientStreamResponse, link: withLocale('/modules/http/http-client-stream-response') },
+            { text: t.webSocket, link: withLocale('/modules/http/websocket') },
+            { text: t.onResponse, link: withLocale('/modules/http/on-response') },
+            { text: t.httpAccessLog, link: withLocale('/modules/http/http-access-log') },
+            { text: t.httpResponse, link: withLocale('/modules/http/http-response') },
+            { text: t.corsOptions, link: withLocale('/modules/http/cors-options') },
+            { text: t.csrfOptions, link: withLocale('/modules/http/csrf-options') },
+            { text: t.cookieOptions, link: withLocale('/modules/http/cookie-options') },
+            { text: t.httpTypes, link: withLocale('/modules/http/raw-types') },
+            { text: t.openApiSwagger, link: withLocale('/modules/http/openapi-swagger') },
+            { text: t.apiFlow, link: withLocale('/modules/http/api-flow') },
           ]
         },
         {
@@ -1032,15 +940,108 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
-          text: t.simd,
+          text: 'tyrus:memory',
           collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/simd/') },
-            { text: 'simdAdd', link: withLocale('/modules/simd/simd-add') },
-            { text: 'simdSub', link: withLocale('/modules/simd/simd-sub') },
-            { text: 'simdMul', link: withLocale('/modules/simd/simd-mul') },
-            { text: 'simdDiv', link: withLocale('/modules/simd/simd-div') },
-            { text: 'SimdError', link: withLocale('/modules/simd/simd-error') }
+            { text: t.guideOverview, link: withLocale('/modules/memory/') },
+            { text: 'drop', link: withLocale('/modules/memory/drop') },
+            { text: 'swap', link: withLocale('/modules/memory/swap') },
+            { text: 'replace', link: withLocale('/modules/memory/replace') },
+            { text: 'sizeOf', link: withLocale('/modules/memory/size-of') },
+            { text: 'alignOf', link: withLocale('/modules/memory/align-of') },
+            { text: 'zeroize', link: withLocale('/modules/memory/zeroize') },
+            { text: 'MemoryError', link: withLocale('/modules/memory/errors') }
+          ]
+        },
+        {
+          text: 'tyrus:net',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/net/') },
+            { text: 'parseIpAddress', link: withLocale('/modules/net/parse-ip-address') },
+            { text: 'parseSocketAddress', link: withLocale('/modules/net/parse-socket-address') },
+            { text: 'resolve', link: withLocale('/modules/net/resolve') },
+            { text: 'reverseLookup', link: withLocale('/modules/net/reverse-lookup') },
+            { text: 'udpBind', link: withLocale('/modules/net/udp-bind') },
+            { text: 'tcpConnect', link: withLocale('/modules/net/tcp-connect') },
+            { text: 'tcpListen', link: withLocale('/modules/net/tcp-listen') },
+            { text: 'supportsIcmp', link: withLocale('/modules/net/supports-icmp') },
+            { text: 'ping', link: withLocale('/modules/net/ping') },
+            { text: 'traceroute', link: withLocale('/modules/net/traceroute') },
+            { text: 'Types', link: withLocale('/modules/net/types') }
+          ]
+        },
+        {
+          text: 'tyrus:os',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/os/') },
+            { text: t.osPlatform, link: withLocale('/modules/os/platform') },
+            { text: t.osArch, link: withLocale('/modules/os/arch') },
+            { text: t.osEol, link: withLocale('/modules/os/eol') },
+            { text: t.osHostname, link: withLocale('/modules/os/hostname') },
+            { text: t.osRelease, link: withLocale('/modules/os/release') },
+            { text: t.osSystemName, link: withLocale('/modules/os/system-name') },
+            { text: t.osLocale, link: withLocale('/modules/os/locale') },
+            { text: t.osLanguage, link: withLocale('/modules/os/language') },
+            { text: t.osUserInfo, link: withLocale('/modules/os/user-info') },
+            { text: t.osUserName, link: withLocale('/modules/os/user-name') },
+            { text: t.osWhoami, link: withLocale('/modules/os/whoami') },
+            { text: t.osHomeDir, link: withLocale('/modules/os/home-dir') },
+            { text: t.osCacheDir, link: withLocale('/modules/os/cache-dir') },
+            { text: t.osConfigDir, link: withLocale('/modules/os/config-dir') },
+            { text: t.osDataDir, link: withLocale('/modules/os/data-dir') },
+            { text: t.osTempDir, link: withLocale('/modules/os/temp-dir') },
+            { text: t.osDesktopDir, link: withLocale('/modules/os/desktop-dir') },
+            { text: t.osDocumentsDir, link: withLocale('/modules/os/documents-dir') },
+            { text: t.osAppDataDir, link: withLocale('/modules/os/app-data-dir') },
+            { text: t.osCpus, link: withLocale('/modules/os/cpus') },
+            { text: t.osTotalMem, link: withLocale('/modules/os/total-mem') },
+            { text: t.osFreeMem, link: withLocale('/modules/os/free-mem') },
+            { text: t.osUptime, link: withLocale('/modules/os/uptime') },
+            { text: t.osLoadAvg, link: withLocale('/modules/os/load-avg') },
+            { text: t.osBattery, link: withLocale('/modules/os/battery') },
+            { text: t.osCpuTemp, link: withLocale('/modules/os/cpu-temp') },
+            { text: t.osNetworkInterfaces, link: withLocale('/modules/os/network-interfaces') },
+            { text: t.osNotify, link: withLocale('/modules/os/notify') },
+            { text: t.osRequestAttention, link: withLocale('/modules/os/request-attention') },
+            { text: t.osRevealInFolder, link: withLocale('/modules/os/reveal-in-folder') },
+            { text: t.osOpenUrl, link: withLocale('/modules/os/open-url') },
+            { text: t.osTrash, link: withLocale('/modules/os/trash') },
+            { text: t.osClipboardWrite, link: withLocale('/modules/os/clipboard-write') },
+            { text: t.osClipboardRead, link: withLocale('/modules/os/clipboard-read') },
+            { text: t.osIsDarkMode, link: withLocale('/modules/os/is-dark-mode') },
+            { text: t.osTerminalSize, link: withLocale('/modules/os/terminal-size') },
+            { text: t.osIsScreenLocked, link: withLocale('/modules/os/is-screen-locked') },
+            { text: t.osIsSessionLocked, link: withLocale('/modules/os/is-session-locked') },
+            { text: t.osPreventSleep, link: withLocale('/modules/os/prevent-sleep') },
+            { text: t.osAllowSleep, link: withLocale('/modules/os/allow-sleep') },
+            { text: t.osSystemFonts, link: withLocale('/modules/os/system-fonts') },
+            { text: t.osAccessibleColorContrast, link: withLocale('/modules/os/accessible-color-contrast') },
+            { text: t.osHasCapability, link: withLocale('/modules/os/has-capability') },
+            { text: t.osTypes, link: withLocale('/modules/os/types') }
+          ]
+        },
+        {
+          text: 'tyrus:process',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/process/') },
+            { text: 'exec', link: withLocale('/modules/process/exec') },
+            { text: 'ChildProcess', link: withLocale('/modules/process/child-process') },
+            { text: 'ProcessError', link: withLocale('/modules/process/errors') }
+          ]
+        },
+        {
+          text: 'tyrus:stream',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/stream/') },
+            { text: 'ReadableStream', link: withLocale('/modules/stream/readable-stream') },
+            { text: 'WritableStream', link: withLocale('/modules/stream/writable-stream') },
+            { text: 'DuplexStream', link: withLocale('/modules/stream/duplex-stream') },
+            { text: 'TransformStream', link: withLocale('/modules/stream/transform-stream') },
+            { text: 'StreamError', link: withLocale('/modules/stream/errors') }
           ]
         },
         {
@@ -1062,28 +1063,6 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.semaphore, link: withLocale('/modules/task/semaphore') },
             { text: t.tasksRuntime, link: withLocale('/modules/task/runtime') },
             { text: t.tasksPromises, link: withLocale('/modules/task/promises') }
-          ]
-        },
-        {
-          text: 'tyrus:stream',
-          collapsed: true,
-          items: [
-            { text: t.guideOverview, link: withLocale('/modules/stream/') },
-            { text: 'ReadableStream', link: withLocale('/modules/stream/readable-stream') },
-            { text: 'WritableStream', link: withLocale('/modules/stream/writable-stream') },
-            { text: 'DuplexStream', link: withLocale('/modules/stream/duplex-stream') },
-            { text: 'TransformStream', link: withLocale('/modules/stream/transform-stream') },
-            { text: 'StreamError', link: withLocale('/modules/stream/errors') }
-          ]
-        },
-        {
-          text: 'tyrus:process',
-          collapsed: true,
-          items: [
-            { text: t.guideOverview, link: withLocale('/modules/process/') },
-            { text: 'exec', link: withLocale('/modules/process/exec') },
-            { text: 'ChildProcess', link: withLocale('/modules/process/child-process') },
-            { text: 'ProcessError', link: withLocale('/modules/process/errors') }
           ]
         },
         {
@@ -1114,7 +1093,16 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.testModifiers, link: withLocale('/modules/test/modifiers') },
             { text: t.testRunning, link: withLocale('/modules/test/running') }
           ]
-        }
+        },
+        {
+          text: 'tyrus:utils',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/utils/') },
+            { text: t.styleText, link: withLocale('/modules/utils/style-text') },
+            { text: t.figlet, link: withLocale('/modules/utils/figlet') }
+          ]
+        },
       ]
     },
     {
