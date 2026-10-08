@@ -4,8 +4,9 @@ use crate::backend::{
     is_entry_point_uri, is_lint_owned_analysis_diagnostic,
 };
 use crate::server::{
-    inferred_type_inlay_hint, is_valid_inlay_argument_range, parameter_inlay_label,
-    quick_fix_code_lenses, quick_fixes_for_diagnostics,
+    inferred_type_inlay_hint, is_newer_document_version, is_valid_inlay_argument_range,
+    parameter_inlay_label, quick_fix_code_lenses, quick_fixes_for_diagnostics,
+    quick_fixes_need_workspace_exports,
 };
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
@@ -124,6 +125,46 @@ fn initialization_options_parse_each_toggle_independently() {
     ));
     assert!(options.format_enable);
     assert!(!options.code_lens_quick_fixes_enable);
+}
+
+#[test]
+fn analysis_cache_requires_the_exact_document_text_and_version() {
+    let cached = CachedAnalysis {
+        source: "const value = 1;".to_string(),
+        version: Some(4),
+        context_generation: 2,
+        analysis: Arc::new(DocumentAnalysis::default()),
+        import_behaviors: Arc::new(tyrus_core::collections::HashMap::default()),
+        lint_diagnostics: None,
+    };
+    assert!(cached.matches_document("const value = 1;", Some(4), 2));
+    assert!(!cached.matches_document("const value = 2;", Some(4), 2));
+    assert!(!cached.matches_document("const value = 1;", Some(5), 2));
+    assert!(!cached.matches_document("const value = 1;", Some(4), 3));
+}
+
+#[test]
+fn workspace_exports_are_only_needed_for_undeclared_identifier_fixes() {
+    let local_fix = Diagnostic {
+        message: "type mismatch".to_string(),
+        ..Diagnostic::default()
+    };
+    assert!(!quick_fixes_need_workspace_exports(&[local_fix]));
+
+    let import_fix = Diagnostic {
+        code: Some(NumberOrString::String("E0425".to_string())),
+        message: "use of undeclared identifier `formatUser`".to_string(),
+        ..Diagnostic::default()
+    };
+    assert!(quick_fixes_need_workspace_exports(&[import_fix]));
+}
+
+#[test]
+fn document_changes_must_advance_the_version() {
+    assert!(is_newer_document_version(None, 0));
+    assert!(is_newer_document_version(Some(4), 5));
+    assert!(!is_newer_document_version(Some(4), 4));
+    assert!(!is_newer_document_version(Some(5), 4));
 }
 
 #[test]

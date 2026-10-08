@@ -209,15 +209,37 @@ impl LanguageServer for Backend {
                 .ok()
                 .and_then(|path| path.parent().map(Path::to_path_buf))
         });
-        let config = match config_dir {
-            Some(dir) => tyrus_fmt::config::Config::load(&dir),
-            None => tyrus_fmt::config::Config::default(),
+        let source_for_format = source.clone();
+        let Ok(permit) = Arc::clone(&self.formatting_semaphore).acquire_owned().await else {
+            return Ok(None);
         };
-        Ok(format_document_edits(&source, &config))
+        let formatted = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let config = match config_dir {
+                Some(dir) => tyrus_fmt::config::Config::load(&dir),
+                None => tyrus_fmt::config::Config::default(),
+            };
+            format_document_edits(&source_for_format, &config)
+        })
+        .await;
+        let Ok(formatted) = formatted else {
+            return Ok(None);
+        };
+        let source_is_current = self
+            .documents
+            .read()
+            .await
+            .get(&uri)
+            .is_some_and(|current| current == &source);
+        Ok(source_is_current.then_some(formatted).flatten())
     }
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
         let document = params.text_document;
+        self.document_versions
+            .write()
+            .await
+            .insert(document.uri.clone(), document.version);
         self.documents
             .write()
             .await
@@ -235,9 +257,23 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
+        if !is_newer_document_version(
+            self.document_versions
+                .read()
+                .await
+                .get(&params.text_document.uri)
+                .copied(),
+            params.text_document.version,
+        ) {
+            return;
+        }
         let Some(change) = params.content_changes.into_iter().last() else {
             return;
         };
+        self.document_versions.write().await.insert(
+            params.text_document.uri.clone(),
+            params.text_document.version,
+        );
         self.documents
             .write()
             .await
@@ -259,6 +295,18 @@ impl LanguageServer for Backend {
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
+        self.document_versions
+            .write()
+            .await
+            .remove(&params.text_document.uri);
+        self.analysis_cache
+            .write()
+            .await
+            .remove(&params.text_document.uri);
+        self.analysis_locks
+            .write()
+            .await
+            .remove(&params.text_document.uri);
         self.documents
             .write()
             .await
@@ -278,6 +326,7 @@ impl LanguageServer for Backend {
     }
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
+        self.invalidate_analysis_cache().await;
         let env_relevant = params.changes.iter().any(|change| {
             change.uri.path().rsplit('/').next().is_some_and(|name| {
                 name == "tyrus.json" || name == ".env" || name.starts_with(".env.")
@@ -316,7 +365,7 @@ impl LanguageServer for Backend {
             return Ok(None);
         }
         let analysis = self
-            .analyze_document(&text_document.text_document.uri, &source)
+            .analysis_for(&text_document.text_document.uri, &source)
             .await;
         if let Some((range, markdown)) = comptime_hover_at(&analysis, offset) {
             return Ok(Some(Hover {
@@ -510,7 +559,7 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, text_document.position);
-        let analysis = analyze(&source);
+        let analysis = self.analysis_for(&uri, &source).await;
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(None);
         };
@@ -535,7 +584,7 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, text_document.position);
-        let analysis = analyze(&source);
+        let analysis = self.analysis_for(&uri, &source).await;
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(None);
         };
@@ -585,7 +634,7 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
-        let analysis = analyze(&source);
+        let analysis = self.analysis_for(&uri, &source).await;
         let Some(symbol) = analysis.symbol_at(offset) else {
             return Ok(None);
         };
@@ -635,7 +684,7 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let offset = position_to_byte_offset(&source, text_document.position);
-        let analysis = self.analyze_document(&uri, &source).await;
+        let analysis = self.analysis_for(&uri, &source).await;
         let Some(call) = analysis
             .call_sites
             .iter()
@@ -699,11 +748,11 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&uri) {
             return Ok(None);
         }
-        let mut analysis = analyze(&source);
-        let db_backend = self.db_backend_for_uri(&uri).await.ok();
-        let (_, _, import_behaviors, _, _, _, _, _, _, _) = self
-            .add_import_diagnostics(&uri, &source, db_backend.as_ref(), &mut analysis, 0)
-            .await;
+        let analysis = self.analysis_for(&uri, &source).await;
+        let import_behaviors = self
+            .import_behaviors_for(&uri, &source)
+            .await
+            .unwrap_or_else(|| Arc::new(HashMap::default()));
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
         if let Some(items) = validator_completion_items(&source, offset, &analysis) {
             return Ok(Some(CompletionResponse::Array(items)));
@@ -906,16 +955,26 @@ impl LanguageServer for Backend {
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
-        let analysis = self.analyze_document(&uri, &source).await;
+        let analysis = self.analysis_for(&uri, &source).await;
         let visible_start = position_to_byte_offset(&source, params.range.start);
         let visible_end = position_to_byte_offset(&source, params.range.end);
         let mut hints = Vec::new();
+        let mut parameter_cache: HashMap<String, Option<Vec<String>>> = HashMap::new();
 
         for call in &analysis.call_sites {
-            let Some(parameters) = self
-                .call_parameter_names(&uri, &analysis, &call.callee)
-                .await
-            else {
+            if call.range.end < visible_start || call.range.start > visible_end {
+                continue;
+            }
+            let parameters = if let Some(parameters) = parameter_cache.get(&call.callee) {
+                parameters.clone()
+            } else {
+                let parameters = self
+                    .call_parameter_names(&uri, &analysis, &call.callee)
+                    .await;
+                parameter_cache.insert(call.callee.clone(), parameters.clone());
+                parameters
+            };
+            let Some(parameters) = parameters else {
                 continue;
             };
             let mut push_hint = |offset: usize, label: String| {
@@ -993,14 +1052,16 @@ impl LanguageServer for Backend {
         let Some(current_path) = uri.to_file_path().ok() else {
             return Ok(Some(Vec::new()));
         };
-        let exports = self.exported_symbols(Some(&current_path)).await;
+        let exports = if quick_fixes_need_workspace_exports(&diagnostics) {
+            self.exported_symbols(Some(&current_path)).await
+        } else {
+            Vec::new()
+        };
         let lint_diagnostics = if diagnostics
             .iter()
             .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
         {
-            let analysis = self.analyze_document(&uri, &source).await;
-            let lint_config = self.lint_config_for(&uri).await;
-            tyrus_lint::lint_rules_source_with_analysis(&source, &analysis, &lint_config)
+            self.lint_diagnostics_for(&uri, &source).await
         } else {
             Vec::new()
         };
@@ -1036,16 +1097,18 @@ impl LanguageServer for Backend {
         let Some(current_path) = uri.to_file_path().ok() else {
             return Ok(None);
         };
-        let exports = self.exported_symbols(Some(&current_path)).await;
+        let exports = if quick_fixes_need_workspace_exports(&params.context.diagnostics) {
+            self.exported_symbols(Some(&current_path)).await
+        } else {
+            Vec::new()
+        };
         let lint_fixes = if params
             .context
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
         {
-            let analysis = self.analyze_document(&uri, &source).await;
-            let lint_config = self.lint_config_for(&uri).await;
-            tyrus_lint::lint_rules_source_with_analysis(&source, &analysis, &lint_config)
+            self.lint_diagnostics_for(&uri, &source).await
         } else {
             Vec::new()
         };
@@ -1074,7 +1137,7 @@ impl LanguageServer for Backend {
         let Some(source) = self.source(&uri).await else {
             return Ok(None);
         };
-        let analysis = analyze(&source);
+        let analysis = self.analysis_for(&uri, &source).await;
         let mut entries: Vec<(std::ops::Range<usize>, u32)> = Vec::new();
         for range in analysis.parameter_refs(&source) {
             entries.push((range, SEMANTIC_TOKEN_PARAMETER));
@@ -1097,6 +1160,19 @@ impl LanguageServer for Backend {
             data: encode_semantic_tokens(&source, entries),
         })))
     }
+}
+
+pub(super) fn quick_fixes_need_workspace_exports(diagnostics: &[Diagnostic]) -> bool {
+    diagnostics.iter().any(|diagnostic| {
+        diagnostic_code_is(diagnostic, "E0425")
+            && diagnostic
+                .message
+                .starts_with("use of undeclared identifier `")
+    })
+}
+
+pub(super) fn is_newer_document_version(current: Option<i32>, incoming: i32) -> bool {
+    current.is_none_or(|current| incoming > current)
 }
 
 pub(crate) fn parameter_inlay_label(parameter: &str) -> Option<&str> {

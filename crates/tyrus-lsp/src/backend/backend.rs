@@ -5,6 +5,21 @@ use tyrus_core::collections::HashMap;
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
 
+const MAX_CACHED_ANALYSES: usize = 256;
+
+fn insert_cached_analysis(
+    cache: &mut std::collections::HashMap<Url, CachedAnalysis>,
+    uri: Url,
+    analysis: CachedAnalysis,
+) {
+    if cache.len() >= MAX_CACHED_ANALYSES && !cache.contains_key(&uri) {
+        if let Some(evicted_uri) = cache.keys().next().cloned() {
+            cache.remove(&evicted_uri);
+        }
+    }
+    cache.insert(uri, analysis);
+}
+
 fn imported_db_model_metadata(
     source: &str,
     name: &str,
@@ -190,6 +205,11 @@ impl Backend {
         Self {
             client,
             documents: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            document_versions: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            analysis_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            analysis_locks: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            context_generation: std::sync::atomic::AtomicU64::new(0),
+            formatting_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             workspace_root: Arc::new(RwLock::new(None)),
             env_state: Arc::new(RwLock::new(None)),
             env_config: Arc::new(RwLock::new(None)),
@@ -251,6 +271,7 @@ impl Backend {
     }
 
     pub(super) async fn reanalyze_open_documents(&self) {
+        self.invalidate_analysis_cache().await;
         let documents = self.documents.read().await.clone();
         for (uri, source) in documents {
             if !is_tyrus_uri(&uri) {
@@ -348,6 +369,169 @@ impl Backend {
         fs::read_to_string(uri.to_file_path().ok()?).ok()
     }
 
+    pub(super) async fn invalidate_analysis_cache(&self) {
+        self.context_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.analysis_cache.write().await.clear();
+    }
+
+    pub(super) async fn analysis_for(&self, uri: &Url, source: &str) -> Arc<DocumentAnalysis> {
+        let analysis_lock = if let Some(lock) = self.analysis_locks.read().await.get(uri).cloned() {
+            lock
+        } else {
+            Arc::clone(
+                self.analysis_locks
+                    .write()
+                    .await
+                    .entry(uri.clone())
+                    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+            )
+        };
+        let _analysis_guard = analysis_lock.lock().await;
+        let version = self.document_versions.read().await.get(uri).copied();
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let cached = self
+            .analysis_cache
+            .read()
+            .await
+            .get(uri)
+            .filter(|cached| cached.matches_document(source, version, context_generation))
+            .cloned();
+        if let Some(cached) = cached
+            && self.document_matches(uri, source, version).await
+            && self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+        {
+            return Arc::clone(&cached.analysis);
+        }
+
+        let (analysis, import_behaviors) = self.analyze_document(uri, source).await;
+        let analysis = Arc::new(analysis);
+        if self.document_matches(uri, source, version).await {
+            let mut cache = self.analysis_cache.write().await;
+            if self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+            {
+                insert_cached_analysis(
+                    &mut cache,
+                    uri.clone(),
+                    CachedAnalysis {
+                        source: source.to_string(),
+                        version,
+                        context_generation,
+                        analysis: Arc::clone(&analysis),
+                        import_behaviors: Arc::new(import_behaviors),
+                        lint_diagnostics: None,
+                    },
+                );
+            }
+        }
+        analysis
+    }
+
+    pub(super) async fn import_behaviors_for(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> Option<Arc<HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>>> {
+        let version = self.document_versions.read().await.get(uri).copied();
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let behaviors = self
+            .analysis_cache
+            .read()
+            .await
+            .get(uri)
+            .filter(|cached| cached.matches_document(source, version, context_generation))
+            .map(|cached| Arc::clone(&cached.import_behaviors));
+        if self.document_matches(uri, source, version).await
+            && self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+        {
+            behaviors
+        } else {
+            None
+        }
+    }
+
+    pub(super) async fn cached_lint_diagnostics(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> Option<Arc<Vec<tyrus_lint::LintDiagnostic>>> {
+        let version = self.document_versions.read().await.get(uri).copied();
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let cached = self
+            .analysis_cache
+            .read()
+            .await
+            .get(uri)
+            .filter(|cached| cached.matches_document(source, version, context_generation))
+            .and_then(|cached| cached.lint_diagnostics.as_ref().map(Arc::clone));
+        if self.document_matches(uri, source, version).await
+            && self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+        {
+            cached
+        } else {
+            None
+        }
+    }
+
+    pub(super) async fn lint_diagnostics_for(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> Vec<tyrus_lint::LintDiagnostic> {
+        if let Some(cached) = self.cached_lint_diagnostics(uri, source).await {
+            return cached.as_ref().clone();
+        }
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let analysis = self.analysis_for(uri, source).await;
+        let config = self.lint_config_for(uri).await;
+        let diagnostics = Arc::new(tyrus_lint::lint_rules_source_with_analysis(
+            source, &analysis, &config,
+        ));
+        let version = self.document_versions.read().await.get(uri).copied();
+        if self.document_matches(uri, source, version).await {
+            let mut cache = self.analysis_cache.write().await;
+            if self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == context_generation
+                && let Some(cached) = cache.get_mut(uri)
+                && cached.matches_document(source, version, context_generation)
+            {
+                cached.lint_diagnostics = Some(Arc::clone(&diagnostics));
+            }
+        }
+        diagnostics.as_ref().clone()
+    }
+
+    async fn document_matches(&self, uri: &Url, source: &str, version: Option<i32>) -> bool {
+        let current_source = self.documents.read().await.get(uri).cloned();
+        let current_version = self.document_versions.read().await.get(uri).copied();
+        match current_source {
+            Some(current) => current == source && current_version == version,
+            None => version.is_none(),
+        }
+    }
+
     pub(super) async fn db_schema_for_uri(
         &self,
         uri: &Url,
@@ -378,7 +562,14 @@ impl Backend {
             .ok_or_else(|| "configure `database` in tyrus.json".to_string())
     }
 
-    pub(super) async fn analyze_document(&self, uri: &Url, source: &str) -> DocumentAnalysis {
+    pub(super) async fn analyze_document(
+        &self,
+        uri: &Url,
+        source: &str,
+    ) -> (
+        DocumentAnalysis,
+        HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
+    ) {
         let env_schema = self.env_schema().await;
         let entry_point = is_entry_point_uri(uri);
         let db_backend = self.db_backend_for_uri(uri).await.ok();
@@ -509,11 +700,15 @@ impl Backend {
         }
         self.add_object_interface_match_hints(uri, source, &mut analysis)
             .await;
-        analysis
+        (analysis, import_behaviors)
     }
 
     pub(super) async fn publish_analysis(&self, uri: Url, source: &str, version: Option<i32>) {
-        let analysis = self.analyze_document(&uri, source).await;
+        let context_generation = self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let (analysis, import_behaviors) = self.analyze_document(&uri, source).await;
+        let analysis = Arc::new(analysis);
         let mut diagnostics = analysis
             .diagnostics
             .iter()
@@ -530,11 +725,47 @@ impl Backend {
             })
             .collect::<Vec<_>>();
         let lint_config = self.lint_config_for(&uri).await;
+        let lint_diagnostics = Arc::new(tyrus_lint::lint_rules_source_with_analysis(
+            source,
+            &analysis,
+            &lint_config,
+        ));
         diagnostics.extend(
-            tyrus_lint::lint_rules_source_with_analysis(source, &analysis, &lint_config)
+            lint_diagnostics
                 .iter()
                 .map(|diagnostic| lint_diagnostic_to_lsp(source, diagnostic)),
         );
+        let current_version = self.document_versions.read().await.get(&uri).copied();
+        if version.is_some_and(|version| Some(version) != current_version)
+            || !self.document_matches(&uri, source, current_version).await
+            || self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != context_generation
+        {
+            return;
+        }
+        let mut cache = self.analysis_cache.write().await;
+        if self
+            .context_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            != context_generation
+        {
+            return;
+        }
+        insert_cached_analysis(
+            &mut cache,
+            uri.clone(),
+            CachedAnalysis {
+                source: source.to_string(),
+                version: current_version,
+                context_generation,
+                analysis,
+                import_behaviors: Arc::new(import_behaviors),
+                lint_diagnostics: Some(lint_diagnostics),
+            },
+        );
+        drop(cache);
         self.published_diagnostics
             .write()
             .await
@@ -1302,7 +1533,7 @@ impl Backend {
         let target_uri = Url::from_file_path(&target).ok()?;
         let target_source = self.source(&target_uri).await?;
         let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
-        let analysis = analyze(&target_source);
+        let analysis = self.analysis_for(&target_uri, &target_source).await;
         let target_symbol = analysis
             .symbols
             .iter()

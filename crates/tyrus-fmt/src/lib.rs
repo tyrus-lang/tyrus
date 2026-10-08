@@ -7,7 +7,7 @@ pub mod config;
 #[path = "printer/printer.rs"]
 pub mod printer;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::path::Path;
 
@@ -20,6 +20,16 @@ type Anchored = BTreeMap<usize, Vec<(bool, String)>>;
 pub fn format_source(source: &str, config: &Config) -> String {
     let comments = comments::extract_comments(source);
     let src_lines: Vec<&str> = source.lines().collect();
+    let mut next_code_line = vec![None; src_lines.len() + 1];
+    for line in (0..src_lines.len()).rev() {
+        let trimmed = src_lines[line].trim();
+        next_code_line[line] =
+            if !trimmed.is_empty() && !trimmed.starts_with("//") && !trimmed.starts_with("/*") {
+                Some(line)
+            } else {
+                next_code_line[line + 1]
+            };
+    }
 
     let mut anchored: Anchored = BTreeMap::new();
     for comment in &comments {
@@ -32,18 +42,7 @@ pub fn format_source(source: &str, config: &Config) -> String {
         let anchor_line = if is_trailing {
             line
         } else {
-            src_lines[line..]
-                .iter()
-                .enumerate()
-                .find_map(|(offset, l)| {
-                    let t = l.trim();
-                    if !t.is_empty() && !t.starts_with("//") && !t.starts_with("/*") {
-                        Some(line + offset)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(line)
+            next_code_line[line].unwrap_or(line)
         };
 
         anchored
@@ -753,14 +752,21 @@ fn build_line_map(original: &str, formatted: &str) -> Vec<Option<usize>> {
 
     let mut orig_to_fmt = vec![None; orig_lines.len()];
     let mut used_fmt: Vec<bool> = vec![false; fmt_lines.len()];
+    let mut fmt_by_normalized: HashMap<String, VecDeque<usize>> = HashMap::new();
+    for (fmt_idx, fmt_norm) in &fmt_code {
+        fmt_by_normalized
+            .entry(fmt_norm.clone())
+            .or_default()
+            .push_back(*fmt_idx);
+    }
 
     for (orig_idx, orig_norm) in &orig_code {
-        for (fmt_idx, fmt_norm) in &fmt_code {
-            if !used_fmt[*fmt_idx] && orig_norm == fmt_norm {
-                orig_to_fmt[*orig_idx] = Some(*fmt_idx);
-                used_fmt[*fmt_idx] = true;
-                break;
-            }
+        if let Some(fmt_idx) = fmt_by_normalized
+            .get_mut(orig_norm)
+            .and_then(VecDeque::pop_front)
+        {
+            orig_to_fmt[*orig_idx] = Some(fmt_idx);
+            used_fmt[fmt_idx] = true;
         }
     }
 
@@ -1173,6 +1179,17 @@ mod utility_type_fmt_tests {
 
     fn fmt(source: &str) -> String {
         format_source(source, &Config::default())
+    }
+
+    #[test]
+    fn line_map_pairs_duplicate_lines_in_source_order() {
+        assert_eq!(
+            build_line_map(
+                "const value = 1;\nconst value = 1;",
+                "const value = 1;\nconst value = 1;"
+            ),
+            vec![Some(0), Some(1)]
+        );
     }
 
     #[test]

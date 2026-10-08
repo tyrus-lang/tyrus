@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
@@ -49,10 +50,39 @@ struct IndexedExport {
 struct Backend {
     client: Client,
     documents: Arc<RwLock<HashMap<Url, String>>>,
+    document_versions: Arc<RwLock<HashMap<Url, i32>>>,
+    analysis_cache: Arc<RwLock<HashMap<Url, CachedAnalysis>>>,
+    analysis_locks: Arc<RwLock<HashMap<Url, Arc<tokio::sync::Mutex<()>>>>>,
+    context_generation: AtomicU64,
+    formatting_semaphore: Arc<tokio::sync::Semaphore>,
     workspace_root: Arc<RwLock<Option<PathBuf>>>,
     env_state: Arc<RwLock<Option<EnvState>>>,
     env_config: Arc<RwLock<Option<EnvConfig>>>,
     published_diagnostics: Arc<RwLock<HashMap<Url, Vec<Diagnostic>>>>,
+}
+
+#[derive(Clone)]
+struct CachedAnalysis {
+    source: String,
+    version: Option<i32>,
+    context_generation: u64,
+    analysis: Arc<DocumentAnalysis>,
+    import_behaviors:
+        Arc<tyrus_core::collections::HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>>,
+    lint_diagnostics: Option<Arc<Vec<tyrus_lint::LintDiagnostic>>>,
+}
+
+impl CachedAnalysis {
+    fn matches_document(
+        &self,
+        source: &str,
+        version: Option<i32>,
+        context_generation: u64,
+    ) -> bool {
+        self.source == source
+            && self.version == version
+            && self.context_generation == context_generation
+    }
 }
 
 struct EnvState {
