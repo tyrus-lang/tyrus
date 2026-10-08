@@ -224,7 +224,9 @@ impl Backend {
             diagnostic_debounce_ms: Arc::new(std::sync::atomic::AtomicU64::new(120)),
             formatting_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             format_config_cache: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
+            lint_config_cache: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
             workspace_root: Arc::new(RwLock::new(None)),
+            project_roots: Arc::new(RwLock::new(std::collections::HashMap::new())),
             env_state: Arc::new(RwLock::new(None)),
             env_config: Arc::new(RwLock::new(None)),
             published_diagnostics: Arc::new(RwLock::new(std::collections::HashMap::new())),
@@ -816,6 +818,16 @@ impl Backend {
             .context_generation
             .load(std::sync::atomic::Ordering::Acquire);
         let analysis = self.analysis_for(&uri, source).await;
+        let current_version = self.document_versions.read().await.get(&uri).copied();
+        if version.is_some_and(|version| Some(version) != current_version)
+            || !self.document_matches(&uri, source, current_version).await
+            || self
+                .context_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != context_generation
+        {
+            return;
+        }
         let import_behaviors = self
             .import_behaviors_for(&uri, source)
             .await
@@ -907,7 +919,24 @@ impl Backend {
         let Some(directory) = directory else {
             return tyrus_lint::LintConfig::default();
         };
-        match tyrus_lint::LintConfig::load(&directory) {
+        let config_path = directory.join("tyrus-lint.json");
+        let metadata = std::fs::metadata(&config_path).ok();
+        let modified = metadata
+            .as_ref()
+            .and_then(|metadata| metadata.modified().ok());
+        let len = metadata.as_ref().map_or(0, std::fs::Metadata::len);
+        if let Some(config) = self
+            .lint_config_cache
+            .read()
+            .ok()
+            .as_ref()
+            .and_then(|cache| cache.get(&config_path))
+            .filter(|entry| entry.modified == modified && entry.len == len)
+            .map(|entry| entry.config.clone())
+        {
+            return config;
+        }
+        let config = match tyrus_lint::LintConfig::load(&directory) {
             Ok(config) => config,
             Err(error) => {
                 self.client
@@ -918,7 +947,21 @@ impl Backend {
                     .await;
                 tyrus_lint::LintConfig::default()
             }
+        };
+        if let Ok(mut cache) = self.lint_config_cache.write() {
+            if cache.len() >= 32 {
+                cache.clear();
+            }
+            cache.insert(
+                config_path,
+                LintConfigCacheEntry {
+                    modified,
+                    len,
+                    config: config.clone(),
+                },
+            );
         }
+        config
     }
 
     pub(super) async fn add_import_diagnostics(
@@ -1710,14 +1753,21 @@ impl Backend {
     }
 
     pub(super) async fn project_root_for(&self, uri: &Url) -> Option<PathBuf> {
+        if let Some(root) = self.project_roots.read().await.get(uri).cloned() {
+            return Some(root);
+        }
         if let Ok(path) = uri.to_file_path() {
-            if let Some(root) = nearest_project_root(&path) {
-                return Some(root);
+            let root = nearest_project_root(&path)
+                .or(self.workspace_root.read().await.clone())
+                .or_else(|| path.parent().map(Path::to_path_buf));
+            if let Some(root) = &root {
+                let mut roots = self.project_roots.write().await;
+                if roots.len() >= 512 {
+                    roots.clear();
+                }
+                roots.insert(uri.clone(), root.clone());
             }
-            if let Some(workspace) = self.workspace_root.read().await.clone() {
-                return Some(workspace);
-            }
-            return path.parent().map(Path::to_path_buf);
+            return root;
         }
         self.workspace_root.read().await.clone()
     }

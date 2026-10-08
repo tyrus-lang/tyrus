@@ -70,7 +70,9 @@ struct Backend {
     diagnostic_debounce_ms: Arc<AtomicU64>,
     formatting_semaphore: Arc<tokio::sync::Semaphore>,
     format_config_cache: Arc<std::sync::RwLock<HashMap<PathBuf, FormatConfigCacheEntry>>>,
+    lint_config_cache: Arc<std::sync::RwLock<HashMap<PathBuf, LintConfigCacheEntry>>>,
     workspace_root: Arc<RwLock<Option<PathBuf>>>,
+    project_roots: Arc<RwLock<HashMap<Url, PathBuf>>>,
     env_state: Arc<RwLock<Option<EnvState>>>,
     env_config: Arc<RwLock<Option<EnvConfig>>>,
     published_diagnostics: Arc<RwLock<HashMap<Url, Vec<Diagnostic>>>>,
@@ -93,6 +95,13 @@ struct FormatConfigCacheEntry {
     modified: Option<std::time::SystemTime>,
     len: u64,
     config: tyrus_fmt::config::Config,
+}
+
+#[derive(Clone)]
+struct LintConfigCacheEntry {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    config: tyrus_lint::LintConfig,
 }
 
 impl CachedAnalysis {

@@ -14,6 +14,7 @@ impl LanguageServer for Backend {
             .and_then(|folder| folder.uri.to_file_path().ok())
             .or_else(|| params.root_uri.and_then(|uri| uri.to_file_path().ok()));
         *self.workspace_root.write().await = root;
+        self.project_roots.write().await.clear();
 
         let options = InitializationOptions::parse(&params.initialization_options);
         let format_enable = options.format_enable;
@@ -287,6 +288,13 @@ impl LanguageServer for Backend {
             .write()
             .await
             .insert(document.uri.clone(), document.text.clone());
+        self.published_diagnostics
+            .write()
+            .await
+            .remove(&document.uri);
+        self.client
+            .publish_diagnostics(document.uri.clone(), Vec::new(), Some(document.version))
+            .await;
         if self.is_env_document(&document.uri).await {
             self.reload_env_from_buffer(&document.uri, &document.text)
                 .await;
@@ -330,6 +338,17 @@ impl LanguageServer for Backend {
             .write()
             .await
             .insert(params.text_document.uri.clone(), change.text.clone());
+        self.published_diagnostics
+            .write()
+            .await
+            .remove(&params.text_document.uri);
+        self.client
+            .publish_diagnostics(
+                params.text_document.uri.clone(),
+                Vec::new(),
+                Some(params.text_document.version),
+            )
+            .await;
         if self.is_env_document(&params.text_document.uri).await {
             self.reload_env_from_buffer(&params.text_document.uri, &change.text)
                 .await;
@@ -407,11 +426,26 @@ impl LanguageServer for Backend {
         {
             cache.clear();
         }
+        if params
+            .changes
+            .iter()
+            .any(|change| change.uri.path().rsplit('/').next() == Some("tyrus-lint.json"))
+            && let Ok(mut cache) = self.lint_config_cache.write()
+        {
+            cache.clear();
+        }
         let env_relevant = params.changes.iter().any(|change| {
             change.uri.path().rsplit('/').next().is_some_and(|name| {
                 name == "tyrus.json" || name == ".env" || name.starts_with(".env.")
             })
         });
+        if params
+            .changes
+            .iter()
+            .any(|change| change.uri.path().rsplit('/').next() == Some("tyrus.json"))
+        {
+            self.project_roots.write().await.clear();
+        }
         if env_relevant {
             self.reload_env().await;
         }
