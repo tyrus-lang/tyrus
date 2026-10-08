@@ -99,6 +99,18 @@ struct WorkspaceExportCacheEntry {
     exports: Vec<IndexedExport>,
 }
 
+struct WorkspaceInterfaceCacheEntry {
+    root: PathBuf,
+    generation: u64,
+    interfaces: Vec<backend::ObjectInterfaceCandidate>,
+}
+
+struct WorkspaceFilesCacheEntry {
+    root: PathBuf,
+    generation: u64,
+    files: Vec<PathBuf>,
+}
+
 #[derive(Clone)]
 struct DocumentState {
     text: String,
@@ -148,6 +160,8 @@ struct Backend {
     workspace_occurrences_cache:
         Arc<RwLock<HashMap<(Url, String, bool), Vec<(Url, Vec<std::ops::Range<usize>>)>>>>,
     workspace_exports_cache: Arc<RwLock<Option<WorkspaceExportCacheEntry>>>,
+    workspace_interfaces_cache: Arc<RwLock<Option<WorkspaceInterfaceCacheEntry>>>,
+    workspace_files_cache: Arc<RwLock<Option<WorkspaceFilesCacheEntry>>>,
     workspace_index_generation: Arc<AtomicU64>,
     workspace_index_semaphore: Arc<tokio::sync::Semaphore>,
     analysis_inflight: Arc<RwLock<HashMap<AnalysisKey, InflightAnalysis>>>,

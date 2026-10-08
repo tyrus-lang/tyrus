@@ -15,6 +15,7 @@ mod document_snapshot;
 
 const MAX_CACHED_ANALYSES: usize = 256;
 const MAX_CACHED_ANALYSIS_WEIGHT: usize = 128 * 1024 * 1024;
+const MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT: usize = 64 * 1024 * 1024;
 
 fn normalized_file_uri(path: &Path) -> Option<Url> {
     let normalized = path.canonicalize().unwrap_or_else(|_| {
@@ -97,6 +98,33 @@ fn insert_cached_analysis(
     }
     document.analysis = Some(analysis);
     enforce_analysis_cache_limits(documents);
+}
+
+fn insert_cached_workspace_analysis(
+    cache: &mut std::collections::HashMap<Url, (String, Arc<DocumentAnalysis>)>,
+    uri: Url,
+    source: &str,
+    analysis: Arc<DocumentAnalysis>,
+) {
+    let entry_weight = source.len().saturating_mul(8).max(1024);
+    if entry_weight > MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT {
+        return;
+    }
+    cache.remove(&uri);
+    let mut weight = cache.values().fold(0usize, |total, (source, _)| {
+        total.saturating_add(source.len().saturating_mul(8).max(1024))
+    });
+    while cache.len() >= MAX_CACHED_ANALYSES
+        || weight.saturating_add(entry_weight) > MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT
+    {
+        let Some(victim) = cache.keys().next().cloned() else {
+            break;
+        };
+        if let Some((source, _)) = cache.remove(&victim) {
+            weight = weight.saturating_sub(source.len().saturating_mul(8).max(1024));
+        }
+    }
+    cache.insert(uri, (source.to_string(), analysis));
 }
 
 fn imported_db_model_metadata(
@@ -274,6 +302,7 @@ pub(super) struct InterfaceInfo {
     pub documentation: Option<DocComment>,
 }
 
+#[derive(Clone)]
 pub(super) struct ObjectInterfaceCandidate {
     pub(super) name: String,
     pub(super) fields: Vec<Field>,
@@ -295,6 +324,8 @@ impl Backend {
             import_dependencies: Arc::new(RwLock::new(std::collections::HashMap::new())),
             workspace_occurrences_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
             workspace_exports_cache: Arc::new(RwLock::new(None)),
+            workspace_interfaces_cache: Arc::new(RwLock::new(None)),
+            workspace_files_cache: Arc::new(RwLock::new(None)),
             workspace_index_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             workspace_index_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             analysis_inflight: Arc::new(RwLock::new(std::collections::HashMap::new())),
@@ -490,7 +521,63 @@ impl Backend {
         self.workspace_index_generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         *self.workspace_exports_cache.write().await = None;
+        *self.workspace_interfaces_cache.write().await = None;
+        *self.workspace_files_cache.write().await = None;
         self.workspace_occurrences_cache.write().await.clear();
+    }
+
+    async fn workspace_files(&self, root: &Path, generation: u64) -> Vec<PathBuf> {
+        let files_started = std::time::Instant::now();
+        let cached = self
+            .workspace_files_cache
+            .read()
+            .await
+            .as_ref()
+            .filter(|entry| entry.root == root && entry.generation == generation)
+            .map(|entry| entry.files.clone());
+        let mut files = if let Some(files) = cached {
+            trace_lsp_event("workspace_files_cache_hit");
+            files
+        } else {
+            let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
+                .acquire_owned()
+                .await
+            else {
+                return Vec::new();
+            };
+            let root_path = root.to_path_buf();
+            let scan_root = root_path.clone();
+            let files = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let mut files = Vec::new();
+                collect_tyrus_files(&scan_root, &mut files);
+                files
+            })
+            .await
+            .unwrap_or_default();
+            let mut cache = self.workspace_files_cache.write().await;
+            if self
+                .workspace_index_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == generation
+            {
+                *cache = Some(WorkspaceFilesCacheEntry {
+                    root: root_path,
+                    generation,
+                    files: files.clone(),
+                });
+            }
+            trace_lsp_stage("workspace_files_build", files_started);
+            files
+        };
+        for uri in self.documents.read().await.keys() {
+            if let Ok(path) = uri.to_file_path() {
+                if !files.contains(&path) {
+                    files.push(path);
+                }
+            }
+        }
+        files
     }
 
     pub(super) async fn document_version(&self, uri: &Url) -> Option<i32> {
@@ -1581,6 +1668,7 @@ impl Backend {
             trace_lsp_stage("workspace_exports_cache_hit", index_started);
             cached
         } else {
+            let files = self.workspace_files(&root, generation).await;
             let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
                 .acquire_owned()
                 .await
@@ -1588,18 +1676,8 @@ impl Backend {
                 return exports;
             };
             let documents = self.documents.read().await.clone();
-            let index_root = root.clone();
             let built = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                let mut files = Vec::new();
-                collect_tyrus_files(&index_root, &mut files);
-                for uri in documents.keys() {
-                    if let Ok(path) = uri.to_file_path() {
-                        if !files.contains(&path) {
-                            files.push(path);
-                        }
-                    }
-                }
                 let mut built = Vec::new();
                 for path in files {
                     let Ok(uri) = Url::from_file_path(&path) else {
@@ -1707,28 +1785,37 @@ impl Backend {
         &self,
         current_uri: &Url,
     ) -> Vec<ObjectInterfaceCandidate> {
-        let candidates = Vec::new();
         let Some(root) = self.workspace_root.read().await.clone() else {
-            return candidates;
+            return Vec::new();
         };
+        let generation = self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        let cached = self
+            .workspace_interfaces_cache
+            .read()
+            .await
+            .as_ref()
+            .filter(|entry| entry.root == root && entry.generation == generation)
+            .map(|entry| entry.interfaces.clone());
+        if let Some(cached) = cached {
+            trace_lsp_event("workspace_interfaces_cache_hit");
+            return cached
+                .into_iter()
+                .filter(|candidate| &candidate.uri != current_uri)
+                .collect();
+        }
+        let files = self.workspace_files(&root, generation).await;
         let documents = self.documents.read().await.clone();
         let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
             .acquire_owned()
             .await
         else {
-            return candidates;
+            return Vec::new();
         };
+        let index_started = std::time::Instant::now();
         let interfaces = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let mut files = Vec::new();
-            collect_tyrus_files(&root, &mut files);
-            for uri in documents.keys() {
-                if let Ok(path) = uri.to_file_path() {
-                    if !files.contains(&path) {
-                        files.push(path);
-                    }
-                }
-            }
             let mut candidates = Vec::new();
             for path in files {
                 let Ok(uri) = Url::from_file_path(&path) else {
@@ -1759,6 +1846,19 @@ impl Backend {
         })
         .await
         .unwrap_or_default();
+        let mut cache = self.workspace_interfaces_cache.write().await;
+        if self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            == generation
+        {
+            *cache = Some(WorkspaceInterfaceCacheEntry {
+                root,
+                generation,
+                interfaces: interfaces.clone(),
+            });
+        }
+        trace_lsp_stage("workspace_interfaces_build", index_started);
         interfaces
             .into_iter()
             .filter(|candidate| &candidate.uri != current_uri)
@@ -2127,8 +2227,8 @@ impl Backend {
         let Some(root) = self.project_root_for(defining_uri).await else {
             return Vec::new();
         };
+        let paths = self.workspace_files(&root, generation).await;
         let documents = self.documents.read().await.clone();
-        let root_for_scan = root.clone();
         let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
             .acquire_owned()
             .await
@@ -2137,8 +2237,6 @@ impl Backend {
         };
         let files = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let mut paths = Vec::new();
-            collect_tyrus_files(&root_for_scan, &mut paths);
             paths
                 .into_iter()
                 .filter_map(|path| {
@@ -2220,10 +2318,7 @@ impl Backend {
         .unwrap_or_default();
         let analysis = Arc::new(analysis);
         let mut cache = self.workspace_analysis_cache.write().await;
-        if cache.len() >= 512 {
-            cache.clear();
-        }
-        cache.insert(uri.clone(), (source.to_string(), Arc::clone(&analysis)));
+        insert_cached_workspace_analysis(&mut cache, uri.clone(), source, Arc::clone(&analysis));
         analysis
     }
 
@@ -2787,8 +2882,9 @@ fn workspace_export_is_visible(export: &IndexedExport, for_file: Option<&Path>) 
 mod tests {
     use super::{
         ANALYSIS_WORKER_LIMIT, BACKGROUND_ANALYSIS_WORKER_LIMIT, CachedAnalysis, DocumentState,
-        IndexedExport, LineIndex, MAX_CACHED_ANALYSES, automatic_data_call_signature,
-        insert_cached_analysis, register_implicit_db_error_fields, workspace_export_is_visible,
+        IndexedExport, LineIndex, MAX_CACHED_ANALYSES, MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT,
+        automatic_data_call_signature, insert_cached_analysis, insert_cached_workspace_analysis,
+        register_implicit_db_error_fields, workspace_export_is_visible,
     };
     use std::path::Path;
     use std::sync::Arc;
@@ -2863,6 +2959,30 @@ mod tests {
                     .message
                     .starts_with("diagnostic-")
         }));
+    }
+
+    #[test]
+    fn workspace_analysis_cache_respects_count_and_weight_limits() {
+        let mut cache = std::collections::HashMap::new();
+        let analysis = Arc::new(DocumentAnalysis::default());
+        for index in 0..=MAX_CACHED_ANALYSES {
+            let uri =
+                Url::from_file_path(format!("/tmp/tyrus-workspace-cache-{index}.tyr")).unwrap();
+            insert_cached_workspace_analysis(&mut cache, uri, "x", Arc::clone(&analysis));
+        }
+        assert_eq!(cache.len(), MAX_CACHED_ANALYSES);
+
+        let oversized_uri =
+            Url::from_file_path("/tmp/tyrus-workspace-cache-oversized.tyr").unwrap();
+        let oversized_source = "x".repeat(MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT / 8 + 1);
+        insert_cached_workspace_analysis(
+            &mut cache,
+            oversized_uri.clone(),
+            &oversized_source,
+            analysis,
+        );
+        assert_eq!(cache.len(), MAX_CACHED_ANALYSES);
+        assert!(!cache.contains_key(&oversized_uri));
     }
 
     #[test]
