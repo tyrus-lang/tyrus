@@ -35,6 +35,35 @@ pub(super) fn quick_fix_code_lenses_prefer_is_preferred_and_collapse_duplicate_t
 }
 
 #[test]
+pub(super) fn quick_fix_dispatch_deduplicates_equivalent_text_edits_stably() {
+    let range = Range {
+        start: Position {
+            line: 0,
+            character: 0,
+        },
+        end: Position {
+            line: 0,
+            character: 5,
+        },
+    };
+    let mut actions = vec![
+        synthetic_quickfix_action("same fix", range, true),
+        synthetic_quickfix_action("same fix", range, true),
+        synthetic_quickfix_action("other fix", range, false),
+    ];
+    crate::server::deduplicate_equivalent_quick_fixes(&mut actions);
+    assert_eq!(actions.len(), 2);
+    let titles = actions
+        .iter()
+        .map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => action.title.as_str(),
+            CodeActionOrCommand::Command(_) => panic!("text fix should be a code action"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(titles, ["same fix", "other fix"]);
+}
+
+#[test]
 pub(super) fn quick_fix_code_lenses_serve_the_real_dispatch_with_multiple_fixes() {
     let source = "const main = (): void => {\n    let x = 10;\n};\n";
     let lints = tyrus_lint::lint_rules_source(source, &tyrus_lint::LintConfig::default());
@@ -140,6 +169,83 @@ pub(super) fn an_unimported_native_type_offers_its_import_as_a_quick_fix() {
     };
     let actions = quick_fixes_for_diagnostics(&uri, source, &current_path, &[], &[], &[unknown]);
     assert!(actions.is_empty());
+}
+
+#[test]
+pub(super) fn raw_http_status_quick_fix_uses_the_imported_enum_alias() {
+    let source = "import { HttpReply, HttpStatus as Status } from \"tyrus:http\";\nconst main = (): void => {\n    const reply: HttpReply = getReply();\n    reply.status(404).send({ ok: false });\n};\n";
+    let lints = tyrus_lint::lint_rules_source(source, &tyrus_lint::LintConfig::default());
+    let lint = lints
+        .iter()
+        .find(|lint| lint.code == "http-no-raw-status-code")
+        .expect("the raw HTTP status should be reported");
+    assert_eq!(
+        lint.fix.as_ref().map(|fix| fix.replacement.as_str()),
+        Some("HttpStatus.NotFound")
+    );
+    let uri = Url::parse("file:///workspace/src/main.tyr").unwrap();
+    let current_path = std::path::PathBuf::from("/workspace/src/main.tyr");
+    let diagnostic = lint_diagnostic_to_lsp(source, lint);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        &current_path,
+        &[],
+        &lints,
+        std::slice::from_ref(&diagnostic),
+    );
+    let action = actions
+        .iter()
+        .find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => Some(action),
+            _ => None,
+        })
+        .expect("the imported enum makes this replacement deterministic");
+    assert_eq!(action.title, "Use `Status.NotFound`");
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("the fix edits this document");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].new_text, "Status.NotFound");
+
+    let source = "import { HttpReply } from \"tyrus:http\";\nconst main = (): void => {\n    const reply: HttpReply = getReply();\n    reply.status(404).send({ ok: false });\n};\n";
+    let lints = tyrus_lint::lint_rules_source(source, &tyrus_lint::LintConfig::default());
+    let lint = lints
+        .iter()
+        .find(|lint| lint.code == "http-no-raw-status-code")
+        .expect("the raw HTTP status should be reported");
+    let diagnostic = lint_diagnostic_to_lsp(source, lint);
+    let actions = quick_fixes_for_diagnostics(
+        &uri,
+        source,
+        &current_path,
+        &[],
+        &lints,
+        std::slice::from_ref(&diagnostic),
+    );
+    let action = actions
+        .iter()
+        .find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => Some(action),
+            _ => None,
+        })
+        .expect("the fix adds the missing enum import");
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("the fix edits this document");
+    assert_eq!(edits.len(), 2);
+    assert!(
+        edits
+            .iter()
+            .any(|edit| edit.new_text == "HttpStatus.NotFound")
+    );
+    assert!(edits.iter().any(|edit| edit.new_text == ", HttpStatus"));
 }
 
 #[test]
@@ -657,7 +763,8 @@ pub(super) fn prefer_const_quick_fix_rewrites_let_to_const() {
 
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = lint_diagnostic_to_lsp(source, lint);
-    let matched = crate::server::matching_lint_fix(&diagnostics, source, &lsp)
+    let fix_index = crate::server::index_lint_fixes(&diagnostics);
+    let matched = crate::server::matching_indexed_lint_fix(&fix_index, source, &lsp)
         .expect("expected the published diagnostic to match the lint fix");
     let mut actions = Vec::new();
     crate::server::push_lint_fix_code_action(&mut actions, &uri, source, &lsp, matched);
@@ -705,7 +812,8 @@ pub(super) fn lint_rule_without_fix_offers_no_quick_fix() {
         .find(|diagnostic| diagnostic.code == "no-unused-vars")
         .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
     let lsp = lint_diagnostic_to_lsp(source, lint);
-    assert!(crate::server::matching_lint_fix(&diagnostics, source, &lsp).is_none());
+    let fix_index = crate::server::index_lint_fixes(&diagnostics);
+    assert!(crate::server::matching_indexed_lint_fix(&fix_index, source, &lsp).is_none());
 }
 
 #[test]

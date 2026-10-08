@@ -16,6 +16,22 @@ mod document_snapshot;
 const MAX_CACHED_ANALYSES: usize = 256;
 const MAX_CACHED_ANALYSIS_WEIGHT: usize = 128 * 1024 * 1024;
 const MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT: usize = 64 * 1024 * 1024;
+const WORKSPACE_INDEX_CONCURRENCY: usize = 2;
+
+pub(super) async fn acquire_cancellable_permit(
+    semaphore: Arc<tokio::sync::Semaphore>,
+    cancellation: Arc<CancellationSignal>,
+) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    if cancellation.is_cancelled() {
+        return None;
+    }
+    let permit = tokio::select! {
+        biased;
+        _ = cancellation.notify.notified() => return None,
+        permit = semaphore.acquire_owned() => permit.ok()?,
+    };
+    (!cancellation.is_cancelled()).then_some(permit)
+}
 
 fn normalized_file_uri(path: &Path) -> Option<Url> {
     let normalized = path.canonicalize().unwrap_or_else(|_| {
@@ -47,10 +63,24 @@ fn estimated_analysis_weight(analysis: &CachedAnalysis, source_len: usize) -> us
             .len()
             .saturating_mul(std::mem::size_of::<SemanticToken>())
     });
+    let call_parameter_weight =
+        analysis
+            .call_parameters
+            .iter()
+            .fold(0usize, |total, (callee, parameters)| {
+                let parameter_weight = parameters
+                    .as_ref()
+                    .map_or(0, |parameters| parameters.iter().map(String::len).sum());
+                total
+                    .saturating_add(std::mem::size_of::<(String, Option<Vec<String>>)>())
+                    .saturating_add(callee.len())
+                    .saturating_add(parameter_weight)
+            });
     source_len
         .saturating_mul(8)
         .saturating_add(inlay_weight)
         .saturating_add(semantic_weight)
+        .saturating_add(call_parameter_weight)
         .max(1024)
 }
 
@@ -128,11 +158,11 @@ fn insert_cached_workspace_analysis(
 }
 
 fn imported_db_model_metadata(
-    source: &str,
+    program: &tyrus_core::ast::Program,
     name: &str,
     backend: Option<&tyrus_core::db::DatabaseBackend>,
 ) -> Option<tyrus_core::ast::DbModelMetadata> {
-    let mut program = Parser::from_source(source).ok()?.parse_program().ok()?;
+    let mut program = program.clone();
     tyrus_core::db::apply_backend_model_defaults(&mut program, backend);
     program.items.into_iter().find_map(|item| match item {
         tyrus_core::ast::Item::InterfaceDecl {
@@ -243,11 +273,10 @@ pub(super) fn attach_import_alias_related_information(
         });
 }
 
-fn function_throws_from_source(source: &str, name: &str) -> Option<Vec<Type>> {
-    let program = tyrus_core::parser::Parser::from_source(source)
-        .ok()?
-        .parse_program()
-        .ok()?;
+fn function_throws_from_program(
+    program: &tyrus_core::ast::Program,
+    name: &str,
+) -> Option<Vec<Type>> {
     let tyrus_core::ast::Item::FnDecl { params, throws, .. } = program.items.iter().find(|item| matches!(item, tyrus_core::ast::Item::FnDecl { name: item_name, .. } if item_name == name))? else {
         return None;
     };
@@ -271,6 +300,9 @@ pub(super) struct InitializationOptions {
     pub(super) format_enable: bool,
     pub(super) code_lens_quick_fixes_enable: bool,
     pub(super) diagnostic_debounce_ms: u64,
+    pub(super) workspace_max_files: usize,
+    pub(super) workspace_max_depth: usize,
+    pub(super) workspace_exclude_directories: HashSet<String>,
 }
 
 impl InitializationOptions {
@@ -282,6 +314,35 @@ impl InitializationOptions {
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(true)
         };
+        let bounded_limit = |key: &str, default: usize, maximum: usize| {
+            options
+                .as_ref()
+                .and_then(|options| options.get(key))
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| usize::try_from(value).ok())
+                .unwrap_or(default)
+                .clamp(1, maximum)
+        };
+        let mut workspace_exclude_directories = IGNORED_WORKSPACE_DIRECTORIES
+            .iter()
+            .map(|directory| (*directory).to_string())
+            .collect::<HashSet<_>>();
+        if let Some(directories) = options
+            .as_ref()
+            .and_then(|options| options.get("workspaceExcludeDirectories"))
+            .and_then(serde_json::Value::as_array)
+        {
+            workspace_exclude_directories.extend(directories.iter().filter_map(|directory| {
+                let directory = directory.as_str()?.trim();
+                (!directory.is_empty()
+                    && directory.len() <= 128
+                    && directory != "."
+                    && directory != ".."
+                    && !directory.contains('/')
+                    && !directory.contains('\\'))
+                .then(|| directory.to_string())
+            }));
+        }
         Self {
             format_enable: flag("formatEnable"),
             code_lens_quick_fixes_enable: flag("codeLensQuickFixesEnable"),
@@ -291,6 +352,9 @@ impl InitializationOptions {
                 .and_then(serde_json::Value::as_u64)
                 .unwrap_or(120)
                 .min(1_000),
+            workspace_max_files: bounded_limit("workspaceMaxFiles", MAX_WORKSPACE_FILES, 100_000),
+            workspace_max_depth: bounded_limit("workspaceMaxDepth", MAX_WORKSPACE_SCAN_DEPTH, 256),
+            workspace_exclude_directories,
         }
     }
 }
@@ -322,13 +386,29 @@ impl Backend {
             documents: Arc::new(RwLock::new(std::collections::HashMap::new())),
             workspace_analysis_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
             import_dependencies: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            workspace_definitions_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
             workspace_occurrences_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
             workspace_exports_cache: Arc::new(RwLock::new(None)),
-            workspace_interfaces_cache: Arc::new(RwLock::new(None)),
             workspace_files_cache: Arc::new(RwLock::new(None)),
             workspace_index_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            workspace_index_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
+            workspace_index_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                WORKSPACE_INDEX_CONCURRENCY,
+            )),
+            workspace_scan_max_files: Arc::new(std::sync::atomic::AtomicUsize::new(
+                MAX_WORKSPACE_FILES,
+            )),
+            workspace_scan_max_depth: Arc::new(std::sync::atomic::AtomicUsize::new(
+                MAX_WORKSPACE_SCAN_DEPTH,
+            )),
+            workspace_scan_excluded_directories: Arc::new(RwLock::new(
+                IGNORED_WORKSPACE_DIRECTORIES
+                    .iter()
+                    .map(|directory| (*directory).to_string())
+                    .collect(),
+            )),
             analysis_inflight: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            analysis_cancellation: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            diagnostic_cancellation: Arc::new(RwLock::new(std::collections::HashMap::new())),
             pending_diagnostics: Arc::new(RwLock::new(std::collections::HashMap::new())),
             context_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             analysis_semaphore: Arc::new(tokio::sync::Semaphore::new(ANALYSIS_WORKER_LIMIT)),
@@ -337,10 +417,14 @@ impl Backend {
             )),
             diagnostic_debounce_ms: Arc::new(std::sync::atomic::AtomicU64::new(120)),
             formatting_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
+            quick_fix_semaphore: Arc::new(tokio::sync::Semaphore::new(2)),
             format_config_cache: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
             lint_config_cache: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
             import_map_cache: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
             project_database_config_cache: Arc::new(std::sync::RwLock::new(
+                std::collections::HashMap::new(),
+            )),
+            schema_file_watchers: Arc::new(tokio::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),
             db_schema_cache: Arc::new(std::sync::Mutex::new(
@@ -512,8 +596,29 @@ impl Backend {
     pub(super) async fn invalidate_analysis_cache(&self) {
         self.context_generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let mut cancellation = self.analysis_cancellation.write().await;
+        for token in cancellation.values() {
+            token.cancel();
+        }
+        cancellation.clear();
+        drop(cancellation);
+        let mut cancellation = self.diagnostic_cancellation.write().await;
+        for token in cancellation.values() {
+            token.cancel();
+        }
+        cancellation.clear();
+        drop(cancellation);
         for document in self.documents.write().await.values_mut() {
             document.analysis = None;
+        }
+    }
+
+    pub(super) async fn cancel_document_analysis(&self, uri: &Url) {
+        if let Some(token) = self.analysis_cancellation.write().await.remove(uri) {
+            token.cancel();
+        }
+        if let Some(token) = self.diagnostic_cancellation.write().await.remove(uri) {
+            token.cancel();
         }
     }
 
@@ -521,9 +626,21 @@ impl Backend {
         self.workspace_index_generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         *self.workspace_exports_cache.write().await = None;
-        *self.workspace_interfaces_cache.write().await = None;
+        self.workspace_definitions_cache.write().await.clear();
         *self.workspace_files_cache.write().await = None;
         self.workspace_occurrences_cache.write().await.clear();
+    }
+
+    pub(super) async fn invalidate_workspace_content_index(&self) {
+        let generation = self
+            .workspace_index_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
+            + 1;
+        *self.workspace_exports_cache.write().await = None;
+        self.workspace_definitions_cache.write().await.clear();
+        self.workspace_occurrences_cache.write().await.clear();
+        let mut files_cache = self.workspace_files_cache.write().await;
+        keep_workspace_files_cache_current(&mut files_cache, generation);
     }
 
     async fn workspace_files(&self, root: &Path, generation: u64) -> Vec<PathBuf> {
@@ -535,9 +652,9 @@ impl Backend {
             .as_ref()
             .filter(|entry| entry.root == root && entry.generation == generation)
             .map(|entry| entry.files.clone());
-        let mut files = if let Some(files) = cached {
+        let (mut files, mut truncated) = if let Some(files) = cached {
             trace_lsp_event("workspace_files_cache_hit");
-            files
+            (files, false)
         } else {
             let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
                 .acquire_owned()
@@ -547,11 +664,29 @@ impl Backend {
             };
             let root_path = root.to_path_buf();
             let scan_root = root_path.clone();
-            let files = tokio::task::spawn_blocking(move || {
+            let max_files = self
+                .workspace_scan_max_files
+                .load(std::sync::atomic::Ordering::Acquire);
+            let max_depth = self
+                .workspace_scan_max_depth
+                .load(std::sync::atomic::Ordering::Acquire);
+            let excluded_directories = self
+                .workspace_scan_excluded_directories
+                .read()
+                .await
+                .clone();
+            let (files, truncated) = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 let mut files = Vec::new();
-                collect_tyrus_files(&scan_root, &mut files);
-                files
+                let truncated = collect_tyrus_files_with_options(
+                    &scan_root,
+                    &mut files,
+                    max_files,
+                    max_depth,
+                    &excluded_directories,
+                    0,
+                );
+                (files, truncated)
             })
             .await
             .unwrap_or_default();
@@ -568,27 +703,54 @@ impl Backend {
                 });
             }
             trace_lsp_stage("workspace_files_build", files_started);
-            files
+            (files, truncated)
         };
-        for uri in self.documents.read().await.keys() {
-            if let Ok(path) = uri.to_file_path() {
-                if !files.contains(&path) {
-                    files.push(path);
-                }
+        let open_paths = self
+            .documents
+            .read()
+            .await
+            .keys()
+            .filter_map(|uri| uri.to_file_path().ok())
+            .collect::<Vec<_>>();
+        let mut open_paths = open_paths;
+        open_paths.sort();
+        let mut seen_paths = files.iter().cloned().collect::<HashSet<_>>();
+        let max_files = self
+            .workspace_scan_max_files
+            .load(std::sync::atomic::Ordering::Acquire);
+        for path in open_paths {
+            if !seen_paths.insert(path.clone()) {
+                continue;
             }
+            if files.len() >= max_files {
+                truncated = true;
+                break;
+            }
+            files.push(path);
+        }
+        if truncated {
+            self.client
+                .log_message(
+                    MessageType::WARNING,
+                    format!(
+                        "Workspace indexing reached its limit of {} Tyr files or depth {}; some workspace-wide results may omit files.",
+                        self.workspace_scan_max_files.load(std::sync::atomic::Ordering::Acquire),
+                        self.workspace_scan_max_depth.load(std::sync::atomic::Ordering::Acquire)
+                    ),
+                )
+                .await;
         }
         files
     }
 
     pub(super) async fn document_version(&self, uri: &Url) -> Option<i32> {
         let lock_started = std::time::Instant::now();
-        let version = self
-            .documents
-            .read()
-            .await
-            .get(uri)
-            .map(|document| document.version);
+        let documents = self.documents.read().await;
         trace_lsp_stage("document_version_lock_wait", lock_started);
+        let lock_hold_started = std::time::Instant::now();
+        let version = documents.get(uri).map(|document| document.version);
+        drop(documents);
+        trace_lsp_stage("document_version_lock_hold", lock_hold_started);
         version
     }
 
@@ -647,14 +809,15 @@ impl Backend {
             .context_generation
             .load(std::sync::atomic::Ordering::Acquire);
         let analysis_cache_lock_started = std::time::Instant::now();
-        let cached = self
-            .documents
-            .read()
-            .await
+        let documents = self.documents.read().await;
+        trace_lsp_stage("analysis_cache_lock_wait", analysis_cache_lock_started);
+        let analysis_cache_lock_hold_started = std::time::Instant::now();
+        let cached = documents
             .get(uri)
             .and_then(|document| document.cached_analysis(source, version, context_generation))
             .cloned();
-        trace_lsp_stage("analysis_cache_lock_wait", analysis_cache_lock_started);
+        drop(documents);
+        trace_lsp_stage("analysis_cache_lock_hold", analysis_cache_lock_hold_started);
         if let Some(cached) = cached
             && self.document_matches(uri, source, version).await
             && self
@@ -685,9 +848,33 @@ impl Backend {
         let analysis = inflight
             .get_or_init(|| async {
                 trace_lsp_event("analysis_computation");
+                let cancellation = Arc::new(CancellationSignal::new());
+                let mut cancellation_on_drop = CancellationOnDrop::new(Arc::clone(&cancellation));
+                if let Some(previous) = self
+                    .analysis_cancellation
+                    .write()
+                    .await
+                    .insert(uri.clone(), Arc::clone(&cancellation))
+                {
+                    previous.cancel();
+                }
                 let (analysis, import_behaviors) = self
-                    .analyze_document(uri, source, version, context_generation)
+                    .analyze_document(
+                        uri,
+                        source,
+                        version,
+                        context_generation,
+                        Arc::clone(&cancellation),
+                    )
                     .await;
+                let mut running = self.analysis_cancellation.write().await;
+                if running
+                    .get(uri)
+                    .is_some_and(|current| Arc::ptr_eq(current, &cancellation))
+                {
+                    running.remove(uri);
+                }
+                drop(running);
                 trace_lsp_stage("semantic_analysis", analysis_started);
                 let analysis = Arc::new(analysis);
                 if self.document_matches(uri, source, version).await
@@ -715,11 +902,13 @@ impl Backend {
                                 import_behaviors: Arc::new(import_behaviors),
                                 lint_diagnostics: None,
                                 semantic_tokens: None,
+                                call_parameters: std::collections::HashMap::new(),
                                 inlay_hints: std::collections::HashMap::new(),
                             },
                         );
                     }
                 }
+                cancellation_on_drop.disarm();
                 analysis
             })
             .await
@@ -969,21 +1158,23 @@ impl Backend {
     ) -> std::result::Result<Option<tyrus_core::db::DatabaseConfig>, String> {
         let config_started = std::time::Instant::now();
         let config_path = root.join("tyrus.json");
-        let metadata = std::fs::metadata(&config_path).ok();
+        let metadata = tokio::fs::metadata(&config_path).await.ok();
         let modified = metadata
             .as_ref()
             .and_then(|metadata| metadata.modified().ok());
         let len = metadata.as_ref().map_or(0, std::fs::Metadata::len);
-        if let Some(config) = self
+        let cached_config = self
             .project_database_config_cache
             .read()
             .ok()
             .as_ref()
             .and_then(|cache| cache.get(root))
             .filter(|entry| entry.modified == modified && entry.len == len)
-            .map(|entry| entry.config.clone())
-        {
+            .map(|entry| entry.config.clone());
+        if let Some(config) = cached_config {
             trace_lsp_stage("project_database_config_cache", config_started);
+            self.configure_schema_file_watcher(root, config.as_ref().ok().and_then(Option::as_ref))
+                .await;
             return config;
         }
         let config_load_started = std::time::Instant::now();
@@ -991,16 +1182,19 @@ impl Backend {
             return Err("project configuration worker is unavailable".to_string());
         };
         let root = root.to_path_buf();
+        let root_for_load = root.clone();
+        let root_for_cache = root.clone();
         let config_cache = Arc::clone(&self.project_database_config_cache);
         let config = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            let config = tyrus_core::project::load_project(&root).map(|project| project.database);
+            let config =
+                tyrus_core::project::load_project(&root_for_load).map(|project| project.database);
             if let Ok(mut cache) = config_cache.write() {
                 if cache.len() >= 32 {
                     cache.clear();
                 }
                 cache.insert(
-                    root,
+                    root_for_cache,
                     ProjectDatabaseConfigCacheEntry {
                         modified,
                         len,
@@ -1014,7 +1208,110 @@ impl Backend {
         .map_err(|_| "project configuration worker failed".to_string())?;
         trace_lsp_stage("project_database_config_load", config_load_started);
         trace_lsp_stage("project_database_config_cache", config_started);
+        self.configure_schema_file_watcher(&root, config.as_ref().ok().and_then(Option::as_ref))
+            .await;
         config
+    }
+
+    async fn configure_schema_file_watcher(
+        &self,
+        root: &Path,
+        config: Option<&tyrus_core::db::DatabaseConfig>,
+    ) {
+        if !self
+            .watched_files_dynamic_registration
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
+        let root = root.to_path_buf();
+        let Some(root_uri) = Url::from_directory_path(&root).ok() else {
+            return;
+        };
+        let next_schema = config.map(|config| config.schema.clone());
+        let next_path = next_schema.as_ref().map(|schema| root.join(schema));
+        let (previous, next) = {
+            let mut watchers = self.schema_file_watchers.lock().await;
+            let current = watchers.get(&root).cloned();
+            if current.as_ref().map(|(path, _)| path) == next_path.as_ref() {
+                return;
+            }
+            let mut previous = watchers.remove(&root).into_iter().collect::<Vec<_>>();
+            let next = next_schema.zip(next_path).map(|(schema, path)| {
+                if watchers.len() >= MAX_SCHEMA_FILE_WATCHERS
+                    && let Some(evicted_root) = watchers.keys().next().cloned()
+                    && let Some(evicted) = watchers.remove(&evicted_root)
+                {
+                    previous.push(evicted);
+                }
+                let registration_id = format!(
+                    "tyrus.database-schema.{}",
+                    NEXT_SCHEMA_WATCHER_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                );
+                watchers.insert(root.clone(), (path, registration_id.clone()));
+                (schema, registration_id)
+            });
+            (previous, next)
+        };
+        let client = self.client.clone();
+        let watchers = Arc::clone(&self.schema_file_watchers);
+        tokio::spawn(async move {
+            for (_, registration_id) in previous {
+                let _ = client
+                    .unregister_capability(vec![Unregistration {
+                        id: registration_id,
+                        method: "workspace/didChangeWatchedFiles".to_string(),
+                    }])
+                    .await;
+            }
+            let Some((schema, registration_id)) = next else {
+                return;
+            };
+            let registration = Registration {
+                id: registration_id.clone(),
+                method: "workspace/didChangeWatchedFiles".to_string(),
+                register_options: serde_json::to_value(DidChangeWatchedFilesRegistrationOptions {
+                    watchers: vec![FileSystemWatcher {
+                        glob_pattern: GlobPattern::Relative(RelativePattern {
+                            base_uri: OneOf::Right(root_uri),
+                            pattern: schema.replace('\\', "/"),
+                        }),
+                        kind: Some(WatchKind::Create | WatchKind::Change | WatchKind::Delete),
+                    }],
+                })
+                .ok(),
+            };
+            if let Err(error) = client.register_capability(vec![registration]).await {
+                let mut watchers = watchers.lock().await;
+                if watchers
+                    .get(&root)
+                    .is_some_and(|(_, current_id)| current_id == &registration_id)
+                {
+                    watchers.remove(&root);
+                }
+                drop(watchers);
+                client
+                    .log_message(
+                        MessageType::WARNING,
+                        format!("Could not register database schema watcher: {error}"),
+                    )
+                    .await;
+            } else {
+                let is_current = watchers
+                    .lock()
+                    .await
+                    .get(&root)
+                    .is_some_and(|(_, current_id)| current_id == &registration_id);
+                if !is_current {
+                    let _ = client
+                        .unregister_capability(vec![Unregistration {
+                            id: registration_id,
+                            method: "workspace/didChangeWatchedFiles".to_string(),
+                        }])
+                        .await;
+                }
+            }
+        });
     }
 
     async fn import_map_for_root(
@@ -1023,7 +1320,7 @@ impl Backend {
     ) -> std::result::Result<tyrus_core::project::ImportMap, String> {
         let import_map_started = std::time::Instant::now();
         let config_path = root.join("tyrus.json");
-        let metadata = std::fs::metadata(&config_path).ok();
+        let metadata = tokio::fs::metadata(&config_path).await.ok();
         let modified = metadata
             .as_ref()
             .and_then(|metadata| metadata.modified().ok());
@@ -1073,10 +1370,27 @@ impl Backend {
 
     pub(super) async fn publish_analysis(&self, uri: Url, source: &str, version: Option<i32>) {
         let publication_started = std::time::Instant::now();
-        let background_queue_started = std::time::Instant::now();
-        let Ok(_background_permit) = Arc::clone(&self.background_analysis_semaphore)
-            .acquire_owned()
+        let current_version = self.document_version(&uri).await;
+        if version.is_some_and(|version| Some(version) != current_version)
+            || !self.document_matches(&uri, source, current_version).await
+        {
+            return;
+        }
+        let cancellation = Arc::new(CancellationSignal::new());
+        if let Some(previous) = self
+            .diagnostic_cancellation
+            .write()
             .await
+            .insert(uri.clone(), Arc::clone(&cancellation))
+        {
+            previous.cancel();
+        }
+        let background_queue_started = std::time::Instant::now();
+        let Some(_background_permit) = acquire_cancellable_permit(
+            Arc::clone(&self.background_analysis_semaphore),
+            Arc::clone(&cancellation),
+        )
+        .await
         else {
             return;
         };
@@ -1092,6 +1406,7 @@ impl Backend {
                 .context_generation
                 .load(std::sync::atomic::Ordering::Acquire)
                 != context_generation
+            || cancellation.is_cancelled()
         {
             return;
         }
@@ -1100,6 +1415,7 @@ impl Backend {
             .await
             .map(|behaviors| behaviors.as_ref().clone())
             .unwrap_or_default();
+        let diagnostic_conversion_started = std::time::Instant::now();
         let mut diagnostics = analysis
             .diagnostics
             .iter()
@@ -1115,31 +1431,51 @@ impl Backend {
                 lsp_diagnostic
             })
             .collect::<Vec<_>>();
+        trace_lsp_stage(
+            "analysis_diagnostics_conversion",
+            diagnostic_conversion_started,
+        );
         let lint_config = self.lint_config_for(&uri).await;
         let lint_source = source.to_string();
         let lint_analysis = Arc::clone(&analysis);
         let lint_started = std::time::Instant::now();
         let lint_worker_queue_started = std::time::Instant::now();
-        let Ok(permit) = Arc::clone(&self.analysis_semaphore).acquire_owned().await else {
+        if cancellation.is_cancelled() {
+            return;
+        }
+        let Some(permit) = acquire_cancellable_permit(
+            Arc::clone(&self.analysis_semaphore),
+            Arc::clone(&cancellation),
+        )
+        .await
+        else {
             return;
         };
         trace_lsp_stage("lint_worker_queue", lint_worker_queue_started);
+        let lint_cancellation = Arc::clone(&cancellation.cancelled);
         let lint_diagnostics = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            Arc::new(tyrus_lint::lint_rules_source_with_analysis(
+            tyrus_lint::lint_rules_source_with_analysis_cancellable(
                 &lint_source,
                 &lint_analysis,
                 &lint_config,
-            ))
+                lint_cancellation,
+            )
         })
         .await
-        .unwrap_or_else(|_| Arc::new(Vec::new()));
+        .unwrap_or(None);
+        let Some(lint_diagnostics) = lint_diagnostics else {
+            return;
+        };
+        let lint_diagnostics = Arc::new(lint_diagnostics);
         trace_lsp_stage("lint", lint_started);
+        let lint_conversion_started = std::time::Instant::now();
         diagnostics.extend(
             lint_diagnostics
                 .iter()
                 .map(|diagnostic| lint_diagnostic_to_lsp(source, diagnostic)),
         );
+        trace_lsp_stage("lint_diagnostics_conversion", lint_conversion_started);
         let current_version = self.document_version(&uri).await;
         if version.is_some_and(|version| Some(version) != current_version)
             || !self.document_matches(&uri, source, current_version).await
@@ -1147,6 +1483,7 @@ impl Backend {
                 .context_generation
                 .load(std::sync::atomic::Ordering::Acquire)
                 != context_generation
+            || cancellation.is_cancelled()
         {
             return;
         }
@@ -1156,6 +1493,7 @@ impl Backend {
             .context_generation
             .load(std::sync::atomic::Ordering::Acquire)
             != context_generation
+            || cancellation.is_cancelled()
         {
             return;
         }
@@ -1171,6 +1509,7 @@ impl Backend {
                 import_behaviors: Arc::new(import_behaviors),
                 lint_diagnostics: Some(lint_diagnostics),
                 semantic_tokens: None,
+                call_parameters: std::collections::HashMap::new(),
                 inlay_hints: std::collections::HashMap::new(),
             },
         );
@@ -1180,6 +1519,9 @@ impl Backend {
             && Some(document.version) == current_version
         {
             document.published_diagnostics = diagnostics.clone();
+        }
+        if cancellation.is_cancelled() {
+            return;
         }
         self.client
             .publish_diagnostics(uri, diagnostics, version)
@@ -1197,7 +1539,7 @@ impl Backend {
             return tyrus_lint::LintConfig::default();
         };
         let config_path = directory.join("tyrus-lint.json");
-        let metadata = std::fs::metadata(&config_path).ok();
+        let metadata = tokio::fs::metadata(&config_path).await.ok();
         let modified = metadata
             .as_ref()
             .and_then(|metadata| metadata.modified().ok());
@@ -1213,9 +1555,35 @@ impl Backend {
         {
             return config;
         }
-        let config = match tyrus_lint::LintConfig::load(&directory) {
-            Ok(config) => config,
-            Err(error) => {
+        let Ok(permit) = Arc::clone(&self.project_io_semaphore).acquire_owned().await else {
+            return tyrus_lint::LintConfig::default();
+        };
+        let directory = directory.to_path_buf();
+        let cache = Arc::clone(&self.lint_config_cache);
+        let cache_path = config_path.clone();
+        let loaded = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let loaded = tyrus_lint::LintConfig::load(&directory);
+            let config = loaded.clone().unwrap_or_default();
+            if let Ok(mut cache) = cache.write() {
+                if cache.len() >= 32 {
+                    cache.clear();
+                }
+                cache.insert(
+                    cache_path,
+                    LintConfigCacheEntry {
+                        modified,
+                        len,
+                        config,
+                    },
+                );
+            }
+            loaded
+        })
+        .await;
+        match loaded {
+            Ok(Ok(config)) => config,
+            Ok(Err(error)) => {
                 self.client
                     .log_message(
                         MessageType::WARNING,
@@ -1224,21 +1592,16 @@ impl Backend {
                     .await;
                 tyrus_lint::LintConfig::default()
             }
-        };
-        if let Ok(mut cache) = self.lint_config_cache.write() {
-            if cache.len() >= 32 {
-                cache.clear();
+            Err(error) => {
+                self.client
+                    .log_message(
+                        MessageType::WARNING,
+                        format!("Could not load lint configuration: {error}; using default lint configuration"),
+                    )
+                    .await;
+                tyrus_lint::LintConfig::default()
             }
-            cache.insert(
-                config_path,
-                LintConfigCacheEntry {
-                    modified,
-                    len,
-                    config: config.clone(),
-                },
-            );
         }
-        config
     }
 
     pub(super) async fn add_import_diagnostics(
@@ -1542,6 +1905,7 @@ impl Backend {
                     },
                 )
             };
+            let target_program = target_analysis.program.as_ref();
             if let Some(target) = target_analysis
                 .symbols
                 .iter()
@@ -1571,15 +1935,12 @@ impl Backend {
                     import_types.insert(import.name.clone(), ty.clone());
                 }
                 if target.kind == SymbolKind::Interface {
-                    if let Some(model) =
-                        imported_db_model_metadata(&target_source, imported, db_backend)
-                    {
+                    if let Some(model) = target_program.and_then(|program| {
+                        imported_db_model_metadata(program, imported, db_backend)
+                    }) {
                         import_db_models.insert(import.name.clone(), model);
                     }
-                    if let Some(program) = Parser::from_source(&target_source)
-                        .ok()
-                        .and_then(|mut parser| parser.parse_program().ok())
-                    {
+                    if let Some(program) = target_program {
                         if let Some(item) = program.items.iter().find(|item| {
                             matches!(item, Item::BehaviorInterfaceDecl { name, .. } if name == imported)
                         })
@@ -1600,10 +1961,8 @@ impl Backend {
                     }
                 }
                 if let Some(ty) = target.semantic_type.as_ref() {
-                    let is_validator = Parser::from_source(&target_source)
-                        .ok()
-                        .and_then(|mut parser| parser.parse_program().ok())
-                        .is_some_and(|program| {
+                    let is_validator =
+                        target_program.is_some_and(|program| {
                             program.items.iter().any(|item| matches!(
                                 item,
                                 Item::FnDecl { name, is_validator: true, .. } if name == imported
@@ -1613,7 +1972,9 @@ impl Backend {
                         import_validators.insert(import.name.clone(), ty.clone());
                     }
                 }
-                if let Some(effects) = function_throws_from_source(&target_source, imported) {
+                if let Some(effects) = target_program
+                    .and_then(|program| function_throws_from_program(program, imported))
+                {
                     if !effects.is_empty() {
                         import_throws.insert(import.name.clone(), effects);
                     }
@@ -1648,9 +2009,13 @@ impl Backend {
         )
     }
 
-    pub(super) async fn exported_symbols(&self, for_file: Option<&Path>) -> Vec<IndexedExport> {
+    pub(super) async fn exported_symbols(
+        &self,
+        for_file: Option<&Path>,
+        prefix: Option<&str>,
+    ) -> Vec<IndexedExport> {
         let index_started = std::time::Instant::now();
-        let mut exports = native_exports();
+        let mut exports = Self::filter_indexed_exports(&native_exports(), prefix);
         let Some(root) = self.workspace_root.read().await.clone() else {
             return exports;
         };
@@ -1663,12 +2028,13 @@ impl Backend {
             .await
             .as_ref()
             .filter(|entry| entry.root == root && entry.generation == generation)
-            .map(|entry| entry.exports.clone());
+            .map(|entry| Self::filter_indexed_exports(&entry.exports, prefix));
         let workspace_exports = if let Some(cached) = cached {
             trace_lsp_stage("workspace_exports_cache_hit", index_started);
             cached
         } else {
             let files = self.workspace_files(&root, generation).await;
+            let cached_analyses = self.workspace_analysis_cache.read().await.clone();
             let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
                 .acquire_owned()
                 .await
@@ -1676,9 +2042,11 @@ impl Backend {
                 return exports;
             };
             let documents = self.documents.read().await.clone();
-            let built = tokio::task::spawn_blocking(move || {
+            let (built, interfaces, analyses) = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                let mut built = Vec::new();
+                let mut exports = Vec::new();
+                let mut interfaces = Vec::new();
+                let mut analyses = Vec::new();
                 for path in files {
                     let Ok(uri) = Url::from_file_path(&path) else {
                         continue;
@@ -1690,37 +2058,57 @@ impl Backend {
                     let Some(source) = source else { continue };
                     let protected_names =
                         tyrus_core::module_loader::protected_export_names(&source);
-                    for symbol in analyze(&source)
-                        .symbols
-                        .into_iter()
-                        .filter(|symbol| symbol.exported)
-                    {
-                        built.push(IndexedExport {
-                            is_protected: protected_names.contains(&symbol.name),
-                            name: symbol.name,
-                            ty: symbol.ty,
-                            parameters: symbol
-                                .parameters
-                                .into_iter()
-                                .map(|parameter| {
-                                    parameter
-                                        .pattern
-                                        .binding_names()
-                                        .first()
-                                        .copied()
-                                        .unwrap_or("param")
-                                        .to_string()
-                                })
-                                .collect(),
-                            kind: symbol.kind,
-                            uri: uri.clone(),
-                        });
+                    let analysis = cached_analyses
+                        .get(&uri)
+                        .filter(|(cached_source, _)| cached_source == &source)
+                        .map(|(_, analysis)| Arc::clone(analysis))
+                        .unwrap_or_else(|| Arc::new(analyze(&source)));
+                    for symbol in &analysis.symbols {
+                        if symbol.kind == SymbolKind::Interface {
+                            if let Some(Type::Object(fields)) = symbol.semantic_type.as_ref() {
+                                interfaces.push(ObjectInterfaceCandidate {
+                                    name: symbol.name.clone(),
+                                    fields: fields.clone(),
+                                    exported: symbol.exported,
+                                    uri: uri.clone(),
+                                });
+                            }
+                        }
+                        if symbol.exported {
+                            exports.push(IndexedExport {
+                                is_protected: protected_names.contains(&symbol.name),
+                                name: symbol.name.clone(),
+                                ty: symbol.ty.clone(),
+                                parameters: symbol
+                                    .parameters
+                                    .iter()
+                                    .map(|parameter| {
+                                        parameter
+                                            .pattern
+                                            .binding_names()
+                                            .first()
+                                            .copied()
+                                            .unwrap_or("param")
+                                            .to_string()
+                                    })
+                                    .collect(),
+                                kind: symbol.kind,
+                                uri: uri.clone(),
+                            });
+                        }
                     }
+                    analyses.push((uri, source, analysis));
                 }
-                built
+                (exports, interfaces, analyses)
             })
             .await
             .unwrap_or_default();
+            {
+                let mut cache = self.workspace_analysis_cache.write().await;
+                for (uri, source, analysis) in analyses {
+                    insert_cached_workspace_analysis(&mut cache, uri, &source, analysis);
+                }
+            }
             if self
                 .workspace_index_generation
                 .load(std::sync::atomic::Ordering::Acquire)
@@ -1730,10 +2118,11 @@ impl Backend {
                     root: root.clone(),
                     generation,
                     exports: built.clone(),
+                    interfaces,
                 });
             }
             trace_lsp_stage("workspace_exports_build", index_started);
-            built
+            Self::filter_indexed_exports(&built, prefix)
         };
         for mut export in workspace_exports {
             if !workspace_export_is_visible(&export, for_file) {
@@ -1745,6 +2134,17 @@ impl Backend {
         exports
     }
 
+    fn filter_indexed_exports(
+        exports: &[IndexedExport],
+        prefix: Option<&str>,
+    ) -> Vec<IndexedExport> {
+        exports
+            .iter()
+            .filter(|export| prefix.is_none_or(|prefix| export.name.starts_with(prefix)))
+            .cloned()
+            .collect()
+    }
+
     async fn add_object_interface_match_hints(
         &self,
         uri: &Url,
@@ -1754,6 +2154,14 @@ impl Backend {
         let Ok(current_path) = uri.to_file_path() else {
             return;
         };
+        if !analysis.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == "E0310"
+                && diagnostic
+                    .message
+                    .contains("requires an explicit interface annotation")
+        }) {
+            return;
+        }
         let matches_by_fields = self.object_interface_candidates(uri).await;
         for diagnostic in &mut analysis.diagnostics {
             if diagnostic.code != "E0310"
@@ -1791,75 +2199,14 @@ impl Backend {
         let generation = self
             .workspace_index_generation
             .load(std::sync::atomic::Ordering::Acquire);
-        let cached = self
-            .workspace_interfaces_cache
+        self.exported_symbols(None, None).await;
+        self.workspace_exports_cache
             .read()
             .await
             .as_ref()
             .filter(|entry| entry.root == root && entry.generation == generation)
-            .map(|entry| entry.interfaces.clone());
-        if let Some(cached) = cached {
-            trace_lsp_event("workspace_interfaces_cache_hit");
-            return cached
-                .into_iter()
-                .filter(|candidate| &candidate.uri != current_uri)
-                .collect();
-        }
-        let files = self.workspace_files(&root, generation).await;
-        let documents = self.documents.read().await.clone();
-        let Ok(permit) = Arc::clone(&self.workspace_index_semaphore)
-            .acquire_owned()
-            .await
-        else {
-            return Vec::new();
-        };
-        let index_started = std::time::Instant::now();
-        let interfaces = tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            let mut candidates = Vec::new();
-            for path in files {
-                let Ok(uri) = Url::from_file_path(&path) else {
-                    continue;
-                };
-                let source = documents
-                    .get(&uri)
-                    .map(|document| document.text.clone())
-                    .or_else(|| fs::read_to_string(&path).ok());
-                let Some(source) = source else { continue };
-                for symbol in analyze(&source)
-                    .symbols
-                    .into_iter()
-                    .filter(|symbol| symbol.kind == SymbolKind::Interface)
-                {
-                    let Some(Type::Object(fields)) = symbol.semantic_type else {
-                        continue;
-                    };
-                    candidates.push(ObjectInterfaceCandidate {
-                        name: symbol.name,
-                        fields,
-                        exported: symbol.exported,
-                        uri: uri.clone(),
-                    });
-                }
-            }
-            candidates
-        })
-        .await
-        .unwrap_or_default();
-        let mut cache = self.workspace_interfaces_cache.write().await;
-        if self
-            .workspace_index_generation
-            .load(std::sync::atomic::Ordering::Acquire)
-            == generation
-        {
-            *cache = Some(WorkspaceInterfaceCacheEntry {
-                root,
-                generation,
-                interfaces: interfaces.clone(),
-            });
-        }
-        trace_lsp_stage("workspace_interfaces_build", index_started);
-        interfaces
+            .map(|entry| entry.interfaces.clone())
+            .unwrap_or_default()
             .into_iter()
             .filter(|candidate| &candidate.uri != current_uri)
             .collect()
@@ -1967,27 +2314,31 @@ impl Backend {
                 return None;
             }
         }
-        let (name, target_source, link, documentation) = if symbol.kind == SymbolKind::Import {
-            let location = self.imported_definition(document_uri, symbol).await?;
-            let target_source = self.source(&location.uri).await?;
-            (
-                symbol.imported_name.as_deref().unwrap_or(&symbol.name),
-                target_source,
-                format!("{}#L{}", location.uri, location.range.start.line + 1),
-                None,
-            )
-        } else {
-            (
-                symbol.name.as_str(),
-                source.to_string(),
-                String::new(),
-                symbol.documentation.clone(),
-            )
-        };
-        if let Some(behavior) = Parser::from_source(&target_source)
-            .ok()
-            .and_then(|mut parser| parser.parse_program().ok())
-            .and_then(|program| {
+        let (name, target_source, link, documentation, target_analysis) =
+            if symbol.kind == SymbolKind::Import {
+                let location = self.imported_definition(document_uri, symbol).await?;
+                let target_source = self.source(&location.uri).await?;
+                let target_analysis = self
+                    .workspace_analysis_for(&location.uri, &target_source)
+                    .await;
+                (
+                    symbol.imported_name.as_deref().unwrap_or(&symbol.name),
+                    target_source,
+                    format!("{}#L{}", location.uri, location.range.start.line + 1),
+                    None,
+                    Some(target_analysis),
+                )
+            } else {
+                (
+                    symbol.name.as_str(),
+                    source.to_string(),
+                    String::new(),
+                    symbol.documentation.clone(),
+                    None,
+                )
+            };
+        let behavior = if let Some(analysis) = target_analysis {
+            analysis.program.as_ref().and_then(|program| {
                 program.items.iter().find_map(|item| match item {
                     tyrus_core::ast::Item::BehaviorInterfaceDecl {
                         name: item_name, ..
@@ -1997,7 +2348,22 @@ impl Backend {
                     _ => None,
                 })
             })
-        {
+        } else {
+            Parser::from_source(&target_source)
+                .ok()
+                .and_then(|mut parser| parser.parse_program().ok())
+                .and_then(|program| {
+                    program.items.iter().find_map(|item| match item {
+                        tyrus_core::ast::Item::BehaviorInterfaceDecl {
+                            name: item_name, ..
+                        } if item_name == name => {
+                            tyrus_core::module_loader::behavior_interface_info(item, &program.items)
+                        }
+                        _ => None,
+                    })
+                })
+        };
+        if let Some(behavior) = behavior {
             return Some(Self::behavior_interface_hover_markdown(
                 name,
                 &behavior.methods,
@@ -2069,8 +2435,33 @@ impl Backend {
         let target = resolve_import_path(&document, source)?;
         let target_uri = Url::from_file_path(&target).ok()?;
         let imported = symbol.imported_name.as_deref().unwrap_or(&symbol.name);
-        self.export_definition_at(target_uri, imported.to_string())
-            .await
+        let key = (target_uri.clone(), imported.to_string());
+        let generation = self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        if let Some((cached_generation, location)) =
+            self.workspace_definitions_cache.read().await.get(&key)
+            && *cached_generation == generation
+        {
+            trace_lsp_event("workspace_definition_cache_hit");
+            return location.clone();
+        }
+        let location = self
+            .export_definition_at(target_uri, imported.to_string())
+            .await;
+        if self
+            .workspace_index_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+            != generation
+        {
+            return None;
+        }
+        let mut cache = self.workspace_definitions_cache.write().await;
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(key, (generation, location.clone()));
+        location
     }
 
     async fn export_definition_at(&self, uri: Url, exported_name: String) -> Option<Location> {
@@ -2252,9 +2643,41 @@ impl Backend {
         .await
         .unwrap_or_default();
         let mut analyses = HashMap::default();
-        for (file_uri, source) in &files {
-            let analysis = self.workspace_analysis_for(file_uri, source).await;
-            analyses.insert(file_uri.clone(), analysis);
+        let mut pending = tokio::task::JoinSet::new();
+        let mut remaining_files = files.iter();
+        for _ in 0..WORKSPACE_INDEX_CONCURRENCY {
+            let Some((file_uri, source)) = remaining_files.next() else {
+                break;
+            };
+            let backend = self.clone();
+            let file_uri = file_uri.clone();
+            let source = source.clone();
+            pending.spawn(async move {
+                let analysis = backend.workspace_analysis_for(&file_uri, &source).await;
+                (file_uri, analysis)
+            });
+        }
+        while let Some(result) = pending.join_next().await {
+            if self
+                .workspace_index_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                != generation
+            {
+                pending.abort_all();
+                return Vec::new();
+            }
+            if let Ok((file_uri, analysis)) = result {
+                analyses.insert(file_uri, analysis);
+            }
+            if let Some((file_uri, source)) = remaining_files.next() {
+                let backend = self.clone();
+                let file_uri = file_uri.clone();
+                let source = source.clone();
+                pending.spawn(async move {
+                    let analysis = backend.workspace_analysis_for(&file_uri, &source).await;
+                    (file_uri, analysis)
+                });
+            }
         }
         let occurrences = cross_file_occurrences_with_analyses(
             &files,
@@ -2328,9 +2751,34 @@ impl Backend {
         analysis: &DocumentAnalysis,
         callee: &str,
     ) -> Option<Vec<String>> {
-        self.call_signature(document_uri, analysis, callee)
+        if let Some(parameters) = self
+            .documents
+            .read()
             .await
-            .map(|signature| signature.parameters)
+            .get(document_uri)
+            .and_then(|document| document.analysis.as_ref())
+            .filter(|cached| std::ptr::eq(cached.analysis.as_ref(), analysis))
+            .and_then(|cached| cached.call_parameters.get(callee))
+        {
+            return parameters.clone();
+        }
+        let parameters = self
+            .call_signature(document_uri, analysis, callee)
+            .await
+            .map(|signature| signature.parameters);
+        let mut documents = self.documents.write().await;
+        if let Some(cached) = documents
+            .get_mut(document_uri)
+            .and_then(|document| document.analysis.as_mut())
+            .filter(|cached| std::ptr::eq(cached.analysis.as_ref(), analysis))
+        {
+            cache_call_parameters(
+                &mut cached.call_parameters,
+                callee.to_string(),
+                parameters.clone(),
+            );
+        }
+        parameters
     }
 
     pub(super) async fn call_signature(
@@ -2855,6 +3303,15 @@ pub(super) fn is_lint_owned_analysis_diagnostic(diagnostic: &AnalysisDiagnostic)
                 .contains("declared but never assigned a value"))
 }
 
+fn keep_workspace_files_cache_current(
+    cache: &mut Option<WorkspaceFilesCacheEntry>,
+    generation: u64,
+) {
+    if let Some(entry) = cache.as_mut() {
+        entry.generation = generation;
+    }
+}
+
 fn exported_interface_fields(analysis: &DocumentAnalysis, name: &str) -> Option<Vec<Field>> {
     analysis
         .symbols
@@ -2881,17 +3338,76 @@ fn workspace_export_is_visible(export: &IndexedExport, for_file: Option<&Path>) 
 #[cfg(test)]
 mod tests {
     use super::{
-        ANALYSIS_WORKER_LIMIT, BACKGROUND_ANALYSIS_WORKER_LIMIT, CachedAnalysis, DocumentState,
-        IndexedExport, LineIndex, MAX_CACHED_ANALYSES, MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT,
+        ANALYSIS_WORKER_LIMIT, BACKGROUND_ANALYSIS_WORKER_LIMIT, Backend, CachedAnalysis,
+        CancellationOnDrop, CancellationSignal, DocumentState, IndexedExport,
+        InitializationOptions, LineIndex, MAX_CACHED_ANALYSES,
+        MAX_CACHED_WORKSPACE_ANALYSIS_WEIGHT, WorkspaceFilesCacheEntry, acquire_cancellable_permit,
         automatic_data_call_signature, insert_cached_analysis, insert_cached_workspace_analysis,
-        register_implicit_db_error_fields, workspace_export_is_visible,
+        keep_workspace_files_cache_current, register_implicit_db_error_fields,
+        workspace_export_is_visible,
     };
     use std::path::Path;
     use std::sync::Arc;
     use tower_lsp::lsp_types::Url;
     use tyrus_core::analysis::DocumentAnalysis;
+    use tyrus_core::analysis::SymbolKind;
     use tyrus_core::ast::{DbModelMetadata, Type};
     use tyrus_core::collections::HashMap;
+
+    #[test]
+    fn export_prefix_filter_preserves_order_and_omits_nonmatches() {
+        let exports = ["zebra", "prelude", "prefix", "alpha"]
+            .into_iter()
+            .map(|name| IndexedExport {
+                name: name.to_string(),
+                ty: "string".to_string(),
+                parameters: Vec::new(),
+                kind: SymbolKind::Variable,
+                uri: Url::parse("file:///workspace/source.tyr").unwrap(),
+                is_protected: false,
+            })
+            .collect::<Vec<_>>();
+
+        let filtered = Backend::filter_indexed_exports(&exports, Some("pre"));
+        assert_eq!(
+            filtered
+                .iter()
+                .map(|export| export.name.as_str())
+                .collect::<Vec<_>>(),
+            ["prelude", "prefix"]
+        );
+    }
+
+    #[test]
+    fn workspace_scan_initialization_options_are_bounded_and_extend_default_exclusions() {
+        let options = InitializationOptions::parse(&Some(serde_json::json!({
+            "workspaceMaxFiles": 200_000,
+            "workspaceMaxDepth": 0,
+            "workspaceExcludeDirectories": ["vendor", "../outside", "", "vendor"],
+        })));
+
+        assert_eq!(options.workspace_max_files, 100_000);
+        assert_eq!(options.workspace_max_depth, 1);
+        assert!(options.workspace_exclude_directories.contains("target"));
+        assert!(options.workspace_exclude_directories.contains("vendor"));
+        assert!(!options.workspace_exclude_directories.contains("../outside"));
+    }
+
+    #[test]
+    fn abandoned_analysis_requests_cancel_the_shared_worker_token() {
+        let cancellation = Arc::new(CancellationSignal::new());
+        {
+            let _guard = CancellationOnDrop::new(Arc::clone(&cancellation));
+        }
+        assert!(cancellation.is_cancelled());
+
+        let completed = Arc::new(CancellationSignal::new());
+        {
+            let mut guard = CancellationOnDrop::new(Arc::clone(&completed));
+            guard.disarm();
+        }
+        assert!(!completed.is_cancelled());
+    }
 
     #[test]
     fn background_analysis_reserves_capacity_for_interactive_requests() {
@@ -2903,6 +3419,43 @@ mod tests {
             analysis.available_permits() - background.available_permits(),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn cancelled_worker_wait_does_not_hold_a_semaphore_queue_slot() {
+        let semaphore = Arc::new(tokio::sync::Semaphore::new(0));
+        let cancellation = Arc::new(CancellationSignal::new());
+        let waiting = tokio::spawn(acquire_cancellable_permit(
+            Arc::clone(&semaphore),
+            Arc::clone(&cancellation),
+        ));
+        tokio::task::yield_now().await;
+        cancellation.cancel();
+        assert!(waiting.await.unwrap().is_none());
+
+        semaphore.add_permits(1);
+        let permit = semaphore
+            .acquire_owned()
+            .await
+            .expect("the cancelled waiter must leave the permit available");
+        drop(permit);
+    }
+
+    #[test]
+    fn content_invalidation_preserves_the_workspace_file_inventory() {
+        let root = Path::new("/tmp/tyrus-lsp-workspace");
+        let file = root.join("src/main.tyr");
+        let mut cache = Some(WorkspaceFilesCacheEntry {
+            root: root.to_path_buf(),
+            generation: 4,
+            files: vec![file.clone()],
+        });
+
+        keep_workspace_files_cache_current(&mut cache, 5);
+
+        let entry = cache.expect("content invalidation must retain the file inventory");
+        assert_eq!(entry.generation, 5);
+        assert_eq!(entry.files, vec![file]);
     }
 
     #[test]
@@ -2935,6 +3488,7 @@ mod tests {
                     import_behaviors: Arc::new(HashMap::default()),
                     lint_diagnostics: None,
                     semantic_tokens: None,
+                    call_parameters: std::collections::HashMap::new(),
                     inlay_hints: std::collections::HashMap::new(),
                 },
             );

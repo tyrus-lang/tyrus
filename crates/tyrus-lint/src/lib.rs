@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::ops::Range;
 use std::path::Path;
 use tyrus_core::analysis::{
@@ -6,7 +7,6 @@ use tyrus_core::analysis::{
 };
 use tyrus_core::ast::{ExprKind, Field, Item, Program, StmtKind, Type};
 use tyrus_core::collections::{HashMap, HashSet};
-use tyrus_core::lexer::Token;
 use tyrus_core::parser::Parser;
 
 #[path = "config/config.rs"]
@@ -16,11 +16,7 @@ mod rules;
 
 pub use config::{Category, LintConfig, RULES, RuleMeta, Severity};
 
-#[derive(Debug, Clone)]
-pub struct SpannedToken {
-    pub token: Token,
-    pub range: Range<usize>,
-}
+pub use tyrus_core::analysis::SpannedToken;
 
 pub struct LintContext<'a> {
     pub source: &'a str,
@@ -82,6 +78,18 @@ pub fn lint_rules_source_with_analysis(
     let mut diagnostics = lint_rules_with_analysis(source, analysis, config);
     diagnostics.sort_by_key(|diagnostic| (diagnostic.range.start, diagnostic.range.end));
     diagnostics
+}
+
+pub fn lint_rules_source_with_analysis_cancellable(
+    source: &str,
+    analysis: &DocumentAnalysis,
+    config: &LintConfig,
+    cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Option<Vec<LintDiagnostic>> {
+    let mut diagnostics =
+        lint_rules_with_analysis_cancellable(source, analysis, config, Some(cancellation))?;
+    diagnostics.sort_by_key(|diagnostic| (diagnostic.range.start, diagnostic.range.end));
+    Some(diagnostics)
 }
 
 fn lint_source_with_options(
@@ -754,22 +762,94 @@ fn lint_rules_with_analysis(
     analysis: &DocumentAnalysis,
     config: &LintConfig,
 ) -> Vec<LintDiagnostic> {
-    let tokens = if analysis.tokens.is_empty() {
-        lex(source)
+    lint_rules_with_analysis_cancellable(source, analysis, config, None).unwrap_or_default()
+}
+
+fn lint_rules_with_analysis_cancellable(
+    source: &str,
+    analysis: &DocumentAnalysis,
+    config: &LintConfig,
+    cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Option<Vec<LintDiagnostic>> {
+    if cancellation
+        .as_ref()
+        .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return None;
+    }
+    let tokenization_started = std::time::Instant::now();
+    let used_cached_tokens = !analysis.tokens.is_empty();
+    let tokens: Cow<'_, [SpannedToken]> = if analysis.tokens.is_empty() {
+        Cow::Owned(lex(source))
     } else {
-        analysis
-            .tokens
-            .iter()
-            .map(|token| SpannedToken {
-                token: token.token.clone(),
-                range: token.range.clone(),
-            })
-            .collect()
+        Cow::Borrowed(&analysis.tokens)
     };
+    if std::env::var_os("TYRUS_LSP_TRACE").is_some() {
+        eprintln!(
+            "tyrus-lint trace stage=tokenization source={} duration_ms={:.3} tokens={}",
+            if used_cached_tokens {
+                "analysis_cache"
+            } else {
+                "fallback_lex"
+            },
+            tokenization_started.elapsed().as_secs_f64() * 1000.0,
+            tokens.len()
+        );
+    }
+    if cancellation
+        .as_ref()
+        .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return None;
+    }
     if let Some(program) = &analysis.program {
-        lint_rules_with_program(None, source, analysis, program, &tokens, config)
+        lint_rules_with_program_cancellable(
+            None,
+            source,
+            analysis,
+            program,
+            tokens.as_ref(),
+            config,
+            cancellation.as_deref(),
+        )
     } else {
-        lint_rules_with_tokens(None, source, analysis, &tokens, config)
+        let parse_tokens = tokens.iter().map(|token| token.token.clone()).collect();
+        let parse_ranges = tokens.iter().map(|token| token.range.clone()).collect();
+        let parser = Parser::new_with_ranges(parse_tokens, parse_ranges);
+        let mut parser = if let Some(signal) = &cancellation {
+            parser.with_cancellation(std::sync::Arc::clone(signal))
+        } else {
+            parser
+        };
+        let parsing_started = std::time::Instant::now();
+        let Ok(program) = parser.parse_program() else {
+            if std::env::var_os("TYRUS_LSP_TRACE").is_some() {
+                eprintln!(
+                    "tyrus-lint trace stage=fallback_parsing duration_ms={:.3} result=error",
+                    parsing_started.elapsed().as_secs_f64() * 1000.0
+                );
+            }
+            return if cancellation.is_some() {
+                None
+            } else {
+                Some(Vec::new())
+            };
+        };
+        if std::env::var_os("TYRUS_LSP_TRACE").is_some() {
+            eprintln!(
+                "tyrus-lint trace stage=fallback_parsing duration_ms={:.3} result=ok",
+                parsing_started.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        lint_rules_with_program_cancellable(
+            None,
+            source,
+            analysis,
+            &program,
+            tokens.as_ref(),
+            config,
+            cancellation.as_deref(),
+        )
     }
 }
 
@@ -796,6 +876,19 @@ fn lint_rules_with_program(
     tokens: &[SpannedToken],
     config: &LintConfig,
 ) -> Vec<LintDiagnostic> {
+    lint_rules_with_program_cancellable(file, source, analysis, program, tokens, config, None)
+        .unwrap_or_default()
+}
+
+fn lint_rules_with_program_cancellable(
+    file: Option<&Path>,
+    source: &str,
+    analysis: &DocumentAnalysis,
+    program: &Program,
+    tokens: &[SpannedToken],
+    config: &LintConfig,
+    cancellation: Option<&std::sync::atomic::AtomicBool>,
+) -> Option<Vec<LintDiagnostic>> {
     let context = LintContext {
         source,
         file,
@@ -807,12 +900,18 @@ fn lint_rules_with_program(
 
     let mut diagnostics = Vec::new();
     for rule in RULES.iter().filter(|rule| rule.implemented) {
+        if cancellation.is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire)) {
+            return None;
+        }
         if !config.is_enabled(rule.name) {
             continue;
         }
         let severity = config.severity(rule.name);
         let started = std::time::Instant::now();
         let rule_diagnostics = rules::run(rule.name, &context);
+        if cancellation.is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire)) {
+            return None;
+        }
         if std::env::var_os("TYRUS_LSP_TRACE").is_some() {
             eprintln!(
                 "tyrus-lint trace rule={} duration_ms={:.3} diagnostics={}",
@@ -833,7 +932,7 @@ fn lint_rules_with_program(
             });
         }
     }
-    diagnostics
+    Some(diagnostics)
 }
 
 fn compiler_diagnostic(diagnostic: &AnalysisDiagnostic) -> LintDiagnostic {

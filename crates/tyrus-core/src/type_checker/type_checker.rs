@@ -308,6 +308,7 @@ struct FinalizerRegistration {
 }
 
 pub struct TypeChecker {
+    cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     confined_closures: crate::escape_analysis::ConfinedClosures,
     item_span: Option<Span>,
     span_stack: Vec<Span>,
@@ -500,6 +501,9 @@ impl TypeChecker {
     }
 
     fn check_item(&mut self, item: &Item) {
+        if self.is_cancelled() {
+            return;
+        }
         match item {
             Item::InterfaceDecl {
                 type_params,

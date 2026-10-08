@@ -133,6 +133,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         "codeLens.quickFixes.enable",
         true,
       ),
+      workspaceMaxFiles: configuration.get<number>("workspace.maxFiles", 10_000),
+      workspaceMaxDepth: configuration.get<number>("workspace.maxDepth", 64),
+      workspaceExcludeDirectories: configuration.get<string[]>(
+        "workspace.excludeDirectories",
+        [],
+      ),
     },
     outputChannelName: "tyrus Language Server",
   };

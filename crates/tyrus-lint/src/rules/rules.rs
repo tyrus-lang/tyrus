@@ -366,7 +366,11 @@ fn http_no_raw_status_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             message: format!("avoid raw HTTP status code `{status}`"),
             help: Some(help),
             note: None,
-            fix: None,
+            fix: http_status_member(status).map(|member| LintFix {
+                message: format!("Replace `{status}` with `HttpStatus.{member}`"),
+                range: status_token.range.clone(),
+                replacement: format!("HttpStatus.{member}"),
+            }),
         });
     }
     diagnostics

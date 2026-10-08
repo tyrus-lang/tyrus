@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+pub(super) fn declared_type_completion_reuses_the_analysis_program() {
+    let source = "/** Public account fields. */\ninterface Account { id: string; }\ntype AccountId = string;\nenum AccountState { Active, Closed }";
+    let analysis = tyrus_core::analysis::analyze(source);
+    let items = crate::completion::type_completion_items(source, analysis.program.as_ref());
+
+    assert!(items.iter().any(|item| item.label == "Account"));
+    assert!(items.iter().any(|item| item.label == "AccountId"));
+    assert!(items.iter().any(|item| item.label == "AccountState"));
+    assert!(
+        items
+            .iter()
+            .find(|item| item.label == "Account")
+            .and_then(|item| item.documentation.as_ref())
+            .is_some()
+    );
+}
+
+#[test]
 pub(super) fn parse_decimal_builtin_has_completion_hover_and_signature_metadata() {
     use crate::backend::global_builtin_call_signature;
     use crate::completion::global_builtin_completion_items;

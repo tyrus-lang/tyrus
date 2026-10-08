@@ -5,22 +5,25 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock};
 use tower_lsp::jsonrpc::Result;
 use tower_lsp::lsp_types::*;
 use tower_lsp::{Client, LanguageServer, LspService, Server};
 use tyrus_core::analysis::{
     AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity, DocumentAnalysis, Symbol, SymbolKind,
-    analyze, analyze_with_context, resolve_import_path,
+    analyze, resolve_import_path,
 };
 use tyrus_core::ast::{Expr, Field, Item, Stmt, Type};
 use tyrus_core::parser::Parser;
 
 static LSP_TRACE_ENABLED: OnceLock<bool> = OnceLock::new();
 
+pub(crate) fn trace_lsp_enabled() -> bool {
+    *LSP_TRACE_ENABLED.get_or_init(|| std::env::var_os("TYRUS_LSP_TRACE").is_some())
+}
+
 pub(crate) fn trace_lsp_stage(stage: &str, started: std::time::Instant) {
-    let enabled = *LSP_TRACE_ENABLED.get_or_init(|| std::env::var_os("TYRUS_LSP_TRACE").is_some());
-    if enabled {
+    if trace_lsp_enabled() {
         eprintln!(
             "tyrus-lsp trace stage={stage} duration_ms={:.3}",
             started.elapsed().as_secs_f64() * 1000.0
@@ -29,9 +32,23 @@ pub(crate) fn trace_lsp_stage(stage: &str, started: std::time::Instant) {
 }
 
 pub(crate) fn trace_lsp_event(event: &str) {
-    let enabled = *LSP_TRACE_ENABLED.get_or_init(|| std::env::var_os("TYRUS_LSP_TRACE").is_some());
-    if enabled {
+    if trace_lsp_enabled() {
         eprintln!("tyrus-lsp trace event={event}");
+    }
+}
+
+pub(crate) fn trace_lsp_count(stage: &str, count: usize) {
+    if trace_lsp_enabled() {
+        eprintln!("tyrus-lsp trace count={stage} value={count}");
+    }
+}
+
+pub(crate) fn trace_lsp_duration(stage: &str, duration: std::time::Duration) {
+    if trace_lsp_enabled() {
+        eprintln!(
+            "tyrus-lsp trace stage={stage} duration_ms={:.3}",
+            duration.as_secs_f64() * 1000.0
+        );
     }
 }
 
@@ -47,8 +64,7 @@ impl Drop for LspTraceSpan {
 }
 
 pub(crate) fn trace_lsp_span(stage: &'static str) -> Option<LspTraceSpan> {
-    let enabled = *LSP_TRACE_ENABLED.get_or_init(|| std::env::var_os("TYRUS_LSP_TRACE").is_some());
-    enabled.then(|| LspTraceSpan {
+    trace_lsp_enabled().then(|| LspTraceSpan {
         stage,
         started: std::time::Instant::now(),
     })
@@ -82,6 +98,60 @@ type AnalysisKey = (Url, Option<i32>, u64, String);
 type InflightAnalysis = Arc<tokio::sync::OnceCell<Arc<DocumentAnalysis>>>;
 const ANALYSIS_WORKER_LIMIT: usize = 4;
 const BACKGROUND_ANALYSIS_WORKER_LIMIT: usize = ANALYSIS_WORKER_LIMIT - 1;
+const MAX_CACHED_CALL_PARAMETERS: usize = 256;
+const MAX_SCHEMA_FILE_WATCHERS: usize = 128;
+static NEXT_SCHEMA_WATCHER_ID: AtomicU64 = AtomicU64::new(1);
+
+pub(crate) struct CancellationSignal {
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+    notify: Notify,
+}
+
+impl CancellationSignal {
+    fn new() -> Self {
+        Self {
+            cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            notify: Notify::new(),
+        }
+    }
+
+    fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.notify.notify_one();
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+pub(crate) struct CancellationOnDrop {
+    signal: Arc<CancellationSignal>,
+    armed: bool,
+}
+
+impl CancellationOnDrop {
+    pub(crate) fn new(signal: Arc<CancellationSignal>) -> Self {
+        Self {
+            signal,
+            armed: true,
+        }
+    }
+
+    pub(crate) fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for CancellationOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            self.signal.cancel();
+            trace_lsp_event("analysis_abandoned");
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 struct IndexedExport {
@@ -97,11 +167,6 @@ struct WorkspaceExportCacheEntry {
     root: PathBuf,
     generation: u64,
     exports: Vec<IndexedExport>,
-}
-
-struct WorkspaceInterfaceCacheEntry {
-    root: PathBuf,
-    generation: u64,
     interfaces: Vec<backend::ObjectInterfaceCandidate>,
 }
 
@@ -157,25 +222,32 @@ struct Backend {
     documents: Arc<RwLock<HashMap<Url, DocumentState>>>,
     workspace_analysis_cache: Arc<RwLock<HashMap<Url, (String, Arc<DocumentAnalysis>)>>>,
     import_dependencies: Arc<RwLock<HashMap<Url, HashSet<Url>>>>,
+    workspace_definitions_cache: Arc<RwLock<HashMap<(Url, String), (u64, Option<Location>)>>>,
     workspace_occurrences_cache:
         Arc<RwLock<HashMap<(Url, String, bool), Vec<(Url, Vec<std::ops::Range<usize>>)>>>>,
     workspace_exports_cache: Arc<RwLock<Option<WorkspaceExportCacheEntry>>>,
-    workspace_interfaces_cache: Arc<RwLock<Option<WorkspaceInterfaceCacheEntry>>>,
     workspace_files_cache: Arc<RwLock<Option<WorkspaceFilesCacheEntry>>>,
     workspace_index_generation: Arc<AtomicU64>,
     workspace_index_semaphore: Arc<tokio::sync::Semaphore>,
+    workspace_scan_max_files: Arc<std::sync::atomic::AtomicUsize>,
+    workspace_scan_max_depth: Arc<std::sync::atomic::AtomicUsize>,
+    workspace_scan_excluded_directories: Arc<RwLock<HashSet<String>>>,
     analysis_inflight: Arc<RwLock<HashMap<AnalysisKey, InflightAnalysis>>>,
+    analysis_cancellation: Arc<RwLock<HashMap<Url, Arc<CancellationSignal>>>>,
+    diagnostic_cancellation: Arc<RwLock<HashMap<Url, Arc<CancellationSignal>>>>,
     pending_diagnostics: Arc<RwLock<HashMap<Url, tokio::task::AbortHandle>>>,
     context_generation: Arc<AtomicU64>,
     analysis_semaphore: Arc<tokio::sync::Semaphore>,
     background_analysis_semaphore: Arc<tokio::sync::Semaphore>,
     diagnostic_debounce_ms: Arc<AtomicU64>,
     formatting_semaphore: Arc<tokio::sync::Semaphore>,
+    quick_fix_semaphore: Arc<tokio::sync::Semaphore>,
     format_config_cache: Arc<std::sync::RwLock<HashMap<PathBuf, FormatConfigCacheEntry>>>,
     lint_config_cache: Arc<std::sync::RwLock<HashMap<PathBuf, LintConfigCacheEntry>>>,
     import_map_cache: Arc<std::sync::RwLock<HashMap<PathBuf, ImportMapCacheEntry>>>,
     project_database_config_cache:
         Arc<std::sync::RwLock<HashMap<PathBuf, ProjectDatabaseConfigCacheEntry>>>,
+    schema_file_watchers: Arc<tokio::sync::Mutex<HashMap<PathBuf, (PathBuf, String)>>>,
     db_schema_cache: Arc<std::sync::Mutex<tyrus_core::db::DbSchemaCache>>,
     db_schema_semaphore: Arc<tokio::sync::Semaphore>,
     project_io_semaphore: Arc<tokio::sync::Semaphore>,
@@ -195,7 +267,19 @@ struct CachedAnalysis {
         Arc<tyrus_core::collections::HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>>,
     lint_diagnostics: Option<Arc<Vec<tyrus_lint::LintDiagnostic>>>,
     semantic_tokens: Option<Arc<Vec<SemanticToken>>>,
+    call_parameters: HashMap<String, Option<Vec<String>>>,
     inlay_hints: std::collections::HashMap<(u32, u32, u32, u32), Arc<Vec<InlayHint>>>,
+}
+
+pub(crate) fn cache_call_parameters(
+    cache: &mut HashMap<String, Option<Vec<String>>>,
+    callee: String,
+    parameters: Option<Vec<String>>,
+) {
+    if cache.len() >= MAX_CACHED_CALL_PARAMETERS && !cache.contains_key(&callee) {
+        cache.clear();
+    }
+    cache.insert(callee, parameters);
 }
 
 pub(crate) fn cache_inlay_hints(

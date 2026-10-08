@@ -270,6 +270,99 @@ fn registers_workspace_watchers_when_client_supports_dynamic_registration() {
     lsp.send(json!({"jsonrpc": "2.0", "id": request["id"], "result": null}));
 }
 
+#[test]
+fn custom_database_schema_watcher_reanalyzes_open_documents_on_change() {
+    let workspace = temp_workspace();
+    let schema_directory = workspace.path().join("schemas");
+    fs::create_dir(&schema_directory).expect("schema directory");
+    let schema_path = schema_directory.join("current.json");
+    let schema = tyrus_core::db::DbSchemaSnapshot::new("lsp test".to_string(), 1, Vec::new())
+        .to_pretty_json()
+        .expect("serialize database schema");
+    fs::write(&schema_path, schema).expect("write schema snapshot");
+    let project_config = tyrus_core::project::project_config_json_with_database(
+        "schema-watcher",
+        None,
+        Some(json!({"backend": "sqlite", "schema": "schemas/current.json"})),
+    );
+    fs::write(workspace.path().join("tyrus.json"), project_config)
+        .expect("write project configuration");
+    let source_path = workspace.path().join("src/main.tyr");
+    let uri = file_uri(&source_path);
+    let source = "const main = (): void => {};\n";
+    fs::write(&source_path, source).expect("write source");
+
+    let mut lsp = LspProcess::start_with_options(workspace.path(), true, true);
+    let workspace_registration = lsp.receive();
+    assert_eq!(
+        workspace_registration["method"],
+        "client/registerCapability"
+    );
+    lsp.send(json!({
+        "jsonrpc": "2.0",
+        "id": workspace_registration["id"],
+        "result": null,
+    }));
+    lsp.open(&source_path, 1, source);
+
+    let mut saw_initial_publication = false;
+    let schema_registration = loop {
+        let message = lsp.receive();
+        if message["method"] == "textDocument/publishDiagnostics" && message["params"]["uri"] == uri
+        {
+            saw_initial_publication = true;
+        }
+        if message["method"] == "client/registerCapability"
+            && message["params"]["registrations"][0]["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("tyrus.database-schema."))
+        {
+            break message;
+        }
+    };
+    let watcher =
+        &schema_registration["params"]["registrations"][0]["registerOptions"]["watchers"][0];
+    assert_eq!(watcher["globPattern"]["pattern"], "schemas/current.json");
+    assert_eq!(
+        watcher["globPattern"]["baseUri"],
+        format!("{}/", file_uri(workspace.path()))
+    );
+    lsp.send(json!({
+        "jsonrpc": "2.0",
+        "id": schema_registration["id"],
+        "result": null,
+    }));
+    if !saw_initial_publication {
+        lsp.wait_for_publication(&uri);
+    }
+    lsp.drain_trace();
+
+    let updated_schema =
+        tyrus_core::db::DbSchemaSnapshot::new("lsp test".to_string(), 2, Vec::new())
+            .to_pretty_json()
+            .expect("serialize updated database schema");
+    fs::write(&schema_path, updated_schema).expect("update schema snapshot");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": file_uri(&schema_path), "type": 2}]}),
+    );
+    lsp.wait_for_publications(&uri, 2);
+    let trace = lsp.drain_trace().join("\n");
+    assert!(trace.contains("stage=database_schema_cache"), "{trace}");
+    assert!(trace.contains("event=analysis_computation"), "{trace}");
+
+    lsp.drain_trace();
+    fs::remove_file(&schema_path).expect("remove schema snapshot");
+    lsp.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes": [{"uri": file_uri(&schema_path), "type": 3}]}),
+    );
+    lsp.wait_for_publications(&uri, 2);
+    let trace = lsp.drain_trace().join("\n");
+    assert!(trace.contains("stage=database_schema_cache"), "{trace}");
+    assert!(trace.contains("event=analysis_computation"), "{trace}");
+}
+
 fn read_lsp_message(output: &mut BufReader<ChildStdout>) -> Option<Value> {
     let mut content_length = None;
     loop {
@@ -344,6 +437,69 @@ fn go_to_definition_uses_open_unsaved_import_targets_and_resolves_aliases() {
     );
     assert_eq!(local["uri"], file_uri(&source_path));
     assert_eq!(local["range"]["start"]["line"], 1);
+}
+
+#[test]
+fn repeated_go_to_definition_reuses_the_versioned_import_target() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let target_path = workspace.path().join("src/value.tyr");
+    let source = "import { answer } from \"./value\";\nprint(answer);\n";
+    let target = "export const answer: i32 = 42;\n";
+    fs::write(&source_path, source).expect("write importing source");
+    fs::write(&target_path, target).expect("write imported module");
+
+    let mut lsp = LspProcess::start_with_trace(workspace.path());
+    lsp.open(&target_path, 1, target);
+    lsp.open(&source_path, 1, source);
+    let params = json!({
+        "textDocument": {"uri": file_uri(&source_path)},
+        "position": {"line": 1, "character": 7},
+    });
+
+    let first = lsp.request("textDocument/definition", params.clone());
+    assert_eq!(first["uri"], file_uri(&target_path));
+    lsp.drain_trace();
+
+    let second = lsp.request("textDocument/definition", params);
+    assert_eq!(second, first);
+    let trace = lsp.drain_trace().join("\n");
+    assert!(
+        trace.contains("event=workspace_definition_cache_hit"),
+        "{trace}"
+    );
+
+    let changed_target = "const marker: i32 = 0;\nexport const answer: i32 = 42;\n";
+    lsp.notify(
+        "textDocument/didChange",
+        json!({
+            "textDocument": {"uri": file_uri(&target_path), "version": 2},
+            "contentChanges": [{"text": changed_target}],
+        }),
+    );
+    loop {
+        let message = lsp.receive();
+        if message["method"] == "textDocument/publishDiagnostics"
+            && message["params"]["uri"] == file_uri(&target_path)
+            && message["params"]["version"] == 2
+        {
+            break;
+        }
+    }
+    let changed = lsp.request(
+        "textDocument/definition",
+        json!({
+            "textDocument": {"uri": file_uri(&source_path)},
+            "position": {"line": 1, "character": 7},
+        }),
+    );
+    assert_eq!(changed["uri"], file_uri(&target_path));
+    assert_eq!(changed["range"]["start"]["line"], 1);
+    let trace = lsp.drain_trace().join("\n");
+    assert!(
+        !trace.contains("event=workspace_definition_cache_hit"),
+        "{trace}"
+    );
 }
 
 #[test]
@@ -984,6 +1140,86 @@ fn code_action_protocol_returns_the_published_lint_edit() {
         }),
     );
     assert!(stale_actions.as_array().unwrap().is_empty());
+}
+
+#[test]
+fn code_action_protocol_skips_published_diagnostics_outside_the_requested_range() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let uri = file_uri(&source_path);
+    let source =
+        "const main = (): void => {\n    let retries: i32 = 3;\n    console.log(retries);\n};\n";
+    fs::write(&source_path, source).expect("write source");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    lsp.open(&source_path, 1, source);
+    let diagnostics =
+        lsp.wait_for_diagnostic(&uri, |diagnostic| diagnostic["code"] == "prefer-const");
+    let diagnostic = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "prefer-const")
+        .unwrap()
+        .clone();
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 4}},
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+
+    assert_eq!(actions, json!([]));
+}
+
+#[test]
+fn protected_import_quick_fix_reuses_the_published_analysis_snapshot() {
+    let workspace = temp_workspace();
+    let source_path = workspace.path().join("src/main.tyr");
+    let declaring_path = workspace.path().join("src/auth/token.tyr");
+    fs::create_dir_all(declaring_path.parent().unwrap()).expect("create auth module directory");
+    let source = "import { verify } from \"./auth/token\";\nconst main = (): void => {\n    verify(1);\n};\n";
+    let declaring_source = "export protect const verify = (id: i32): i32 => id + 1;\n";
+    fs::write(&source_path, source).expect("write importing source");
+    fs::write(&declaring_path, declaring_source).expect("write protected declaration");
+
+    let mut lsp = LspProcess::start(workspace.path());
+    let source_uri = file_uri(&source_path);
+    let declaring_uri = file_uri(&declaring_path);
+    lsp.open(&source_path, 1, source);
+    let diagnostics =
+        lsp.wait_for_diagnostic(&source_uri, |diagnostic| diagnostic["code"] == "E3308");
+    let diagnostic = diagnostics
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|diagnostic| diagnostic["code"] == "E3308")
+        .unwrap()
+        .clone();
+    let actions = lsp.request(
+        "textDocument/codeAction",
+        json!({
+            "textDocument": {"uri": source_uri},
+            "range": diagnostic["range"],
+            "context": {"diagnostics": [diagnostic]},
+        }),
+    );
+    let action = actions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|action| {
+            action["title"]
+                .as_str()
+                .is_some_and(|title| title.contains("Remove `protect` from `verify`"))
+        })
+        .expect("protected import quick fix");
+    let edit = &action["edit"]["changes"][&declaring_uri][0];
+    assert_eq!(edit["newText"], "");
+    assert_eq!(edit["range"]["start"]["line"], 0);
+    assert_eq!(edit["range"]["start"]["character"], 6);
 }
 
 #[test]

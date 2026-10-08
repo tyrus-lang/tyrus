@@ -428,9 +428,31 @@ pub(super) fn format_document_edits(
     if formatted == source {
         return None;
     }
+    let mut prefix = source
+        .bytes()
+        .zip(formatted.bytes())
+        .take_while(|(left, right)| left == right)
+        .count();
+    while prefix > 0 && (!source.is_char_boundary(prefix) || !formatted.is_char_boundary(prefix)) {
+        prefix -= 1;
+    }
+    let max_suffix = source.len().min(formatted.len()).saturating_sub(prefix);
+    let mut suffix = source
+        .bytes()
+        .rev()
+        .zip(formatted.bytes().rev())
+        .take(max_suffix)
+        .take_while(|(left, right)| left == right)
+        .count();
+    while suffix > 0
+        && (!source.is_char_boundary(source.len() - suffix)
+            || !formatted.is_char_boundary(formatted.len() - suffix))
+    {
+        suffix -= 1;
+    }
     Some(vec![TextEdit {
-        range: byte_range_to_lsp(source, 0..source.len()),
-        new_text: formatted,
+        range: byte_range_to_lsp(source, prefix..source.len() - suffix),
+        new_text: formatted[prefix..formatted.len() - suffix].to_string(),
     }])
 }
 

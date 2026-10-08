@@ -4,12 +4,40 @@ use crate::backend::{
     is_entry_point_uri, is_lint_owned_analysis_diagnostic,
 };
 use crate::server::{
-    call_sites_in_range, completion_identifier_prefix, inferred_type_inlay_hint,
-    is_newer_document_version, is_valid_inlay_argument_range, parameter_inlay_label,
-    quick_fix_code_lenses, quick_fixes_for_diagnostics, quick_fixes_need_workspace_exports,
+    call_sites_in_range, completion_identifier_prefix, diagnostic_has_quick_fix_candidate,
+    inferred_type_inlay_hint, is_newer_document_version, is_valid_inlay_argument_range,
+    parameter_inlay_label, quick_fix_code_lenses, quick_fixes_for_diagnostics,
+    quick_fixes_need_workspace_exports,
 };
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
+
+#[test]
+fn quick_fix_coverage_marks_only_diagnostics_with_safe_fix_paths() {
+    let diagnostic = |code: &str, source: &str| Diagnostic {
+        code: Some(NumberOrString::String(code.to_string())),
+        source: Some(source.to_string()),
+        ..Diagnostic::default()
+    };
+    assert!(diagnostic_has_quick_fix_candidate(&diagnostic(
+        "prefer-const",
+        "tyrus-lint"
+    )));
+    assert!(diagnostic_has_quick_fix_candidate(&diagnostic(
+        "http-no-raw-status-code",
+        "tyrus-lint"
+    )));
+    assert!(!diagnostic_has_quick_fix_candidate(&diagnostic(
+        "no-unused-vars",
+        "tyrus-lint"
+    )));
+    assert!(diagnostic_has_quick_fix_candidate(&diagnostic(
+        "E0308", "tyrus"
+    )));
+    assert!(!diagnostic_has_quick_fix_candidate(&diagnostic(
+        "E9999", "tyrus"
+    )));
+}
 
 #[test]
 fn inlay_hint_cache_bounds_the_number_of_visible_ranges() {
@@ -20,6 +48,17 @@ fn inlay_hint_cache_bounds_the_number_of_visible_ranges() {
     assert_eq!(cache.len(), 1);
     assert!(cache.contains_key(&(4, 0, 5, 0)));
     assert!(!cache.contains_key(&(0, 0, 1, 0)));
+}
+
+#[test]
+fn call_parameter_cache_is_bounded_and_caches_missing_signatures() {
+    let mut cache = std::collections::HashMap::new();
+    for index in 0..MAX_CACHED_CALL_PARAMETERS {
+        cache_call_parameters(&mut cache, format!("callee{index}"), Some(Vec::new()));
+    }
+    cache_call_parameters(&mut cache, "unknown".to_string(), None);
+    assert_eq!(cache.len(), 1);
+    assert_eq!(cache.get("unknown"), Some(&None));
 }
 
 #[path = "lsp/completion_tests/completion_tests.rs"]
@@ -150,6 +189,7 @@ fn analysis_cache_requires_the_exact_document_text_and_version() {
             import_behaviors: Arc::new(tyrus_core::collections::HashMap::default()),
             lint_diagnostics: None,
             semantic_tokens: None,
+            call_parameters: std::collections::HashMap::default(),
             inlay_hints: std::collections::HashMap::new(),
         }),
         published_diagnostics: Vec::new(),
@@ -1675,7 +1715,8 @@ fn completes_keywords_literals_and_types() {
     let source = r#"
         interface User { name: string; }
     "#;
-    let types = type_completion_items(source);
+    let analysis = tyrus_core::analysis::analyze(source);
+    let types = type_completion_items(source, analysis.program.as_ref());
     let result = types.iter().find(|item| item.label == "Result").unwrap();
     assert_eq!(
         result.detail.as_deref(),
@@ -2796,7 +2837,7 @@ fn env_undeclared_variable_publishes_precise_range() {
         vars,
     };
     let source = "const HOST = process.env.HOST;\nconsole.log(HOST);\n";
-    let analysis = analyze_with_context(
+    let analysis = tyrus_core::analysis::analyze_with_context(
         source,
         AnalyzeContext {
             env_schema: Some(&schema),
@@ -2893,7 +2934,7 @@ fn style_text_non_literal_and_incomplete_pick_the_erroring_call() {
 }
 
 #[test]
-fn format_document_edits_replaces_whole_document_when_unformatted() {
+fn format_document_edits_replaces_only_the_changed_region() {
     let config = tyrus_fmt::config::Config::default();
     let source = "const   x:i32   =1;\n";
     let expected = tyrus_fmt::format_source(source, &config);
@@ -2901,11 +2942,27 @@ fn format_document_edits_replaces_whole_document_when_unformatted() {
     let edits = crate::positions::format_document_edits(source, &config)
         .expect("unformatted input should produce an edit");
     assert_eq!(edits.len(), 1);
-    assert_eq!(
-        edits[0].range.start,
-        tower_lsp::lsp_types::Position::new(0, 0)
-    );
-    assert_eq!(edits[0].new_text, expected);
+    assert!(edits[0].range.start.character > 0);
+    assert!(edits[0].new_text.len() < expected.len());
+    let start = crate::positions::position_to_byte_offset(source, edits[0].range.start);
+    let end = crate::positions::position_to_byte_offset(source, edits[0].range.end);
+    let mut applied = source.to_string();
+    applied.replace_range(start..end, &edits[0].new_text);
+    assert_eq!(applied, expected);
+}
+
+#[test]
+fn format_document_edits_preserves_utf8_boundaries() {
+    let config = tyrus_fmt::config::Config::default();
+    let source = "const x:string = \"é\";\n";
+    let expected = tyrus_fmt::format_source(source, &config);
+    let edits = crate::positions::format_document_edits(source, &config)
+        .expect("unformatted input should produce an edit");
+    let start = crate::positions::position_to_byte_offset(source, edits[0].range.start);
+    let end = crate::positions::position_to_byte_offset(source, edits[0].range.end);
+    let mut applied = source.to_string();
+    applied.replace_range(start..end, &edits[0].new_text);
+    assert_eq!(applied, expected);
 }
 
 #[test]
@@ -3483,7 +3540,7 @@ fn inferred_type_hint_keeps_a_signed_for_counter_as_i32() {
 
 #[test]
 fn test_registrar_modifiers_are_valid_with_lsp_import_targets() {
-    use tyrus_core::analysis::{AnalyzeContext, analyze_with_context};
+    use tyrus_core::analysis::AnalyzeContext;
     use tyrus_core::test::{IT_TARGET, TEST_TARGET, test_type};
 
     let source = concat!(
@@ -3504,7 +3561,7 @@ fn test_registrar_modifiers_are_valid_with_lsp_import_targets() {
     ]
     .into_iter()
     .collect();
-    let analysis = analyze_with_context(
+    let analysis = tyrus_core::analysis::analyze_with_context(
         source,
         AnalyzeContext {
             import_types: Some(&import_types),

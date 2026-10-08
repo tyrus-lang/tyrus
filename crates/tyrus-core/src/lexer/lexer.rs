@@ -829,13 +829,41 @@ fn dedent_multiline_raw(raw: &str) -> String {
 }
 
 pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError> {
+    match lex_spanned_controlled(source, None) {
+        Ok(tokens) => Ok(tokens),
+        Err(LexControlError::Lex(error)) => Err(error),
+        Err(LexControlError::Cancelled) => unreachable!("uncancellable lexing cannot cancel"),
+    }
+}
+
+pub(crate) fn lex_spanned_cancellable(
+    source: &str,
+    cancellation: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<(Token, Range<usize>)>, LexControlError> {
+    lex_spanned_controlled(source, Some(cancellation))
+}
+
+pub(crate) enum LexControlError {
+    Lex(LexError),
+    Cancelled,
+}
+
+fn lex_spanned_controlled(
+    source: &str,
+    cancellation: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<(Token, Range<usize>)>, LexControlError> {
+    let cancelled =
+        || cancellation.is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire));
     let mut lexer = Token::lexer(source).spanned().peekable();
     let mut tokens = Vec::new();
     let mut cursor = 0;
     while let Some((result, range)) = lexer.next() {
+        if cancelled() {
+            return Err(LexControlError::Cancelled);
+        }
         if range.start > cursor {
             if let Some(skipped) = skipped_numeric_token(source, cursor..range.start) {
-                tokens.push(skipped?);
+                tokens.push(skipped.map_err(LexControlError::Lex)?);
             }
         }
         match result {
@@ -851,7 +879,8 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                         else {
                             return Err(LexError {
                                 range: range.start..source.len(),
-                            });
+                            }
+                            .into());
                         };
                         tokens.push((token, range.start..end));
                         cursor = end;
@@ -890,7 +919,8 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                 {
                     return Err(LexError {
                         range: range.start..range.end + 1,
-                    });
+                    }
+                    .into());
                 }
                 cursor = range.end;
                 tokens.push((token, range));
@@ -913,16 +943,16 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                     continue;
                 }
                 let Some((Token::Slash, slash_range)) = tokens.last().cloned() else {
-                    return Err(LexError { range });
+                    return Err(LexError { range }.into());
                 };
                 let before_slash = tokens
                     .get(tokens.len().saturating_sub(2))
                     .map(|(token, _)| token);
                 if !can_start_regex_literal(before_slash) {
-                    return Err(LexError { range });
+                    return Err(LexError { range }.into());
                 }
                 let Some((literal, end)) = scan_regex_literal(source, slash_range.start) else {
-                    return Err(LexError { range });
+                    return Err(LexError { range }.into());
                 };
                 tokens.pop();
                 tokens.push((Token::RegexLit(literal), slash_range.start..end));
@@ -938,10 +968,19 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
     }
     if cursor < source.len() {
         if let Some(skipped) = skipped_numeric_token(source, cursor..source.len()) {
-            tokens.push(skipped?);
+            tokens.push(skipped.map_err(LexControlError::Lex)?);
         }
     }
+    if cancelled() {
+        return Err(LexControlError::Cancelled);
+    }
     Ok(tokens)
+}
+
+impl From<LexError> for LexControlError {
+    fn from(error: LexError) -> Self {
+        Self::Lex(error)
+    }
 }
 
 fn can_start_regex_literal(previous: Option<&Token>) -> bool {

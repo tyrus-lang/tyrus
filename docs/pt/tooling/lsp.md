@@ -46,6 +46,8 @@ python3 scripts/bench-lsp.py --fixture-lines 300 --fixture-profile imports --fix
 
 Clientes podem definir `initializationOptions.diagnosticDebounceMs` com um valor de 0 a 1000 milissegundos; o padrão é 120 milissegundos.
 
+Clientes também podem definir `initializationOptions.workspaceMaxFiles` (de 1 a 100000, padrão 10000), `workspaceMaxDepth` (de 1 a 256, padrão 64) e `workspaceExcludeDirectories` (uma lista de nomes de diretórios a ignorar). As exclusões padrão continuam ativas. A extensão do VS Code expõe essas opções como `tyrus.workspace.maxFiles`, `tyrus.workspace.maxDepth` e `tyrus.workspace.excludeDirectories`; as opções de varredura entram em vigor após reiniciar o Language Server. Quando a busca atinge um limite de arquivos ou profundidade, o server avisa que os resultados do workspace podem omitir arquivos.
+
 ## Navegação e Quick Fixes
 
 Use o comando Go to Definition do editor sobre um identificador para navegar até declarações locais ou importadas. Para aplicar uma correção determinística, invoque Quick Fix sobre um diagnóstico pelo comando de code action ou pelo ícone de lâmpada do editor. O server publica as edições por code actions do LSP, enquanto os atalhos dependem do editor.

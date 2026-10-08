@@ -391,8 +391,43 @@ pub fn analyze_with_imports(
 }
 
 pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAnalysis {
+    analyze_with_context_controlled(source, context, None)
+        .expect("analysis without a cancellation signal cannot be cancelled")
+}
+
+pub fn analyze_with_context_cancellable(
+    source: &str,
+    context: AnalyzeContext,
+    cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<DocumentAnalysis, AnalysisCancelled> {
+    analyze_with_context_controlled(source, context, Some(cancellation))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnalysisCancelled;
+
+fn analyze_with_context_controlled(
+    source: &str,
+    context: AnalyzeContext,
+    cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<DocumentAnalysis, AnalysisCancelled> {
+    if cancellation
+        .as_ref()
+        .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return Err(AnalysisCancelled);
+    }
     let mut diagnostics = Vec::new();
-    let (parser_tokens, parser_ranges) = match crate::lexer::lex_spanned(source) {
+    let lexed = if let Some(signal) = &cancellation {
+        match crate::lexer::lex_spanned_cancellable(source, signal) {
+            Ok(tokens) => Ok(tokens),
+            Err(crate::lexer::LexControlError::Lex(error)) => Err(error),
+            Err(crate::lexer::LexControlError::Cancelled) => return Err(AnalysisCancelled),
+        }
+    } else {
+        crate::lexer::lex_spanned(source)
+    };
+    let (parser_tokens, parser_ranges) = match lexed {
         Ok(tokens) => tokens.into_iter().unzip(),
         Err(error) => {
             diagnostics.push(AnalysisDiagnostic {
@@ -416,11 +451,17 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     // plain error.
     const MISSING_TERMINATOR_RETRIES: usize = 16;
     let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);
+    if let Some(signal) = &cancellation {
+        parser = parser.with_cancellation(std::sync::Arc::clone(signal));
+    }
     let mut recovered_terminators = 0;
     let mut program = loop {
         match parser.parse_program() {
             Ok(program) => break program,
             Err(error) => {
+                if parser.is_cancelled() {
+                    return Err(AnalysisCancelled);
+                }
                 let range = error
                     .span
                     .clone()
@@ -437,10 +478,10 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     help: error.help,
                 });
                 if !recoverable {
-                    return DocumentAnalysis {
+                    return Ok(DocumentAnalysis {
                         diagnostics,
                         ..DocumentAnalysis::default()
-                    };
+                    });
                 }
                 recovered_terminators += 1;
                 let at = parser.cursor();
@@ -454,9 +495,19 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 tokens.insert(at, Token::Semicolon);
                 ranges.insert(at, insert_at..insert_at);
                 parser = Parser::new_with_ranges(tokens, ranges);
+                if let Some(signal) = &cancellation {
+                    parser = parser.with_cancellation(std::sync::Arc::clone(signal));
+                }
             }
         }
     };
+
+    if cancellation
+        .as_ref()
+        .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return Err(AnalysisCancelled);
+    }
 
     if let Some(backend) = context.db_backend {
         crate::db::apply_backend_model_defaults(&mut program, Some(backend));
@@ -471,7 +522,22 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         .map(|(token, range)| SpannedToken { token, range })
         .collect::<Vec<_>>();
 
-    analyze_parsed_program(source, tokens, program, context, diagnostics, true)
+    let analysis = analyze_parsed_program(
+        source,
+        tokens,
+        program,
+        context,
+        diagnostics,
+        true,
+        cancellation.clone(),
+    );
+    if cancellation
+        .as_ref()
+        .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+    {
+        return Err(AnalysisCancelled);
+    }
+    Ok(analysis)
 }
 
 /// Lexes and parses `source` the way `analyze_with_context` does, for a caller
@@ -501,10 +567,54 @@ pub fn parse_for_analysis(source: &str) -> Result<(Vec<SpannedToken>, Program), 
     Ok((tokens, program))
 }
 
+pub fn parse_for_analysis_cancellable(
+    source: &str,
+    cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<(Vec<SpannedToken>, Program), ParseForAnalysis> {
+    if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(ParseForAnalysis::Cancelled);
+    }
+    let spanned = crate::lexer::lex_spanned_cancellable(source, &cancellation).map_err(
+        |error| match error {
+            crate::lexer::LexControlError::Lex(error) => ParseForAnalysis::Lex(error),
+            crate::lexer::LexControlError::Cancelled => ParseForAnalysis::Cancelled,
+        },
+    )?;
+    if cancellation.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(ParseForAnalysis::Cancelled);
+    }
+    let (parser_tokens, parser_ranges) = spanned.into_iter().unzip();
+    let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges)
+        .with_cancellation(std::sync::Arc::clone(&cancellation));
+    let program = match parser.parse_program() {
+        Ok(program) => program,
+        Err(_) if parser.is_cancelled() => return Err(ParseForAnalysis::Cancelled),
+        Err(error) => {
+            let range = error
+                .span
+                .clone()
+                .or_else(|| parser.position_range())
+                .unwrap_or(0..source.len().min(1));
+            return Err(ParseForAnalysis::Parse(Box::new(error), range));
+        }
+    };
+    if parser.is_cancelled() {
+        return Err(ParseForAnalysis::Cancelled);
+    }
+    let (parser_tokens, parser_ranges) = parser.into_tokens();
+    let tokens = parser_tokens
+        .into_iter()
+        .zip(parser_ranges)
+        .map(|(token, range)| SpannedToken { token, range })
+        .collect::<Vec<_>>();
+    Ok((tokens, program))
+}
+
 /// What `parse_for_analysis` could not do.
 pub enum ParseForAnalysis {
     Lex(crate::lexer::LexError),
     Parse(Box<crate::parser::ParseError>, Range<usize>),
+    Cancelled,
 }
 
 /// The analysis itself, on a program that is already lexed and parsed.
@@ -540,6 +650,7 @@ fn analyze_parsed_with_db_model_schema_validation(
         context,
         Vec::new(),
         validate_db_models,
+        None,
     )
 }
 
@@ -551,7 +662,19 @@ fn analyze_parsed_program(
     context: AnalyzeContext,
     mut diagnostics: Vec<AnalysisDiagnostic>,
     validate_db_models: bool,
+    cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> DocumentAnalysis {
+    macro_rules! stop_if_cancelled {
+        () => {
+            if cancellation
+                .as_ref()
+                .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+            {
+                return DocumentAnalysis::default();
+            }
+        };
+    }
+    stop_if_cancelled!();
     let lint_program = program.clone();
     let empty_types = HashMap::default();
     let empty_interfaces = HashMap::default();
@@ -569,11 +692,13 @@ fn analyze_parsed_program(
     let reachable_interfaces = context.reachable_interfaces.unwrap_or(&empty_reachable);
 
     crate::module_loader::desugar_namespace_imports(&mut program);
+    stop_if_cancelled!();
     let resolve_diagnostics = crate::type_resolve::normalize_program_with_imports(
         &mut program,
         import_type_aliases,
         import_types,
     );
+    stop_if_cancelled!();
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::default();
     let (node_spans, mut call_sites) =
@@ -582,6 +707,7 @@ fn analyze_parsed_program(
     let mut call_site_prefix_max_end = Vec::with_capacity(call_sites.len());
     let mut maximum_end = 0;
     for call in &call_sites {
+        stop_if_cancelled!();
         maximum_end = maximum_end.max(call.range.end);
         call_site_prefix_max_end.push(maximum_end);
     }
@@ -617,6 +743,7 @@ fn analyze_parsed_program(
         &mut declaration_tokens,
     );
     for symbol in &mut symbols {
+        stop_if_cancelled!();
         if let Some(ty) = import_types.get(&symbol.name) {
             symbol.ty = ty.to_string();
             symbol.semantic_type = Some(ty.clone());
@@ -624,6 +751,7 @@ fn analyze_parsed_program(
     }
 
     for (index, token) in tokens.iter().enumerate() {
+        stop_if_cancelled!();
         let Token::Ident(name) = &token.token else {
             continue;
         };
@@ -682,6 +810,7 @@ fn analyze_parsed_program(
 
     let mut references = Vec::new();
     for (index, token) in tokens.iter().enumerate() {
+        stop_if_cancelled!();
         if let Token::TemplateLit(content) = &token.token {
             collect_template_references(content, token.range.start + 1, &mut references);
         }
@@ -704,6 +833,7 @@ fn analyze_parsed_program(
 
     assign_symbol_scopes(&mut symbols, &tokens, source.len());
     for reference in &mut references {
+        stop_if_cancelled!();
         reference.definition = symbols
             .iter()
             .filter(|symbol| {
@@ -721,7 +851,11 @@ fn analyze_parsed_program(
     // before any checker runs: the module loader applies the same rewrite to
     // the program it hands to code generation, so both see one program.
     crate::await_hoist::hoist_nested_awaits(&mut program);
+    stop_if_cancelled!();
     let mut checker = TypeChecker::new();
+    if let Some(signal) = cancellation.clone() {
+        checker.set_cancellation(signal);
+    }
     checker.set_source_text(source);
     checker.set_db_schema(context.db_schema.cloned(), context.db_schema_error);
     checker.set_db_backend(context.db_backend.cloned());
@@ -751,10 +885,12 @@ fn analyze_parsed_program(
             reachable_interfaces,
         },
     );
+    stop_if_cancelled!();
     for symbol in symbols
         .iter_mut()
         .filter(|symbol| matches!(symbol.kind, SymbolKind::Function | SymbolKind::Variable))
     {
+        stop_if_cancelled!();
         let local_binding = check_result
             .resolved_bindings
             .iter()
@@ -781,6 +917,7 @@ fn analyze_parsed_program(
         }
     }
     for binding in &check_result.onfail_bindings {
+        stop_if_cancelled!();
         let range = binding.span.to_range();
         symbols.push(Symbol {
             name: binding.name.clone(),
@@ -798,6 +935,7 @@ fn analyze_parsed_program(
         });
     }
     for reference in &mut references {
+        stop_if_cancelled!();
         reference.definition = symbols
             .iter()
             .filter(|symbol| {
@@ -3592,6 +3730,32 @@ pub fn resolve_import_path(document: &Path, source: &str) -> Option<PathBuf> {
         path.set_extension("tyr");
     }
     Some(path)
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::{AnalysisCancelled, AnalyzeContext, ParseForAnalysis};
+    use std::sync::{Arc, atomic::AtomicBool};
+
+    #[test]
+    fn cancellable_analysis_and_parser_stop_before_starting_when_cancelled() {
+        let cancellation = Arc::new(AtomicBool::new(true));
+        assert!(matches!(
+            super::parse_for_analysis_cancellable(
+                "const value: i32 = 1;",
+                Arc::clone(&cancellation),
+            ),
+            Err(ParseForAnalysis::Cancelled)
+        ));
+        assert!(matches!(
+            super::analyze_with_context_cancellable(
+                "const value: i32 = 1;",
+                AnalyzeContext::default(),
+                cancellation,
+            ),
+            Err(AnalysisCancelled)
+        ));
+    }
 }
 
 #[cfg(test)]

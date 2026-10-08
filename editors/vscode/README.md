@@ -56,6 +56,9 @@ User and workspace settings still take precedence. Open VS Code Settings with `C
 - `tyrus.format.enable`: enables the `.tyr` document formatter. Defaults to `true`.
 - `tyrus.diagnostics.highlightWholeLine`: highlights the full line behind errors and warnings while preserving the standard diagnostic underline. Defaults to `true`; set it to `false` to use only the editor's standard diagnostic presentation.
 - `tyrus.codeLens.quickFixes.enable`: enables Quick Fix code lenses above lines with diagnostics. Defaults to `true`; set it to `false` to hide them. Takes effect after reloading the window.
+- `tyrus.workspace.maxFiles`: maximum number of Tyr files indexed by workspace-wide features. Defaults to `10000`; valid values are `1` through `100000`.
+- `tyrus.workspace.maxDepth`: maximum directory depth searched for Tyr files. Defaults to `64`; valid values are `1` through `256`.
+- `tyrus.workspace.excludeDirectories`: additional directory names skipped during file discovery. Built-in exclusions such as `.git`, `target`, and `node_modules` remain active. Workspace scan settings take effect after restarting the language server.
 
 ### Disable Full-Line Diagnostic Highlighting
 

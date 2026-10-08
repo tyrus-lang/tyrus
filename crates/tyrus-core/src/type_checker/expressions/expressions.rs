@@ -42,6 +42,9 @@ impl TypeChecker {
     }
 
     pub(super) fn check_expr_as(&mut self, expr: &Expr, expected: &Type) -> ValueType {
+        if self.is_cancelled() {
+            return ValueType::Unknown;
+        }
         let resolved = match expected {
             Type::Named(name) => self
                 .type_aliases
@@ -232,6 +235,9 @@ impl TypeChecker {
         expr: &Expr,
         expected: Option<&Type>,
     ) -> ValueType {
+        if self.is_cancelled() {
+            return ValueType::Unknown;
+        }
         if let Some(expected_ty) = expected {
             if let Some(parsed) = self.check_parse_builtin_at_width(expr, expected_ty) {
                 return parsed;
@@ -1105,5 +1111,23 @@ impl TypeChecker {
         } else {
             self.error_at(code, message, expr.span);
         }
+    }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn expression_checking_stops_before_work_when_cancelled() {
+        let mut checker = TypeChecker::new();
+        checker.set_cancellation(Arc::new(AtomicBool::new(true)));
+        let expression = Expr::synthetic(ExprKind::IntLit(1));
+
+        assert_eq!(checker.check_expr(&expression), ValueType::Unknown);
+        assert!(checker.expressions.is_empty());
+        assert!(checker.diagnostics.is_empty());
     }
 }

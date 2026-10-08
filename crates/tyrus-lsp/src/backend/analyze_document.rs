@@ -7,6 +7,7 @@ impl super::Backend {
         source: &str,
         version: Option<i32>,
         context_generation: u64,
+        cancellation: Arc<CancellationSignal>,
     ) -> (
         DocumentAnalysis,
         HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
@@ -19,11 +20,17 @@ impl super::Backend {
             context_generation,
         )
         .await
+            || cancellation.is_cancelled()
         {
             return (DocumentAnalysis::default(), HashMap::default());
         }
         let worker_queue_started = std::time::Instant::now();
-        let Ok(permit) = Arc::clone(&self.analysis_semaphore).acquire_owned().await else {
+        let Some(permit) = acquire_cancellable_permit(
+            Arc::clone(&self.analysis_semaphore),
+            Arc::clone(&cancellation),
+        )
+        .await
+        else {
             return (DocumentAnalysis::default(), HashMap::default());
         };
         trace_lsp_stage("analysis_worker_queue", worker_queue_started);
@@ -35,6 +42,7 @@ impl super::Backend {
             context_generation,
         )
         .await
+            || cancellation.is_cancelled()
         {
             drop(permit);
             return (DocumentAnalysis::default(), HashMap::default());
@@ -50,6 +58,7 @@ impl super::Backend {
                 &source,
                 version,
                 context_generation,
+                Arc::clone(&cancellation.cancelled),
             ))
         })
         .await
@@ -62,6 +71,7 @@ impl super::Backend {
         source: &str,
         version: Option<i32>,
         context_generation: u64,
+        cancellation: Arc<std::sync::atomic::AtomicBool>,
     ) -> (
         DocumentAnalysis,
         HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
@@ -85,7 +95,16 @@ impl super::Backend {
             return (DocumentAnalysis::default(), HashMap::default());
         }
         let parsing_started = std::time::Instant::now();
-        let parsed = tyrus_core::analysis::parse_for_analysis(source).ok();
+        let parsed = match tyrus_core::analysis::parse_for_analysis_cancellable(
+            source,
+            Arc::clone(&cancellation),
+        ) {
+            Ok(parsed) => Some(parsed),
+            Err(tyrus_core::analysis::ParseForAnalysis::Cancelled) => {
+                return (DocumentAnalysis::default(), HashMap::default());
+            }
+            Err(_) => None,
+        };
         trace_lsp_stage("parsing", parsing_started);
         if !document_snapshot::analysis_snapshot_is_current(
             self,
@@ -112,7 +131,14 @@ impl super::Backend {
                 ..DocumentAnalysis::default()
             }
         } else {
-            analyze_with_context(source, initial_context)
+            match tyrus_core::analysis::analyze_with_context_cancellable(
+                source,
+                initial_context,
+                Arc::clone(&cancellation),
+            ) {
+                Ok(analysis) => analysis,
+                Err(_) => return (DocumentAnalysis::default(), HashMap::default()),
+            }
         };
         let import_resolution_started = std::time::Instant::now();
         let (
@@ -232,7 +258,14 @@ impl super::Backend {
                 if let Some((tokens, program)) = contextual_program.or_else(|| parsed.clone()) {
                     tyrus_core::analysis::analyze_parsed(source, tokens, program, context)
                 } else {
-                    analyze_with_context(source, context)
+                    match tyrus_core::analysis::analyze_with_context_cancellable(
+                        source,
+                        context,
+                        Arc::clone(&cancellation),
+                    ) {
+                        Ok(analysis) => analysis,
+                        Err(_) => return (DocumentAnalysis::default(), HashMap::default()),
+                    }
                 };
             trace_lsp_stage("contextual_semantic_analysis", contextual_analysis_started);
         } else if let Some((tokens, program)) = parsed {

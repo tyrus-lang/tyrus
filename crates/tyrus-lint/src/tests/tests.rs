@@ -336,6 +336,22 @@ fn cached_analysis_tokens_preserve_lint_results_without_relexing() {
 }
 
 #[test]
+fn cancellable_lint_stops_without_publishing_partial_rule_results() {
+    let source = "let value: i32 = 1;\nconsole.log(value);\n";
+    let analysis = tyrus_core::analysis::analyze(source);
+    let cancellation = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    assert!(
+        crate::lint_rules_source_with_analysis_cancellable(
+            source,
+            &analysis,
+            &LintConfig::default(),
+            cancellation,
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn project_lint_loads_configured_env_schema_before_reporting_compiler_diagnostics() {
     let root = std::env::temp_dir().join(format!("tyrus-lint-env-schema-{}", std::process::id()));
     let src = root.join("src");

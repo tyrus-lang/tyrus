@@ -1,6 +1,6 @@
 use super::*;
 use tyrus_core::analysis::Symbol;
-use tyrus_core::ast::{Expr, ExprKind, ParamPattern, Type, ValidatorDecorator};
+use tyrus_core::ast::{Expr, ExprKind, ParamPattern, Program, Type, ValidatorDecorator};
 use tyrus_core::collections::HashMap;
 use tyrus_core::collections::HashSet;
 use tyrus_core::doc_comments::{
@@ -2183,7 +2183,10 @@ fn function_completion_item(label: &str, detail: &str, insert_text: &str) -> Com
     }
 }
 
-pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
+pub(super) fn type_completion_items(
+    source: &str,
+    program: Option<&Program>,
+) -> Vec<CompletionItem> {
     let mut items = [
         ("char", "a single Unicode character"),
         ("i8", "8-bit signed integer"),
@@ -2226,7 +2229,9 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
     })
     .collect::<Vec<_>>();
 
-    items.extend(declared_type_completion_items(source));
+    if let Some(program) = program {
+        items.extend(declared_type_completion_items(source, program));
+    }
     items
 }
 
@@ -2859,16 +2864,8 @@ fn parse_validator_hover_arg(
     Some(Expr::new(expr, span))
 }
 
-fn declared_type_completion_items(source: &str) -> Vec<CompletionItem> {
+fn declared_type_completion_items(source: &str, program: &Program) -> Vec<CompletionItem> {
     let docs = extract_doc_comments(source);
-    let mut parser = match Parser::from_source(source) {
-        Ok(parser) => parser,
-        Err(_) => return Vec::new(),
-    };
-    let program = match parser.parse_program() {
-        Ok(program) => program,
-        Err(_) => return Vec::new(),
-    };
     program
         .items
         .iter()

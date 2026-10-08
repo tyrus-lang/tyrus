@@ -106,6 +106,7 @@ pub struct Parser {
     /// then applies to the awaited value: `await load()?` is
     /// `(await load())?`, while `await (load()?)` keeps its parentheses.
     await_operand: bool,
+    cancellation: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 const MAX_RECURSION_DEPTH: usize = 32;
@@ -273,7 +274,22 @@ impl Parser {
             omitted_terminators: 0,
             question_decisions: HashMap::default(),
             await_operand: false,
+            cancellation: None,
         }
+    }
+
+    pub fn with_cancellation(
+        mut self,
+        cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.cancellation = Some(cancellation);
+        self
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancellation
+            .as_ref()
+            .is_some_and(|cancellation| cancellation.load(std::sync::atomic::Ordering::Acquire))
     }
 
     pub(crate) fn current_span(&self) -> Span {
@@ -609,6 +625,9 @@ impl Parser {
     }
 
     fn peek(&self) -> Option<&Token> {
+        if self.is_cancelled() {
+            return None;
+        }
         self.tokens.get(self.pos)
     }
 
@@ -617,6 +636,9 @@ impl Parser {
     }
 
     fn peek2(&self) -> Option<&Token> {
+        if self.is_cancelled() {
+            return None;
+        }
         self.tokens.get(self.pos + 1)
     }
 
@@ -965,7 +987,8 @@ impl Parser {
 
     pub fn parse_program(&mut self) -> Result<Program, ParseError> {
         const PARSER_STACK_SIZE: usize = 64 * 1024 * 1024;
-        std::thread::scope(|scope| {
+        let cancellation = self.cancellation.as_ref().map(std::sync::Arc::clone);
+        let result = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .name("tyrus-parser".into())
                 .stack_size(PARSER_STACK_SIZE)
@@ -986,7 +1009,14 @@ impl Parser {
                 .expect("failed to spawn the tyrus parser thread")
                 .join()
                 .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
-        })
+        });
+        if cancellation
+            .as_ref()
+            .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return Err(ParseError::new("analysis cancelled"));
+        }
+        result
     }
 
     fn parse_program_inner(&mut self) -> Result<Program, String> {
